@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+
+from coc_runner.domain.check_difficulty import difficulty_label
+
+ATTRIBUTE_LABELS = {
+    "strength": "力量", "constitution": "体质", "size": "体型",
+    "dexterity": "敏捷", "appearance": "外貌", "intelligence": "智力",
+    "power": "意志", "education": "教育",
+}
+
+def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> str:
+    turn = snapshot.get("player_turn_status") or {}
+    participants = {p["actor_id"]: p for p in snapshot.get("participants") or []}
+    prompts = turn.get("ordinary_check_prompts") or []
+    occupied = {p["structured_action"]["source_player_action_id"] for p in prompts}
+    occupied.update(turn.get("pending_draft_source_ids") or [])
+    occupied.update(r["structured_action"].get("source_player_action_id")
+                    for r in turn.get("rule_check_receipts") or [])
+    url = f"/app/sessions/{escape(session_id, quote=True)}/keeper/check-prompts"
+    hidden = (f'<input type="hidden" name="operator_id" value="{escape(str(snapshot.get("keeper_id") or ""), quote=True)}">'
+              f'<input type="hidden" name="expected_state_version" value="{int(snapshot.get("state_version") or 0)}">')
+    forms: list[str] = []
+    for prompt in prompts:
+        forms.append(f'<article class="list-card"><p>{escape(prompt["text"])}</p>'
+                     f'<form method="post" action="{url}/{escape(prompt["action_id"], quote=True)}/cancel">'
+                     f'{hidden}<button type="submit">取消检定请求</button></form></article>')
+    if snapshot.get("status") == "active":
+        for source in turn.get("pending_actions") or []:
+            if source["action_id"] in occupied:
+                continue
+            actor = participants.get(source["actor_id"], {})
+            char = actor.get("character") or {}
+            scores = dict(char.get("skills") or {})
+            state = (snapshot.get("character_states") or {}).get(source["actor_id"], {})
+            scores.update(state.get("skill_baseline") or {})
+            options: list[str] = []
+            for kind, values in (("skill", scores), ("attribute", char.get("attributes") or {})):
+                for name, value in values.items():
+                    if not isinstance(value, int) or value < 1:
+                        continue
+                    label = ATTRIBUTE_LABELS.get(name, name) if kind == "attribute" else name
+                    options.append(f'<option value="{escape(kind + ":" + name, quote=True)}">{escape(label)} · {value}</option>')
+            forms.append(f'''<form class="list-card form-stack" method="post" action="{url}">
+              <h4>{escape(str(actor.get("display_name") or source["actor_id"]))}</h4>
+              <p>{escape(source["text"])}</p>{hidden}
+              <input type="hidden" name="target_actor_id" value="{escape(source["actor_id"], quote=True)}">
+              <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
+              <label>指定技能或属性<select name="check_selection">{''.join(options)}</select></label>
+              <label>要求难度<select name="difficulty"><option value="regular">常规 · 完整值</option>
+                <option value="hard">困难 · 二分之一</option><option value="extreme">极难 · 五分之一</option></select></label>
+              <label>奖励／惩罚骰<select name="dice_modifier"><option value="normal">无调整</option>
+                <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
+                <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label>
+              <button type="submit">锁定检定并交给调查员</button></form>''')
+    return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
+            '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
+            + (''.join(forms) or '<p>当前没有可指定的待处理行动。</p>') + '</article>')
+
+
+def render_investigator_check_requests(session_id: str, viewer_id: str, view: dict[str, Any]) -> str:
+    prompts = (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []
+    parts: list[str] = []
+    for prompt in prompts:
+        payload = prompt["structured_action"]
+        if payload["target_actor_id"] != viewer_id:
+            continue
+        url = f'/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/requested-check'
+        disabled = '' if (view.get("session_status") or view.get("status")) == "active" else ' disabled'
+        parts.append(f'''<article class="list-card"><h3>Keeper 指定的检定</h3>
+          <p>{escape(prompt["text"])}</p>
+          <p>奖励骰 {int(payload["bonus_dice"])} / 惩罚骰 {int(payload["penalty_dice"])}；不可自行降低难度或换技能。</p>
+          <form method="post" action="{url}">
+            <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
+            <input type="hidden" name="check_prompt_action_id" value="{escape(prompt["action_id"], quote=True)}">
+            <button type="submit"{disabled}>执行指定检定</button>
+          </form></article>''')
+    return ''.join(parts)
+
+
+def required_difficulty_copy(structured: dict[str, Any]) -> str:
+    if "difficulty" not in structured or "required_target" not in structured:
+        return ""
+    result = "达到要求" if structured.get("success") else "未达到要求"
+    return f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}'

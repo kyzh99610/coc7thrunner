@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
     automatic_fire_transition_rounds,
@@ -4222,9 +4223,36 @@ class PlayerActionResponse(BaseModel):
     draft_action: DraftAction | None = None
 
 
+class KeeperCheckPromptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operator_id: str
+    target_actor_id: str
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    check_kind: Literal["skill", "attribute"]
+    check_name: str = Field(min_length=1, max_length=80)
+    difficulty: CheckDifficulty = CheckDifficulty.REGULAR
+    bonus_dice: int = Field(default=0, ge=0, le=2)
+    penalty_dice: int = Field(default=0, ge=0, le=2)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_dice_modifiers(self) -> "KeeperCheckPromptRequest":
+        if self.bonus_dice and self.penalty_dice:
+            raise ValueError("bonus and penalty dice cannot both be nonzero")
+        return self
+
+
+class KeeperCheckPromptCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operator_id: str
+    expected_state_version: int = Field(ge=1)
+
+
 class InvestigatorSkillCheckRequest(BaseModel):
     actor_id: str
     skill_name: str = Field(min_length=1, max_length=80)
+    check_prompt_action_id: str | None = Field(default=None, min_length=1, max_length=120)
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
     pushed: bool = False
@@ -4505,6 +4533,7 @@ class InvestigatorPromptedOpposedCheckResponse(BaseModel):
 
 class InvestigatorAttributeCheckRequest(BaseModel):
     actor_id: str
+    check_prompt_action_id: str | None = Field(default=None, min_length=1, max_length=120)
     attribute_name: str = Field(min_length=1, max_length=80)
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)

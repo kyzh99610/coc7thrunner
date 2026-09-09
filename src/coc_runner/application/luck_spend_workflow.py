@@ -95,10 +95,12 @@ def _build_luck_spend_opportunity(
     ):
         return None
     roll = payload.get("roll")
-    if not isinstance(roll, dict) or str(roll.get("outcome") or "") != "failure":
+    if not isinstance(roll, dict) or str(roll.get("outcome") or "") not in {
+        "failure", "success", "hard_success", "extreme_success",
+    }:
         return None
     roll_total = int(roll.get("total") or 0)
-    target_value = int(payload.get("target_value") or 0)
+    target_value = int(payload.get("required_target", payload.get("target_value")) or 0)
     luck_cost = roll_total - target_value
     if not 1 <= target_value <= 100 or not 1 <= luck_cost <= 99:
         return None

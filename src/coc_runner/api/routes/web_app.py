@@ -1,4 +1,9 @@
 from __future__ import annotations
+from coc_runner.application.check_prompt_workflow import pending_check_prompts
+from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
+from coc_runner.api.web_check_prompt import (
+    render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
+)
 
 import json
 import os
@@ -416,7 +421,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "clue-share-requested": "线索分享请求已提交；目标调查员尚不可见，等待 Keeper 决定。",
     "clue-share-approved": "Keeper 已批准定向线索分享；仅获准目标现在可以看到该线索。",
     "clue-share-rejected": "Keeper 已拒绝线索分享；原可见范围没有改变。",
-    "luck-spent": "幸运已按失败差值精确扣除；检定调整为普通成功，刷新不会重复扣点。",
+    "luck-spent": "幸运已按所需阈值的差值精确扣除；检定已达到要求，刷新不会重复扣点。",
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
@@ -482,10 +487,10 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "clue-share-target-visible": "至少一名目标已经能看到该线索；请刷新后重新选择。",
     "clue-share-not-active": "只有进行中的会话可以请求或裁定线索分享。",
     "clue-share-invalid": "线索分享请求不完整或无效，状态没有改变。",
-    "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持尚未选择孤注一掷的普通失败技能或属性检定。",
+    "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持未达到要求且尚未选择孤注一掷的非大失败技能或属性检定。",
     "luck-spend-not-found": "未找到对应的失败检定回执，没有扣除幸运。",
     "luck-spend-wrong-actor": "这条失败检定不属于当前调查员，没有扣除幸运。",
-    "luck-spend-insufficient": "当前幸运不足以把这次失败调整为普通成功。",
+    "luck-spend-insufficient": "当前幸运不足以把这次检定调整到所需阈值。",
     "luck-spend-already-resolved": "这条失败检定已选择过幸运或孤注一掷，没有重复扣点。",
     "luck-spend-stale": "页面状态已变化，没有扣除幸运；请刷新后重试。",
     "san-aftermath-not-found": "未找到对应的理智后续记录，没有修改角色状态。",
@@ -784,6 +789,10 @@ def _player_turn_status_payload(
     )
     return {
         "turn_token": build_player_turn_token(session),
+        "ordinary_check_prompts": [
+            p.model_dump(mode="json") for p in pending_check_prompts(session)
+            if visible_to_viewer(p)
+        ],
         "pending_actions": [
             {
                 "action_id": action.action_id,
@@ -12928,7 +12937,7 @@ def _render_keeper_group_skill_check_controls(
         check_summary = (
             f"{check_label} {effective_total}/"
             f"{structured.get('target_value') or '—'} · "
-            f"{_roll_outcome_label(effective_outcome)}"
+            f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
         )
         field_name = GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX + receipt_action_id
         disabled = " disabled" if disabled_reason else ""
@@ -13401,7 +13410,7 @@ def _render_keeper_clue_discovery_resolution_controls(
             check_summary = (
                 f"{check_label} {effective_total}/"
                 f"{structured.get('target_value') or '—'} · "
-                f"{_roll_outcome_label(effective_outcome)}"
+                f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
             )
         if base_receipt_action_id in open_push_receipt_ids:
             cards.append(
@@ -13613,7 +13622,7 @@ def _render_keeper_npc_social_resolution_controls(
         check_summary = (
             f"{check_label} {effective_total}/"
             f"{structured.get('target_value') or '—'} · "
-            f"{_roll_outcome_label(effective_outcome)}"
+            f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
         )
         if base_receipt_action_id in open_push_receipt_ids:
             cards.append(
@@ -18286,7 +18295,7 @@ def _render_keeper_first_turn_human_surface(
                         f"{escape(str(structured.get('check_label') or '检定'))} "
                         f"{escape(str(effective_total))}/"
                         f"{escape(str(structured.get('target_value') or '—'))} · "
-                        f"{escape(_roll_outcome_label(effective_outcome))}；"
+                        f"{escape(_roll_outcome_label(effective_outcome))}{escape(required_difficulty_copy(structured))}；"
                         "叙事后果待审。</span>"
                     )
                 action_item_parts.append(
@@ -19492,6 +19501,7 @@ def _render_keeper_workspace_page(
           </div>
           <div class="surface-grid keeper-operations-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
+            {render_keeper_check_requests(session_id, snapshot)}
             {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
@@ -20319,11 +20329,13 @@ def _luck_spend_workflow_payloads(
             not action_id
             or action_id in closed_receipt_ids
             or not isinstance(roll, dict)
-            or str(roll.get("outcome") or "") != "failure"
+            or str(roll.get("outcome") or "") not in {
+                "failure", "success", "hard_success", "extreme_success",
+            }
         ):
             continue
         roll_total = int(roll.get("total") or 0)
-        target_value = int(structured.get("target_value") or 0)
+        target_value = int(structured.get("required_target", structured.get("target_value")) or 0)
         luck_cost = roll_total - target_value
         if not 1 <= luck_cost <= 99:
             continue
@@ -20334,6 +20346,7 @@ def _luck_spend_workflow_payloads(
                 "check_label": str(structured.get("check_label") or "检定"),
                 "roll_total": roll_total,
                 "target_value": target_value,
+                "base_value": int(structured.get("target_value") or 0),
                 "luck_cost": luck_cost,
                 "current_luck": current_luck,
                 "affordable": current_luck >= luck_cost,
@@ -21326,7 +21339,7 @@ def _render_investigator_luck_spend_controls(
                 <h4>{escape(str(item.get('check_label') or '检定'))}</h4>
                 <span class="tag {'success' if affordable else 'warn'}">需要 {escape(str(item.get('luck_cost') or 0))} / 当前 {escape(str(current_luck))}</span>
               </div>
-              <p>{escape(str(item.get('roll_total') or '—'))}/{escape(str(item.get('target_value') or '—'))} 将精确调整为 {escape(str(item.get('target_value') or '—'))}/{escape(str(item.get('target_value') or '—'))}，成为普通成功。</p>
+              <p>原骰点 {escape(str(item.get('roll_total') or '—'))}，能力值 {escape(str(item.get('base_value') or item.get('target_value') or '—'))}；将精确调整为所需阈值 {escape(str(item.get('target_value') or '—'))}，达到本次检定要求。</p>
               <p class="helper">成本由服务端按失败差值锁定；确认后只扣一次，且这条检定不能再请求孤注一掷。</p>
               {action_html}
             </article>
@@ -21338,7 +21351,7 @@ def _render_investigator_luck_spend_controls(
           <h3>幸运消费</h3>
           <span class="tag">当前 {escape(str(current_luck))}</span>
         </div>
-        <p>你可以为普通失败的技能或属性检定精确支付差值，调整为普通成功。Fumble 与已进入孤注一掷流程的检定不可使用。</p>
+        <p>技能或属性检定未达到要求时，可精确支付骰点与所需阈值的差值；常规使用全值，困难使用半值，极难使用五分之一值。大失败（Fumble）与已进入孤注一掷流程的检定不可使用。</p>
         <div class="card-list">{''.join(cards) or '<p class="empty">当前没有可消耗幸运调整的失败检定。</p>'}</div>
       </article>
     """
@@ -22596,6 +22609,9 @@ def _fog_harbor_investigator_rule_check_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    if any(p["structured_action"].get("target_actor_id") == viewer_id
+           for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []):
+        return "Keeper 已锁定检定，请使用“执行指定检定”，不要重复掷骰。"
     scenario = view.get("scenario") or {}
     if scenario.get("scenario_id") != FOG_HARBOR_SCENARIO_ID:
         turn_status = view.get("player_turn_status") or {}
@@ -22789,7 +22805,7 @@ def _render_investigator_turn_status(
             f"{escape(str(rule_payload.get('check_label') or '检定'))} "
             f"{escape(str(effective_total))}/"
             f"{escape(str(rule_payload.get('target_value') or '—'))} · "
-            f"{escape(_roll_outcome_label(effective_outcome))}。"
+            f"{escape(_roll_outcome_label(effective_outcome))}{escape(required_difficulty_copy(rule_payload))}。"
             "叙事后果仍待 Keeper 审查。</p>"
         )
     latest_player = next(
@@ -23604,6 +23620,7 @@ def _render_investigator_workspace_page(
                 session_status=session_status,
             )}
             <section id="investigator-action-tools" class="surface">
+              {render_investigator_check_requests(session_id, viewer_id, view)}
               <div class="surface-header">
                 <div>
                   <h2>行动与检定</h2>
@@ -31365,6 +31382,76 @@ async def web_app_investigator_luck_recovery(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/check-prompts", response_class=HTMLResponse)
+async def web_app_keeper_check_prompt(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        kind, name = str(form.get("check_selection") or "").split(":", 1)
+        bonus, penalty = _parse_investigator_dice_modifier(str(form.get("dice_modifier") or "normal"))
+        service.request_investigator_check(session_id, KeeperCheckPromptRequest(
+            operator_id=str(form.get("operator_id") or ""), target_actor_id=str(form.get("target_actor_id") or ""),
+            source_player_action_id=str(form.get("source_player_action_id") or ""),
+            check_kind=kind, check_name=name, difficulty=str(form.get("difficulty") or "regular"),
+            bonus_dice=bonus, penalty_dice=penalty, expected_state_version=form.get("expected_state_version"),
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail={"message": "检定请求未保存：请刷新并确认角色、行动与参数。"}, status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/check-prompts/{prompt_id}/cancel", response_class=HTMLResponse)
+async def web_app_keeper_check_prompt_cancel(
+    session_id: str, prompt_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        service.cancel_investigator_check(session_id, prompt_id, KeeperCheckPromptCancelRequest(
+            operator_id=str(form.get("operator_id") or ""), expected_state_version=form.get("expected_state_version")))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="check-cancelled", fragment="keeper-check-requests")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail={"message": "检定请求未取消：请刷新确认当前状态。"}, status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/requested-check", response_class=HTMLResponse)
+async def web_app_investigator_requested_check(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_player_turn_rule_check_write(request=request, session=session, actor_id=viewer_id,
+            expected_state_version=form.get("expected_state_version"), expected_demo_round_token=None,
+            expected_player_turn_token=None)
+        prompt = next((p for p in pending_check_prompts(session)
+                       if p.action_id == form.get("check_prompt_action_id")
+                       and p.structured_action["target_actor_id"] == viewer_id), None)
+        if prompt is None:
+            raise ConflictError("check_prompt_missing_or_closed")
+        payload = prompt.structured_action
+        params = dict(actor_id=viewer_id, check_prompt_action_id=prompt.action_id,
+                      source_player_action_id=payload["source_player_action_id"],
+                      expected_state_version=session.state_version,
+                      bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
+        if payload["check_kind"] == "skill":
+            service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
+                skill_name=payload["check_name"], **params))
+        else:
+            service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
+                attribute_name=payload["check_name"], **params))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded", fragment="investigator-turn-status")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            detail={"message": "未掷骰：请求已变化或不可执行，请刷新并联系 Keeper。"}, status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/skill-check", response_class=HTMLResponse)

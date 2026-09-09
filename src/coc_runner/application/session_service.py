@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from coc_runner.application.check_prompt_workflow import (
+    CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
+)
+from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, difficulty_label, meets_difficulty
+from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
+
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -3911,6 +3917,124 @@ class SessionService:
                 )
             ) from exc
 
+    def request_investigator_check(
+        self, session_id: str, request: KeeperCheckPromptRequest,
+    ) -> AuthoritativeAction:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("check_prompt_session_not_active")
+        self._require_no_active_development_phase(session, language)
+        expected = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        batch = inspect_player_turn(session)
+        source = next((a for a in batch.source_actions
+                       if a.action_id == request.source_player_action_id
+                       and a.actor_id == request.target_actor_id), None)
+        if source is None:
+            raise ValueError("check_prompt_source_not_pending")
+        if source.action_id in (*batch.pending_draft_source_ids, *batch.rule_check_source_ids):
+            raise ConflictError("check_prompt_source_already_in_use")
+        if any(p.structured_action["target_actor_id"] == request.target_actor_id
+               for p in pending_check_prompts(session)):
+            raise ConflictError("check_prompt_already_pending")
+        if (pending_combined_skill_check_prompts(session.authoritative_actions, target_actor_id=request.target_actor_id)
+                or pending_opposed_check_prompts(session.authoritative_actions, target_actor_id=request.target_actor_id)):
+            raise ConflictError("check_prompt_competing_request")
+        participant = self._get_participant(session, request.target_actor_id, language=language)
+        name = request.check_name.strip()
+        scores = (self._current_skill_scores(participant, session.character_states.get(request.target_actor_id))
+                  if request.check_kind == "skill" else participant.character.attributes.model_dump(mode="json"))
+        value = int(scores.get(name) or 0)
+        if value < 1:
+            raise ValueError("check_prompt_unknown_or_zero_score")
+        label = name if request.check_kind == "skill" else self._attribute_check_label(name)
+        threshold = difficulty_target(value, request.difficulty)
+        now = datetime.now(timezone.utc)
+        text = (f"Keeper 请求 {participant.display_name} 进行{difficulty_label(request.difficulty)}{label}检定，"
+                f"能力值 {value}，通过阈值 {threshold}；参数已锁定，由调查员执行一次。"
+                if language == LanguagePreference.ZH_CN else
+                f"Keeper requests {participant.display_name}: {request.difficulty.value} {label}, "
+                f"score {value}, threshold {threshold}. Parameters locked; investigator rolls once.")
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.target_actor_id],
+            text=text, structured_action={
+                "type": CHECK_PROMPT, "target_actor_id": request.target_actor_id,
+                "source_player_action_id": source.action_id, "check_kind": request.check_kind,
+                "check_name": name, "check_label": label, "target_value": value,
+                "difficulty": request.difficulty.value, "required_target": threshold,
+                "bonus_dice": request.bonus_dice, "penalty_dice": request.penalty_dice,
+                "player_parameters_locked": True, "single_roll_required": True,
+                "requested_at_state_version": session.state_version + 1,
+            }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        self._append_authoritative_fact(session=session, authoritative_action=action,
+                                        event_type=EventType.MANUAL_ACTION, current_time=now)
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_check_requested", language=language)
+        return action
+
+    def cancel_investigator_check(
+        self, session_id: str, prompt_id: str, request: KeeperCheckPromptCancelRequest,
+    ) -> AuthoritativeAction:
+        session = self._load_session(session_id, language=LanguagePreference.ZH_CN)
+        language = session.language_preference
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("check_prompt_session_not_active")
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        prompt = next((p for p in pending_check_prompts(session) if p.action_id == prompt_id), None)
+        if prompt is None:
+            raise ConflictError("check_prompt_missing_or_closed")
+        now = datetime.now(timezone.utc)
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=prompt.visibility_scope, visible_to=list(prompt.visible_to),
+            text="Keeper 已取消检定请求；行动仍待裁定。" if language == LanguagePreference.ZH_CN else "Keeper cancelled the check request; the action awaits adjudication.",
+            structured_action={"type": CHECK_CANCEL, "check_prompt_action_id": prompt_id},
+            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        self._append_authoritative_fact(session=session, authoritative_action=action,
+                                        event_type=EventType.MANUAL_ACTION, current_time=now)
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_check_cancelled", language=language)
+        return action
+
+    def _ordinary_check_parameters(
+        self, session: SessionState, request: InvestigatorSkillCheckRequest | InvestigatorAttributeCheckRequest,
+        *, kind: str, name: str, value: int,
+    ) -> tuple[int, dict[str, Any]]:
+        prompt = require_check_prompt(
+            session, actor_id=request.actor_id, prompt_id=request.check_prompt_action_id,
+            source_id=request.source_player_action_id, check_kind=kind, check_name=name,
+            bonus_dice=request.bonus_dice, penalty_dice=request.penalty_dice, pushed=request.pushed,
+        )
+        if prompt is None:
+            return value, {}
+        if session.status != SessionStatus.ACTIVE or request.expected_state_version is None:
+            raise ValueError("check_prompt_active_version_required")
+        payload = prompt.structured_action
+        if value != int(payload["target_value"]):
+            raise ConflictError("check_prompt_score_changed")
+        return value, {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
+                       "required_target": payload["required_target"]}
+
+    @staticmethod
+    def _difficulty_result(result: DiceExecutionResult, metadata: dict[str, Any]) -> DiceExecutionResult:
+        if "difficulty" not in metadata:
+            return result
+        return result.model_copy(update={"success": meets_difficulty(result.roll.outcome, metadata["difficulty"])})
+
     def perform_investigator_skill_check(
         self,
         session_id: str,
@@ -3976,6 +4100,7 @@ class SessionService:
                 session=session,
                 actor_id=request.actor_id,
                 source_player_action_id=request.source_player_action_id,
+                check_prompt_action_id=request.check_prompt_action_id,
             )
 
             normalized_skill_name = request.skill_name.strip()
@@ -3993,6 +4118,9 @@ class SessionService:
                 )
 
             skill_value = int(skill_scores[normalized_skill_name])
+            skill_value, check_metadata = self._ordinary_check_parameters(
+                session, request, kind="skill", name=normalized_skill_name, value=skill_value,
+            )
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
                 actor_id=request.actor_id,
@@ -4004,6 +4132,7 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
+            dice_result = self._difficulty_result(dice_result, check_metadata)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
@@ -4011,6 +4140,7 @@ class SessionService:
                     check_kind=DiceCheckKind.SKILL,
                     check_label=normalized_skill_name,
                     target_value=skill_value,
+                    structured_action_updates=check_metadata,
                     dice_result=dice_result,
                     source_player_action_id=request.source_player_action_id,
                     visibility_scope=visibility_scope,
@@ -4153,6 +4283,9 @@ class SessionService:
                 target_actor_id=request.target_actor_id,
             ):
                 raise ConflictError("combined_skill_prompt_already_pending")
+            if any(p.structured_action["target_actor_id"] == request.target_actor_id
+                   for p in pending_check_prompts(session)):
+                raise ConflictError("check_prompt_competing_request")
             if pending_opposed_check_prompts(
                 session.authoritative_actions,
                 target_actor_id=request.target_actor_id,
@@ -4960,6 +5093,7 @@ class SessionService:
                 session=session,
                 actor_id=request.actor_id,
                 source_player_action_id=request.source_player_action_id,
+                check_prompt_action_id=request.check_prompt_action_id,
             )
 
             normalized_attribute_name = request.attribute_name.strip()
@@ -4974,6 +5108,9 @@ class SessionService:
                 )
 
             attribute_value = int(attribute_scores[normalized_attribute_name])
+            attribute_value, check_metadata = self._ordinary_check_parameters(
+                session, request, kind="attribute", name=normalized_attribute_name, value=attribute_value,
+            )
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
                 actor_id=request.actor_id,
@@ -4985,6 +5122,7 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
+            dice_result = self._difficulty_result(dice_result, check_metadata)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
@@ -4992,6 +5130,7 @@ class SessionService:
                     check_kind=DiceCheckKind.ATTRIBUTE,
                     check_label=self._attribute_check_label(normalized_attribute_name),
                     target_value=attribute_value,
+                    structured_action_updates=check_metadata,
                     dice_result=dice_result,
                     source_player_action_id=request.source_player_action_id,
                     visibility_scope=visibility_scope,
@@ -5112,13 +5251,16 @@ class SessionService:
             )
             receipt = opportunity.receipt
             receipt_payload = receipt.structured_action
+            base_value = int(receipt_payload["target_value"])
+            adjusted_outcome = evaluate_d100_roll(opportunity.target_value, base_value)
+            adjusted_label = self._rule_check_outcome_label(adjusted_outcome.value, language=effective_language)
             current_luck = previous_luck - opportunity.luck_cost
             if effective_language == LanguagePreference.ZH_CN:
                 receipt_text = (
                     f"{participant.display_name} 为“{receipt_payload.get('check_label') or '检定'}”"
                     f"消耗 {opportunity.luck_cost} 点幸运："
-                    f"{opportunity.original_roll_total}/{opportunity.target_value} 调整为 "
-                    f"{opportunity.target_value}/{opportunity.target_value}，普通成功。"
+                    f"{opportunity.original_roll_total}/{base_value} 调整为 "
+                    f"{opportunity.target_value}/{base_value}，{adjusted_label}。"
                     f"幸运 {previous_luck} → {current_luck}；规则结果已记录，"
                     "叙事后果仍待 Keeper 审查。"
                 )
@@ -5126,8 +5268,8 @@ class SessionService:
                 receipt_text = (
                     f"{participant.display_name} spent {opportunity.luck_cost} Luck on "
                     f"{receipt_payload.get('check_label') or 'the check'}: "
-                    f"{opportunity.original_roll_total}/{opportunity.target_value} became "
-                    f"{opportunity.target_value}/{opportunity.target_value}, regular success. "
+                    f"{opportunity.original_roll_total}/{base_value} became "
+                    f"{opportunity.target_value}/{base_value}, {adjusted_label}. "
                     f"Luck {previous_luck} -> {current_luck}. The rule result is recorded; "
                     "narrative consequences still require Keeper review."
                 )
@@ -5147,7 +5289,7 @@ class SessionService:
                     (receipt_payload.get("roll") or {}).get("outcome") or ""
                 ),
                 "effective_roll_total": opportunity.target_value,
-                "effective_outcome": "success",
+                "effective_outcome": adjusted_outcome.value,
                 "success": True,
                 "pushed": False,
                 "bonus_dice": int(receipt_payload.get("bonus_dice") or 0),
@@ -5162,6 +5304,13 @@ class SessionService:
                 "keeper_review_required_for_consequence": True,
                 "fail_forward_required": False,
             }
+            if "difficulty" in receipt_payload:
+                structured_action.update({
+                    "target_value": receipt_payload["target_value"],
+                    "difficulty": receipt_payload["difficulty"],
+                    "required_target": opportunity.target_value,
+                    "check_prompt_action_id": receipt_payload.get("check_prompt_action_id"),
+                })
             authoritative_action = self._build_authoritative_action(
                 source_type=AuthoritativeActionSource.HUMAN_PLAYER,
                 actor_id=request.actor_id,
@@ -6241,6 +6390,9 @@ class SessionService:
             check_label = str(payload["check_label"])
             target_value = int(payload["target_value"])
             failure_consequence = str(payload["failure_consequence"])
+            check_metadata = {key: receipt.structured_action[key]
+                              for key in ("difficulty", "required_target", "check_prompt_action_id")
+                              if key in receipt.structured_action}
             current_time = datetime.now(timezone.utc)
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
@@ -6253,6 +6405,7 @@ class SessionService:
                 penalty_dice=int(payload.get("penalty_dice") or 0),
                 pushed=True,
             )
+            dice_result = self._difficulty_result(dice_result, check_metadata)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
@@ -6275,6 +6428,7 @@ class SessionService:
                     push_request_action_id=str(payload["push_request_action_id"]),
                     push_authorization_action_id=authorization.action_id,
                     push_failure_consequence=failure_consequence,
+                    structured_action_updates=check_metadata,
                 )
             )
             if not dice_result.success:
@@ -6447,6 +6601,9 @@ class SessionService:
                 target_actor_id=request.target_actor_id,
             ):
                 raise ConflictError("opposed_check_prompt_already_pending")
+            if any(p.structured_action["target_actor_id"] == request.target_actor_id
+                   for p in pending_check_prompts(session)):
+                raise ConflictError("check_prompt_competing_request")
             if pending_combined_skill_check_prompts(
                 session.authoritative_actions,
                 target_actor_id=request.target_actor_id,
@@ -19368,6 +19525,8 @@ class SessionService:
                 raise ValueError("development_phase_pending_review")
             if pending_san_check_prompts(session.authoritative_actions):
                 raise ValueError("development_phase_pending_san_check")
+            if pending_check_prompts(session):
+                raise ValueError("check_prompt_pending")
             if pending_combined_skill_check_prompts(session.authoritative_actions):
                 raise ValueError("development_phase_pending_combined_skill_check")
             if pending_opposed_check_prompts(session.authoritative_actions):
@@ -27749,7 +27908,11 @@ class SessionService:
         session: SessionState,
         actor_id: str,
         source_player_action_id: str | None,
+        check_prompt_action_id: str | None = None,
     ) -> tuple[VisibilityScope, list[str]]:
+        if any(p.structured_action["target_actor_id"] == actor_id
+               and p.action_id != check_prompt_action_id for p in pending_check_prompts(session)):
+            raise ConflictError("check_prompt_parameters_locked")
         if source_player_action_id is None:
             return VisibilityScope.INVESTIGATOR_PRIVATE, [actor_id]
         source_action = next(
@@ -27848,6 +28011,11 @@ class SessionService:
                     + ", ".join(sorted(duplicate_fields))
                 )
             structured_action.update(structured_action_updates)
+        if "difficulty" in structured_action and "required_target" in structured_action:
+            label = difficulty_label(structured_action["difficulty"], language.value)
+            threshold = structured_action["required_target"]
+            task_result = ("达到要求" if dice_result.success else "未达到要求") if language == LanguagePreference.ZH_CN else ("met" if dice_result.success else "not met")
+            receipt_text += f" [{label}: {threshold}; {task_result}]"
         if source_player_action_id is not None:
             structured_action["source_player_action_id"] = source_player_action_id
         if rule_check_receipt_action_id is not None:
