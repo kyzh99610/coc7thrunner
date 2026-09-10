@@ -375,6 +375,91 @@ def test_demo_turn_route_fails_closed_when_runtime_settings_point_to_production(
     assert snapshot["draft_actions"] == []
 
 
+@pytest.mark.parametrize("action_text", [
+    "我暂时不调查，在安全的房间里喝茶休息，等待同伴回来。",
+    "我整理自己的行李，并讨论明天的计划。",
+])
+def test_unmatched_action_does_not_award_an_unrelated_clue(
+    client: TestClient, action_text: str,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id, action_text)
+    service = client.app.state.session_service
+    before = service.snapshot_session(session_id)
+    draft = _prepare_draft(client, session_id)
+    assert draft["structured_action"]["clue_id"] is None
+    assert draft["effects"]["clue_state_effects"] == []
+    assert draft["effects"]["scene_transitions"] == []
+    assert draft["structured_action"]["player_action_excerpt"] == action_text
+    _review_draft(client, session_id, keeper_id, draft["draft_id"],
+                  decision="edit", final_text="你们留在房间内整理行装，暂未获得新发现。")
+    after = service.snapshot_session(session_id)
+    assert after["scenario"] == before["scenario"]
+    assert after["character_states"] == before["character_states"]
+    _submit_action(client, session_id, investigator_id, "我检查码头石阶上的脚印。")
+    next_draft = _prepare_draft(client, session_id)
+    assert next_draft["structured_action"]["clue_id"] == "clue.fog_harbor_footprints"
+
+
+def test_revisiting_known_footprints_does_not_reveal_the_next_unrelated_clue(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id, "我检查码头的脚印。")
+    draft = _prepare_draft(client, session_id)
+    _review_draft(client, session_id, keeper_id, draft["draft_id"],
+                  decision="approve", final_text=draft["draft_text"])
+    _submit_action(client, session_id, investigator_id, "我再次查看刚才的脚印。")
+    repeated = _prepare_draft(client, session_id)
+    assert repeated["structured_action"]["clue_id"] is None
+    assert repeated["effects"]["clue_state_effects"] == []
+    assert repeated["effects"]["scene_transitions"] == []
+
+
+@pytest.mark.parametrize("participant_count", [1, 2, 3, 4])
+def test_offtrack_party_draft_preserves_failed_rule_evidence(
+    client: TestClient, participant_count: int,
+) -> None:
+    from tests.test_investigator_luck_spend_workflow import (
+        _create_active_session, _record_failed_check, _use_rolls,
+    )
+
+    session_id, keeper_id, actor_ids = _create_active_session(
+        client, luck_values=(50,) * participant_count,
+    )
+    service = client.app.state.session_service
+    for actor_id in actor_ids:
+        _submit_action(client, session_id, actor_id, "我整理行李，等待同伴回来。")
+    _use_rolls(client, [99])
+    source_id = next(
+        action["action_id"]
+        for action in service.snapshot_session(session_id)["authoritative_actions"]
+        if action["actor_id"] == actor_ids[0]
+        and action["structured_action"].get("type") == "free_text_action"
+    )
+    receipt = _record_failed_check(
+        client, session_id, actor_ids[0], source_player_action_id=source_id,
+    )
+    before = service.snapshot_session(session_id)
+    draft = _prepare_draft(client, session_id)
+    payload = draft["structured_action"]
+    assert payload["clue_id"] is None
+    assert payload["source_actor_ids"] == actor_ids
+    assert payload["rule_check_receipts"][0]["receipt_action_id"] == receipt["action_id"]
+    assert payload["failed_rule_check_count"] == 1
+    assert payload["fail_forward_required"] is False
+    assert "核心线索仍按" not in draft["draft_text"]
+    _review_draft(client, session_id, keeper_id, draft["draft_id"],
+                  decision="edit", final_text="整理行装暂未完成，你们继续商量下一步。")
+    after = service.snapshot_session(session_id)
+    assert after["character_states"] == before["character_states"]
+    assert after["scenario"] == before["scenario"]
+    for actor_id in actor_ids:
+        _submit_action(client, session_id, actor_id, "我准备去码头查看脚印。")
+
+
 def test_planner_rejects_duplicate_pending_draft(client: TestClient) -> None:
     session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
     _start_session(client, session_id, keeper_id)

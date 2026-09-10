@@ -61,7 +61,7 @@ class DemoTurnDraftPlan:
     source_actor_ids: tuple[str, ...]
     round_number: int
     revision_number: int
-    clue_id: str
+    clue_id: str | None
     clue_title: str
     npc_id: str | None
     request: KPDraftRequest
@@ -392,15 +392,23 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         raise ValueError("demo_play_loop_draft_already_pending")
     revision_number = len(related_drafts) + 1
     clue_id = _select_next_clue_id(session, batch.source_actions)
-    clue = next(clue for clue in session.scenario.clues if clue.clue_id == clue_id)
+    clue = next((clue for clue in session.scenario.clues if clue.clue_id == clue_id), None)
     source_actor_ids = batch.submitted_actor_ids
     source_action_ids = batch.source_action_ids
     combined_action_text = "；".join(action.text for action in batch.source_actions)
-    npc_id, draft_text, scene_transition = _build_public_outcome(
-        clue_id=clue_id,
-        action_text=combined_action_text,
-        revision_number=revision_number,
-    )
+    if clue_id is None:
+        npc_id, scene_transition = None, None
+        draft_text = (
+            "调查员提出了本轮行动，尚无可确认的线索发现或场景变化。"
+            "请 Keeper 根据行动补充或修改叙事；本草稿不预设行动成功、"
+            "不恢复角色数值，也不替调查员选择下一步。"
+        )
+    else:
+        npc_id, draft_text, scene_transition = _build_public_outcome(
+            clue_id=clue_id,
+            action_text=combined_action_text,
+            revision_number=revision_number,
+        )
     if len(source_actor_ids) > 1:
         draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
     rule_check_summaries = [
@@ -417,7 +425,7 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         for summary in rule_check_summaries
     )
     if rule_check_summaries:
-        if failed_rule_check_count:
+        if failed_rule_check_count and clue_id is not None:
             draft_text = (
                 "本轮规则检定未直接奏效；核心线索仍按 fail-forward 原则通过替代路径推进，"
                 "代价或复杂化须由 Keeper 审查。" + draft_text
@@ -437,7 +445,7 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
                 discovered_via=f"keeper_reviewed_demo_round_{round_number}",
                 share_with_party=True,
             )
-        ],
+        ] if clue_id is not None else [],
         scene_transitions=[scene_transition] if scene_transition is not None else [],
     )
     structured_action = {
@@ -448,7 +456,7 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         "demo_round": round_number,
         "revision_number": revision_number,
         "clue_id": clue_id,
-        "clue_title": clue.title,
+        "clue_title": clue.title if clue is not None else "本轮行动待裁定",
         "npc_id": npc_id,
         "player_action_excerpt": batch.source_actions[0].text[:160],
         "player_action_excerpts": [
@@ -461,7 +469,7 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         "party_action_count": len(batch.source_actions),
         "rule_check_receipt_count": len(rule_check_summaries),
         "failed_rule_check_count": failed_rule_check_count,
-        "fail_forward_required": failed_rule_check_count > 0,
+        "fail_forward_required": failed_rule_check_count > 0 and clue_id is not None,
         "rule_check_receipts": rule_check_summaries,
         "output_auto_approved": False,
         "keeper_review_required": True,
@@ -485,7 +493,7 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         round_number=round_number,
         revision_number=revision_number,
         clue_id=clue_id,
-        clue_title=clue.title,
+        clue_title=clue.title if clue is not None else "本轮行动待裁定",
         npc_id=npc_id,
         request=KPDraftRequest(
             draft_text=draft_text,
@@ -581,7 +589,7 @@ def _rule_check_receipt_summary(receipt: AuthoritativeAction) -> dict[str, objec
 def _select_next_clue_id(
     session: SessionState,
     source_actions: tuple[AuthoritativeAction, ...],
-) -> str:
+) -> str | None:
     undiscovered = {
         clue.clue_id
         for clue in session.scenario.clues
@@ -612,11 +620,10 @@ def _select_next_clue_id(
         for token in ("货签", "清单", "搬运", "走私", "暗号", "证据")
     ):
         semantic_order.append("clue.fog_harbor_smuggling_manifest")
-    semantic_order.extend(FOG_HARBOR_CORE_CLUE_IDS)
     for clue_id in semantic_order:
         if clue_id in undiscovered:
             return clue_id
-    raise ValueError("demo_play_loop_no_unresolved_clue")
+    return None
 
 
 def _demo_source_action_ids(structured_action: dict[str, object]) -> tuple[str, ...]:
