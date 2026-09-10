@@ -116,12 +116,6 @@ def require_fog_harbor_investigator_turn_open(
         return
     if session.status != SessionStatus.ACTIVE:
         raise ValueError("demo_play_loop_requires_active_session")
-    if not any(
-        clue.status == ClueProgressState.UNDISCOVERED
-        for clue in session.scenario.clues
-    ):
-        raise ValueError("demo_play_loop_completed")
-
     human_actor_ids = {
         participant.actor_id
         for participant in session.participants
@@ -321,11 +315,6 @@ def _require_fog_harbor_rule_check_open(
         raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
     if session.status != SessionStatus.ACTIVE:
         raise ValueError("demo_play_loop_requires_active_session")
-    if not any(
-        clue.status == ClueProgressState.UNDISCOVERED
-        for clue in session.scenario.clues
-    ):
-        raise ValueError("demo_play_loop_completed")
     batch = inspect_fog_harbor_demo_round(session)
     if batch.pending_draft:
         raise ConflictError("demo_play_loop_rule_check_waiting_for_keeper")

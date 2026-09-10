@@ -72,7 +72,6 @@ from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import
 )
 from coc_runner.application.demo_play_loop import (
     DEMO_DRAFT_ACTION_TYPE,
-    FOG_HARBOR_CORE_CLUE_IDS,
     FOG_HARBOR_SCENARIO_ID,
     RULE_CHECK_RECEIPT_ACTION_TYPE,
     build_fog_harbor_demo_round_token,
@@ -453,7 +452,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
     "rule-check-action-required": "请先声明本轮行动，再记录与该行动关联的技能或属性检定。",
     "rule-check-already-recorded": "本轮行动已经有一条规则检定回执，未重复掷骰。",
-    "segment-completed": "全部核心调查线索已完成；请由 Keeper 选择并确认本局结局。",
+    "segment-completed": "已没有待生成的线索草稿；仍可继续自由行动，由 Keeper 使用正式叙事裁定，或选择并确认本局结局。",
     "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
     "action-resolved": "这条调查行动已经裁定，未创建重复结果。",
     "review-finished": "这条草稿已经处理，未重复写入 authoritative history。",
@@ -22608,16 +22607,6 @@ def _fog_harbor_investigator_action_block_reason(
         }:
             return "Keeper 已基于你的声明准备待审草稿；请等待审查结果。"
         return "上一条行动已经提交；请等待 Keeper 明确裁定后再进入下一轮。"
-    completed_outcomes = [
-        event
-        for event in view.get("visible_events") or []
-        if isinstance(event, dict)
-        and event.get("event_type") == "reviewed_action"
-        and isinstance(event.get("structured_payload"), dict)
-        and _is_fog_harbor_demo_outcome_event(event)
-    ]
-    if len(completed_outcomes) >= len(FOG_HARBOR_CORE_CLUE_IDS):
-        return "全部核心调查线索已经公开；请等待 Keeper 确认本局结局。"
     if _fog_harbor_pending_round_draft(view):
         return "Keeper 已收束本轮行动并开始审查；请等待公开结果。"
     if any(
@@ -22660,13 +22649,6 @@ def _fog_harbor_investigator_rule_check_block_reason(
         if own_action_id in receipt_source_ids:
             return "本轮行动的规则检定已经记录；请等待 Keeper 裁定叙事后果。"
         return None
-    completed_outcomes = [
-        event
-        for event in view.get("visible_events") or []
-        if isinstance(event, dict) and _is_fog_harbor_demo_outcome_event(event)
-    ]
-    if len(completed_outcomes) >= len(FOG_HARBOR_CORE_CLUE_IDS):
-        return "全部核心调查线索已经公开；请等待 Keeper 确认本局结局。"
     if _fog_harbor_pending_round_draft(view):
         return "Keeper 已收束本轮行动并开始审查；当前不再接受新的规则检定。"
     own_action = next(

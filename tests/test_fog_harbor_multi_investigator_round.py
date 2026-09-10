@@ -1007,5 +1007,23 @@ def test_seeded_one_to_four_investigator_self_play_completes_six_rounds(
             page = client.get(
                 f"/app/sessions/{session_id}/investigator/{actor_id}"
             ).text
-            assert "请等待 Keeper 确认本局结局" in page
-            assert 'name="action_text"' not in page
+            assert 'name="action_text"' in page
+        # Finding every clue is not the Keeper's decision to end the session.
+        continued = _submit(client, session_id, actor_ids[0], "我确认获救者是否还有需要协助的事，再决定是否撤离。")
+        assert "demo_result=action-submitted" in continued.headers["location"]
+        _use_fixed_rolls(client, 20)
+        checked = _submit_rule_check(client, session_id, actor_ids[0])
+        assert "demo_error=" not in checked.headers["location"]
+        state = _snapshot(client, session_id)
+        source = inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions[0]
+        resolved = client.post(f"/sessions/{session_id}/keeper/narration", json={
+            "operator_id": keeper_id, "expected_state_version": state["state_version"],
+            "narration_text": "获救者可以自行行走；调查员仍可以决定留下或撤离。",
+            "visibility_scope": "public", "source_player_action_ids": [source.action_id],
+            "narration_confirmed": True,
+        })
+        assert resolved.status_code == 201, resolved.text
+        assert _snapshot(client, session_id)["status"] == "active"
+        assert 'name="action_text"' in client.get(
+            f"/app/sessions/{session_id}/investigator/{actor_ids[0]}"
+        ).text

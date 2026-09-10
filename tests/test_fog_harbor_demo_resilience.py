@@ -427,16 +427,15 @@ def test_seeded_multi_session_self_play_preserves_turn_invariants(
         completed_page = client.get(
             f"/app/sessions/{session_id}/investigator/{investigator_id}"
         )
-        assert "请等待 Keeper 确认本局结局" in completed_page.text
-        assert 'name="action_text"' not in completed_page.text
-        completed_signature = _state_signature(final)
+        assert 'name="action_text"' in completed_page.text
         completed_action, _ = _post_versioned(
             client,
             f"/app/sessions/{session_id}/investigator/{investigator_id}/action",
             session_id=session_id,
-            data={"action_text": "我试图在完成后继续写入。"},
+            data={"action_text": "我在结局前再次确认获救者的需要。"},
         )
-        assert "demo_error=segment-completed" in completed_action.headers["location"]
+        assert "demo_result=action-submitted" in completed_action.headers["location"]
+        completed_signature = _state_signature(_snapshot(client, session_id))
         completed_draft, _ = _post_versioned(
             client,
             f"/app/sessions/{session_id}/keeper/demo-turn-draft",
