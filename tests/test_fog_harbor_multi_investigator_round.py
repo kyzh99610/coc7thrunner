@@ -13,6 +13,7 @@ from coc_runner.application.demo_play_loop import (
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import SessionState, StartCombatContextRequest
+from coc_runner.main import create_app
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -1008,22 +1009,33 @@ def test_seeded_one_to_four_investigator_self_play_completes_six_rounds(
                 f"/app/sessions/{session_id}/investigator/{actor_id}"
             ).text
             assert 'name="action_text"' in page
-        # Finding every clue is not the Keeper's decision to end the session.
-        continued = _submit(client, session_id, actor_ids[0], "我确认获救者是否还有需要协助的事，再决定是否撤离。")
-        assert "demo_result=action-submitted" in continued.headers["location"]
-        _use_fixed_rolls(client, 20)
-        checked = _submit_rule_check(client, session_id, actor_ids[0])
-        assert "demo_error=" not in checked.headers["location"]
-        state = _snapshot(client, session_id)
-        source = inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions[0]
-        resolved = client.post(f"/sessions/{session_id}/keeper/narration", json={
-            "operator_id": keeper_id, "expected_state_version": state["state_version"],
-            "narration_text": "获救者可以自行行走；调查员仍可以决定留下或撤离。",
-            "visibility_scope": "public", "source_player_action_ids": [source.action_id],
-            "narration_confirmed": True,
-        })
-        assert resolved.status_code == 201, resolved.text
-        assert _snapshot(client, session_id)["status"] == "active"
-        assert 'name="action_text"' in client.get(
-            f"/app/sessions/{session_id}/investigator/{actor_ids[0]}"
-        ).text
+        # Fresh application instances must recover the full table, not a cached turn.
+        settings = client.app.state.settings
+        with TestClient(create_app(settings)) as resumed:
+            assert _snapshot(resumed, session_id) == final
+            continued = _submit(resumed, session_id, actor_ids[0], "我确认获救者是否还有需要协助的事，再决定是否撤离。")
+            assert "demo_result=action-submitted" in continued.headers["location"]
+            _use_fixed_rolls(resumed, 20)
+            checked = _submit_rule_check(resumed, session_id, actor_ids[0])
+            assert "demo_error=" not in checked.headers["location"]
+            state = _snapshot(resumed, session_id)
+            source = inspect_fog_harbor_demo_round(_session(resumed, session_id)).source_actions[0]
+
+        with TestClient(create_app(settings)) as resumed:
+            assert _snapshot(resumed, session_id) == state
+            # An empty roller fails the test if the recovered receipt is rolled again.
+            _use_fixed_rolls(resumed)
+            duplicate = _submit_rule_check(resumed, session_id, actor_ids[0])
+            assert "demo_error=rule-check-already-recorded" in duplicate.headers["location"]
+            assert _snapshot(resumed, session_id) == state
+            resolved = resumed.post(f"/sessions/{session_id}/keeper/narration", json={
+                "operator_id": keeper_id, "expected_state_version": state["state_version"],
+                "narration_text": "获救者可以自行行走；调查员仍可以决定留下或撤离。",
+                "visibility_scope": "public", "source_player_action_ids": [source.action_id],
+                "narration_confirmed": True,
+            })
+            assert resolved.status_code == 201, resolved.text
+            assert _snapshot(resumed, session_id)["status"] == "active"
+            assert 'name="action_text"' in resumed.get(
+                f"/app/sessions/{session_id}/investigator/{actor_ids[0]}"
+            ).text
