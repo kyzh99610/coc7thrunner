@@ -922,16 +922,19 @@ class LocalServiceManager:
         return self._open_url(self.web_url)
 
     def open_play_loop_setup(self) -> bool:
+        return self.open_play_workspace(new_session=True)
+
+    def open_play_workspace(self, *, new_session: bool = False) -> bool:
         if not probe_healthz(self.health_url):
             self.poll()
-            self._last_error = "当前服务未运行；请先启动本地应用后再开始雾港钟声 Demo。"
+            self._last_error = "当前服务未运行；请先启动本地应用后再打开跑团工作区。"
             return False
         if self._process is None:
             self._status = "running_external"
             self._status_text = "已运行（外部）"
-            self._last_error = "检测到非 launcher 持有的本地服务；为保护 DB，未打开新局入口。"
+            self._last_error = "检测到非 launcher 持有的本地服务；为保护 DB，未打开跑团入口。"
             return False
-        return self._open_url(self.play_loop_setup_url)
+        return self._open_url(self.play_loop_setup_url if new_session else self.web_url)
 
     def open_experimental_demo(
         self,
@@ -1718,7 +1721,7 @@ def run_launcher_window(
             if fresh:
                 manager.open_play_loop_setup()
             else:
-                manager.open_experimental_demo()
+                manager.open_play_workspace()
         _apply_snapshot(manager.snapshot())
 
     def _stop_service() -> None:

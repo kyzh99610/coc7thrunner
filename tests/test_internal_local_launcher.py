@@ -849,6 +849,69 @@ def test_local_service_manager_midnight_archive_live_beta_url_stays_small_target
     )
 
 
+@pytest.mark.parametrize("new_session", [False, True])
+def test_play_workspace_opens_normal_product_entry(new_session: bool) -> None:
+    opened_urls: list[str] = []
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=lambda url: opened_urls.append(url) or True,
+    )
+    with (
+        patch.object(manager, "_process", object()),
+        patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True),
+    ):
+        assert manager.open_play_workspace(new_session=new_session)
+    assert opened_urls == [
+        manager.play_loop_setup_url if new_session else manager.web_url
+    ]
+    assert "demo_boot" not in opened_urls[0]
+    assert "experimental" not in opened_urls[0]
+
+
+@pytest.mark.parametrize("new_session", [False, True])
+@pytest.mark.parametrize("healthy", [False, True])
+def test_play_workspace_refuses_offline_or_unowned_service(
+    new_session: bool, healthy: bool,
+) -> None:
+    opened_urls: list[str] = []
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=lambda url: opened_urls.append(url) or True,
+    )
+    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=healthy):
+        assert not manager.open_play_workspace(new_session=new_session)
+    assert opened_urls == []
+
+
+def test_launcher_primary_continue_callback_uses_product_workspace() -> None:
+    import ast
+    from unittest.mock import Mock
+
+    source = (PROJECT_ROOT / "src/coc_runner/internal_local_launcher.py").read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(source)
+    window = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "run_launcher_window"
+    )
+    callback = next(
+        node for node in window.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_start_service"
+    )
+    manager = Mock()
+    manager.poll.return_value.status = "running"
+    namespace = {
+        "manager": manager, "_apply_snapshot": Mock(), "STARTUP_TIMEOUT_SECONDS": 10,
+    }
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), "<callback>", "exec"), namespace)
+    namespace["_start_service"]()
+    manager.open_play_workspace.assert_called_once_with()
+    manager.open_experimental_demo.assert_not_called()
+
+
 def test_local_service_manager_open_experimental_demo_uses_launcher_deep_link() -> None:
     opened_urls: list[str] = []
 
