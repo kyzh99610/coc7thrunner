@@ -378,6 +378,10 @@ def test_demo_turn_route_fails_closed_when_runtime_settings_point_to_production(
 @pytest.mark.parametrize("action_text", [
     "我暂时不调查，在安全的房间里喝茶休息，等待同伴回来。",
     "我整理自己的行李，并讨论明天的计划。",
+    "我不检查码头脚印，留在房间里休息。",
+    "我在旅店喝茶，等待同伴回来。",
+    "如果去调查潮洞，可能会有危险。",
+    "我考虑是否询问阿岚。",
 ])
 def test_unmatched_action_does_not_award_an_unrelated_clue(
     client: TestClient, action_text: str,
@@ -400,6 +404,18 @@ def test_unmatched_action_does_not_award_an_unrelated_clue(
     _submit_action(client, session_id, investigator_id, "我检查码头石阶上的脚印。")
     next_draft = _prepare_draft(client, session_id)
     assert next_draft["structured_action"]["clue_id"] == "clue.fog_harbor_footprints"
+
+
+def test_refused_destination_does_not_override_an_affirmative_investigation(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id,
+                   "我不调查旅店，转而检查码头上的脚印。")
+    draft = _prepare_draft(client, session_id)
+    assert draft["structured_action"]["clue_id"] == "clue.fog_harbor_footprints"
+    assert draft["effects"]["scene_transitions"] == []
 
 
 def test_revisiting_known_footprints_does_not_reveal_the_next_unrelated_clue(

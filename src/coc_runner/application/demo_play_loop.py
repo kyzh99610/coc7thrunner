@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -595,7 +596,25 @@ def _select_next_clue_id(
         for clue in session.scenario.clues
         if clue.status == ClueProgressState.UNDISCOVERED
     }
-    action_text = "\n".join(action.text for action in source_actions)
+    # A mentioned destination or refused action is not an investigation declaration.
+    # Ambiguous clauses remain available verbatim for Keeper review instead.
+    investigation_verbs = (
+        "检查", "调查", "查看", "观察", "搜索", "搜查", "寻找", "追踪", "追查", "跟随",
+        "核对", "询问", "追问", "问", "访问", "翻查", "翻阅", "阅读", "检视",
+        "研究", "拆开", "回应", "救援", "确认", "比对", "辨认", "聆听",
+    )
+    action_text = "\n".join(
+        clause
+        for action in source_actions
+        for clause in re.split(r"[，。；！？,;!?\n]", action.text)
+        if any(
+            verb in clause
+            and not any(marker in clause[:clause.index(verb)] for marker in (
+                "不", "未", "别", "拒绝", "放弃", "如果", "假如", "假设", "是否", "考虑",
+            ))
+            for verb in investigation_verbs
+        )
+    )
     semantic_order: list[str] = []
     if any(token in action_text for token in ("阿岚", "柜员", "旅店", "短信", "证言")):
         semantic_order.extend(
