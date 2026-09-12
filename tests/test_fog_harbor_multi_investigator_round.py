@@ -154,11 +154,20 @@ def _submit_rule_check(
     return response
 
 
-def _prepare(client: TestClient, session_id: str) -> dict[str, Any]:
+def _prepare(
+    client: TestClient,
+    session_id: str,
+    selected_source_ids: list[str] | None = None,
+) -> dict[str, Any]:
     response = _post(
         client,
         f"/app/sessions/{session_id}/keeper/demo-turn-draft",
         session_id=session_id,
+        data=(
+            {"select_draft_sources": "true", **{
+                f"draft_source__{source_id}": "true" for source_id in selected_source_ids
+            }} if selected_source_ids is not None else None
+        ),
     )
     assert "demo_result=draft-prepared" in response.headers["location"]
     return next(
@@ -196,6 +205,121 @@ def _clue(snapshot: dict[str, Any], clue_id: str) -> dict[str, Any]:
 
 def _turn_card(page: str) -> str:
     return page.split('<article id="keeper-demo-turn"', 1)[1].split('</article>', 1)[0]
+
+
+@pytest.mark.parametrize("player_count", [2, 4])
+def test_keeper_resolves_selected_actions_without_consuming_peers(
+    client: TestClient, player_count: int,
+) -> None:
+    session_id, keeper_id, actors = _create_session(
+        client, *(f"独立调查员{i}" for i in range(player_count)),
+    )
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actors[0], "我去旅店询问阿岚，核对未寄出的短信。")
+    for actor in actors[1:]:
+        _submit(client, session_id, actor, "我留在码头检查潮湿脚印。")
+    _use_fixed_rolls(client, 20, 99)
+    _submit_rule_check(client, session_id, actors[0])
+    _submit_rule_check(client, session_id, actors[1])
+    original = _snapshot(client, session_id)
+    batch = inspect_fog_harbor_demo_round(_session(client, session_id))
+    sources = list(batch.source_action_ids)
+    page = _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert "选择本次裁定的行动" in page
+    for index, source in enumerate(sources):
+        control = page.split(f'name="draft_source__{source}"', 1)[1].split("/>", 1)[0]
+        assert ("checked" in control) == (index == 0)
+    draft = _prepare(client, session_id, sources[:1])
+    structured = draft["structured_action"]
+    assert structured["source_player_action_ids"] == sources[:1]
+    assert structured["source_actor_ids"] == actors[:1]
+    assert structured["rule_check_receipt_count"] == 1
+    assert structured["failed_rule_check_count"] == 0
+    assert structured["rule_check_receipts"][0]["actor_id"] == actors[0]
+    assert draft["effects"]["scene_transitions"] == []
+    assert "不会移动全队" in draft["draft_text"]
+    for actor in actors:
+        assert draft["draft_text"] not in client.get(
+            f"/app/sessions/{session_id}/investigator/{actor}"
+        ).text
+    _approve(client, session_id, keeper_id, draft)
+    after = _snapshot(client, session_id)
+    assert after["current_scene"] == original["current_scene"]
+    assert _clue(after, "clue.fog_harbor_unsent_message")["discovered_by"] == actors[:1]
+    assert _clue(after, "clue.fog_harbor_footprints")["discovered_by"] == []
+    remaining = inspect_fog_harbor_demo_round(_session(client, session_id))
+    assert list(remaining.source_action_ids) == sources[1:]
+    assert [receipt.actor_id for receipt in remaining.rule_check_receipts] == actors[1:2]
+
+    settings = client.app.state.settings.model_copy(deep=True)
+    with TestClient(create_app(settings)) as resumed:
+        assert list(inspect_fog_harbor_demo_round(_session(resumed, session_id)).source_action_ids) == sources[1:]
+        peer_draft = _prepare(resumed, session_id, sources[1:])
+        assert peer_draft["structured_action"]["source_actor_ids"] == actors[1:]
+        assert peer_draft["structured_action"]["failed_rule_check_count"] == 1
+        assert peer_draft["structured_action"]["clue_id"] == "clue.fog_harbor_footprints"
+        _approve(resumed, session_id, keeper_id, peer_draft)
+        assert not inspect_fog_harbor_demo_round(_session(resumed, session_id)).source_actions
+        assert _clue(_snapshot(resumed, session_id), "clue.fog_harbor_footprints")["discovered_by"] == actors[1:]
+
+
+def test_draft_source_selection_rejects_empty_foreign_and_closed_actions(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟", "周岚")
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actors[0], "我检查脚印。")
+    _submit(client, session_id, actors[1], "我核对账册。")
+    source_ids = list(inspect_fog_harbor_demo_round(_session(client, session_id)).source_action_ids)
+    other_id, other_keeper, others = _create_session(client, "其他会话")
+    _start(client, other_id, other_keeper)
+    _submit(client, other_id, others[0], "我检查码头。")
+    foreign_id = inspect_fog_harbor_demo_round(_session(client, other_id)).source_action_ids[0]
+
+    def rejected(ids: list[str]) -> None:
+        before = _snapshot(client, session_id)
+        response = _post(
+            client, f"/app/sessions/{session_id}/keeper/demo-turn-draft",
+            session_id=session_id,
+            data={"select_draft_sources": "true", **{
+                f"draft_source__{source_id}": "true" for source_id in ids
+            }},
+        )
+        assert "demo_error=invalid-action-selection" in response.headers["location"]
+        assert "请至少勾选一条本局尚未裁定的声明" in client.get(response.headers["location"]).text
+        assert _snapshot(client, session_id) == before
+
+    rejected([])
+    rejected([source_ids[0], foreign_id])
+    draft = _prepare(client, session_id, source_ids[:1])
+    _approve(client, session_id, keeper_id, draft)
+    rejected(source_ids)
+
+
+def test_explicit_joint_selection_keeps_joint_outcome_and_rejects_resubmission(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟", "周岚")
+    _start(client, session_id, keeper_id)
+    for actor in actors:
+        _submit(client, session_id, actor, "我与队友共同前往旅店询问阿岚。")
+    sources = list(inspect_fog_harbor_demo_round(_session(client, session_id)).source_action_ids)
+    old_version = _snapshot(client, session_id)["state_version"]
+    draft = _prepare(client, session_id, sources)
+    assert draft["structured_action"]["source_actor_ids"] == actors
+    assert draft["effects"]["scene_transitions"][0]["scene_id"] == "scene.fog_harbor_inn"
+    before = _snapshot(client, session_id)
+    repeated = client.post(
+        f"/app/sessions/{session_id}/keeper/demo-turn-draft",
+        data={"expected_state_version": old_version, "select_draft_sources": "true", **{
+            f"draft_source__{source_id}": "true" for source_id in sources
+        }}, follow_redirects=False,
+    )
+    assert "demo_error=stale-state" in repeated.headers["location"]
+    assert _snapshot(client, session_id) == before
+    _approve(client, session_id, keeper_id, draft)
+    assert _snapshot(client, session_id)["current_scene"]["scene_id"] == "scene.fog_harbor_inn"
+    assert not inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions
 
 
 def test_manual_narration_and_demo_drafts_share_the_same_pending_batch(

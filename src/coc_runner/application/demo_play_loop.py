@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -364,7 +364,11 @@ def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
     return resolved
 
 
-def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan:
+def build_fog_harbor_demo_turn_draft(
+    session: SessionState,
+    *,
+    source_action_ids: tuple[str, ...] | None = None,
+) -> DemoTurnDraftPlan:
     if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
         raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
     if session.status != SessionStatus.ACTIVE:
@@ -382,6 +386,26 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         if _latest_human_player_action(session) is not None:
             raise ValueError("demo_play_loop_action_already_resolved")
         raise ValueError("demo_play_loop_requires_investigator_action")
+    if source_action_ids is not None:
+        selected_ids = set(source_action_ids)
+        if (
+            not selected_ids
+            or len(selected_ids) != len(source_action_ids)
+            or not selected_ids.issubset(batch.source_action_ids)
+        ):
+            raise ValueError("demo_play_loop_invalid_action_selection")
+        selected_actions = tuple(
+            action for action in batch.source_actions if action.action_id in selected_ids
+        )
+        batch = replace(
+            batch,
+            source_actions=selected_actions,
+            submitted_actor_ids=tuple(action.actor_id for action in selected_actions),
+            rule_check_receipts=tuple(
+                receipt for receipt in batch.rule_check_receipts
+                if receipt.structured_action.get("source_player_action_id") in selected_ids
+            ),
+        )
     round_number = batch.round_number
     related_drafts = [
         draft
@@ -412,6 +436,16 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         )
     if len(source_actor_ids) > 1:
         draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
+    human_actor_ids = {
+        participant.actor_id for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+    }
+    if set(source_actor_ids) != human_actor_ids:
+        scene_transition = None
+        draft_text += (
+            "本草稿仅裁定所列来源声明，不代表其他调查员已经参与；"
+            "未选声明继续等待处理。本草稿不会移动全队，地点切换请由 Keeper 单独确认。"
+        )
     rule_check_summaries = [
         _rule_check_receipt_summary(
             effective_rule_check_receipt(

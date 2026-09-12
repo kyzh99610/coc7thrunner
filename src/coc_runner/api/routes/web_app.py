@@ -458,6 +458,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "review-finished": "这条草稿已经处理，未重复写入 authoritative history。",
     "database-not-isolated": "当前数据库不属于隔离 demo 范围，写操作已拒绝。",
     "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
+    "invalid-action-selection": "请至少勾选一条本局尚未裁定的声明。若声明已处理，请刷新页面重新选择；状态没有改变。",
     "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
     "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
     "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
@@ -654,6 +655,8 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "segment-completed"
     if "draft_already_pending" in marker:
         return "draft-pending"
+    if "invalid_action_selection" in marker:
+        return "invalid-action-selection"
     if "action_already_resolved" in marker:
         return "action-resolved"
     if "draft_not_pending" in marker or "draft_review_invalid" in marker:
@@ -18296,7 +18299,7 @@ def _render_keeper_first_turn_human_surface(
             )
         else:
             action_item_parts: list[str] = []
-            for action in current_round_actions:
+            for action_index, action in enumerate(current_round_actions):
                 actor_id = str(action.get("actor_id") or "")
                 participant = participant_by_id.get(actor_id) or {}
                 display_name = str(
@@ -18317,9 +18320,12 @@ def _render_keeper_first_turn_human_surface(
                         "叙事后果待审。</span>"
                     )
                 action_item_parts.append(
-                    f"<li><strong>{escape(display_name)}</strong>："
+                    '<li><label class="checkbox-line"><input type="checkbox" '
+                    f'name="draft_source__{escape(source_action_id)}" value="true" '
+                    f'{"checked" if action_index == 0 else ""} /> '
+                    f"<span><strong>{escape(display_name)}</strong>："
                     f"{escape(_excerpt(action.get('text'), limit=150))}"
-                    f"{rule_check_copy}</li>"
+                    f"</span></label>{rule_check_copy}</li>"
                 )
             action_items = "".join(action_item_parts)
             waiting_names = "、".join(
@@ -18332,7 +18338,6 @@ def _render_keeper_first_turn_human_surface(
             )
             demo_turn_body = f"""
               <p>本轮已有 {len(current_round_actions)}/{len(investigators)} 名调查员提交行动。</p>
-              <ul class="meta-list">{action_items}</ul>
               {
                   f'<p class="helper">尚未提交：{escape(waiting_names)}。Keeper 可以等待，也可以把他们视为本轮暂不行动并收束当前批次。</p>'
                   if waiting_names
@@ -18340,9 +18345,15 @@ def _render_keeper_first_turn_human_surface(
               }
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/demo-turn-draft">
                 <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+                <input type="hidden" name="select_draft_sources" value="true" />
+                <fieldset class="keeper-draft-source-picker">
+                  <legend>选择本次裁定的行动</legend>
+                  <p class="helper">默认只选第一条。共同调查可多选；未选声明与检定仍保留待办，不会被本草稿结清。</p>
+                  <ul class="meta-list">{action_items}</ul>
+                </fieldset>
                 <button class="button-button secondary" type="submit">收束当前行动并准备待审草稿</button>
               </form>
-              <p class="helper">deterministic、0 provider call；草稿会保留全部来源行动，只在 Keeper 批准后应用共同线索效果。</p>
+              <p class="helper">deterministic、0 provider call；只裁定勾选的来源行动。公开线索须经 Keeper 批准；部分调查员的草稿不会移动全队。</p>
             """
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
@@ -28152,7 +28163,16 @@ async def web_app_keeper_demo_turn_draft(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        plan = build_fog_harbor_demo_turn_draft(session)
+        selected_sources = tuple(
+            key.removeprefix("draft_source__")
+            for key, value in form.items()
+            if key.startswith("draft_source__") and value == "true"
+        ) if form.get("select_draft_sources") == "true" or any(
+            key.startswith("draft_source__") for key in form
+        ) else None
+        plan = build_fog_harbor_demo_turn_draft(
+            session, source_action_ids=selected_sources,
+        )
         response = service.submit_kp_draft(
             session_id,
             plan.request.model_copy(

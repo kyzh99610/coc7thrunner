@@ -8895,6 +8895,30 @@ legend {
 .checkbox-line input {
   width: auto;
 }
+.keeper-next-action-card .keeper-draft-source-picker {
+  min-width: 0;
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+.keeper-draft-source-picker legend {
+  color: #fff;
+}
+.keeper-draft-source-picker .meta-list {
+  padding: 0;
+  list-style: none;
+}
+.keeper-draft-source-picker .checkbox-line {
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.keeper-draft-source-picker .checkbox-line input {
+  flex: 0 0 auto;
+  margin-top: 5px;
+}
+.keeper-draft-source-picker .checkbox-line span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .radio-card {
   display: grid;
   gap: 8px;
