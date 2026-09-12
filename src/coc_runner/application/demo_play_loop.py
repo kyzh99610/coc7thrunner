@@ -739,7 +739,7 @@ def _build_public_outcome(
             revision_copy
             + "继续核对阿岚的说法与旅店账册后，调查员发现第三夜登记页被刻意撕去，"
             "蓝色复写纸仍留下午夜后来客的压痕。账册缺口与钟声时间能够交叉核对，但尚未指认幕后人物。",
-            SceneTransitionEffect(scene_id="scene.fog_harbor_bell_tower"),
+            None,
         )
     if clue_id == "clue.fog_harbor_tide_mechanism":
         return (
