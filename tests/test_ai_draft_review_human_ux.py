@@ -77,7 +77,9 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert "AI 草稿不是正式结果；Keeper 审查后才可进入桌面叙事。" in html
     assert "AI 生成草稿" in html
     assert "请检查语气、线索公开、规则影响与玩家可见性。" in html
-    assert "Keeper 最终公开文本" in html
+    assert all(draft["visibility_scope"] == "kp_only" for draft in before_snapshot["draft_actions"])
+    assert "Keeper 最终限定可见文本" in html
+    assert "仅 Keeper 可见" in html
     assert "修改这里的正文后，请用“采用修改后文本”" in html
     assert 'name="final_text" rows="6" maxlength="4000" required' in html
     assert 'name="editor_notes" rows="3"' in html
@@ -92,7 +94,7 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert "高级 / Debug / Provenance" in html
     assert '<details class="web-shell-advanced ai-draft-provenance">' in html
     assert '<details class="web-shell-advanced ai-draft-provenance" open>' not in html
-    assert html.index("Keeper 最终公开文本") < html.index("高级 / Debug / Provenance")
+    assert html.index("Keeper 最终限定可见文本") < html.index("高级 / Debug / Provenance")
     assert f'action="/app/sessions/{session_id}/draft-actions/' in html
     assert "raw_provider_body" not in html
     assert "raw_model_output" not in html

@@ -459,6 +459,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "database-not-isolated": "当前数据库不属于隔离 demo 范围，写操作已拒绝。",
     "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
     "invalid-action-selection": "请至少勾选一条本局尚未裁定的声明。若声明已处理，请刷新页面重新选择；状态没有改变。",
+    "invalid-result-visibility": "请选择全桌公开或仅勾选调查员可见；状态没有改变。",
     "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
     "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
     "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
@@ -657,6 +658,8 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "draft-pending"
     if "invalid_action_selection" in marker:
         return "invalid-action-selection"
+    if "invalid_result_visibility" in marker:
+        return "invalid-result-visibility"
     if "action_already_resolved" in marker:
         return "action-resolved"
     if "draft_not_pending" in marker or "draft_review_invalid" in marker:
@@ -12352,6 +12355,19 @@ def _render_draft_cards(
         flow_status_id = f"draft-flow-status-{draft_id}"
         draft_local_context = _build_draft_local_context(snapshot, draft)
         structured_action = draft.get("structured_action")
+        is_public_result = draft.get("visibility_scope") == "public"
+        result_text_label = "Keeper 最终公开文本" if is_public_result else "Keeper 最终限定可见文本"
+        participant_names = {
+            str(item.get("actor_id")): str(item.get("display_name") or item.get("actor_id"))
+            for item in snapshot.get("participants", [])
+            if isinstance(item, dict)
+        }
+        result_audience = "全桌公开" if is_public_result else (
+            "Keeper 与指定接收者：" + "、".join(
+                participant_names.get(str(actor_id), str(actor_id))
+                for actor_id in draft.get("visible_to", [])
+            ) if draft.get("visible_to") else "仅 Keeper 可见"
+        )
         ai_provenance_html = render_ai_provenance_compact(
             structured_action.get("ai_provenance")
             if isinstance(structured_action, dict)
@@ -12372,12 +12388,13 @@ def _render_draft_cards(
                 <p>{escape(str(draft.get('draft_text') or '当前草稿没有可显示文本。'))}</p>
               </div>
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
+              <p class="draft-result-audience"><strong>批准后的正文可见范围：</strong>{escape(result_audience)}</p>
               {render_kp_review_workflow_boundary_copy_html()}
               <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(current_state_version if current_state_version is not None else ''))}" />
                 <label>
-                  <strong>Keeper 最终公开文本</strong>
+                  <strong>{escape(result_text_label)}</strong>
                   <span class="helper">修改这里的正文后，请用“采用修改后文本”；原样批准不会读取这处改动。</span>
                   <textarea name="final_text" rows="6" maxlength="4000" required>{escape(str(draft.get('draft_text') or ''))}</textarea>
                 </label>
@@ -18351,6 +18368,13 @@ def _render_keeper_first_turn_human_surface(
                   <p class="helper">默认只选第一条。共同调查可多选；未选声明与检定仍保留待办，不会被本草稿结清。</p>
                   <ul class="meta-list">{action_items}</ul>
                 </fieldset>
+                <label>批准后的结果可见范围
+                  <select name="draft_result_visibility">
+                    <option value="public">全桌公开</option>
+                    <option value="shared_subset">仅勾选声明的调查员可见</option>
+                  </select>
+                </label>
+                <p class="helper">接收人由所选声明确定。私密发现不会自动分享给队友或移动全队；之后可另行申请分享。</p>
                 <button class="button-button secondary" type="submit">收束当前行动并准备待审草稿</button>
               </form>
               <p class="helper">deterministic、0 provider call；只裁定勾选的来源行动。公开线索须经 Keeper 批准；部分调查员的草稿不会移动全队。</p>
@@ -28170,8 +28194,12 @@ async def web_app_keeper_demo_turn_draft(
         ) if form.get("select_draft_sources") == "true" or any(
             key.startswith("draft_source__") for key in form
         ) else None
+        result_visibility = form.get("draft_result_visibility", "public")
+        if result_visibility not in {"public", "shared_subset"}:
+            raise ValueError("demo_play_loop_invalid_result_visibility")
         plan = build_fog_harbor_demo_turn_draft(
             session, source_action_ids=selected_sources,
+            visibility_scope=VisibilityScope(result_visibility),
         )
         response = service.submit_kp_draft(
             session_id,

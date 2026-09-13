@@ -368,7 +368,10 @@ def build_fog_harbor_demo_turn_draft(
     session: SessionState,
     *,
     source_action_ids: tuple[str, ...] | None = None,
+    visibility_scope: VisibilityScope = VisibilityScope.PUBLIC,
 ) -> DemoTurnDraftPlan:
+    if visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
+        raise ValueError("demo_play_loop_invalid_result_visibility")
     if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
         raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
     if session.status != SessionStatus.ACTIVE:
@@ -420,6 +423,12 @@ def build_fog_harbor_demo_turn_draft(
     clue = next((clue for clue in session.scenario.clues if clue.clue_id == clue_id), None)
     source_actor_ids = batch.submitted_actor_ids
     source_action_ids = batch.source_action_ids
+    private_result = visibility_scope == VisibilityScope.SHARED_SUBSET
+    result_scope = (
+        VisibilityScope.INVESTIGATOR_PRIVATE
+        if private_result and len(source_actor_ids) == 1
+        else visibility_scope
+    )
     combined_action_text = "；".join(action.text for action in batch.source_actions)
     if clue_id is None:
         npc_id, scene_transition = None, None
@@ -446,6 +455,8 @@ def build_fog_harbor_demo_turn_draft(
             "本草稿仅裁定所列来源声明，不代表其他调查员已经参与；"
             "未选声明继续等待处理。本草稿不会移动全队，地点切换请由 Keeper 单独确认。"
         )
+    if private_result:
+        scene_transition = None
     rule_check_summaries = [
         _rule_check_receipt_summary(
             effective_rule_check_receipt(
@@ -474,11 +485,13 @@ def build_fog_harbor_demo_turn_draft(
         clue_state_effects=[
             ClueStateEffect(
                 clue_id=clue_id,
-                status=ClueProgressState.SHARED_WITH_PARTY,
+                status=(ClueProgressState.PRIVATE_TO_ACTOR if private_result
+                        else ClueProgressState.SHARED_WITH_PARTY),
                 add_discovered_by=list(source_actor_ids),
                 add_owner_actor_ids=list(source_actor_ids),
                 discovered_via=f"keeper_reviewed_demo_round_{round_number}",
-                share_with_party=True,
+                share_with_party=not private_result,
+                private_to_actor_ids=list(source_actor_ids) if private_result else [],
             )
         ] if clue_id is not None else [],
         scene_transitions=[scene_transition] if scene_transition is not None else [],
@@ -534,7 +547,8 @@ def build_fog_harbor_demo_turn_draft(
             draft_text=draft_text,
             structured_action=structured_action,
             effects=effects,
-            visibility_scope=VisibilityScope.PUBLIC,
+            visibility_scope=result_scope,
+            visible_to=list(source_actor_ids) if private_result else [],
             rationale_summary=(
                 "基于最新 Investigator 行动准备的 deterministic demo 草稿；"
                 "规则回执不自动产生叙事后果，只有 Keeper 明确批准或编辑后"
