@@ -19246,6 +19246,12 @@ class SessionService:
                 source_action = pending_action_by_id[source_player_action_ids[0]]
                 if request.recipient_actor_id != source_action.actor_id:
                     raise ValueError("私密裁定的接收者必须是所选声明的调查员本人。")
+            if request.visibility_scope == VisibilityScope.SHARED_SUBSET:
+                if any(
+                    pending_action_by_id[source_id].actor_id not in request.recipient_actor_ids
+                    for source_id in source_player_action_ids
+                ):
+                    raise ValueError("小组裁定必须包含每条所选声明的调查员，让行动者收到结果。")
             structured_action.update(
                 {
                     "resolves_player_actions": True,
@@ -19258,21 +19264,25 @@ class SessionService:
         elif request.visibility_scope == VisibilityScope.KP_ONLY:
             visible_to = [session.keeper_id]
         else:
-            recipient_actor_id = request.recipient_actor_id or ""
+            recipients = (
+                request.recipient_actor_ids
+                if request.visibility_scope == VisibilityScope.SHARED_SUBSET
+                else [request.recipient_actor_id or ""]
+            )
             investigator_ids = {
                 participant.actor_id
                 for participant in session.participants
                 if participant.actor_id != session.keeper_id
             }
-            if recipient_actor_id not in investigator_ids:
+            if any(actor_id not in investigator_ids for actor_id in recipients):
                 raise ValueError(
                     self._message(
                         "keeper_narration_recipient_invalid",
                         effective_language,
-                        actor_id=recipient_actor_id,
+                        actor_id=next(actor_id for actor_id in recipients if actor_id not in investigator_ids),
                     )
                 )
-            visible_to = [recipient_actor_id]
+            visible_to = list(recipients)
 
         response = self.submit_manual_action(
             session_id,

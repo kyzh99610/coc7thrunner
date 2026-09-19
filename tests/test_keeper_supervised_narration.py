@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from fastapi.testclient import TestClient
+
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.models import PlayerActionRequest
+from coc_runner.main import create_app
 
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
@@ -80,6 +86,95 @@ def _gameplay_state(snapshot: dict) -> dict:
         "world_time_state": canonical["world_time_state"],
         "threat_clock_state": canonical["threat_clock_state"],
     }
+
+
+def test_group_narration_resolves_only_recipient_actions_and_survives_restart(
+    client: TestClient,
+) -> None:
+    sid = _start_session(client)
+    service = client.app.state.session_service
+    sources = []
+    for index in range(1, 5):
+        state = service.repository.get(sid)
+        result = service.submit_player_action(sid, PlayerActionRequest(
+            actor_id=f"investigator-{index}", action_text="我调查眼前的环境。",
+            expected_state_version=state.state_version,
+        ))
+        sources.append(result.authoritative_action.action_id)
+    before = _get_snapshot(client, sid)
+    text = "只有档案室小组听见铜柜后面的脚步声。"
+    form = {
+        "operator_id": KEEPER_ID,
+        "expected_state_version": str(before["state_version"]),
+        "narration_text": text, "visibility_scope": "shared_subset",
+        "narration_confirmed": "true",
+        "narration_recipient__investigator-1": "true",
+        "narration_recipient__investigator-2": "true",
+    }
+    page = client.get(f"/app/sessions/{sid}/keeper")
+    assert "指定调查员小组" in page.text
+    # Use the real form field prefix for selected pending declarations.
+    import re
+    for source in sources[:2]:
+        field = re.search(r'name="([^"]*' + re.escape(source) + r')"', page.text)
+        assert field is not None
+        form[field.group(1)] = "true"
+    response = client.post(f"/app/sessions/{sid}/keeper/narration", data=form)
+    assert response.status_code == 200, response.text
+    assert set(inspect_player_turn(service.repository.get(sid)).source_action_ids) == set(sources[2:])
+    assert _gameplay_state(_get_snapshot(client, sid)) == _gameplay_state(before)
+    duplicate = client.post(f"/app/sessions/{sid}/keeper/narration", data=form)
+    assert duplicate.status_code == 409
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
+        for index in range(1, 5):
+            view = _view(resumed, sid, f"investigator-{index}", "investigator")
+            assert (text in json.dumps(view, ensure_ascii=False)) is (index <= 2)
+        assert text in json.dumps(_view(resumed, sid, KEEPER_ID, "keeper"), ensure_ascii=False)
+        recap = resumed.get(f"/app/sessions/{sid}/recap").text
+        public_recap = recap.split('id="session-public-recap"', 1)[1].split("</section>", 1)[0]
+        assert text not in public_recap
+
+
+@pytest.mark.parametrize("recipients,scope", [
+    ([], "shared_subset"),
+    (["investigator-1"], "shared_subset"),
+    (["investigator-1", "investigator-1"], "shared_subset"),
+    (["investigator-1", "missing"], "shared_subset"),
+    (["investigator-1", KEEPER_ID], "shared_subset"),
+    (["investigator-1", "investigator-2"], "public"),
+    (["investigator-1", "investigator-2"], "kp_only"),
+])
+def test_invalid_group_audience_cannot_write(
+    client: TestClient, recipients: list[str], scope: str,
+) -> None:
+    sid = _start_session(client)
+    before = _get_snapshot(client, sid)
+    response = client.post(f"/sessions/{sid}/keeper/narration", json={
+        "operator_id": KEEPER_ID, "expected_state_version": before["state_version"],
+        "narration_text": "不应写入的叙事", "visibility_scope": scope,
+        "recipient_actor_ids": recipients, "narration_confirmed": True,
+    })
+    assert response.status_code in (400, 422), response.text
+    assert _get_snapshot(client, sid) == before
+
+
+def test_group_narration_cannot_close_nonrecipient_declaration(client: TestClient) -> None:
+    sid = _start_session(client)
+    service = client.app.state.session_service
+    state = service.repository.get(sid)
+    source = service.submit_player_action(sid, PlayerActionRequest(
+        actor_id="investigator-3", action_text="我留在大厅检查门锁。",
+        expected_state_version=state.state_version,
+    )).authoritative_action
+    before = _get_snapshot(client, sid)
+    response = client.post(f"/sessions/{sid}/keeper/narration", json={
+        "operator_id": KEEPER_ID, "expected_state_version": before["state_version"],
+        "narration_text": "给另一组的结果", "visibility_scope": "shared_subset",
+        "recipient_actor_ids": ["investigator-1", "investigator-2"],
+        "source_player_action_ids": [source.action_id], "narration_confirmed": True,
+    })
+    assert response.status_code == 400, response.text
+    assert _get_snapshot(client, sid) == before
 
 
 def test_keeper_public_narration_reaches_four_investigators_without_gameplay_effects(

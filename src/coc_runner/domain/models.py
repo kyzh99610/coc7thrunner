@@ -6522,6 +6522,7 @@ class KeeperNarrationRequest(BaseModel):
     narration_text: str = Field(min_length=1, max_length=2000)
     visibility_scope: VisibilityScope = VisibilityScope.PUBLIC
     recipient_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    recipient_actor_ids: list[str] = Field(default_factory=list, max_length=4)
     source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
     narration_confirmed: bool
     language_preference: LanguagePreference | None = None
@@ -6552,9 +6553,20 @@ class KeeperNarrationRequest(BaseModel):
             VisibilityScope.PUBLIC,
             VisibilityScope.INVESTIGATOR_PRIVATE,
             VisibilityScope.KP_ONLY,
+            VisibilityScope.SHARED_SUBSET,
         }
         if self.visibility_scope not in allowed_scopes:
-            raise ValueError("keeper narration audience must be public, investigator_private, or kp_only")
+            raise ValueError("unsupported keeper narration audience")
+        if self.visibility_scope == VisibilityScope.SHARED_SUBSET:
+            recipients = self.recipient_actor_ids
+            if self.recipient_actor_id is not None:
+                raise ValueError("group narration must not also name a private recipient")
+            if not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients):
+                raise ValueError("group narration requires 2-4 unique investigators")
+            if any(not actor.strip() or actor != actor.strip() or len(actor) > 80 for actor in recipients):
+                raise ValueError("invalid group narration recipient")
+        elif self.recipient_actor_ids:
+            raise ValueError("only group narration may specify multiple recipients")
         if self.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
             if self.recipient_actor_id is None:
                 raise ValueError("private keeper narration requires one recipient")
