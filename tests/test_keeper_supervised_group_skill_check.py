@@ -498,6 +498,48 @@ def test_group_check_accepts_explicit_complementary_skills_for_one_objective(
     assert _pending_source_ids(client, session_id) == set()
 
 
+def test_group_result_can_be_kept_between_participants_via_keeper_form(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=4)
+    _use_d100_rolls(client, 20, 30)
+    receipts = [
+        _declare_and_check(client, session_id, actor_index=index)[1]["action_id"]
+        for index in (1, 2)
+    ]
+    before = _get_snapshot(client, session_id)
+    page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert 'name="participants_only"' in page.text
+    result_text = "暗格里的蓝色账册只被两名调查员发现。"
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/group-skill-check-resolution",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(before["state_version"]),
+            **{f"group_skill_check_receipt__{receipt}": "true" for receipt in receipts},
+            "skill_mode": "shared_skill",
+            "resolution_mode": "any_success",
+            "objective_label": "检查书柜暗格",
+            "result_narration": result_text,
+            "participants_only": "true",
+            "resolution_confirmed": "true",
+        },
+    )
+    assert response.status_code == 200, response.text
+    session = client.app.state.session_service.repository.get(session_id)
+    result = next(
+        action for action in session.authoritative_actions
+        if action.structured_action.get("type") == KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE
+    )
+    assert result.visibility_scope.value == "shared_subset"
+    assert set(result.visible_to) == {"investigator-1", "investigator-2"}
+    for index in range(1, 5):
+        actor_id = f"investigator-{index}"
+        view = _public_view(client, session_id, actor_id)
+        assert (result_text in json.dumps(view, ensure_ascii=False)) is (index <= 2)
+    assert _pending_source_ids(client, session_id) == set()
+
+
 def test_keeper_workspace_renders_and_submits_escaped_group_check(
     client: TestClient,
 ) -> None:

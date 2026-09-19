@@ -19520,6 +19520,12 @@ class SessionService:
         participant_payloads = [
             result.model_dump(mode="json") for result in participant_results
         ]
+        result_scope = (
+            VisibilityScope.SHARED_SUBSET
+            if request.participants_only
+            else VisibilityScope.PUBLIC
+        )
+        result_recipients = list(source_actor_ids) if request.participants_only else []
         structured_action = {
             "type": KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
             "control_type": "resolve_group_skill_check",
@@ -19531,6 +19537,7 @@ class SessionService:
             ],
             "skill_mode": request.skill_mode.value,
             "participants_colocated": True,
+            "participants_only": request.participants_only,
             "keeper_focus_confirmed": True,
             "resolution_mode": request.resolution_mode.value,
             "objective_label": request.objective_label,
@@ -19557,8 +19564,8 @@ class SessionService:
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id,
             actor_type=ActorType.KEEPER,
-            visibility_scope=VisibilityScope.PUBLIC,
-            visible_to=[],
+            visibility_scope=result_scope,
+            visible_to=result_recipients,
             text=event_text,
             structured_action=structured_action,
             effects=ActionEffects(),
@@ -19579,8 +19586,8 @@ class SessionService:
             language=effective_language,
             current_time=current_time,
         )
-        authoritative_event.visibility_scope = VisibilityScope.PUBLIC
-        authoritative_event.visible_to = []
+        authoritative_event.visibility_scope = result_scope
+        authoritative_event.visible_to = result_recipients
         authoritative_event.text = event_text
         authoritative_event.structured_payload = dict(structured_action)
         self._append_audit_log(

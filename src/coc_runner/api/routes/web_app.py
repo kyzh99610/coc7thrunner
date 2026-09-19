@@ -13101,9 +13101,10 @@ def _render_keeper_group_skill_check_controls(
                 <option value="{GroupSkillCheckResolutionMode.ALL_SUCCEED.value}">所有人都须成功（全员潜行等）</option>
               </select>
             </label>
-            <label>公开结果叙事
-              <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写全桌此刻可见的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
+            <label>结果叙事
+              <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写所选接收者可知的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
             </label>
+            <label class="checkbox-row"><input type="checkbox" name="participants_only" value="true" /> 仅参与调查员可见：结果只告知所选回执的调查员与 Keeper；不勾选则公开给全桌</label>
             <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认参与者位于同一地点、能共同接触同一目标，并明确技能配合与聚合方式</label>
             <button class="button-button secondary" type="submit">确认多人技能检定</button>
           </form>
@@ -30817,6 +30818,7 @@ async def web_app_keeper_group_skill_check_resolution(
                     _normalize_form_text(form.get("skill_mode"))
                     or GroupSkillCheckSkillMode.SHARED_SKILL.value
                 ),
+                participants_only=form.get("participants_only") == "true",
                 resolution_mode=GroupSkillCheckResolutionMode(
                     _normalize_form_text(form.get("resolution_mode")) or ""
                 ),

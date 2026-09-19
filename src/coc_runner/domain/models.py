@@ -6472,6 +6472,7 @@ class KeeperGroupSkillCheckResolutionRequest(BaseModel):
     expected_state_version: int = Field(ge=1)
     rule_check_receipt_action_ids: list[str] = Field(min_length=2, max_length=4)
     skill_mode: GroupSkillCheckSkillMode = GroupSkillCheckSkillMode.SHARED_SKILL
+    participants_only: bool = False
     resolution_mode: GroupSkillCheckResolutionMode
     objective_label: str = Field(min_length=1, max_length=120)
     result_narration: str = Field(min_length=1, max_length=600)
