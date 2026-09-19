@@ -230,6 +230,7 @@ from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
     GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     GroupSkillCheckResolutionMode,
+    GroupSkillCheckSkillMode,
 )
 from coc_runner.domain.combined_skill_check import (
     COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
@@ -13003,6 +13004,10 @@ def _render_keeper_group_skill_check_controls(
         )
         if isinstance(item, dict)
     }
+    current_scene = snapshot.get("current_scene") or {}
+    current_scene_id = str(current_scene.get("scene_id") or "")
+    current_scene_title = str(current_scene.get("title") or "当前主持地点")
+    investigator_scenes = snapshot.get("investigator_scenes") or {}
 
     receipt_controls: list[str] = []
     eligible_count = 0
@@ -13020,6 +13025,9 @@ def _render_keeper_group_skill_check_controls(
         actor_name = str(
             (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
         )
+        actor_scene = investigator_scenes.get(actor_id) or current_scene
+        actor_scene_id = str(actor_scene.get("scene_id") or "")
+        actor_scene_title = str(actor_scene.get("title") or "未命名地点")
         receipt_action_id = str(receipt.get("action_id") or "")
         if not receipt_action_id:
             continue
@@ -13031,6 +13039,10 @@ def _render_keeper_group_skill_check_controls(
             disabled_reason = "已有待审 AI 草稿，必须先处理草稿。"
         elif base_receipt_action_id in open_push_receipt_ids:
             disabled_reason = "孤注一掷流程尚未结束，必须先得到最终回执。"
+        elif actor_scene_id != current_scene_id:
+            disabled_reason = (
+                f"调查员在“{actor_scene_title}”；请先切换到该主持分组。"
+            )
         else:
             eligible_count += 1
         effective_total, effective_outcome = _effective_rule_check_display(structured)
@@ -13047,7 +13059,9 @@ def _render_keeper_group_skill_check_controls(
             if disabled_reason
             else '<span class="tag">最终有效回执</span>'
         )
-        helper = disabled_reason or "选择后，这份回执会参与同一目标的多人聚合。"
+        helper = disabled_reason or (
+            f"地点：{actor_scene_title}。选择后，这份回执会参与同一目标的多人聚合。"
+        )
         receipt_controls.append(
             f"""
             <label class="checkbox-row keeper-group-skill-check-receipt">
@@ -13070,9 +13084,16 @@ def _render_keeper_group_skill_check_controls(
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/group-skill-check-resolution">
             <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-            <fieldset><legend>选择 2–4 份同一技能的最终回执</legend>{receipts_html}</fieldset>
+            <p class="meta-line">当前主持地点：{escape(current_scene_title)}。只有位于这里、能共同接触目标的调查员可参与本次聚合。</p>
+            <fieldset><legend>选择 2–4 份当前地点的最终技能回执</legend>{receipts_html}</fieldset>
             <label>共同目标
               <input type="text" name="objective_label" maxlength="120" placeholder="例如：在档案库中找到失踪船员名册" required />
+            </label>
+            <label>技能配合方式
+              <select name="skill_mode" required>
+                <option value="{GroupSkillCheckSkillMode.SHARED_SKILL.value}">同技能协作（例如共同检索或侦查）</option>
+                <option value="{GroupSkillCheckSkillMode.COMPLEMENTARY_SKILLS.value}">互补技能配合（例如魅惑与恐吓共同审讯）</option>
+              </select>
             </label>
             <label>规则聚合方式
               <select name="resolution_mode" required>
@@ -13083,7 +13104,7 @@ def _render_keeper_group_skill_check_controls(
             <label>公开结果叙事
               <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写全桌此刻可见的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
             </label>
-            <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认所选回执属于同一目标与同一技能，并按该聚合方式关闭对应玩家声明</label>
+            <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认参与者位于同一地点、能共同接触同一目标，并明确技能配合与聚合方式</label>
             <button class="button-button secondary" type="submit">确认多人技能检定</button>
           </form>
         """
@@ -13092,7 +13113,7 @@ def _render_keeper_group_skill_check_controls(
     return f"""
       <article id="keeper-group-skill-check-resolution" class="list-card">
         <div class="list-head"><h3>多人技能检定</h3><span class="tag">Keeper 聚合裁定</span></div>
-        <p>每名调查员先各自掷一次同一项确定性技能检定；Keeper 再根据共同目标选择“任一成功”或“全部成功”，不会额外重掷。</p>
+        <p>每名调查员先各自完成确定性技能检定；Keeper 再按共同目标选择同技能协作或互补技能配合，以及“任一成功”或“全部成功”，不会额外重掷。</p>
         <p class="helper">规则锚点：{escape(COC7_GROUP_SKILL_CHECK_RULE_REFERENCE)}；{escape(COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE)}；{escape(GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">不会自动公开线索、推进时间、修改角色数值或调用 AI；属性合力与人体极限不在本控件中处理。失败结果仍需保留 fail-forward、明确代价或后续机会。</p>
         {form_html}
@@ -30791,6 +30812,10 @@ async def web_app_keeper_group_skill_check_resolution(
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 rule_check_receipt_action_ids=(
                     _selected_group_skill_check_receipt_ids(form)
+                ),
+                skill_mode=GroupSkillCheckSkillMode(
+                    _normalize_form_text(form.get("skill_mode"))
+                    or GroupSkillCheckSkillMode.SHARED_SKILL.value
                 ),
                 resolution_mode=GroupSkillCheckResolutionMode(
                     _normalize_form_text(form.get("resolution_mode")) or ""

@@ -80,7 +80,10 @@ from coc_runner.domain.location_state import (
     VisibleLocationState,
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
-from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
+from coc_runner.domain.group_skill_check import (
+    GroupSkillCheckResolutionMode,
+    GroupSkillCheckSkillMode,
+)
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.opposed_check import OpposedCheckReferenceKind
 from coc_runner.domain.npc_social import (
@@ -6468,6 +6471,7 @@ class KeeperGroupSkillCheckResolutionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
     rule_check_receipt_action_ids: list[str] = Field(min_length=2, max_length=4)
+    skill_mode: GroupSkillCheckSkillMode = GroupSkillCheckSkillMode.SHARED_SKILL
     resolution_mode: GroupSkillCheckResolutionMode
     objective_label: str = Field(min_length=1, max_length=120)
     result_narration: str = Field(min_length=1, max_length=600)
@@ -6500,6 +6504,7 @@ class KeeperGroupSkillCheckResolutionResponse(BaseModel):
     session_id: str
     state_version: int
     language_preference: LanguagePreference
+    skill_mode: GroupSkillCheckSkillMode
     resolution_mode: GroupSkillCheckResolutionMode
     objective_label: str
     participant_results: list[GroupSkillCheckParticipantResult]

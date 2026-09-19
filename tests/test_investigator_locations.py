@@ -19,6 +19,11 @@ from tests.test_keeper_supervised_scene_transition import (
     PUBLIC_START_ID, PUBLIC_ARCHIVE_ID, _start_session, _declare_travel, _pending_action_ids,
     _transition,
 )
+from tests.test_keeper_supervised_group_skill_check import (
+    _declare_and_check as _declare_and_check_group_skill,
+    _resolve_group,
+    _use_d100_rolls,
+)
 
 
 def _session(client: TestClient) -> SessionState:
@@ -603,3 +608,94 @@ def test_manual_clue_resolution_uses_source_actor_location_not_keeper_focus(
     for actor_id in ("investigator-1", "investigator-2"):
         view = client.get(f"/sessions/{sid}/state", params={"viewer_role": "investigator", "viewer_id": actor_id})
         assert ("新磨痕" in view.text) is (actor_id == "investigator-1")
+
+
+def test_group_skill_check_is_scoped_to_one_keeper_focus_scene(
+    client: TestClient,
+) -> None:
+    session = _session(client)
+    service = client.app.state.session_service
+    service.move_keeper_investigators(
+        session.session_id,
+        KeeperInvestigatorSceneRequest(
+            operator_id=session.keeper_id,
+            expected_state_version=session.state_version,
+            actor_ids=["investigator-1", "investigator-2"],
+            target_scene_id=PUBLIC_ARCHIVE_ID,
+            reason="两人去档案室协作查阅",
+            transition_confirmed=True,
+        ),
+    )
+    _use_d100_rolls(client, 20, 30, 40, 50)
+    records = [
+        _declare_and_check_group_skill(
+            client,
+            session.session_id,
+            actor_index=index,
+        )
+        for index in range(1, 5)
+    ]
+    receipts = [record[1]["action_id"] for record in records]
+    before = service.repository.get(session.session_id)
+    assert before is not None
+
+    mixed_scene = _resolve_group(
+        client,
+        session.session_id,
+        receipt_ids=[receipts[0], receipts[2]],
+        mode="any_success",
+        expected_state_version=before.state_version,
+    )
+    assert mixed_scene.status_code == 400, mixed_scene.text
+    assert "同一地点" in mixed_scene.text
+    assert service.repository.get(session.session_id) == before
+
+    distant_group = _resolve_group(
+        client,
+        session.session_id,
+        receipt_ids=receipts[:2],
+        mode="any_success",
+        expected_state_version=before.state_version,
+    )
+    assert distant_group.status_code == 400, distant_group.text
+    assert "当前主持地点" in distant_group.text
+    assert service.repository.get(session.session_id) == before
+
+    page = client.get(f"/app/sessions/{session.session_id}/keeper")
+    assert page.status_code == 200, page.text
+    assert "当前主持地点" in page.text
+    assert "档案室" in page.text
+    for receipt_id in receipts[:2]:
+        assert re.search(
+            rf'name="group_skill_check_receipt__{re.escape(receipt_id)}"[^>]*disabled',
+            page.text,
+        )
+    for receipt_id in receipts[2:]:
+        assert not re.search(
+            rf'name="group_skill_check_receipt__{re.escape(receipt_id)}"[^>]*disabled',
+            page.text,
+        )
+
+    service.focus_keeper_investigator_scene(
+        session.session_id,
+        KeeperSceneFocusRequest(
+            operator_id=session.keeper_id,
+            expected_state_version=before.state_version,
+            actor_id="investigator-1",
+            focus_confirmed=True,
+        ),
+    )
+    focused = service.repository.get(session.session_id)
+    accepted = _resolve_group(
+        client,
+        session.session_id,
+        receipt_ids=receipts[:2],
+        mode="any_success",
+        expected_state_version=focused.state_version,
+    )
+    assert accepted.status_code == 201, accepted.text
+    payload = accepted.json()["authoritative_action"]["structured_action"]
+    assert payload["participants_colocated"] is True
+    assert payload["keeper_focus_confirmed"] is True
+    after = service.repository.get(session.session_id)
+    assert after.investigator_scenes == focused.investigator_scenes

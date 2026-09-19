@@ -18,6 +18,33 @@ class GroupSkillCheckResolutionMode(StrEnum):
     ALL_SUCCEED = "all_succeed"
 
 
+class GroupSkillCheckSkillMode(StrEnum):
+    SHARED_SKILL = "shared_skill"
+    COMPLEMENTARY_SKILLS = "complementary_skills"
+
+
+def validate_group_skill_names(
+    *,
+    mode: GroupSkillCheckSkillMode,
+    skill_names: Sequence[str],
+) -> tuple[str, ...]:
+    normalized = tuple(name.strip() for name in skill_names)
+    if not 2 <= len(normalized) <= 4:
+        raise ValueError("group skill checks require 2-4 participant skills")
+    if any(not name for name in normalized):
+        raise ValueError("group skill check skills must not be blank")
+    distinct = {name.casefold() for name in normalized}
+    if mode == GroupSkillCheckSkillMode.SHARED_SKILL:
+        if len(distinct) != 1:
+            raise ValueError("shared-skill group checks require one common skill")
+    elif mode == GroupSkillCheckSkillMode.COMPLEMENTARY_SKILLS:
+        if len(distinct) < 2:
+            raise ValueError("complementary group checks require multiple skills")
+    else:
+        raise ValueError(f"unsupported group skill mode: {mode}")
+    return normalized
+
+
 def evaluate_group_skill_check(
     *,
     mode: GroupSkillCheckResolutionMode,

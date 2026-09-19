@@ -587,6 +587,7 @@ from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
     GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     evaluate_group_skill_check,
+    validate_group_skill_names,
 )
 from coc_runner.domain.combined_skill_check import (
     COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
@@ -19458,13 +19459,39 @@ class SessionService:
                     effective_language,
                 )
             )
-        normalized_skill_names = {
-            result.skill_name.casefold() for result in participant_results
-        }
-        if len(normalized_skill_names) != 1:
+        try:
+            validate_group_skill_names(
+                mode=request.skill_mode,
+                skill_names=[result.skill_name for result in participant_results],
+            )
+        except ValueError:
             raise ValueError(
                 self._message(
-                    "keeper_group_skill_check_same_skill_required",
+                    (
+                        "keeper_group_skill_check_shared_skill_required"
+                        if request.skill_mode.value == "shared_skill"
+                        else "keeper_group_skill_check_complementary_skills_required"
+                    ),
+                    effective_language,
+                )
+            ) from None
+
+        participant_scenes = [
+            investigator_scene(session, actor_id) for actor_id in source_actor_ids
+        ]
+        participant_scene_ids = {scene.scene_id for scene in participant_scenes}
+        if len(participant_scene_ids) != 1:
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_same_scene_required",
+                    effective_language,
+                )
+            )
+        participant_scene = participant_scenes[0]
+        if participant_scene.scene_id != session.current_scene.scene_id:
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_current_focus_required",
                     effective_language,
                 )
             )
@@ -19502,6 +19529,9 @@ class SessionService:
             "rule_check_receipt_action_ids": [
                 receipt.action_id for receipt in selected_receipts
             ],
+            "skill_mode": request.skill_mode.value,
+            "participants_colocated": True,
+            "keeper_focus_confirmed": True,
             "resolution_mode": request.resolution_mode.value,
             "objective_label": request.objective_label,
             "participant_results": participant_payloads,
@@ -19561,6 +19591,7 @@ class SessionService:
             current_time=current_time,
             details={
                 "control_type": "resolve_group_skill_check",
+                "skill_mode": request.skill_mode.value,
                 "resolution_mode": request.resolution_mode.value,
                 "source_player_action_ids": source_player_action_ids,
                 "source_actor_ids": source_actor_ids,
@@ -19588,6 +19619,7 @@ class SessionService:
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=effective_language,
+            skill_mode=request.skill_mode,
             resolution_mode=request.resolution_mode,
             objective_label=request.objective_label,
             participant_results=participant_results,
@@ -31869,7 +31901,10 @@ class SessionService:
             "keeper_group_skill_check_receipt_invalid": "所选多人检定回执缺少有效技能、目标值或最终骰点。",
             "keeper_group_skill_check_duplicate_source": "每条调查员声明在一次多人检定中只能使用一次。",
             "keeper_group_skill_check_duplicate_actor": "每名调查员在一次多人检定中只能贡献一份检定回执。",
-            "keeper_group_skill_check_same_skill_required": "核心规则的多人技能检定只能聚合同一项技能的回执。",
+            "keeper_group_skill_check_shared_skill_required": "同技能协作只能聚合同一项技能的回执；如需组合不同技能，请明确选择互补技能配合。",
+            "keeper_group_skill_check_complementary_skills_required": "互补技能配合至少需要两种不同技能；同一技能请使用同技能协作。",
+            "keeper_group_skill_check_same_scene_required": "多人技能检定只能聚合同一地点、能共同接触该目标的调查员回执；请按分队地点分别裁定。",
+            "keeper_group_skill_check_current_focus_required": "所选调查员不在 Keeper 当前主持地点；请先切换主持分组再裁定。",
             "keeper_group_skill_check_resolved": "Keeper 已记录多人技能检定结果并关闭所选调查员声明。",
             "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
             "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
@@ -32425,7 +32460,10 @@ class SessionService:
             "keeper_group_skill_check_receipt_invalid": "A selected group-check receipt lacks a valid skill, target, or final roll.",
             "keeper_group_skill_check_duplicate_source": "Each investigator declaration may appear only once in a group check.",
             "keeper_group_skill_check_duplicate_actor": "Each investigator may contribute only one receipt to a group check.",
-            "keeper_group_skill_check_same_skill_required": "A core-rules group skill check may only aggregate receipts for the same skill.",
+            "keeper_group_skill_check_shared_skill_required": "Shared-skill collaboration requires one common skill; explicitly choose complementary skills to combine different checks.",
+            "keeper_group_skill_check_complementary_skills_required": "Complementary collaboration requires at least two different skills; use shared-skill mode for one common skill.",
+            "keeper_group_skill_check_same_scene_required": "A group check may only combine investigators in the same scene who can jointly engage the objective; resolve split groups separately.",
+            "keeper_group_skill_check_current_focus_required": "The selected investigators are outside the Keeper's current scene focus; switch focus before resolving them.",
             "keeper_group_skill_check_resolved": "The Keeper recorded the group skill check and resolved the selected declarations.",
             "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
             "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",

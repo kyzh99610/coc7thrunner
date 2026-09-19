@@ -126,6 +126,7 @@ def _resolve_group(
     receipt_ids: list[str],
     mode: str,
     expected_state_version: int,
+    skill_mode: str = "shared_skill",
     objective_label: str = "在档案库中找到失踪船员名册",
     result_narration: str = "调查员合并各自索引，锁定了同一份公开航运记录。",
 ) -> object:
@@ -135,6 +136,7 @@ def _resolve_group(
             "operator_id": KEEPER_ID,
             "expected_state_version": expected_state_version,
             "rule_check_receipt_action_ids": receipt_ids,
+            "skill_mode": skill_mode,
             "resolution_mode": mode,
             "objective_label": objective_label,
             "result_narration": result_narration,
@@ -449,8 +451,51 @@ def test_group_check_rejects_mixed_skill_receipts_atomically(
     )
 
     assert response.status_code == 400
-    assert "同一项技能" in response.text
+    assert "同技能协作" in response.text
     assert _get_snapshot(client, session_id) == before
+
+
+def test_group_check_accepts_explicit_complementary_skills_for_one_objective(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=2)
+    _use_d100_rolls(client, 20, 30)
+    psychology = _declare_and_check(
+        client,
+        session_id,
+        actor_index=1,
+        skill_name="心理学",
+    )
+    spot_hidden = _declare_and_check(
+        client,
+        session_id,
+        actor_index=2,
+        skill_name="侦查",
+    )
+    before = _get_snapshot(client, session_id)
+
+    response = _resolve_group(
+        client,
+        session_id,
+        receipt_ids=[psychology[1]["action_id"], spot_hidden[1]["action_id"]],
+        mode="any_success",
+        skill_mode="complementary_skills",
+        expected_state_version=before["state_version"],
+        objective_label="让证人说出隐瞒的码头交易",
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["skill_mode"] == "complementary_skills"
+    assert [result["skill_name"] for result in body["participant_results"]] == [
+        "心理学",
+        "侦查",
+    ]
+    payload = body["authoritative_action"]["structured_action"]
+    assert payload["skill_mode"] == "complementary_skills"
+    assert payload["participants_colocated"] is True
+    assert payload["keeper_focus_confirmed"] is True
+    assert _pending_source_ids(client, session_id) == set()
 
 
 def test_keeper_workspace_renders_and_submits_escaped_group_check(
@@ -468,7 +513,9 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
     assert "多人技能检定" in page.text
     assert "任一成功即可" in page.text
     assert "所有人都须成功" in page.text
-    assert "同一技能" in page.text
+    assert "同技能协作" in page.text
+    assert "互补技能配合" in page.text
+    assert "当前主持地点" in page.text
     assert "5.4 复数玩家为一项技能检定掷骰" in page.text
     assert "COC七版规则空白卡.xlsx" in page.text
     for receipt_id in receipt_ids:
@@ -483,6 +530,7 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
             "expected_state_version": str(before["state_version"]),
             f"group_skill_check_receipt__{receipt_ids[0]}": "true",
             f"group_skill_check_receipt__{receipt_ids[1]}": "true",
+            "skill_mode": "shared_skill",
             "resolution_mode": "any_success",
             "objective_label": hostile_objective,
             "result_narration": "两名调查员都找到了同一份公开记录。",
