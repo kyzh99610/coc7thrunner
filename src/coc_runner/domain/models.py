@@ -3915,6 +3915,11 @@ class SessionState(BaseModel):
     scenario: ScenarioScaffold
     current_scene: SceneState
     participants: list[SessionParticipant]
+    investigator_scenes: dict[str, SceneState] = Field(
+        default_factory=dict,
+        max_length=8,
+        exclude_if=lambda value: not value,
+    )
     participant_attendance: dict[str, ParticipantAttendanceState] = Field(
         default_factory=dict,
         max_length=4,
@@ -4067,6 +4072,14 @@ class SessionState(BaseModel):
         ):
             raise ValueError("participant attendance keys must match attendance actor_ids")
         scenario_scene_ids = {scene.scene_id for scene in self.scenario.scenes}
+        if self.investigator_scenes:
+            if set(self.investigator_scenes) != set(actor_ids):
+                raise ValueError("split-party scenes must include every investigator exactly once")
+            if any(
+                scene.scene_id not in scenario_scene_ids
+                for scene in self.investigator_scenes.values()
+            ):
+                raise ValueError("investigator scenes must reference current scenario scenes")
         unknown_location_scene_ids = set(self.location_states) - scenario_scene_ids
         if unknown_location_scene_ids:
             raise ValueError(
@@ -6403,6 +6416,27 @@ class KeeperSceneTransitionRequest(BaseModel):
         if len(normalized) != len(set(normalized)):
             raise ValueError("scene transition source action IDs must be unique")
         return normalized
+
+
+class KeeperInvestigatorSceneRequest(KeeperSceneTransitionRequest):
+    actor_ids: list[str] = Field(min_length=1, max_length=8)
+
+    @field_validator("actor_ids")
+    @classmethod
+    def validate_moving_actor_ids(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 80 for value in values):
+            raise ValueError("moving actor ids must be nonblank and bounded")
+        if len(values) != len(set(values)):
+            raise ValueError("moving actor ids must be unique")
+        return values
+
+
+class KeeperSceneFocusRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    actor_id: str = Field(min_length=1, max_length=80)
+    focus_confirmed: bool
+    language_preference: LanguagePreference | None = None
 
 
 class KeeperSceneTransitionResponse(BaseModel):

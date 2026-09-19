@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from coc_runner.domain.investigator_location import investigators_at_scene
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -344,6 +346,8 @@ from coc_runner.domain.models import (
     KeeperNarrationRequest,
     KeeperCampaignWorldTimeAdoptRequest,
     KeeperSceneTransitionRequest,
+    KeeperInvestigatorSceneRequest,
+    KeeperSceneFocusRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperPurchaseRequest,
@@ -459,6 +463,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "database-not-isolated": "当前数据库不属于隔离 demo 范围，写操作已拒绝。",
     "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
     "invalid-action-selection": "请至少勾选一条本局尚未裁定的声明。若声明已处理，请刷新页面重新选择；状态没有改变。",
+    "mixed-scene-selection": "这些声明来自不同地点。请先勾选同一地点的一组声明生成草稿，处理后再切换另一组；没有移动或裁定任何人。",
     "invalid-result-visibility": "请选择全桌公开或仅勾选调查员可见；状态没有改变。",
     "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
     "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
@@ -658,6 +663,8 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "draft-pending"
     if "invalid_action_selection" in marker:
         return "invalid-action-selection"
+    if "mixed_scene_selection" in marker:
+        return "mixed-scene-selection"
     if "invalid_result_visibility" in marker:
         return "invalid-result-visibility"
     if "action_already_resolved" in marker:
@@ -12908,7 +12915,63 @@ def _render_keeper_scene_transition_controls(
         <p class="helper">由 Keeper 明确确认 authored scene transition。公开说明与 framing 会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
         <p class="meta-line">只有显式勾选的移动声明才会被裁定；不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
         {form_html}
+        {_render_keeper_split_movement(session_id=session_id, snapshot=snapshot)}
       </article>
+    """
+
+
+def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) -> str:
+    current = snapshot.get("current_scene") or {}
+    placements = snapshot.get("investigator_scenes") or {}
+    participants = snapshot.get("participants") or []
+    actor_controls = "".join(
+        f'<label class="checkbox-row"><input type="checkbox" name="move_actor__{escape(str(p["actor_id"]))}" value="true" />'
+        f'{escape(str(p.get("display_name") or p["actor_id"]))} · '
+        f'{escape(str((placements.get(p["actor_id"]) or current).get("title") or "未指定"))}</label>'
+        for p in participants
+    )
+    options = "".join(
+        f'<option value="{escape(str(scene["scene_id"]))}">{escape(str(scene["title"]))}</option>'
+        for scene in (snapshot.get("scenario") or {}).get("scenes") or []
+    )
+    sources = "".join(
+        f'<label class="checkbox-row"><input type="checkbox" name="resolve_player_action__{escape(str(action["action_id"]))}" value="true" />'
+        f'{escape(str(action.get("text") or "声明"))}</label>'
+        for action in (snapshot.get("player_turn_status") or {}).get("pending_actions") or []
+    )
+    focus_options = "".join(
+        f'<option value="{escape(str(p["actor_id"]))}">{escape(str(p.get("display_name") or p["actor_id"]))} · '
+        f'{escape(str((placements.get(p["actor_id"]) or current).get("title") or "未指定"))}</option>'
+        for p in participants
+    )
+    return f"""
+      <section id="keeper-split-movement">
+        <h4>分队移动 / 汇合</h4>
+        <p>只移动勾选的人，不移动留守调查员，也不切换主持人的全桌场景。结果说明只给移动者；锁定地点仍需明确 override。</p>
+        <p class="helper">移动者的待办声明需先裁定，或明确勾选随本次移动收束，不能留到新地点套用旧检定。</p>
+        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigator-movement">
+          <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+          <fieldset><legend>移动哪些调查员（当前地点）</legend>{actor_controls}</fieldset>
+          <label>分队目标地点<select name="target_scene_id" required>{options}</select></label>
+          <fieldset><legend>同时裁定的移动声明（可选，仅限所选调查员）</legend>{sources}</fieldset>
+          <label>移动者可见的地点名称（隐藏场景必填）<input name="public_title" maxlength="120" /></label>
+          <label>移动者可见的环境（隐藏场景必填）<textarea name="public_summary" maxlength="600" rows="3"></textarea></label>
+          <label>移动说明（仅移动者可见）<input name="reason" required maxlength="200" /></label>
+          <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" />明确越过尚未开放的场景门槛</label>
+          <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required />确认只移动勾选调查员</label>
+          <button class="button-button secondary" type="submit">确认分队移动</button>
+        </form>
+        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-focus">
+          <h4>切换主持分组</h4>
+          <p>切到这名调查员所在地点继续主持，不移动任何人、不裁定待办声明，也不公开该组的信息。冲突尚未结束时不能切组。</p>
+          <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+          <label>接下来主持哪组<select name="actor_id" required>{focus_options}</select></label>
+          <label class="checkbox-row"><input type="checkbox" name="focus_confirmed" value="true" required />确认只切换主持地点，不移动调查员</label>
+          <button class="button-button secondary" type="submit">切换主持分组</button>
+        </form>
+      </section>
     """
 
 
@@ -16396,6 +16459,8 @@ def _render_keeper_combat_controls(
             f'<option value="{escape(str(participant.get("actor_id") or ""))}">{escape(str(participant.get("display_name") or participant.get("actor_id") or "参与者"))}</option>'
             for participant in participants
             if participant.get("actor_id")
+            and str(((snapshot.get("investigator_scenes") or {}).get(participant["actor_id"])
+                     or snapshot.get("current_scene") or {}).get("scene_id") or "") == current_scene_id
         )
         npc_options = "".join(
             f'<option value="{escape(npc_id, quote=True)}">{escape(name)}（已公开且在场）</option>'
@@ -17464,6 +17529,13 @@ def _render_keeper_chase_controls(
     candidate_options: list[tuple[str, str]] = []
     for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
         if isinstance(npc, dict) and npc.get("npc_id"):
+            if snapshot.get("investigator_scenes"):
+                runtime = ((snapshot.get("canonical_state") or {}).get("npc_runtime") or {}).get(npc["npc_id"]) or {}
+                if (
+                    not runtime.get("present_in_scene")
+                    or runtime.get("active_scene_id") != (snapshot.get("current_scene") or {}).get("scene_id")
+                ):
+                    continue
             candidate_options.append(
                 (
                     str(npc["npc_id"]),
@@ -17475,6 +17547,9 @@ def _render_keeper_chase_controls(
             isinstance(participant, dict)
             and participant.get("actor_id")
             and participant.get("kind") == "human"
+            and str(((snapshot.get("investigator_scenes") or {}).get(participant["actor_id"])
+                     or snapshot.get("current_scene") or {}).get("scene_id") or "")
+            == str((snapshot.get("current_scene") or {}).get("scene_id") or "")
         ):
             candidate_options.append(
                 (
@@ -17526,7 +17601,7 @@ def _render_keeper_chase_controls(
             </select>
           </label>
           <label>当前障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
-          <p class="helper">所有真人调查员（目标本人除外）先亲自进行 CON 速度检定；系统再按调整后 MOV 分配位置与行动点，并按 DEX 排序。默认领先 2 格，可由 Keeper 按开场距离调整。</p>
+          <p class="helper">当前主持地点的真人调查员（目标本人除外）先亲自进行 CON 速度检定；系统再按调整后 MOV 分配位置与行动点，并按 DEX 排序。默认领先 2 格，可由 Keeper 按开场距离调整。</p>
           <p class="helper">追逐中的速度、险境与障碍检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
           <p class="helper">规则口径：{escape(COC7_CHASE_RULE_REFERENCE)}；人物字段：{escape(COC7_CHASE_SHEET_REFERENCE)}。</p>
           <button class="button-button secondary" type="submit">开始定位式追逐</button>
@@ -18323,6 +18398,8 @@ def _render_keeper_first_turn_human_surface(
                     participant.get("display_name") or actor_id or "调查员"
                 )
                 source_action_id = str(action.get("action_id") or "")
+                actor_scene = (snapshot.get("investigator_scenes") or {}).get(actor_id) or snapshot.get("current_scene") or {}
+                actor_scene_label = str(actor_scene.get("title") or "未指定地点")
                 rule_check = current_round_rule_checks.get(source_action_id)
                 rule_check_copy = ""
                 if rule_check is not None:
@@ -18340,7 +18417,7 @@ def _render_keeper_first_turn_human_surface(
                     '<li><label class="checkbox-line"><input type="checkbox" '
                     f'name="draft_source__{escape(source_action_id)}" value="true" '
                     f'{"checked" if action_index == 0 else ""} /> '
-                    f"<span><strong>{escape(display_name)}</strong>："
+                    f"<span><strong>{escape(display_name)}</strong>（{escape(actor_scene_label)}）："
                     f"{escape(_excerpt(action.get('text'), limit=150))}"
                     f"</span></label>{rule_check_copy}</li>"
                 )
@@ -30113,6 +30190,7 @@ async def web_app_keeper_chase_start(
             participant.actor_id
             for participant in session.participants
             if participant.kind.value == "human" and participant.actor_id != quarry_id
+            and participant.actor_id in investigators_at_scene(session)
         ]
         response = service.start_chase_context(
             session_id,
@@ -30629,6 +30707,68 @@ async def web_app_keeper_scene_transition(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/investigator-movement", response_class=HTMLResponse)
+async def web_app_keeper_investigator_movement(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.move_keeper_investigators(
+            session_id,
+            KeeperInvestigatorSceneRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                actor_ids=[key.removeprefix("move_actor__") for key, value in form.items()
+                           if key.startswith("move_actor__") and value == "true"],
+                target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
+                reason=_normalize_form_text(form.get("reason")) or "",
+                public_title=_normalize_form_text(form.get("public_title")) or None,
+                public_summary=_normalize_form_text(form.get("public_summary")) or None,
+                source_player_action_ids=_selected_player_turn_resolution_source_ids(form),
+                transition_confirmed=form.get("transition_confirmed") == "true",
+                keeper_override_confirmed=form.get("keeper_override_confirmed") == "true",
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="所选调查员的位置已保存；留守调查员与主持人全桌场景没有移动。",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/scene-focus", response_class=HTMLResponse)
+async def web_app_keeper_scene_focus(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.focus_keeper_investigator_scene(session_id, KeeperSceneFocusRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            actor_id=_normalize_form_text(form.get("actor_id")) or "",
+            focus_confirmed=form.get("focus_confirmed") == "true",
+        ))
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="已切换主持分组；调查员的位置和待裁定声明保持不变。",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

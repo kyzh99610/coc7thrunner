@@ -2102,6 +2102,12 @@ class SessionProjectionService:
         canonical_state = session.canonical_state
         if canonical_state is None:
             return None
+        if viewer_role != ViewerRole.KEEPER and viewer_id in session.investigator_scenes:
+            # Viewer-local focus is not a mutation of the Keeper's canonical focus.
+            own_scene_id = session.investigator_scenes[viewer_id].scene_id
+            canonical_state = canonical_state.model_copy(
+                update={"active_scene_id": own_scene_id, "current_location_ref": own_scene_id}
+            )
         scene_by_id = {scene.scene_id: scene for scene in session.scenario.scenes}
         beat_by_id = {beat.beat_id: beat for beat in session.scenario.beats}
         clue_by_id = {clue.clue_id: clue for clue in session.scenario.clues}

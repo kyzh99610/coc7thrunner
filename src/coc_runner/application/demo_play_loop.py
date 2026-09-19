@@ -26,6 +26,7 @@ from coc_runner.application.push_check_workflow import (
 )
 from coc_runner.application.player_turn_resolution import resolved_player_action_ids
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     ActionEffects,
     AuthoritativeAction,
@@ -409,6 +410,12 @@ def build_fog_harbor_demo_turn_draft(
                 if receipt.structured_action.get("source_player_action_id") in selected_ids
             ),
         )
+    source_scene_ids = {
+        investigator_scene(session, action.actor_id).scene_id
+        for action in batch.source_actions
+    }
+    if len(source_scene_ids) != 1:
+        raise ValueError("demo_play_loop_mixed_scene_selection")
     round_number = batch.round_number
     related_drafts = [
         draft
@@ -443,6 +450,24 @@ def build_fog_harbor_demo_turn_draft(
             action_text=combined_action_text,
             revision_number=revision_number,
         )
+    if session.investigator_scenes:
+        scene_transition = None
+        if clue is not None:
+            location = investigator_scene(session, source_actor_ids[0])
+            draft_text = (
+                f"这组调查员在{location.title}展开调查。候选发现：{clue.text}"
+                "这只是待审线索结果，具体取得方式、代价与后续行动由 Keeper 裁定。"
+            )
+        # Location links can suggest evidence, not materialize a distant NPC.
+        npc_runtime = (
+            session.canonical_state.npc_runtime.get(npc_id)
+            if npc_id is not None and session.canonical_state is not None else None
+        )
+        if (
+            npc_runtime is None or not npc_runtime.present_in_scene
+            or npc_runtime.active_scene_id not in source_scene_ids
+        ):
+            npc_id = None
     if len(source_actor_ids) > 1:
         draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
     human_actor_ids = {
@@ -644,6 +669,16 @@ def _select_next_clue_id(
         for clue in session.scenario.clues
         if clue.status == ClueProgressState.UNDISCOVERED
     }
+    if session.investigator_scenes:
+        source_scene_ids = {
+            investigator_scene(session, action.actor_id).scene_id
+            for action in source_actions
+        }
+        local_clue_ids = {
+            clue_id for scene in session.scenario.scenes
+            if scene.scene_id in source_scene_ids for clue_id in scene.linked_clue_ids
+        }
+        undiscovered.intersection_update(local_clue_ids)
     # A mentioned destination or refused action is not an investigation declaration.
     # Ambiguous clauses remain available verbatim for Keeper review instead.
     investigation_verbs = (
@@ -669,6 +704,11 @@ def _select_next_clue_id(
             ["clue.fog_harbor_unsent_message", "clue.fog_harbor_missing_ledger_page"]
         )
     if any(token in action_text for token in ("账册", "登记", "复写", "缺页")):
+        if session.investigator_scenes and not any(
+            token in action_text for token in ("短信", "证言", "柜员", "阿岚")
+        ):
+            # The inn is a location, not an instruction to question its witness.
+            semantic_order = [clue for clue in semantic_order if clue != "clue.fog_harbor_unsent_message"]
         semantic_order.append("clue.fog_harbor_missing_ledger_page")
     if any(token in action_text for token in ("脚印", "码头", "钟楼", "石阶")):
         semantic_order.append("clue.fog_harbor_footprints")
@@ -676,6 +716,9 @@ def _select_next_clue_id(
         token in action_text
         for token in ("机械", "铜销", "钢索", "刻度", "钟锤", "机关")
     ):
+        if session.investigator_scenes and "脚印" not in action_text:
+            # Incidental place names must not substitute for the explicit object.
+            semantic_order = [clue for clue in semantic_order if clue != "clue.fog_harbor_footprints"]
         semantic_order.append("clue.fog_harbor_tide_mechanism")
     if any(
         token in action_text

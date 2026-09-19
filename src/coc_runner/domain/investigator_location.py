@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
+from coc_runner.domain.models import SceneState, SessionState, VisibilityScope
+
+
+def investigator_scene(session: SessionState, actor_id: str) -> SceneState:
+    if actor_id not in {participant.actor_id for participant in session.participants}:
+        raise ValueError("investigator_scene_unknown_actor")
+    return session.investigator_scenes.get(actor_id, session.current_scene).model_copy(deep=True)
+
+
+def investigators_at_scene(session: SessionState, scene_id: str | None = None) -> tuple[str, ...]:
+    target = scene_id or session.current_scene.scene_id
+    return tuple(
+        participant.actor_id for participant in session.participants
+        if investigator_scene(session, participant.actor_id).scene_id == target
+    )
+
+
+def plan_investigator_locations(
+    session: SessionState,
+    *,
+    actor_ids: tuple[str, ...],
+    target_scene_id: str,
+    visible_title: str | None = None,
+    visible_summary: str | None = None,
+    keeper_override_confirmed: bool = False,
+) -> dict[str, SceneState]:
+    """Build a complete replacement without moving peers or revealing scene truth."""
+    participant_ids = {participant.actor_id for participant in session.participants}
+    if not actor_ids or len(actor_ids) != len(set(actor_ids)):
+        raise ValueError("investigator_scene_invalid_selection")
+    if not set(actor_ids).issubset(participant_ids):
+        raise ValueError("investigator_scene_unknown_actor")
+    target = next(
+        (scene for scene in session.scenario.scenes if scene.scene_id == target_scene_id),
+        None,
+    )
+    if target is None:
+        raise ValueError("investigator_scene_unknown_scene")
+    gate = (
+        session.canonical_state.scene_gate_runtime.get(target_scene_id)
+        if session.canonical_state is not None else None
+    )
+    accessible = (
+        gate.status in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}
+        if gate is not None else target.revealed
+    )
+    if not accessible and not keeper_override_confirmed:
+        raise ValueError("investigator_scene_gate_locked")
+    title = (visible_title or "").strip()
+    summary = (visible_summary or "").strip()
+    if target.visibility_scope == VisibilityScope.PUBLIC:
+        title = title or target.title
+        summary = summary or target.summary
+    elif not title or not summary:
+        raise ValueError("investigator_scene_private_framing_required")
+    placement = SceneState(
+        scene_id=target_scene_id,
+        title=title,
+        summary=summary,
+        phase=target.phase if target.visibility_scope == VisibilityScope.PUBLIC else "investigation",
+    )
+    # Materialize peers too: a later change of Keeper focus cannot drag them along.
+    locations = {
+        participant.actor_id: investigator_scene(session, participant.actor_id)
+        for participant in session.participants
+    }
+    if all(locations[actor_id] == placement for actor_id in actor_ids):
+        raise ValueError("investigator_scene_already_there")
+    for actor_id in actor_ids:
+        locations[actor_id] = placement.model_copy(deep=True)
+    return locations

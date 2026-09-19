@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from coc_runner.domain.investigator_location import investigators_at_scene
 from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterSecrets,
@@ -74,11 +75,12 @@ def project_current_scene_for_viewer(
     if viewer_role == ViewerRole.KEEPER:
         return session.current_scene.model_copy(deep=True)
 
+    current_scene = session.investigator_scenes.get(viewer_id, session.current_scene)
     registered_scene = next(
         (
             scene
             for scene in session.scenario.scenes
-            if scene.scene_id == session.current_scene.scene_id
+            if scene.scene_id == current_scene.scene_id
         ),
         None,
     )
@@ -91,10 +93,14 @@ def project_current_scene_for_viewer(
             viewer_role=viewer_role,
         )
     ):
-        return session.current_scene.model_copy(deep=True)
+        return current_scene.model_copy(deep=True)
 
-    title = session.current_scene.title
-    summary = session.current_scene.summary
+    if viewer_id in session.investigator_scenes and registered_scene.visibility_scope == VisibilityScope.PUBLIC:
+        # Keeper disclosed this placement to the actor, not to the whole table.
+        return current_scene.model_copy(update={"scene_id": PUBLIC_CURRENT_SCENE_REF}, deep=True)
+
+    title = current_scene.title
+    summary = current_scene.summary
     if title == registered_scene.title:
         title = "当前地点"
     if summary == registered_scene.summary:
@@ -617,6 +623,12 @@ def filter_session_for_viewer(
         )
         if (projected := project_visible_location_state(state)) is not None
     ]
+    # Split parties do not observe the other scene's live conflict controls.
+    can_observe_conflict = (
+        viewer_role == ViewerRole.KEEPER
+        or not session.investigator_scenes
+        or viewer_id in investigators_at_scene(session)
+    )
 
     return InvestigatorView(
         session_id=session.session_id,
@@ -680,12 +692,12 @@ def filter_session_for_viewer(
         visible_private_state_by_actor=visible_private_state_by_actor,
         visible_character_states_by_actor=visible_character_states_by_actor,
         combat_context=_project_combat_context_for_viewer(
-            session.combat_context,
+            session.combat_context if can_observe_conflict else None,
             viewer_id=viewer_id,
             viewer_role=viewer_role,
         ),
         chase_context=session.chase_context.model_copy(deep=True)
-        if session.chase_context is not None
+        if session.chase_context is not None and can_observe_conflict
         else None,
         active_development_phase=active_development_phase,
         scenario_resolution=build_public_scenario_resolution_view(

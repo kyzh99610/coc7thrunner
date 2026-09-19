@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from coc_runner.domain.investigator_location import (
+    investigator_scene, investigators_at_scene, plan_investigator_locations,
+)
+
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
 )
@@ -376,6 +380,8 @@ from coc_runner.domain.models import (
     KeeperNpcSocialResolutionRequest,
     KeeperNpcSocialResolutionResponse,
     KeeperSceneTransitionRequest,
+    KeeperInvestigatorSceneRequest,
+    KeeperSceneFocusRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
@@ -7526,10 +7532,12 @@ class SessionService:
                 if request.expected_state_version is not None
                 else session.state_version
             )
-            for character_state in session.character_states.values():
-                self._clear_character_firearm_aim(character_state)
-            for npc_runtime in session.canonical_state.npc_runtime.values():
-                self._clear_npc_firearm_aim(npc_runtime)
+            for actor_id, character_state in session.character_states.items():
+                if actor_id in actor_ids:
+                    self._clear_character_firearm_aim(character_state)
+            for npc_id, npc_runtime in session.canonical_state.npc_runtime.items():
+                if npc_id in selected_npc_ids:
+                    self._clear_npc_firearm_aim(npc_runtime)
             session.combat_context = self._build_combat_context_state(
                 turn_order=turn_order,
                 current_turn_index=current_turn_index,
@@ -8046,6 +8054,18 @@ class SessionService:
                 raise ValueError(self._message("chase_quarry_not_found", effective_language))
             if request.quarry_id in request.pursuer_actor_ids:
                 raise ValueError(self._message("chase_quarry_is_pursuer", effective_language))
+            present_actor_ids = set(investigators_at_scene(session))
+            if not set(request.pursuer_actor_ids).issubset(present_actor_ids):
+                raise ValueError("追逐参与者必须在主持人当前场景，不能把远处调查员自动拉入追逐。")
+            if quarry_participant is not None and request.quarry_id not in present_actor_ids:
+                raise ValueError("被追逐的调查员不在主持人当前场景。")
+            if quarry_npc is not None and session.investigator_scenes:
+                runtime = session.canonical_state.npc_runtime.get(request.quarry_id)
+                if (
+                    runtime is None or not runtime.present_in_scene
+                    or runtime.active_scene_id != session.current_scene.scene_id
+                ):
+                    raise ValueError("被追逐的 NPC 不在主持人当前场景。")
             quarry_name = (
                 quarry_participant.display_name
                 if quarry_participant is not None
@@ -18776,6 +18796,135 @@ class SessionService:
             )
         )
 
+    def move_keeper_investigators(
+        self,
+        session_id: str,
+        request: KeeperInvestigatorSceneRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._validate_keeper_scene_transition_mutation(session, language=language)
+        if not request.transition_confirmed:
+            raise ValueError("请确认只移动所选调查员。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        batch = inspect_player_turn(session)
+        pending = {action.action_id: action for action in batch.source_actions}
+        selected_sources = set(request.source_player_action_ids)
+        if any(
+            source not in pending or pending[source].actor_id not in request.actor_ids
+            for source in selected_sources
+        ):
+            raise ValueError("只能绑定所选调查员仍待裁定的声明。")
+        moving_sources = {
+            source for source, action in pending.items() if action.actor_id in request.actor_ids
+        }
+        if moving_sources - selected_sources:
+            raise ConflictError("移动者还有未裁定声明：请先处理，或明确勾选随本次移动收束；旧地点的声明不能带到新地点裁定。")
+        if moving_sources.intersection(batch.pending_draft_source_ids):
+            raise ConflictError("所选调查员仍有待审草稿，请先处理草稿。")
+        for receipt in batch.rule_check_receipts:
+            payload = receipt.structured_action
+            if payload.get("source_player_action_id") in moving_sources:
+                receipt_id = str(payload.get("rule_check_receipt_action_id") or receipt.action_id)
+                if self._rule_check_receipt_has_open_push_workflow(
+                    session, base_receipt_action_id=receipt_id,
+                ):
+                    raise ConflictError("所选调查员仍有孤注一掷待处理，不能移动。")
+        locations = plan_investigator_locations(
+            session, actor_ids=tuple(request.actor_ids), target_scene_id=request.target_scene_id,
+            visible_title=request.public_title, visible_summary=request.public_summary,
+            keeper_override_confirmed=request.keeper_override_confirmed,
+        )
+        current_time = datetime.now(timezone.utc)
+        destination = locations[request.actor_ids[0]]
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=(
+                VisibilityScope.INVESTIGATOR_PRIVATE if len(request.actor_ids) == 1
+                else VisibilityScope.SHARED_SUBSET
+            ),
+            visible_to=list(request.actor_ids),
+            text=f"Keeper 确认你们抵达{destination.title}。{destination.summary} {request.reason}",
+            structured_payload={
+                "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+                "control_type": "investigator_scene_assignment",
+                "resolves_player_actions": bool(selected_sources),
+                "source_player_action_ids": list(request.source_player_action_ids),
+                "source_actor_ids": [pending[source].actor_id for source in request.source_player_action_ids],
+                "current_scene_title": destination.title,
+                "reason": request.reason,
+            },
+            is_authoritative=True,
+            language_preference=language,
+            created_at=current_time,
+        )
+        session.investigator_scenes = locations
+        session.timeline.append(event)
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=request.target_scene_id,
+            current_time=current_time,
+            details={
+                "control_type": "investigator_scene_assignment",
+                "actor_ids": list(request.actor_ids),
+                "target_scene_id": request.target_scene_id,
+                "source_player_action_ids": list(request.source_player_action_ids),
+                "keeper_override_confirmed": request.keeper_override_confirmed,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session, expected_version=expected_version,
+            reason="keeper_investigator_scene_assignment", language=language,
+        )
+        return event
+
+    def focus_keeper_investigator_scene(
+        self, session_id: str, request: KeeperSceneFocusRequest,
+    ) -> None:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._validate_keeper_scene_transition_mutation(session, language=language)
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if not request.focus_confirmed:
+            raise ValueError("请确认切换主持分组；此操作不会移动调查员。")
+        destination = investigator_scene(session, request.actor_id)
+        if destination.scene_id == session.current_scene.scene_id:
+            raise ValueError("已经在主持这组调查员所在的场景。")
+        # Pin every actor before changing the shared orchestration focus.
+        session.investigator_scenes = {
+            participant.actor_id: investigator_scene(session, participant.actor_id)
+            for participant in session.participants
+        }
+        session.current_scene = destination
+        current_time = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=current_time)
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=request.actor_id,
+            current_time=current_time, details={
+                "control_type": "investigator_scene_focus",
+                "target_scene_id": destination.scene_id,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session, expected_version=expected_version,
+            reason="keeper_investigator_scene_focus", language=language,
+        )
+
     def transition_keeper_scene(
         self,
         session_id: str,
@@ -22549,7 +22698,7 @@ class SessionService:
                 (
                     scene
                     for scene in session.scenario.scenes
-                    if scene.scene_id == session.current_scene.scene_id
+                    if scene.scene_id == investigator_scene(session, source_action.actor_id).scene_id
                 ),
                 None,
             )
@@ -24761,7 +24910,8 @@ class SessionService:
                 )
             if (
                 not npc_runtime.present_in_scene
-                or npc_runtime.active_scene_id != session.current_scene.scene_id
+                or npc_runtime.active_scene_id
+                != investigator_scene(session, source_action.actor_id).scene_id
             ):
                 raise ValueError(
                     self._message("keeper_npc_social_npc_absent", effective_language)
@@ -26255,6 +26405,7 @@ class SessionService:
                 actor_kind=CombatActorKind.INVESTIGATOR,
             )
             for participant in session.participants
+            if participant.actor_id in investigators_at_scene(session)
         ]
         npc_by_id = {npc.npc_id: npc for npc in session.scenario.npcs}
         for npc_id in npc_actor_ids or []:
@@ -30079,6 +30230,8 @@ class SessionService:
                 **update_values,
             }
         )
+        # This effect is a whole-table transition; explicitly reunite split positions.
+        session.investigator_scenes = {}
         if scene_registry_entry is not None:
             self._reveal_scene_registry_entry(
                 session=session,
