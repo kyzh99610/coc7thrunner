@@ -24,7 +24,7 @@ from coc_runner.application.push_check_workflow import (
     has_open_push_check_workflow,
     rebasable_push_check_action_count,
 )
-from coc_runner.application.player_turn_resolution import resolved_player_action_ids
+from coc_runner.application.player_turn_resolution import inspect_player_turn, resolved_player_action_ids
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
@@ -174,15 +174,7 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
         if source_id in receipt_source_ids:
             raise ConflictError("demo_play_loop_duplicate_rule_check_receipt")
         receipt_source_ids.add(source_id)
-    human_actor_ids = tuple(
-        participant.actor_id
-        for participant in session.participants
-        if participant.kind == ParticipantKind.HUMAN
-    )
-    submitted_actor_id_set = set(submitted_actor_ids)
-    waiting_actor_ids = tuple(
-        actor_id for actor_id in human_actor_ids if actor_id not in submitted_actor_id_set
-    )
+    waiting_actor_ids = inspect_player_turn(session).waiting_actor_ids
     round_number = len(reviewed_outcomes) + 1
     pending_draft = any(
         draft.review_status == ReviewStatus.PENDING

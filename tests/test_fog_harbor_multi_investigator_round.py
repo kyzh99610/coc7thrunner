@@ -529,7 +529,7 @@ def test_two_investigators_submit_independently_and_share_one_reviewed_outcome(
     assert "demo_result=action-submitted" in second_response.headers["location"]
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper").text
     assert "本轮已有 2/2 名调查员提交行动" in keeper_page
-    assert "所有调查员均已提交" in keeper_page
+    assert "当前无需等待其他在场调查员" in keeper_page
     assert first_text in keeper_page
     assert second_text in keeper_page
     assert "收束当前行动并准备待审草稿" in keeper_page

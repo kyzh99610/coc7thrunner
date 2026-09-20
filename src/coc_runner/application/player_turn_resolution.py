@@ -11,6 +11,7 @@ from coc_runner.domain.models import (
     AuthoritativeActionSource,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     ParticipantKind,
+    ParticipantAttendanceStatus,
     ReviewStatus,
     SessionStatus,
     SessionState,
@@ -153,7 +154,12 @@ def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
     )
     submitted_actor_id_set = set(submitted_actor_ids)
     waiting_actor_ids = tuple(
-        actor_id for actor_id in human_actor_ids if actor_id not in submitted_actor_id_set
+        actor_id for actor_id in human_actor_ids
+        if actor_id not in submitted_actor_id_set
+        and (
+            session.participant_attendance.get(actor_id) is None
+            or session.participant_attendance[actor_id].status != ParticipantAttendanceStatus.ABSENT
+        )
     )
     source_action_id_set = set(source_action_by_id)
     pending_draft_source_ids = tuple(

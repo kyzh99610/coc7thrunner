@@ -18398,7 +18398,18 @@ def _render_keeper_first_turn_human_surface(
         investigator
         for investigator in investigators
         if str(investigator.get("actor_id") or "") not in submitted_actor_ids
+        and str(((snapshot.get("participant_attendance") or {}).get(
+            str(investigator.get("actor_id") or "")
+        ) or {}).get("status") or "present") != ParticipantAttendanceStatus.ABSENT.value
     ]
+    round_participant_count = len(submitted_actor_ids) + len(waiting_investigators)
+    attendance_notice = (
+        '<p class="helper">暂时缺席者不列入等待名单；离席前已提交的声明仍需 Keeper 裁定，不会自动撤销。</p>'
+        if any(
+            str(item.get("status") or "") == ParticipantAttendanceStatus.ABSENT.value
+            for item in (snapshot.get("participant_attendance") or {}).values()
+        ) else ""
+    )
     if is_fog_harbor:
         if session_status != SessionStatus.ACTIVE.value:
             demo_turn_body = (
@@ -18418,9 +18429,11 @@ def _render_keeper_first_turn_human_surface(
             """
         elif not current_round_actions:
             demo_turn_body = (
-                f"<p>等待 Investigator 提交下一条行动声明；本轮 0/{len(investigators)} 人已提交。</p>"
+                f"<p>等待 Investigator 提交下一条行动声明；本轮 0/{round_participant_count} 人已提交。</p>"
                 f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}">查看会话总览</a>'
             )
+            if not round_participant_count:
+                demo_turn_body = '<p>当前调查员均暂时缺席。可暂停本局，或在调查员返回后恢复其在场状态。</p>'
         else:
             action_item_parts: list[str] = []
             for action_index, action in enumerate(current_round_actions):
@@ -18463,11 +18476,11 @@ def _render_keeper_first_turn_human_surface(
                 for investigator in waiting_investigators
             )
             demo_turn_body = f"""
-              <p>本轮已有 {len(current_round_actions)}/{len(investigators)} 名调查员提交行动。</p>
+              <p>本轮已有 {len(current_round_actions)}/{round_participant_count} 名调查员提交行动。</p>
               {
                   f'<p class="helper">尚未提交：{escape(waiting_names)}。Keeper 可以等待，也可以把他们视为本轮暂不行动并收束当前批次。</p>'
                   if waiting_names
-                  else '<p class="helper">所有调查员均已提交，可以收束本轮。</p>'
+                  else '<p class="helper">当前无需等待其他在场调查员，可以收束本轮。</p>'
               }
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/demo-turn-draft">
                 <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
@@ -18494,6 +18507,7 @@ def _render_keeper_first_turn_human_surface(
               <p class="eyebrow">雾港钟声 · 下一步</p>
               <h3>汇总本轮调查员行动</h3>
               {demo_turn_body}
+              {attendance_notice}
             </div>
           </article>
         """
