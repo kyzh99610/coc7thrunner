@@ -71,6 +71,23 @@ def extract_source_player_action_ids(
     return (legacy_id,) if legacy_id else ()
 
 
+def action_resolved_player_action_ids(action: AuthoritativeAction) -> tuple[str, ...]:
+    if action.source_type == AuthoritativeActionSource.REVIEWED_DRAFT:
+        return extract_source_player_action_ids(action.structured_action)
+    if (
+        action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+        and action.structured_action.get("type") in {
+            KEEPER_NARRATION_ACTION_TYPE,
+            KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+            KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+            KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+        }
+        and action.structured_action.get("resolves_player_actions") is True
+    ):
+        return extract_source_player_action_ids(action.structured_action)
+    return ()
+
+
 def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
     resolved = {
         source_id
@@ -82,14 +99,7 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         source_id
         for action in session.authoritative_actions
         if action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
-        and action.structured_action.get("type") in {
-            KEEPER_NARRATION_ACTION_TYPE,
-            KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
-            KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-            KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
-        }
-        and action.structured_action.get("resolves_player_actions") is True
-        for source_id in extract_source_player_action_ids(action.structured_action)
+        for source_id in action_resolved_player_action_ids(action)
     )
     resolved.update(
         source_id

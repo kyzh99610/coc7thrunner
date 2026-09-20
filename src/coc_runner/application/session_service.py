@@ -571,6 +571,7 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+    action_resolved_player_action_ids,
     inspect_player_turn,
     require_rule_check_adjustment_open,
 )
@@ -19095,6 +19096,7 @@ class SessionService:
             source_action_id=source_action_id,
             current_time=current_time,
             language=effective_language,
+            resolving_source_ids=source_player_action_ids,
         )
         previous_runtime = session.canonical_state.scene_runtime.get(previous_scene.scene_id)
         if previous_runtime is not None:
@@ -28623,6 +28625,7 @@ class SessionService:
                     source_action_id=authoritative_action.action_id,
                     current_time=current_time,
                     language=language,
+                    resolving_source_ids=action_resolved_player_action_ids(authoritative_action),
                 )
             )
         for effect in authoritative_action.effects.clue_state_effects:
@@ -30227,6 +30230,7 @@ class SessionService:
         source_action_id: str | None,
         current_time: datetime,
         language: LanguagePreference,
+        resolving_source_ids: tuple[str, ...] = (),
     ) -> AppliedEffectRecord:
         if effect.required_current_phase and session.current_scene.phase != effect.required_current_phase:
             raise ValueError(
@@ -30273,6 +30277,16 @@ class SessionService:
         }
         if not update_values:
             raise ValueError(self._message("invalid_scene_transition", language))
+        destination_scene_id = str(update_values.get("scene_id") or session.current_scene.scene_id)
+        unresolved_moving_sources = {
+            action.action_id
+            for action in inspect_player_turn(session).source_actions
+            if investigator_scene(session, action.actor_id).scene_id != destination_scene_id
+        } - set(resolving_source_ids)
+        if unresolved_moving_sources:
+            raise ConflictError(
+                self._message("keeper_scene_transition_unresolved_sources", language)
+            )
         session.current_scene = SceneState.model_validate(
             {
                 **session.current_scene.model_dump(mode="python"),
@@ -31899,6 +31913,7 @@ class SessionService:
             "keeper_scene_transition_combat_active": "当前战斗尚未结束，必须先结束战斗再切换场景。",
             "keeper_scene_transition_chase_active": "当前追逐尚未结束，必须先结束追逐再切换场景。",
             "keeper_scene_transition_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
+            "keeper_scene_transition_unresolved_sources": "全队切换会移动仍有未裁定声明的调查员：请先处理待办，或明确勾选随本次移动收束；只移动部分调查员请使用分队移动。",
             "keeper_scene_transition_unconfirmed": "必须由 Keeper 明确确认场景切换。",
             "keeper_scene_transition_same_scene": "目标场景已经是当前场景。",
             "keeper_scene_transition_gate_locked": "场景“{title}”尚未开放；如需绕过模组门槛，必须由 Keeper 明确确认 override。",
@@ -32458,6 +32473,7 @@ class SessionService:
             "keeper_scene_transition_combat_active": "End the active combat before changing scenes.",
             "keeper_scene_transition_chase_active": "End the active chase before changing scenes.",
             "keeper_scene_transition_pending_damage": "Resolve pending damage before changing scenes.",
+            "keeper_scene_transition_unresolved_sources": "Resolve moving investigators' pending declarations first, or explicitly include them in this transition. Use split-party movement to move only selected investigators.",
             "keeper_scene_transition_unconfirmed": "The Keeper must explicitly confirm the scene transition.",
             "keeper_scene_transition_same_scene": "The target scene is already current.",
             "keeper_scene_transition_gate_locked": "Scene {title} is locked; the Keeper must explicitly confirm an override to bypass the scenario gate.",

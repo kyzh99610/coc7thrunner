@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
@@ -370,8 +371,10 @@ def test_keeper_scene_transition_resolves_selected_group_travel_declarations(
         )
 
 
-def test_scene_transition_leaves_unselected_declarations_pending(
-    client: TestClient,
+@pytest.mark.parametrize("bind_first", [False, True])
+@pytest.mark.parametrize("peer_visibility", ["public", "investigator_private"])
+def test_scene_transition_cannot_move_unselected_pending_investigators(
+    client: TestClient, bind_first: bool, peer_visibility: str,
 ) -> None:
     session_id = _start_session(client, participant_count=2)
     selected = _declare_travel(client, session_id, actor_index=1)
@@ -380,6 +383,7 @@ def test_scene_transition_leaves_unselected_declarations_pending(
         session_id,
         actor_index=2,
         text="我暂时留在旅店，继续核对前厅证词。",
+        visibility_scope=peer_visibility,
     )
     before = _get_snapshot(client, session_id)
 
@@ -388,20 +392,23 @@ def test_scene_transition_leaves_unselected_declarations_pending(
         session_id,
         expected_state_version=before["state_version"],
         target_scene_id=PUBLIC_ARCHIVE_ID,
-        source_player_action_ids=[selected["action_id"]],
+        source_player_action_ids=[selected["action_id"]] if bind_first else [],
     )
 
-    assert response.status_code == 201, response.text
-    assert _pending_action_ids(client, session_id) == {unselected["action_id"]}
-    payload = response.json()["authoritative_event"]["structured_payload"]
-    assert payload["source_player_action_ids"] == [selected["action_id"]]
+    assert response.status_code == 409, response.text
+    assert "分队移动" in response.text
+    assert unselected["text"] not in response.text
+    assert _get_snapshot(client, session_id) == before
+    assert _pending_action_ids(client, session_id) == {
+        selected["action_id"], unselected["action_id"],
+    }
     selected_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     unselected_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "Keeper 已确认你的行动结果" in selected_page.text
+    assert "行动已提交，等待 Keeper 裁定" in selected_page.text
     assert "行动已提交，等待 Keeper 裁定" in unselected_page.text
 
 
@@ -468,6 +475,66 @@ def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
     assert draft_blocked.status_code == 409
     assert "待审 AI 草稿" in draft_blocked.text
     assert _get_snapshot(client, session_id) == before_draft_attempt
+
+
+def test_manual_scene_effect_cannot_relocate_pending_declaration(client: TestClient) -> None:
+    session_id = _start_session(client, participant_count=2)
+    source = _declare_travel(client, session_id, actor_index=2)
+    before = _get_snapshot(client, session_id)
+    response = client.post(
+        f"/sessions/{session_id}/manual-action",
+        json={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": before["state_version"],
+            "action_text": "全队移往档案室。",
+            "structured_action": {"type": "manual_action", "source_player_action_ids": [source["action_id"]]},
+            "effects": {"scene_transitions": [{"scene_id": PUBLIC_ARCHIVE_ID}]},
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert _get_snapshot(client, session_id) == before
+    assert _pending_action_ids(client, session_id) == {source["action_id"]}
+
+
+def test_reviewed_scene_effect_requires_all_moving_sources_and_allows_explicit_edit(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=2)
+    sources = [_declare_travel(client, session_id, actor_index=i) for i in (1, 2)]
+    service = client.app.state.session_service
+    service.submit_kp_draft(
+        session_id,
+        KPDraftRequest(
+            draft_text="全队移往档案室。",
+            structured_action={
+                "type": "generic_supervised_outcome",
+                "source_player_action_ids": [sources[0]["action_id"]],
+                "scene_transition": {"scene_id": PUBLIC_ARCHIVE_ID},
+            },
+        ),
+    )
+    before = _get_snapshot(client, session_id)
+    draft = before["draft_actions"][-1]
+    assert draft["effects"]["scene_transitions"]
+    endpoint = f"/sessions/{session_id}/draft-actions/{draft['draft_id']}/review"
+    response = client.post(endpoint, json={
+        "reviewer_id": KEEPER_ID, "decision": "approve",
+        "expected_state_version": before["state_version"],
+    })
+    assert response.status_code == 409, response.text
+    assert _get_snapshot(client, session_id) == before
+    edited = client.post(endpoint, json={
+        "reviewer_id": KEEPER_ID, "decision": "edit",
+        "expected_state_version": before["state_version"],
+        "final_text": "Keeper 确认两人的移动声明，全员前往档案室。",
+        "final_structured_action": {
+            **draft["structured_action"],
+            "source_player_action_ids": [source["action_id"] for source in sources],
+        },
+    })
+    assert edited.status_code == 200, edited.text
+    assert _pending_action_ids(client, session_id) == set()
+    assert _get_snapshot(client, session_id)["current_scene"]["scene_id"] == PUBLIC_ARCHIVE_ID
 
 
 def test_scene_transition_does_not_bypass_open_pushed_check(

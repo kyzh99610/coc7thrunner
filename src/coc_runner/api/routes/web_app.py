@@ -12914,7 +12914,7 @@ def _render_keeper_scene_transition_controls(
       <article id="keeper-scene-transition" class="list-card">
         <div class="list-head"><h3>场景切换</h3><span class="tag">{escape(str(current_scene.get('title') or '未知场景'))}</span></div>
         <p class="helper">由 Keeper 明确确认 authored scene transition。公开说明与 framing 会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
-        <p class="meta-line">只有显式勾选的移动声明才会被裁定；不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
+        <p class="meta-line">此处移动全队。移动者的待办声明必须先裁定，或显式勾选随本次切换收束；只移动部分调查员请使用分队移动。不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
         {form_html}
         {_render_keeper_split_movement(session_id=session_id, snapshot=snapshot)}
       </article>
