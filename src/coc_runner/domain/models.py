@@ -2201,6 +2201,7 @@ class CombatSweepTransitionFact(BaseModel):
 
 
 class CombatContext(BaseModel):
+    observer_actor_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     participant_actor_ids: list[str] = Field(default_factory=list)
     selected_npc_ids: list[str] = Field(default_factory=list)
     participant_npc_distance_feet: dict[str, dict[str, int]] = Field(
@@ -2672,6 +2673,7 @@ class ChaseFirearmConflictRecord(BaseModel):
 
 
 class ChaseContext(BaseModel):
+    observer_actor_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
     quarry_id: str = Field(min_length=1, max_length=120)

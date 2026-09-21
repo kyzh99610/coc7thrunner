@@ -4,6 +4,7 @@ from coc_runner.domain.investigator_location import investigators_at_scene
 from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterSecrets,
+    ChaseContext,
     CombatContext,
     EventType,
     InvestigatorView,
@@ -623,12 +624,15 @@ def filter_session_for_viewer(
         )
         if (projected := project_visible_location_state(state)) is not None
     ]
-    # Split parties do not observe the other scene's live conflict controls.
-    can_observe_conflict = (
-        viewer_role == ViewerRole.KEEPER
-        or not session.investigator_scenes
-        or viewer_id in investigators_at_scene(session)
-    )
+    def can_observe_conflict(context: CombatContext | ChaseContext | None) -> bool:
+        if context is None:
+            return False
+        if viewer_role == ViewerRole.KEEPER:
+            return True
+        if context.observer_actor_ids is not None:
+            return viewer_id in context.observer_actor_ids
+        # Older saves have no recorded witnesses; retain their location-based policy.
+        return not session.investigator_scenes or viewer_id in investigators_at_scene(session)
 
     return InvestigatorView(
         session_id=session.session_id,
@@ -692,12 +696,12 @@ def filter_session_for_viewer(
         visible_private_state_by_actor=visible_private_state_by_actor,
         visible_character_states_by_actor=visible_character_states_by_actor,
         combat_context=_project_combat_context_for_viewer(
-            session.combat_context if can_observe_conflict else None,
+            session.combat_context if can_observe_conflict(session.combat_context) else None,
             viewer_id=viewer_id,
             viewer_role=viewer_role,
         ),
         chase_context=session.chase_context.model_copy(deep=True)
-        if session.chase_context is not None and can_observe_conflict
+        if session.chase_context is not None and can_observe_conflict(session.chase_context)
         else None,
         active_development_phase=active_development_phase,
         scenario_resolution=build_public_scenario_resolution_view(

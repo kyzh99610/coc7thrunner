@@ -2484,21 +2484,25 @@ class SessionProjectionService:
                 continue
             if viewer_role != ViewerRole.KEEPER and not runtime.known_to_investigators:
                 continue
+            remote_npc = bool(session.investigator_scenes) and viewer_role != ViewerRole.KEEPER and (
+                not runtime.present_in_scene
+                or runtime.active_scene_id != canonical_state.active_scene_id
+            )
             npc_projections.append(
                 CanonicalNpcProjection(
                     npc_id=npc_id,
                     name=npc.name,
                     role=npc.role,
                     known_to_investigators=runtime.known_to_investigators,
-                    present_in_scene=runtime.present_in_scene,
-                    active_scene_id=project_scene_ref(runtime.active_scene_id),
-                    stance=runtime.stance,
+                    present_in_scene=runtime.present_in_scene and not remote_npc,
+                    active_scene_id=None if remote_npc else project_scene_ref(runtime.active_scene_id),
+                    stance="当前地点尚未确认" if remote_npc else runtime.stance,
                     state_tags=(
                         list(runtime.state_tags)
                         if viewer_role == ViewerRole.KEEPER
                         else []
                     ),
-                    combat_capable=runtime.combat_capable,
+                    combat_capable=runtime.combat_capable and not remote_npc,
                     max_hit_points=(
                         runtime.max_hit_points
                         if viewer_role == ViewerRole.KEEPER
@@ -2509,10 +2513,10 @@ class SessionProjectionService:
                         if viewer_role == ViewerRole.KEEPER
                         else None
                     ),
-                    combat_status=runtime.combat_status,
+                    combat_status=None if remote_npc else runtime.combat_status,
                     fighting_maneuver_effects=list(
                         runtime.fighting_maneuver_effects
-                    ),
+                    ) if not remote_npc else [],
                 )
             )
 

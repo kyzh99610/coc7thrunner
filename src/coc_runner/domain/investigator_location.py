@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TypedDict
+
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.models import SceneState, SessionState, VisibilityScope
 
@@ -16,6 +18,21 @@ def investigators_at_scene(session: SessionState, scene_id: str | None = None) -
         participant.actor_id for participant in session.participants
         if investigator_scene(session, participant.actor_id).scene_id == target
     )
+
+
+class SceneEventAudience(TypedDict):
+    visibility_scope: VisibilityScope
+    visible_to: list[str]
+
+
+def scene_event_audience(session: SessionState) -> SceneEventAudience:
+    """Freeze local witnesses when recording a conflict, not when reading history."""
+    witnesses = list(investigators_at_scene(session))
+    if not witnesses:
+        return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+    if len(witnesses) == len(session.participants):
+        return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
+    return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": witnesses}
 
 
 def plan_investigator_locations(
