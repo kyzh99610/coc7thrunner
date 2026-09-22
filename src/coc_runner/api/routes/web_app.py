@@ -13757,6 +13757,22 @@ def _render_keeper_npc_social_resolution_controls(
             f"{structured.get('target_value') or '—'} · "
             f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
         )
+        actor_scene = (snapshot.get("investigator_scenes") or {}).get(actor_id) or snapshot.get("current_scene") or {}
+        if str(actor_scene.get("scene_id") or "") != current_scene_id:
+            cards.append(f"""
+                <article class="list-card keeper-npc-social-card" data-source-action-id="{escape(source_action_id, quote=True)}">
+                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">另一组的互动</span></div>
+                  <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+                  <p class="helper">这名调查员位于 {escape(str(actor_scene.get('title') or '未指定地点'))}。先切换主持视角，再选择同地 NPC；切换不会移动调查员或 NPC，也不会裁定这条声明。</p>
+                  <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-focus">
+                    <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                    <input type="hidden" name="expected_state_version" value="{state_version}" />
+                    <input type="hidden" name="actor_id" value="{escape(actor_id, quote=True)}" />
+                    <button class="button-button secondary" type="submit" name="focus_confirmed" value="true">切换到这名调查员的主持视角</button>
+                  </form>
+                </article>
+            """)
+            continue
         if base_receipt_action_id in open_push_receipt_ids:
             cards.append(
                 f"""

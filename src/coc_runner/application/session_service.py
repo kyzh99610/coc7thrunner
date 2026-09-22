@@ -24937,6 +24937,10 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_npc_social_npc_absent", effective_language)
                 )
+            if investigator_scene(session, source_action.actor_id).scene_id != session.current_scene.scene_id:
+                raise ValueError(
+                    self._message("keeper_npc_social_focus_required", effective_language)
+                )
             if (
                 check_mode == NpcSocialCheckMode.INSIGHT
                 and request.stance != npc_runtime.stance
@@ -32155,6 +32159,7 @@ class SessionService:
             "keeper_npc_social_outcome_invalid": "所选裁定类型不适用于这项技能；心理学只记录洞察，不改变他人态度。",
             "keeper_npc_social_npc_hidden": "请先由 Keeper 公开该 NPC，再记录全桌可见的互动结果。",
             "keeper_npc_social_npc_absent": "该 NPC 当前不在本场景，不能作为这条现场互动的目标。",
+            "keeper_npc_social_focus_required": "请先切换主持视角到这名调查员所在地点，再裁定 NPC 互动；不会移动调查员或 NPC。",
             "keeper_npc_social_insight_stance_change": "心理学用于洞察或对抗，不能直接改变 NPC 态度。",
             "keeper_npc_social_no_change_stance_change": "裁定为“不改变态度”时，NPC stance 必须保持原值。",
             "keeper_npc_social_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
@@ -32715,6 +32720,7 @@ class SessionService:
             "keeper_npc_social_outcome_invalid": "The selected ruling does not apply to this skill; Psychology records insight and does not directly change another person's stance.",
             "keeper_npc_social_npc_hidden": "The Keeper must disclose this NPC before recording a table-visible interaction outcome.",
             "keeper_npc_social_npc_absent": "This NPC is not present in the current scene and cannot be the target of this interaction.",
+            "keeper_npc_social_focus_required": "Switch the Keeper's focus to this investigator's location before resolving the NPC interaction; this does not move investigators or NPCs.",
             "keeper_npc_social_insight_stance_change": "Psychology provides insight or opposition and cannot directly change an NPC stance.",
             "keeper_npc_social_no_change_stance_change": "An outcome of no change must preserve the NPC's existing stance.",
             "keeper_npc_social_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
