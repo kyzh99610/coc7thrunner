@@ -23603,6 +23603,20 @@ class SessionService:
                     )
                 ) from exc
 
+            if plan.operation == InventoryAdjustmentOperation.TRANSFER:
+                if plan.destination_actor_id is None:
+                    raise RuntimeError("validated transfer has no destination actor")
+                if (
+                    investigator_scene(session, primary_actor_id).scene_id
+                    != investigator_scene(session, plan.destination_actor_id).scene_id
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_inventory_same_scene_required",
+                            effective_language,
+                        )
+                    )
+
             if plan.operation == InventoryAdjustmentOperation.ADD:
                 event_text = self._message(
                     "keeper_inventory_event_add",
@@ -32096,6 +32110,7 @@ class SessionService:
             "keeper_inventory_inventory_full": "该调查员的随身物品已达到开发安全上限 {maximum} 项。",
             "keeper_inventory_destination_required": "转交物品时必须选择接收调查员。",
             "keeper_inventory_same_actor_transfer": "不能把物品转交给同一名调查员。",
+            "keeper_inventory_same_scene_required": "当面转交物品要求两名调查员处于同一地点；请先让他们汇合。",
             "keeper_inventory_destination_missing": "找不到转交物品的接收调查员。",
             "keeper_inventory_destination_item_exists": "接收调查员已经持有“{item_name}”；请先用明确数量或状态名称区分。",
             "keeper_inventory_destination_inventory_full": "接收调查员的随身物品已达到开发安全上限 {maximum} 项。",
@@ -32657,6 +32672,7 @@ class SessionService:
             "keeper_inventory_inventory_full": "This investigator has reached the development safety limit of {maximum} inventory entries.",
             "keeper_inventory_destination_required": "Select a destination investigator for an inventory transfer.",
             "keeper_inventory_same_actor_transfer": "An item cannot be transferred to the same investigator.",
+            "keeper_inventory_same_scene_required": "An in-person item transfer requires both investigators in the same scene; reunite them first.",
             "keeper_inventory_destination_missing": "The destination investigator was not found.",
             "keeper_inventory_destination_item_exists": "The destination investigator already has {item_name}; use an explicit quantity or condition label to distinguish it.",
             "keeper_inventory_destination_inventory_full": "The destination investigator has reached the development safety limit of {maximum} inventory entries.",

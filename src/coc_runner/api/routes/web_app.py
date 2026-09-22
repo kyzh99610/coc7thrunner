@@ -14288,6 +14288,8 @@ def _render_keeper_inventory_adjustment_controls(
         str(snapshot.get("status") or "") == SessionStatus.COMPLETED.value
     )
     character_states = snapshot.get("character_states") or {}
+    current_scene = snapshot.get("current_scene") or {}
+    placements = snapshot.get("investigator_scenes") or {}
     human_participants = [
         (actor_id, participant)
         for actor_id, participant in participant_by_id.items()
@@ -14296,6 +14298,9 @@ def _render_keeper_inventory_adjustment_controls(
     cards: list[str] = []
     for actor_id, participant in human_participants:
         display_name = str(participant.get("display_name") or actor_id)
+        actor_scene = placements.get(actor_id) or current_scene
+        actor_scene_id = str(actor_scene.get("scene_id") or "")
+        actor_scene_title = str(actor_scene.get("title") or "未指定地点")
         state = character_states.get(actor_id) or {}
         inventory = [
             str(item)
@@ -14305,12 +14310,19 @@ def _render_keeper_inventory_adjustment_controls(
         inventory_html = "".join(
             f"<li>{escape(item)}</li>" for item in inventory
         ) or "<li>当前没有随身物品。</li>"
-        destination_options = "".join(
-            f'<option value="{escape(other_actor_id, quote=True)}">'
-            f"{escape(str(other.get('display_name') or other_actor_id))}</option>"
-            for other_actor_id, other in human_participants
-            if other_actor_id != actor_id
-        )
+        destination_options: list[str] = []
+        for other_actor_id, other in human_participants:
+            if other_actor_id == actor_id:
+                continue
+            other_scene = placements.get(other_actor_id) or current_scene
+            same_scene = actor_scene_id == str(other_scene.get("scene_id") or "")
+            other_name = str(other.get("display_name") or other_actor_id)
+            location_note = "" if same_scene else " · 异地，需先汇合"
+            destination_options.append(
+                f'<option value="{escape(other_actor_id, quote=True)}"'
+                f'{"" if same_scene else " disabled"}>'
+                f"{escape(other_name + location_note)}</option>"
+            )
         if session_completed:
             controls = '<p class="meta-line">本局已结束；随身物品保持只读。</p>'
         else:
@@ -14332,7 +14344,7 @@ def _render_keeper_inventory_adjustment_controls(
                   <label>接收调查员（仅转交时）
                     <select name="destination_actor_id">
                       <option value="">不适用</option>
-                      {destination_options}
+                      {''.join(destination_options)}
                     </select>
                   </label>
                 </div>
@@ -14347,6 +14359,7 @@ def _render_keeper_inventory_adjustment_controls(
             f"""
             <article class="list-card keeper-inventory-card" data-actor-id="{escape(actor_id, quote=True)}">
               <div class="list-head"><h4>{escape(display_name)}</h4><span class="tag">{escape(str(len(inventory)))} 项</span></div>
+              <p class="meta-line">当前地点：{escape(actor_scene_title)}</p>
               <ul class="meta-list keeper-inventory-list">{inventory_html}</ul>
               {controls}
             </article>
@@ -14357,7 +14370,7 @@ def _render_keeper_inventory_adjustment_controls(
       <article id="keeper-inventory-adjustment" class="list-card keeper-inventory-control">
         <div class="list-head"><h3>调查员随身物品保管</h3><span class="tag">Keeper 监督</span></div>
         <p>记录拾取、消耗、丢弃与调查员之间的整项转交。物品栏采用唯一命名条目；多个同类物品请在名称中写明数量或状态。</p>
-        <p class="helper">转交记录只让来源、接收者与 Keeper 看见，不会向其他调查员公开双方完整物品栏；不会扣款或调用 AI。</p>
+        <p class="helper">当面转交要求双方处于同一地点；异地请先通过分队移动汇合。转交记录只让来源、接收者与 Keeper 看见，不会向其他调查员公开双方完整物品栏；不会扣款或调用 AI。</p>
         <p class="helper">人物卡锚点：{escape(COC7_INVENTORY_SHEET_REFERENCE)}；{escape(INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE)}。</p>
         <div class="card-list keeper-inventory-grid">{cards_html}</div>
       </article>

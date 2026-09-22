@@ -5,6 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from coc_runner.domain.models import KeeperInvestigatorSceneRequest
 from coc_runner.domain.inventory_adjustment import (
     COC7_INVENTORY_SHEET_REFERENCE,
     INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE,
@@ -29,6 +30,7 @@ def _start_session(
     participant_count: int = 3,
     activate: bool = True,
     include_ai: bool = False,
+    scenes: list[dict] | None = None,
 ) -> str:
     participants = [
         make_participant(f"investigator-{index}", f"调查员{index}")
@@ -41,7 +43,7 @@ def _start_session(
         json={
             "keeper_name": "物品保管 Keeper",
             "keeper_id": KEEPER_ID,
-            "scenario": make_scenario(),
+            "scenario": make_scenario(scenes=scenes),
             "participants": participants,
         },
     )
@@ -614,3 +616,71 @@ def test_inventory_transfer_rolls_back_both_investigators_and_history(
         and item["structured_action"].get("operation") == "transfer"
     ]
     assert transfer_actions == []
+
+
+def test_split_party_inventory_transfer_requires_same_scene_and_preserves_state(
+    client: TestClient,
+) -> None:
+    archive_id = "scene.inventory.archive"
+    session_id = _start_session(
+        client,
+        scenes=[
+            {"scene_id": "scene.inventory.start", "title": "码头", "summary": "码头入口。", "phase": "investigation", "revealed": True},
+            {"scene_id": archive_id, "title": "档案室", "summary": "柜中有记录。", "phase": "investigation", "revealed": True},
+        ],
+    )
+    service = client.app.state.session_service
+    before_add = _get_snapshot(client, session_id)
+    assert _adjust(client, session_id, _payload(before_add, item_name="档案钥匙")).status_code == 201
+    after_add = service.repository.get(session_id)
+    service.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
+        operator_id=KEEPER_ID,
+        expected_state_version=after_add.state_version,
+        actor_ids=[SOURCE_ID],
+        target_scene_id=archive_id,
+        reason="调查员1 独自查阅档案。",
+        transition_confirmed=True,
+    ))
+    separated = service.repository.get(session_id).model_copy(deep=True)
+
+    attempted = _adjust(client, session_id, _payload(
+        _get_snapshot(client, session_id),
+        operation="transfer",
+        item_name="档案钥匙",
+        destination_actor_id=DESTINATION_ID,
+        reason="隔着不同地点不能当面交钥匙。",
+    ))
+    assert attempted.status_code == 400
+    assert "同一地点" in attempted.text
+    assert service.repository.get(session_id) == separated
+
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    inventory_section = keeper_page.text.split('id="keeper-inventory-adjustment"', 1)[1]
+    source_card = inventory_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</article>', 1)[0]
+    assert "档案室" in source_card
+    assert 'value="investigator-2" disabled' in source_card
+    assert "同一地点" in keeper_page.text
+
+    service.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
+        operator_id=KEEPER_ID,
+        expected_state_version=separated.state_version,
+        actor_ids=[DESTINATION_ID],
+        target_scene_id=archive_id,
+        reason="调查员2 到档案室与同伴汇合。",
+        transition_confirmed=True,
+    ))
+    reunited_page = client.get(f"/app/sessions/{session_id}/keeper")
+    reunited_section = reunited_page.text.split('id="keeper-inventory-adjustment"', 1)[1]
+    reunited_card = reunited_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</article>', 1)[0]
+    assert 'value="investigator-2" disabled' not in reunited_card
+    transferred = _adjust(client, session_id, _payload(
+        _get_snapshot(client, session_id),
+        operation="transfer",
+        item_name="档案钥匙",
+        destination_actor_id=DESTINATION_ID,
+        reason="两人在档案室当面交接钥匙。",
+    ))
+    assert transferred.status_code == 201, transferred.text
+    assert transferred.json()["primary_after"]["inventory"] == []
+    assert transferred.json()["destination_after"]["inventory"] == ["档案钥匙"]
