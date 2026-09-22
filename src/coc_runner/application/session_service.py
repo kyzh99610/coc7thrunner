@@ -19349,10 +19349,17 @@ class SessionService:
                         effective_language,
                     )
                 )
-            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+            if source_action.visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
                 raise ValueError(
                     self._message(
                         "keeper_group_skill_check_source_not_public",
+                        effective_language,
+                    )
+                )
+            if source_action.visibility_scope == VisibilityScope.SHARED_SUBSET and not request.participants_only:
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_local_result_requires_participants_only",
                         effective_language,
                     )
                 )
@@ -22638,7 +22645,7 @@ class SessionService:
                         effective_language,
                     )
                 )
-            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+            if source_action.visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
                 raise ValueError(
                     self._message(
                         "keeper_clue_discovery_source_not_public",
@@ -22926,14 +22933,15 @@ class SessionService:
                 request.outcome
                 == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR
             )
-            authoritative_event.visibility_scope = (
-                VisibilityScope.INVESTIGATOR_PRIVATE
-                if private_result
-                else VisibilityScope.PUBLIC
-            )
-            authoritative_event.visible_to = (
-                [source_action.actor_id] if private_result else []
-            )
+            if private_result:
+                authoritative_event.visibility_scope = VisibilityScope.INVESTIGATOR_PRIVATE
+                authoritative_event.visible_to = [source_action.actor_id]
+            elif request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
+                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+                authoritative_event.visible_to = []
+            else:
+                authoritative_event.visibility_scope = source_action.visibility_scope
+                authoritative_event.visible_to = list(source_action.visible_to)
             authoritative_event.text = event_text
             visible_payload: dict[str, Any] = {
                 "type": KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
@@ -24867,7 +24875,7 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_npc_social_source_not_pending", effective_language)
                 )
-            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+            if source_action.visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
                 raise ValueError(
                     self._message("keeper_npc_social_source_not_public", effective_language)
                 )
@@ -25066,8 +25074,8 @@ class SessionService:
                 current_time=current_time,
             )
             updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
-            authoritative_event.visibility_scope = VisibilityScope.PUBLIC
-            authoritative_event.visible_to = []
+            authoritative_event.visibility_scope = source_action.visibility_scope
+            authoritative_event.visible_to = list(source_action.visible_to)
             authoritative_event.text = event_text
             authoritative_event.structured_payload = {
                 "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
@@ -31917,7 +31925,8 @@ class SessionService:
             "keeper_group_skill_check_receipt_not_current": "所选检定回执不存在、已失效，或不属于当前待处理回合。",
             "keeper_group_skill_check_skill_required": "多人技能检定只能聚合技能检定回执；属性合力需走单独的人体极限规则。",
             "keeper_group_skill_check_source_not_pending": "所选回执没有对应的当前待裁定调查员声明。",
-            "keeper_group_skill_check_source_not_public": "公开多人检定只能绑定公开的调查员声明。",
+            "keeper_group_skill_check_source_not_public": "多人检定只能绑定公开或同地点小组可见的调查员声明。",
+            "keeper_group_skill_check_local_result_requires_participants_only": "同地点小组声明的多人检定结果必须仅参与者可见。",
             "keeper_group_skill_check_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_group_skill_check_push_pending": "所选检定仍有待处理的孤注一掷流程；请先完成或取消。",
             "keeper_group_skill_check_receipt_invalid": "所选多人检定回执缺少有效技能、目标值或最终骰点。",
@@ -32063,7 +32072,7 @@ class SessionService:
             "keeper_clue_discovery_unconfirmed": "请先明确确认这次线索发现裁定。",
             "keeper_clue_discovery_already_resolved": "这条调查员声明已经完成线索裁定，不能重复应用。",
             "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定公开的调查员声明；私密行动请使用 Keeper 叙事。",
+            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定公开或同地点小组可见的调查员声明；私密行动请使用 Keeper 叙事。",
             "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
             "keeper_clue_discovery_check_required": "线索裁定必须绑定技能、组合技能或属性检定回执。",
@@ -32165,7 +32174,7 @@ class SessionService:
             "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
             "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
             "keeper_npc_social_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_npc_social_source_not_public": "NPC 互动裁定会改变全桌可见状态，因此只能绑定公开的调查员声明。",
+            "keeper_npc_social_source_not_public": "NPC 互动裁定只能绑定公开或同地点小组可见的调查员声明。",
             "keeper_npc_social_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_npc_social_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
             "keeper_npc_social_skill_required": "NPC 互动裁定必须绑定技能检定，不能绑定属性检定。",
@@ -32479,7 +32488,8 @@ class SessionService:
             "keeper_group_skill_check_receipt_not_current": "A selected check receipt is missing, superseded, or outside the current turn.",
             "keeper_group_skill_check_skill_required": "Group skill checks only aggregate skill receipts; combined attributes require the separate human-limits rule.",
             "keeper_group_skill_check_source_not_pending": "A selected receipt has no matching pending investigator declaration.",
-            "keeper_group_skill_check_source_not_public": "A public group check may only resolve public investigator declarations.",
+            "keeper_group_skill_check_source_not_public": "A group check may only resolve public or local-group investigator declarations.",
+            "keeper_group_skill_check_local_result_requires_participants_only": "A group check tied to a local declaration must be visible only to its participants.",
             "keeper_group_skill_check_draft_pending": "A selected declaration already has a pending AI draft; review or return it first.",
             "keeper_group_skill_check_push_pending": "A selected check still has an open pushed-roll workflow; resolve or cancel it first.",
             "keeper_group_skill_check_receipt_invalid": "A selected group-check receipt lacks a valid skill, target, or final roll.",
@@ -32625,7 +32635,7 @@ class SessionService:
             "keeper_clue_discovery_unconfirmed": "Explicitly confirm this clue discovery ruling first.",
             "keeper_clue_discovery_already_resolved": "This investigator declaration already has a clue ruling and cannot be applied twice.",
             "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_clue_discovery_source_not_public": "Clue rulings may only resolve public investigator declarations; use Keeper narration for private actions.",
+            "keeper_clue_discovery_source_not_public": "Clue rulings may only resolve public or local-group investigator declarations; use Keeper narration for private actions.",
             "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
             "keeper_clue_discovery_check_required": "Clue rulings require a skill, combined-skill, or attribute check receipt.",
@@ -32727,7 +32737,7 @@ class SessionService:
             "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
             "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",
             "keeper_npc_social_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_npc_social_source_not_public": "NPC interaction rulings change table-visible state and may only resolve public investigator declarations.",
+            "keeper_npc_social_source_not_public": "NPC interaction rulings may only resolve public or local-group investigator declarations.",
             "keeper_npc_social_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_npc_social_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
             "keeper_npc_social_skill_required": "NPC interaction rulings require a skill check, not an attribute check.",

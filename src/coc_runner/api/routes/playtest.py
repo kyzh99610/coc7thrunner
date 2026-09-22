@@ -33,6 +33,7 @@ from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_location import player_declaration_audience
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     format_elapsed_minutes,
@@ -5332,11 +5333,14 @@ async def submit_player_action_via_investigator_ui(
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
         response = service.submit_player_action(
             session_id,
             PlayerActionRequest(
                 actor_id=viewer_id,
                 action_text=action_text,
+                expected_state_version=session.state_version,
+                **player_declaration_audience(session, viewer_id),
             ),
         )
         return _render_investigator_page_from_service(

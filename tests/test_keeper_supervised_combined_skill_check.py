@@ -382,7 +382,7 @@ def test_combined_receipt_preserves_source_visibility_and_is_not_push_luck_or_gr
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper").text
     assert "组合技能 · 一次掷骰 90" in keeper_page
-    assert "当前没有与公开调查员声明关联的最终技能回执" in keeper_page
+    assert "当前没有与公开或同地点调查员声明关联的最终技能回执" in keeper_page
 
 
 def test_standalone_combined_receipt_is_private_to_actor_and_keeper(

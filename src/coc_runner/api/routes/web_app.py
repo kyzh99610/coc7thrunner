@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from coc_runner.domain.investigator_location import investigators_at_scene
+from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -13011,6 +13011,7 @@ def _render_keeper_group_skill_check_controls(
 
     receipt_controls: list[str] = []
     eligible_count = 0
+    local_source_available = False
     for receipt in turn_status.get("rule_check_receipts") or []:
         if not isinstance(receipt, dict):
             continue
@@ -13019,7 +13020,7 @@ def _render_keeper_group_skill_check_controls(
             continue
         source_action_id = str(structured.get("source_player_action_id") or "")
         source_action = pending_action_by_id.get(source_action_id)
-        if source_action is None or source_action.get("visibility_scope") != "public":
+        if source_action is None or source_action.get("visibility_scope") not in {"public", "shared_subset"}:
             continue
         actor_id = str(source_action.get("actor_id") or "")
         actor_name = str(
@@ -13045,6 +13046,7 @@ def _render_keeper_group_skill_check_controls(
             )
         else:
             eligible_count += 1
+            local_source_available |= source_action.get("visibility_scope") == "shared_subset"
         effective_total, effective_outcome = _effective_rule_check_display(structured)
         check_label = str(structured.get("check_label") or "技能")
         check_summary = (
@@ -13077,7 +13079,7 @@ def _render_keeper_group_skill_check_controls(
     elif eligible_count < 2:
         form_html = (
             receipts_html
-            + '<p class="empty">至少需要两名调查员各自完成一份公开技能检定，才能建立多人检定。</p>'
+            + '<p class="empty">至少需要两名同地点调查员各自完成一份技能检定，才能建立多人检定。</p>'
         )
     else:
         form_html = f"""
@@ -13104,13 +13106,13 @@ def _render_keeper_group_skill_check_controls(
             <label>结果叙事
               <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写所选接收者可知的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
             </label>
-            <label class="checkbox-row"><input type="checkbox" name="participants_only" value="true" /> 仅参与调查员可见：结果只告知所选回执的调查员与 Keeper；不勾选则公开给全桌</label>
+            <label class="checkbox-row"><input type="checkbox" name="participants_only" value="true"{" checked" if local_source_available else ""} /> 仅参与调查员可见：若选了同地点小组声明，必须保持勾选；不勾选仅适用于全部公开声明</label>
             <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认参与者位于同一地点、能共同接触同一目标，并明确技能配合与聚合方式</label>
             <button class="button-button secondary" type="submit">确认多人技能检定</button>
           </form>
         """
     if not receipt_controls:
-        form_html = '<p class="empty">当前没有与公开调查员声明关联的最终技能回执。</p>'
+        form_html = '<p class="empty">当前没有与公开或同地点调查员声明关联的最终技能回执。</p>'
     return f"""
       <article id="keeper-group-skill-check-resolution" class="list-card">
         <div class="list-head"><h3>多人技能检定</h3><span class="tag">Keeper 聚合裁定</span></div>
@@ -13404,7 +13406,7 @@ def _clue_discovery_outcome_options(
         outcomes.append(ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD)
     if not (bool(clue.get("core_clue_flag")) and not check_succeeded):
         outcomes.append(ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION)
-    return "".join(
+    return '<option value="">请选择结果与可见范围</option>' + "".join(
         f'<option value="{escape(outcome.value, quote=True)}">'
         f"{escape(labels[outcome])}</option>"
         for outcome in outcomes
@@ -13507,7 +13509,7 @@ def _render_keeper_clue_discovery_resolution_controls(
         source_action = pending_action_by_id.get(source_action_id)
         if (
             source_action is None
-            or source_action.get("visibility_scope") != "public"
+            or source_action.get("visibility_scope") not in {"public", "shared_subset"}
             or source_action_id in pending_draft_source_ids
         ):
             continue
@@ -13636,7 +13638,7 @@ def _render_keeper_clue_discovery_resolution_controls(
     return f"""
       <article id="keeper-clue-discovery-resolution" class="list-card">
         <div class="list-head"><h3>调查行动与线索裁定</h3><span class="tag">Keeper 明确确认</span></div>
-        <p>把公开调查声明、最终确定性检定回执与当前场景的一条线索绑定，一次记录公开、私密、部分 fail-forward 或暂无新信息的结果。</p>
+        <p>把公开或同地点调查声明、最终确定性检定回执与当前场景的一条线索绑定，由 Keeper 明确选择全桌、私密、部分 fail-forward 或暂无新信息的结果。</p>
         <p class="helper">规则锚点：{escape(COC7_CLUE_DISCOVERY_RULE_REFERENCE)}；{escape(COC7_CLUE_DISCOVERY_SHEET_REFERENCE)}；{escape(CLUE_DISCOVERY_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">不会调用 AI、推进游戏内时钟或修改角色数值；完整发现可能按模组确定性规则完成 beat 或解锁后续场景。部分 fail-forward 只公开 Keeper 填写的安全叙事，不泄漏完整隐藏线索正文。</p>
         <div class="card-list">{cards_html}</div>
@@ -13739,7 +13741,7 @@ def _render_keeper_npc_social_resolution_controls(
         source_action = pending_action_by_id.get(source_action_id)
         if (
             source_action is None
-            or source_action.get("visibility_scope") != "public"
+            or source_action.get("visibility_scope") not in {"public", "shared_subset"}
             or source_action_id in pending_draft_source_ids
         ):
             continue
@@ -13814,7 +13816,7 @@ def _render_keeper_npc_social_resolution_controls(
                     <select name="outcome" required>{_npc_social_outcome_options(check_mode)}</select>
                   </label>
                   {stance_control}
-                  <label>公开反应（全桌可见）
+                  <label>NPC 可见反应（分队时仅当时同地点成员可见）
                     <textarea name="public_response" maxlength="600" rows="3" placeholder="只写 NPC 此刻可见、可听的回应；不要写动机、秘密或私密标签。" required></textarea>
                   </label>
                   <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认结合最终检定回执裁定 NPC 反应，并关闭这条玩家声明</label>
@@ -13847,7 +13849,7 @@ def _render_keeper_npc_social_resolution_controls(
     return f"""
       <article id="keeper-npc-social-resolution" class="list-card">
         <div class="list-head"><h3>NPC 社交裁定</h3><span class="tag">Keeper 明确确认</span></div>
-        <p>把调查员的公开声明、确定性技能回执与一个当前在场 NPC 绑定，由 Keeper 决定对方如何回应以及态度是否变化。</p>
+        <p>把调查员的公开或同地点声明、确定性技能回执与一个当前在场 NPC 绑定，由 Keeper 决定对方如何回应以及态度是否变化。</p>
         <p class="helper">规则锚点：{escape(COC7_NPC_SOCIAL_RULE_REFERENCE)}；{escape(COC7_NPC_SOCIAL_SHEET_REFERENCE)}；{escape(NPC_SOCIAL_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">取悦（魅惑）、话术、恐吓和说服可影响合作或机会，但不抹除 NPC 动机与边界；心理学只提供洞察。不会自动公开线索、切换场景、推进时间、调用 AI 或修改角色数值。</p>
         <div class="card-list">{cards_html}</div>
@@ -22901,7 +22903,7 @@ def _render_investigator_free_action_form(
           <textarea name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
         <button class="button-button" type="submit">提交行动给 Keeper</button>
-        <p class="helper">提交后行动声明会进入会话时间线；结果仍需 Keeper 明确裁定。Keeper 可选择纯人工叙事，也可另行准备待审草稿。</p>
+        <p class="helper">未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
 
@@ -28284,7 +28286,7 @@ async def web_app_investigator_action(
                 action_text=action_text,
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
-                visibility_scope=VisibilityScope.PUBLIC,
+                **player_declaration_audience(session, viewer_id),
             ),
         )
         if demo_session:

@@ -25,6 +25,17 @@ class SceneEventAudience(TypedDict):
     visible_to: list[str]
 
 
+def player_declaration_audience(session: SessionState, actor_id: str) -> SceneEventAudience:
+    """Freeze the actor's local witnesses when a split-party action is declared."""
+    scene = investigator_scene(session, actor_id)
+    if not session.investigator_scenes:
+        return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
+    return {
+        "visibility_scope": VisibilityScope.SHARED_SUBSET,
+        "visible_to": list(investigators_at_scene(session, scene.scene_id)),
+    }
+
+
 def scene_event_audience(session: SessionState) -> SceneEventAudience:
     """Freeze local witnesses when recording a conflict, not when reading history."""
     witnesses = list(investigators_at_scene(session))
