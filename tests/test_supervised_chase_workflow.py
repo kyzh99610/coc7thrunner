@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import coc_runner.application.session_service as session_service_module
-from coc_runner.domain.chase import ChaseDifficulty, ChaseStatus
+from coc_runner.domain.chase import ChaseDifficulty, ChaseRulesProfile, ChaseStatus
 from coc_runner.domain.dice import D100Roll, RollOutcome
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -136,6 +136,14 @@ def test_keeper_starts_public_safe_chase_with_derived_movement_rates(
     ).json()
     assert keeper_view["chase_context"] == investigator_view["chase_context"]
     assert "keeper_notes" not in str(investigator_view["chase_context"])
+
+    bystander_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-3"
+    )
+    assert bystander_page.status_code == 200
+    assert "旁观" in bystander_page.text
+    assert "你不是本场追逐者" in bystander_page.text
+    assert "SECRET_CHASE_TRUTH" not in bystander_page.text
 
 
 def test_two_investigators_act_once_per_round_and_keeper_confirms_caught_candidate(
@@ -414,8 +422,10 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_before.status_code == 200
     assert "追逐流程" in keeper_before.text
-    assert "开始定位式追逐" in keeper_before.text
-    assert "系统确定性计算调整后 MOV、位置、行动点、DEX 顺序与障碍结果" in keeper_before.text
+    assert 'name="rules_profile"' in keeper_before.text
+    assert f'<option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>' in keeper_before.text
+    assert "房规默认简化追逐" in keeper_before.text
+    assert "开始追逐" in keeper_before.text
 
     start_response = client.post(
         f"/app/sessions/{session_id}/keeper/chase/start",
@@ -435,6 +445,9 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     assert "已建立 Keeper 监督的追逐" in start_response.text
     assert "携箱逃客" in start_response.text
     assert "等待玩家行动" in start_response.text
+    assert "规则模式：legacy_gap（房规简化追逐）" in start_response.text
+    assert "不使用 DEX 顺序或行动点" in start_response.text
+    assert _get_snapshot(client, session_id)["chase_context"]["rules_profile"] == "legacy_gap"
 
     investigator_before = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
@@ -444,6 +457,10 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     assert "由你选择本轮使用的技能" in investigator_before.text
     assert "进行本轮追逐检定" in investigator_before.text
     assert "跃过积水木箱" in investigator_before.text
+    assert "房规简化追逐" in investigator_before.text
+    assert "每轮选择一次关键技能检定" in investigator_before.text
+    assert "AP 1/1" not in investigator_before.text
+    assert "先做速度检定，再按 DEX 顺序" not in investigator_before.text
     assert "SECRET_CHASE_TRUTH" not in investigator_before.text
 
     _fixed_rolls(

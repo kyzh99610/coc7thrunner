@@ -18165,26 +18165,34 @@ def _render_keeper_chase_controls(
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-          <input type="hidden" name="rules_profile" value="{ChaseRulesProfile.POSITIONED_COC7.value}" />
-          <label>追逐目标<select name="quarry_id">{option_html}</select></label>
-          <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
-          <label>目标 DEX<input name="quarry_dexterity" type="number" min="1" max="99" value="50" required /></label>
-          <label>目标速度检定结果
-            <select name="quarry_speed_check_adjustment">
-              <option value="0">通常 / 困难成功：MOV 不变</option>
-              <option value="1">极难 / 大成功：MOV +1</option>
-              <option value="-1">失败 / 大失败：MOV -1</option>
+          <label>追逐规则
+            <select name="rules_profile">
+              <option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>简化追逐（房规默认：阶段目标 / 风险节点 / 关键检定）</option>
+              <option value="{ChaseRulesProfile.POSITIONED_COC7.value}">完整定位式追逐（仅本场需要时选择）</option>
             </select>
           </label>
+          <label>追逐目标<select name="quarry_id">{option_html}</select></label>
+          <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
           <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
           <label>逃脱边界<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
           <label>安全轮数上限<input name="max_rounds" type="number" min="1" max="20" value="6" required /></label>
-          <label>场地要素
-            <select name="obstacle_kind">
-              <option value="{ChaseObstacleKind.HAZARD.value}">险境：失败仍可越过，但损失 1D3 行动点</option>
-              <option value="{ChaseObstacleKind.BARRIER.value}">障碍：失败会停在前一格</option>
-            </select>
-          </label>
+          <details>
+            <summary>完整定位式追逐专用设置</summary>
+            <label>目标 DEX<input name="quarry_dexterity" type="number" min="1" max="99" value="50" /></label>
+            <label>目标速度检定结果
+              <select name="quarry_speed_check_adjustment">
+                <option value="0">通常 / 困难成功：MOV 不变</option>
+                <option value="1">极难 / 大成功：MOV +1</option>
+                <option value="-1">失败 / 大失败：MOV -1</option>
+              </select>
+            </label>
+            <label>场地要素
+              <select name="obstacle_kind">
+                <option value="{ChaseObstacleKind.HAZARD.value}">险境：失败仍可越过，但损失 1D3 行动点</option>
+                <option value="{ChaseObstacleKind.BARRIER.value}">障碍：失败会停在前一格</option>
+              </select>
+            </label>
+          </details>
           <label>障碍难度
             <select name="difficulty">
               <option value="regular">普通</option>
@@ -18192,11 +18200,12 @@ def _render_keeper_chase_controls(
               <option value="extreme">极难</option>
             </select>
           </label>
-          <label>当前障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
-          <p class="helper">当前主持地点的真人调查员（目标本人除外）先亲自进行 CON 速度检定；系统再按调整后 MOV 分配位置与行动点，并按 DEX 排序。默认领先 2 格，可由 Keeper 按开场距离调整。</p>
-          <p class="helper">追逐中的速度、险境与障碍检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
-          <p class="helper">规则口径：{escape(COC7_CHASE_RULE_REFERENCE)}；人物字段：{escape(COC7_CHASE_SHEET_REFERENCE)}。</p>
-          <button class="button-button secondary" type="submit">开始定位式追逐</button>
+          <label>当前风险节点 / 关键障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
+          <p class="helper">房规默认简化追逐：Keeper 先说明阶段目标与风险节点；每名追逐者每轮选择一次关键技能检定，系统记录距离变化，追上或逃脱仍由 Keeper 确认。阶段切换由 Keeper 主持，不会自动改写当前障碍；此模式不使用 CON 速度检定、DEX 顺序或行动点。</p>
+          <p class="helper">如本场需要完整追逐，请明确选择定位式规则并展开专用设置；真人调查员随后进行 CON 速度检定，系统分配位置与行动点并按 DEX 排序。</p>
+          <p class="helper">追逐检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
+          <p class="helper">规则口径：house_rules.md §8.2（默认简化）；完整模式参照 {escape(COC7_CHASE_RULE_REFERENCE)}；人物字段：{escape(COC7_CHASE_SHEET_REFERENCE)}。</p>
+          <button class="button-button secondary" type="submit">开始追逐</button>
         </form>
         """
         if not start_disabled_reason
@@ -18212,7 +18221,7 @@ def _render_keeper_chase_controls(
         return f"""
           <article id="keeper-chase-control" class="list-card">
             <div class="list-head"><h3>追逐流程</h3><span class="tag">Keeper supervised</span></div>
-            <p>系统确定性计算调整后 MOV、位置、行动点、DEX 顺序与障碍结果；追上、逃脱及任何伤害叙事仍由 Keeper 最终确认。</p>
+            <p>默认按房规 §8.2 进行简化追逐；只有本场需要时才选完整定位式规则。追上、逃脱及任何伤害叙事仍由 Keeper 最终确认。</p>
             {previous_result}
             {start_form}
           </article>
@@ -18497,6 +18506,24 @@ def _render_keeper_chase_controls(
         </form>
         """
     )
+    mode_label = "完整定位式追逐" if positioned else "房规简化追逐"
+    if positioned:
+        target_summary = (
+            f"基础 MOV {escape(str(chase.get('quarry_movement_rate') or '—'))} / "
+            f"调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or '—'))} / "
+            f"DEX {escape(str(chase.get('quarry_dexterity') or '—'))} / "
+            f"位置 {escape(str(chase.get('quarry_position') or 0))}"
+        )
+        turn_summary = f"""
+          <li>当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待全部 CON 速度检定'))}</li>
+          <li>DEX 顺序：{escape(' → '.join(str(actor_id) for actor_id in chase.get('turn_order_actor_ids') or []) or '待速度检定完成')}</li>
+          <li>DEX 平手对抗记录：{escape(str(len(chase.get('dexterity_tie_break_history') or [])))} 次掷骰</li>
+        """
+        rules_reference = COC7_CHASE_RULE_REFERENCE
+    else:
+        target_summary = f"MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}"
+        turn_summary = "<li>每名追逐者每轮一次关键检定；不使用 DEX 顺序或行动点。</li>"
+        rules_reference = "house_rules.md §8.2（简化追逐）"
     return f"""
       <article id="keeper-chase-control" class="list-card">
         <div class="list-head">
@@ -18504,15 +18531,13 @@ def _render_keeper_chase_controls(
           <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
         </div>
         <ul class="meta-list">
-          <li>规则模式：{escape(rules_profile)}</li>
-          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（基础 MOV {escape(str(chase.get('quarry_movement_rate') or '—'))} / 调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or '—'))} / DEX {escape(str(chase.get('quarry_dexterity') or '—'))} / 位置 {escape(str(chase.get('quarry_position') or 0))}）</li>
+          <li>规则模式：{escape(rules_profile)}（{mode_label}）</li>
+          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（{target_summary}）</li>
           <li>当前距离：{escape(str(chase.get('current_gap') or 0))} / 逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</li>
           <li>场地要素：{escape(obstacle_summary)}</li>
-          <li>当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待全部 CON 速度检定'))}</li>
-          <li>DEX 顺序：{escape(' → '.join(str(actor_id) for actor_id in chase.get('turn_order_actor_ids') or []) or '待速度检定完成')}</li>
-          <li>DEX 平手对抗记录：{escape(str(len(chase.get('dexterity_tie_break_history') or [])))} 次掷骰</li>
+          {turn_summary}
           <li>状态：{escape(chase_status)}</li>
-          <li>规则来源：{escape(COC7_CHASE_RULE_REFERENCE)}</li>
+          <li>规则来源：{escape(rules_reference)}</li>
           <li>人物卡来源：{escape(COC7_CHASE_SHEET_REFERENCE)}</li>
         </ul>
         <ul class="meta-list">{pursuer_lines}</ul>
@@ -18853,20 +18878,44 @@ def _render_investigator_chase_controls(
             f"{chase.get('obstacle_label') or '—'} · 难度 "
             f"{chase.get('difficulty') or 'regular'}"
         )
+    if positioned:
+        chase_intro = "先做速度检定，再按 DEX 顺序使用行动点移动；追上、逃脱及伤害由 Keeper 最终确认。"
+        target_detail = (
+            f"调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or chase.get('quarry_movement_rate') or '—'))} "
+            f"· 位置 {escape(str(chase.get('quarry_position') or 0))}"
+        )
+        own_status = f"位置 {escape(str((pursuer or {}).get('position') or 0))}"
+        own_detail = (
+            f"调整后 MOV {escape(str((pursuer or {}).get('adjusted_movement_rate') or (pursuer or {}).get('movement_rate') or '—'))} "
+            f"· AP {escape(str((pursuer or {}).get('movement_actions_remaining') or 0))}/"
+            f"{escape(str((pursuer or {}).get('movement_actions_per_round') or 0))}"
+        )
+        turn_detail = f"当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待速度检定'))}"
+        rules_reference = COC7_CHASE_RULE_REFERENCE
+    else:
+        chase_intro = "房规简化追逐：按 Keeper 说明的阶段目标与风险节点，每轮选择一次关键技能检定；追上、逃脱及伤害由 Keeper 最终确认。"
+        target_detail = f"MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}"
+        own_status = "旁观" if pursuer is None else "已行动" if acted else "等待行动"
+        own_detail = (
+            f"MOV {escape(str(pursuer.get('movement_rate') or '—'))} · 本轮一次关键检定"
+            if pursuer is not None else "你不是本场追逐者"
+        )
+        turn_detail = "每名追逐者每轮一次检定；不使用 DEX 顺序或行动点"
+        rules_reference = "house_rules.md §8.2（简化追逐）"
     return f"""
       <section id="investigator-chase-control" class="surface">
         <div class="surface-header">
-          <div><h2>追逐现场</h2><p>先做速度检定，再按 DEX 顺序使用行动点移动；追上、逃脱及伤害由 Keeper 最终确认。</p></div>
+          <div><h2>追逐现场</h2><p>{chase_intro}</p></div>
           <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
         </div>
         <div class="metric-grid">
-          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or chase.get('quarry_movement_rate') or '—'))} · 位置 {escape(str(chase.get('quarry_position') or 0))}</span></article>
+          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>{target_detail}</span></article>
           <article class="metric"><p class="metric-label">当前距离</p><strong>{escape(str(chase.get('current_gap') or 0))}</strong><span>逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</span></article>
-          <article class="metric"><p class="metric-label">你的追逐状态</p><strong>位置 {escape(str((pursuer or {}).get('position') or 0))}</strong><span>调整后 MOV {escape(str((pursuer or {}).get('adjusted_movement_rate') or (pursuer or {}).get('movement_rate') or '—'))} · AP {escape(str((pursuer or {}).get('movement_actions_remaining') or 0))}/{escape(str((pursuer or {}).get('movement_actions_per_round') or 0))}</span></article>
+          <article class="metric"><p class="metric-label">你的追逐状态</p><strong>{own_status}</strong><span>{own_detail}</span></article>
         </div>
         <p>场地要素：{escape(obstacle_line)}</p>
-        <p class="helper">规则模式：{escape(rules_profile)} · 当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待速度检定'))}</p>
-        <p class="helper">{escape(COC7_CHASE_RULE_REFERENCE)} · {escape(COC7_CHASE_SHEET_REFERENCE)}</p>
+        <p class="helper">规则模式：{escape(rules_profile)} · {turn_detail}</p>
+        <p class="helper">{escape(rules_reference)} · {escape(COC7_CHASE_SHEET_REFERENCE)}</p>
         {action_html}
       </section>
     """

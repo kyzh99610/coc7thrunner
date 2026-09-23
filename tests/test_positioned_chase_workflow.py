@@ -831,12 +831,14 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_before.status_code == 200
-    assert 'name="rules_profile" value="positioned_coc7"' in keeper_before.text
+    assert '<option value="positioned_coc7">完整定位式追逐' in keeper_before.text
+    assert '<option value="legacy_gap" selected>简化追逐' in keeper_before.text
+    assert "完整定位式追逐专用设置" in keeper_before.text
     assert "目标 DEX" in keeper_before.text
     assert "目标速度检定结果" in keeper_before.text
     assert "险境：失败仍可越过" in keeper_before.text
     assert 'name="starting_lead" type="number" min="1" max="19" value="2"' in keeper_before.text
-    assert "追逐中的速度、险境与障碍检定不能孤注一掷" in keeper_before.text
+    assert "追逐检定不能孤注一掷" in keeper_before.text
     assert "STR/DEX/SIZ/MOV" in keeper_before.text
 
     started = client.post(
