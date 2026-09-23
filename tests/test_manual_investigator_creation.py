@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from coc_runner.api.routes.web_app import (
     _build_manual_investigator_draft_from_form,
     _default_manual_investigator_form_values,
+    _investigator_skill_options,
+    _render_investigator_check_reference,
 )
 from coc_runner.application.investigator_creation import (
     MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
@@ -1253,6 +1255,15 @@ def test_manual_card_initializes_session_and_isolates_private_character_fields(
     peer_html = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     ).text
+    owner_html = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    ).text
+    assert 'id="investigator-check-reference"' in owner_html
+    assert "<strong>侦查</strong> · 普通 70 · 困难 35 · 极难 14" in owner_html
+    assert "<strong>敏捷</strong> · 普通 65 · 困难 32 · 极难 13" in owner_html
+    assert "当前可用；幕间恢复由 Keeper 开启" in owner_html
+    assert "house_rules.md 6.1" in owner_html
+    assert "当前 campaign 的人工裁定优先" in owner_html
     for forbidden in (
         "PLAYER-PRIVATE-WEB-NOTE",
         "KEEPER-ONLY-WEB-SECRET",
@@ -1260,6 +1271,30 @@ def test_manual_card_initializes_session_and_isolates_private_character_fields(
     ):
         assert forbidden not in peer_payload
         assert forbidden not in peer_html
+
+
+def test_investigator_check_reference_uses_current_skill_and_escapes_names() -> None:
+    skills = _investigator_skill_options(
+        {"character": {"skills": {"侦查": 70}}},
+        {
+            "skill_baseline": {
+                "侦查": 83,
+                "克苏鲁神话": 0,
+                "<script>alert(1)</script>": 20,
+            }
+        },
+    )
+
+    html = _render_investigator_check_reference(
+        attributes=[("dexterity", "敏捷", 65)],
+        skills=skills,
+    )
+
+    assert "<strong>侦查</strong> · 普通 83 · 困难 41 · 极难 16" in html
+    assert "<strong>敏捷</strong> · 普通 65 · 困难 32 · 极难 13" in html
+    assert "<strong>克苏鲁神话</strong> · 当前 0，暂无可用检定阈值" in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<script>" not in html
 
 
 def test_four_distinct_manual_cards_form_a_complementary_party(

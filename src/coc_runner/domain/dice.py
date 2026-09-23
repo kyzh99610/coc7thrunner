@@ -70,21 +70,27 @@ class D100Roll(BaseModel):
     outcome: RollOutcome
 
 
+def d100_success_thresholds(target: int) -> tuple[int, int, int]:
+    """Return regular, hard, and extreme targets used by the dice engine."""
+    if target < 1:
+        raise ValueError("target must be positive")
+    return target, max(1, target // 2), max(1, target // 5)
+
+
 def evaluate_d100_roll(total: int, target: int) -> RollOutcome:
     if not 1 <= total <= 100:
         raise ValueError("d100 total must be between 1 and 100")
-    if target < 1:
-        raise ValueError("target must be positive")
+    normal, hard, extreme = d100_success_thresholds(target)
 
     if total == 1:
         return RollOutcome.CRITICAL_SUCCESS
     if total == 100 or (total >= 96 and target < 50):
         return RollOutcome.FUMBLE
-    if total <= max(1, target // 5):
+    if total <= extreme:
         return RollOutcome.EXTREME_SUCCESS
-    if total <= max(1, target // 2):
+    if total <= hard:
         return RollOutcome.HARD_SUCCESS
-    if total <= target:
+    if total <= normal:
         return RollOutcome.SUCCESS
     return RollOutcome.FAILURE
 

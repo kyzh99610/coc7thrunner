@@ -344,6 +344,9 @@ def test_review_updates_only_future_sessions_and_preserves_secret_scoping(client
         assert values["campaign_notes"] not in page.text
         assert values["review_note"] not in page.text
     owner = client.get(f"/app/sessions/{new_session}/investigator/investigator-1")
+    assert owner.status_code == 200
+    assert "暂无可用检定阈值" in owner.text
+    assert " (0)</option>" not in owner.text
     assert values["campaign_notes"] in owner.text
     assert values["secrets"] not in owner.text
 

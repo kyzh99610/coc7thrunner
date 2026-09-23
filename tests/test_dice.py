@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -8,6 +10,7 @@ from coc_runner.domain.dice import (
     OpposedCheckResolution,
     RollOutcome,
     compute_damage_bonus_expression,
+    d100_success_thresholds,
     evaluate_d100_roll,
     evaluate_heavy_wound,
     evaluate_melee_attack_resolution,
@@ -37,6 +40,16 @@ def test_d100_roll_classification_matches_thresholds() -> None:
     assert evaluate_d100_roll(total=55, target=60) == RollOutcome.SUCCESS
     assert evaluate_d100_roll(total=88, target=60) == RollOutcome.FAILURE
     assert evaluate_d100_roll(total=100, target=60) == RollOutcome.FUMBLE
+
+
+def test_character_sheet_d100_thresholds_match_engine_for_odd_and_low_values() -> None:
+    assert d100_success_thresholds(65) == (65, 32, 13)
+    assert d100_success_thresholds(1) == (1, 1, 1)
+    assert evaluate_d100_roll(total=13, target=65) == RollOutcome.EXTREME_SUCCESS
+    assert evaluate_d100_roll(total=32, target=65) == RollOutcome.HARD_SUCCESS
+    assert evaluate_d100_roll(total=65, target=65) == RollOutcome.SUCCESS
+    with pytest.raises(ValueError, match="target must be positive"):
+        d100_success_thresholds(0)
 
 
 def test_attack_resolution_helpers_keep_authoritative_hit_and_defense_logic_local() -> None:

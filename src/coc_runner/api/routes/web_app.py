@@ -208,6 +208,7 @@ from coc_runner.domain.development import (
     COC7_DEVELOPMENT_RULE_REFERENCE,
     cthulhu_mythos_skill_value,
 )
+from coc_runner.domain.dice import d100_success_thresholds
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
     COC7_CHASE_CONFLICT_SHEET_REFERENCE,
@@ -1885,7 +1886,7 @@ def _investigator_first_aid_skill_options(
             participant,
             own_character_state,
         )
-        if skill_name in {"急救", "医学"}
+        if skill_name in {"急救", "医学"} and skill_value > 0
     ]
 
 
@@ -1913,6 +1914,43 @@ def _investigator_attribute_options(
         for attribute_name, label in pairs
         if attribute_name in attributes
     ]
+
+
+def _render_investigator_check_reference(
+    *,
+    attributes: list[tuple[str, str, int]],
+    skills: list[tuple[str, int]],
+) -> str:
+    if not attributes and not skills:
+        return ""
+
+    def rows(items: list[tuple[str, int]]) -> str:
+        rendered: list[str] = []
+        for name, value in items:
+            if value == 0:
+                rendered.append(
+                    f"<li><strong>{escape(name)}</strong> · 当前 0，暂无可用检定阈值</li>"
+                )
+                continue
+            normal, hard, extreme = d100_success_thresholds(value)
+            rendered.append(
+                "<li>"
+                f"<strong>{escape(name)}</strong> · "
+                f"普通 {normal} · 困难 {hard} · 极难 {extreme}"
+                "</li>"
+            )
+        return "".join(rendered)
+
+    attribute_rows = rows([(label, value) for _, label, value in attributes])
+    skill_rows = rows(skills)
+    return f"""
+      <details id="investigator-check-reference">
+        <summary class="collapsible-summary">人物卡检定速查 · {len(attributes)} 项属性 / {len(skills)} 项技能</summary>
+        <p class="helper">普通、困难、极难为 d100 掷骰上限；成功等级由规则引擎记录，重要解释由 Keeper 复核，当前 campaign 的人工裁定优先。依据核心规则书第 3 章、空白人物卡与 house_rules.md 6.1，显示当前人物卡数值。</p>
+        {f'<h4>属性</h4><ul class="meta-list">{attribute_rows}</ul>' if attribute_rows else ''}
+        {f'<h4>技能</h4><ul class="meta-list">{skill_rows}</ul>' if skill_rows else ''}
+      </details>
+    """
 
 
 def _investigator_target_options(participants: list[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -6834,7 +6872,7 @@ def _character_snapshot(
         <article class="metric">
           <p class="metric-label">幸运</p>
           <strong>{escape(str(state.get('current_luck', '—')))}</strong>
-          <span>不可恢复的当前余额</span>
+          <span>当前可用；幕间恢复由 Keeper 开启</span>
         </article>
       </div>
       <div class="pill-row">{''.join(status_tags)}</div>
@@ -24169,6 +24207,9 @@ def _render_investigator_workspace_page(
         view.get("session_status") or view.get("status") or SessionStatus.PLANNED.value
     )
     skill_options = _investigator_skill_options(participant, own_character_state)
+    rollable_skill_options = [
+        (name, value) for name, value in skill_options if value > 0
+    ]
     attribute_options = _investigator_attribute_options(participant)
     first_aid_target_options = _investigator_target_options(participants)
     first_aid_skill_options = _investigator_first_aid_skill_options(
@@ -24278,6 +24319,7 @@ def _render_investigator_workspace_page(
                 </div>
               </div>
               {_character_snapshot(participant, own_character_state)}
+              {_render_investigator_check_reference(attributes=attribute_options, skills=skill_options)}
               <ul class="meta-list">
                 <li>当前场景：{escape(str(current_scene.get('title') or '未知场景'))}</li>
                 <li>职业：{escape(str((participant.get('character') or {}).get('occupation') or '调查员'))}</li>
@@ -24304,7 +24346,7 @@ def _render_investigator_workspace_page(
                 viewer_id=viewer_id,
                 view=view,
                 participant=participant,
-                skill_options=skill_options,
+                skill_options=rollable_skill_options,
                 session_status=session_status,
             )}
             <section id="investigator-action-tools" class="surface">
@@ -24342,7 +24384,7 @@ def _render_investigator_workspace_page(
                   {_render_investigator_skill_form(
                       session_id=session_id,
                       viewer_id=viewer_id,
-                      skill_options=skill_options,
+                      skill_options=rollable_skill_options,
                       session_status=session_status,
                       state_version=int(view.get('state_version') or 0),
                       demo_round_token=str(
