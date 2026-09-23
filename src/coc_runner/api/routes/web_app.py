@@ -9204,8 +9204,47 @@ def _normalize_manual_investigator_form_values(
             values["skill_grid_overflow"] = "true"
     if values["skill_entry_mode"] == "grid" and grid_indexes:
         values["skill_grid_row_count"] = str(max(grid_indexes) + 1)
+        unresolved = _fill_manual_investigator_skill_grid_bases(
+            values, grid_indexes
+        )
+        if unresolved:
+            values["skill_grid_unresolved_base"] = "、".join(unresolved[:5])
         values["skills_text"] = _manual_investigator_skill_grid_text(values)
     return values
+
+
+def _fill_manual_investigator_skill_grid_bases(
+    values: dict[str, str], row_indexes: set[int]
+) -> list[str]:
+    try:
+        attributes = CharacterAttributes.model_validate(
+            {
+                name: int(values[f"attribute_{name}"])
+                for name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+            }
+        )
+    except (KeyError, TypeError, ValueError, ValidationError):
+        return []
+    unresolved: list[str] = []
+    for index in sorted(row_indexes):
+        name = values.get(f"skill_row_{index}_name", "").strip()
+        base_key = f"skill_row_{index}_base"
+        if not name:
+            continue
+        for field in ("occupation", "interest"):
+            points_key = f"skill_row_{index}_{field}"
+            if not values.get(points_key, "").strip():
+                values[points_key] = "0"
+        if values.get(base_key, "").strip():
+            continue
+        expectation = resolve_expected_skill_base_value(
+            name, attributes=attributes
+        )
+        if expectation is None:
+            unresolved.append(name[:120])
+        else:
+            values[base_key] = str(expectation.expected_base_value)
+    return unresolved
 
 
 def _manual_investigator_skill_grid_text(values: Mapping[str, str]) -> str:
@@ -9218,6 +9257,9 @@ def _manual_investigator_skill_grid_text(values: Mapping[str, str]) -> str:
         interest = str(values.get(f"skill_row_{index}_interest") or "").strip()
         if not name and all(value in {"", "0"} for value in (base, occupation, interest)):
             continue
+        if name:
+            occupation = occupation or "0"
+            interest = interest or "0"
         lines.append(f"{name}={base}+{occupation}+{interest}")
     return "\n".join(lines)
 
@@ -9415,6 +9457,18 @@ def _build_manual_investigator_draft_from_form(
                 code="manual_character_skill_grid_overflow",
                 message="技能填写超过 60 行，请删减后再预览或保存。",
                 field_name="skill_grid_row_count",
+            )
+        )
+    if values.get("skill_grid_unresolved_base"):
+        raise ValueError(
+            _manual_investigator_error(
+                code="manual_character_skill_base_not_recognized",
+                message=(
+                    "无法自动识别以下技能的初始值："
+                    f"{values['skill_grid_unresolved_base']}。"
+                    "请按空白人物卡填写初始值，或由 Keeper 核对自定义专业技能。"
+                ),
+                field_name="skills_text",
             )
         )
     if (
@@ -9925,11 +9979,21 @@ def _render_manual_investigator_creation_page(
         for template_id, template in ORIGINAL_OCCUPATION_TEMPLATES.items()
     )
     skill_grid_rows = _manual_investigator_skill_grid_rows(values)
+    suggested_skill_names = sorted(
+        set().union(
+            *(template.occupation_skills for template in ORIGINAL_OCCUPATION_TEMPLATES.values())
+        )
+        | {"潜行", "追踪", "法律", "锁匠", "射击（手枪）", "格斗（斗殴）"}
+    )
+    skill_suggestions = "".join(
+        f'<option value="{escape(name, quote=True)}"></option>'
+        for name in suggested_skill_names
+    )
     skill_grid_items = "".join(
         f"""
         <div class="skill-allocation-row">
           <label>技能 {index + 1}
-            <input type="text" name="skill_row_{index}_name" maxlength="120" autocomplete="off"
+            <input type="text" name="skill_row_{index}_name" list="manual-skill-suggestions" maxlength="120" autocomplete="off"
               value="{escape(row['name'], quote=True)}" />
           </label>
           <label>初始
@@ -10085,9 +10149,11 @@ def _render_manual_investigator_creation_page(
               <label>技能填写方式
                 <select name="skill_entry_mode">{skill_entry_mode_options}</select>
               </label>
-              <p class="helper">默认逐项填写，直接修改数字，无需写公式。空白行可添加技能；初始值请对照空白人物卡，系统会复核。至少 3 项、最多 60 项；职业点与兴趣点（INT × 2）分别计入预算。</p>
+              <p class="helper">默认逐项填写，直接修改数字，无需写公式。技能名可从建议中选择；初始值留空时，预览或点击补齐会按空白人物卡规则填写可识别技能。明确填写的初始值不会被悄悄改写；自定义技能仍需 Keeper 核对。至少 3 项、最多 60 项；职业点与兴趣点（INT × 2）分别计入预算。</p>
+              <datalist id="manual-skill-suggestions">{skill_suggestions}</datalist>
               <input type="hidden" name="skill_grid_row_count" value="{len(skill_grid_rows)}" />
               <div class="skill-allocation-list">{skill_grid_items}</div>
+              <button class="button-button secondary" type="submit" name="intent" value="fill_skill_bases" formnovalidate>补齐可识别技能初始值（不保存）</button>
               <button class="button-button secondary" type="submit" name="intent" value="add_skill_rows" formnovalidate>再添加 3 项技能（不保存）</button>
               <details class="collapsible-surface">
                 <summary>高级文本输入（仅选择“高级文本格式”时使用）</summary>
@@ -26461,6 +26527,15 @@ async def web_app_create_manual_investigator(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)
             )
             return _render_manual_investigator_creation_page(form_values=values)
+        if intent == "fill_skill_bases":
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                notice=(
+                    "已补齐可识别技能的空白初始值；请预览并核对，未识别技能需手动填写。"
+                    if values.get("skill_entry_mode") == "grid"
+                    else "请先选择逐项填写，再使用初始值补齐。"
+                ),
+            )
         draft = _build_manual_investigator_draft_from_form(values)
         preview = build_manual_investigator_preview(draft)
         if intent == "preview":
@@ -33528,6 +33603,18 @@ async def web_app_update_manual_investigator(
                 edit_source_id=source_id,
                 expected_fingerprint=expected_fingerprint,
                 previous_skill_rule_override_used=previous_override_used,
+            )
+        if intent == "fill_skill_bases":
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                edit_source_id=source_id,
+                expected_fingerprint=expected_fingerprint,
+                previous_skill_rule_override_used=previous_override_used,
+                notice=(
+                    "已补齐可识别技能的空白初始值；请预览并核对，未识别技能需手动填写。"
+                    if values.get("skill_entry_mode") == "grid"
+                    else "请先选择逐项填写，再使用初始值补齐。"
+                ),
             )
         draft = _build_manual_investigator_draft_from_form(values)
         if manual_investigator_source_id(draft.creation_request_id) != source_id:

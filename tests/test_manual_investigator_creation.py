@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -636,6 +637,8 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
     assert 'name="skill_row_0_interest"' in html
     assert 'name="skill_entry_mode"' in html
     assert 'value="add_skill_rows" formnovalidate' in html
+    assert 'value="fill_skill_bases" formnovalidate' in html
+    assert 'id="manual-skill-suggestions"' in html
 
 
 def test_manual_investigator_preview_displays_shotgun_damage_and_range_bands(
@@ -1504,3 +1507,78 @@ def test_manual_builder_grid_escapes_untrusted_skill_name(
     assert response.status_code == 200
     assert "<script>alert(1)</script>" not in response.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text
+
+
+def test_manual_builder_fills_known_skill_base_and_saves_interest_skill(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher", confirmed=True))
+    index = int(values["skill_grid_row_count"]) - 3
+    values[f"skill_row_{index}_name"] = "潜行"
+    values[f"skill_row_{index}_interest"] = "10"
+
+    filled = client.post(
+        "/app/investigators/new", data={**values, "intent": "fill_skill_bases"}
+    )
+    assert filled.status_code == 200
+    assert "已补齐可识别技能" in filled.text
+    assert re.search(
+        rf'name="skill_row_{index}_base"[^>]*value="20"', filled.text
+    )
+
+    saved = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    source = client.app.state.knowledge_service.get_source(
+        saved.headers["location"].rsplit("/", 1)[-1]
+    )
+    assert source.character_sheet_extraction is not None
+    assert source.character_sheet_extraction.skills["潜行"] == 30
+
+
+def test_manual_builder_fills_attribute_derived_skill_base(client: TestClient) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher"))
+    index = int(values["skill_grid_row_count"]) - 3
+    values[f"skill_row_{index}_name"] = "闪避"
+    values[f"skill_row_{index}_interest"] = "1"
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "preview"}
+    )
+
+    assert response.status_code == 200
+    assert "闪避：25 基础 + 0 职业 + 1 兴趣" in response.text
+
+
+def test_manual_builder_unknown_skill_base_fails_closed(client: TestClient) -> None:
+    values = _grid_form(_form(confirmed=True))
+    index = int(values["skill_grid_row_count"]) - 3
+    values[f"skill_row_{index}_name"] = "自制未审技能"
+    values[f"skill_row_{index}_interest"] = "1"
+    before = len(client.app.state.knowledge_service.list_sources())
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "save"}
+    )
+
+    assert response.status_code == 400
+    assert "无法自动识别以下技能的初始值" in response.text
+    assert "自制未审技能" in response.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_manual_builder_does_not_silently_correct_explicit_base(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(confirmed=True))
+    values["skill_row_1_base"] = "26"
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "save"}
+    )
+
+    assert response.status_code == 400
+    assert "技能基础值与空白人物卡不一致" in response.text
