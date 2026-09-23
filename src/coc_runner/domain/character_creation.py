@@ -107,60 +107,60 @@ def _skill_key(skill_name: str) -> str:
 
 # Fixed initial values transcribed from the repository blank character sheet.
 # Attribute-derived and specialization skills are resolved separately below.
+_STANDARD_SKILL_BASES_BY_NAME: dict[str, int] = {
+    "会计": 5,
+    "人类学": 1,
+    "估价": 5,
+    "考古学": 1,
+    "取悦": 15,
+    "攀爬": 20,
+    "计算机使用": 5,
+    "计算机使用 Ω": 5,
+    "信用评级": 0,
+    "克苏鲁神话": 0,
+    "Cthulhu Mythos": 0,
+    "乔装": 5,
+    "汽车驾驶": 20,
+    "驾驶（汽车）": 20,
+    "电气维修": 10,
+    "电子学": 1,
+    "电子学 Ω": 1,
+    "话术": 5,
+    "格斗（斗殴）": 25,
+    "射击（手枪）": 20,
+    "急救": 30,
+    "历史": 5,
+    "恐吓": 15,
+    "跳跃": 20,
+    "法律": 5,
+    "图书馆使用": 20,
+    "聆听": 20,
+    "锁匠": 1,
+    "机械维修": 10,
+    "医学": 1,
+    "博物学": 10,
+    "导航": 10,
+    "神秘学": 5,
+    "操作重型机械": 1,
+    "说服": 10,
+    "精神分析": 1,
+    "心理学": 10,
+    "骑术": 5,
+    "妙手": 10,
+    "侦查": 25,
+    "潜行": 20,
+    "游泳": 20,
+    "投掷": 20,
+    "追踪": 10,
+    "驯兽": 5,
+    "潜水": 1,
+    "爆破": 1,
+    "读唇": 1,
+    "催眠": 1,
+    "炮术": 1,
+}
 STANDARD_SKILL_FIXED_BASE_VALUES: dict[str, int] = {
-    _skill_key(name): value
-    for name, value in {
-        "会计": 5,
-        "人类学": 1,
-        "估价": 5,
-        "考古学": 1,
-        "取悦": 15,
-        "攀爬": 20,
-        "计算机使用": 5,
-        "计算机使用 Ω": 5,
-        "信用评级": 0,
-        "克苏鲁神话": 0,
-        "Cthulhu Mythos": 0,
-        "乔装": 5,
-        "汽车驾驶": 20,
-        "驾驶（汽车）": 20,
-        "电气维修": 10,
-        "电子学": 1,
-        "电子学 Ω": 1,
-        "话术": 5,
-        "格斗（斗殴）": 25,
-        "射击（手枪）": 20,
-        "急救": 30,
-        "历史": 5,
-        "恐吓": 15,
-        "跳跃": 20,
-        "法律": 5,
-        "图书馆使用": 20,
-        "聆听": 20,
-        "锁匠": 1,
-        "机械维修": 10,
-        "医学": 1,
-        "博物学": 10,
-        "导航": 10,
-        "神秘学": 5,
-        "操作重型机械": 1,
-        "说服": 10,
-        "精神分析": 1,
-        "心理学": 10,
-        "骑术": 5,
-        "妙手": 10,
-        "侦查": 25,
-        "潜行": 20,
-        "游泳": 20,
-        "投掷": 20,
-        "追踪": 10,
-        "驯兽": 5,
-        "潜水": 1,
-        "爆破": 1,
-        "读唇": 1,
-        "催眠": 1,
-        "炮术": 1,
-    }.items()
+    _skill_key(name): value for name, value in _STANDARD_SKILL_BASES_BY_NAME.items()
 }
 
 _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {
@@ -184,6 +184,26 @@ _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {
         "重武器": 10,
     },
 }
+
+
+def suggested_investigator_skill_names(*, modern_era: bool) -> tuple[str, ...]:
+    names = set(_STANDARD_SKILL_BASES_BY_NAME) - {
+        "Cthulhu Mythos",
+        "克苏鲁神话",
+        "计算机使用",
+        "电子学",
+    }
+    if not modern_era:
+        names -= {"计算机使用 Ω", "电子学 Ω"}
+    names.update(
+        {"闪避", "母语", "外语（拉丁语）", "科学（生物学）", "艺术/手艺（摄影）"}
+    )
+    names.update(
+        f"{prefix}（{specialization}）"
+        for prefix, specializations in _STANDARD_SPECIALIZATION_BASE_VALUES.items()
+        for specialization in specializations
+    )
+    return tuple(sorted(names))
 
 
 class InvestigatorSkillBaseValueExpectation(BaseModel):

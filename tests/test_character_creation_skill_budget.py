@@ -14,6 +14,7 @@ from coc_runner.domain.character_creation import (
     calculate_personal_interest_skill_point_budget,
     resolve_expected_skill_base_value,
     review_investigator_skill_base_values,
+    suggested_investigator_skill_names,
 )
 from coc_runner.domain.models import CharacterAttributes
 
@@ -173,6 +174,27 @@ def test_unknown_or_unsupported_specialization_has_no_guessed_base_value() -> No
         "格斗（自创兵器）",
         attributes=_attributes(),
     ) is None
+
+
+@pytest.mark.parametrize("modern_era", [False, True])
+def test_skill_suggestions_only_include_recognized_allocatable_names(
+    modern_era: bool,
+) -> None:
+    names = suggested_investigator_skill_names(modern_era=modern_era)
+
+    assert names == tuple(sorted(set(names)))
+    assert {"会计", "聆听", "法律", "闪避", "母语", "科学（生物学）"} <= set(
+        names
+    )
+    assert "克苏鲁神话" not in names
+    assert "Cthulhu Mythos" not in names
+    assert ("计算机使用 Ω" in names) is modern_era
+    assert ("电子学 Ω" in names) is modern_era
+    for name in names:
+        assert (
+            resolve_expected_skill_base_value(name, attributes=_attributes())
+            is not None
+        )
 
 
 def test_skill_base_review_blocks_mismatch_and_unknown_until_keeper_override() -> None:

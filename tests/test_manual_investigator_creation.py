@@ -1597,6 +1597,36 @@ def test_manual_builder_shows_skill_budget_before_full_preview(
     assert "查看可投职业点技能" in response.text
 
 
+def test_manual_builder_skill_suggestions_follow_selected_era(
+    client: TestClient,
+) -> None:
+    historical = client.get("/app/investigators/new?preset=archive_researcher")
+    modern_values = _grid_form(_form(preset_id="archive_researcher"))
+    modern_values["era"] = "modern"
+    modern = client.post(
+        "/app/investigators/new",
+        data={**modern_values, "intent": "check_skill_allocation"},
+    )
+
+    assert historical.status_code == modern.status_code == 200
+    historical_options = re.search(
+        r'<datalist id="manual-skill-suggestions">(.*?)</datalist>',
+        historical.text,
+        flags=re.DOTALL,
+    )
+    modern_options = re.search(
+        r'<datalist id="manual-skill-suggestions">(.*?)</datalist>',
+        modern.text,
+        flags=re.DOTALL,
+    )
+    assert historical_options is not None and modern_options is not None
+    for expected in ("会计", "聆听", "法律", "科学（生物学）"):
+        assert f'value="{expected}"' in historical_options.group(1)
+    assert "克苏鲁神话" not in historical_options.group(1)
+    assert "计算机使用 Ω" not in historical_options.group(1)
+    assert 'value="计算机使用 Ω"' in modern_options.group(1)
+
+
 def test_manual_builder_checks_changed_skill_points_without_saving(
     client: TestClient,
 ) -> None:

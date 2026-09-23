@@ -193,6 +193,7 @@ from coc_runner.domain.character_creation import (
     calculate_investigator_skill_point_budget,
     calculate_occupation_skill_point_budget,
     resolve_expected_skill_base_value,
+    suggested_investigator_skill_names,
 )
 from coc_runner.domain.character_age_adjustment import (
     apply_investigator_age_adjustment,
@@ -10065,11 +10066,8 @@ def _render_manual_investigator_creation_page(
         for template_id, template in ORIGINAL_OCCUPATION_TEMPLATES.items()
     )
     skill_grid_rows = _manual_investigator_skill_grid_rows(values)
-    suggested_skill_names = sorted(
-        set().union(
-            *(template.occupation_skills for template in ORIGINAL_OCCUPATION_TEMPLATES.values())
-        )
-        | {"潜行", "追踪", "法律", "锁匠", "射击（手枪）", "格斗（斗殴）"}
+    suggested_skill_names = suggested_investigator_skill_names(
+        modern_era=values.get("era") == "modern"
     )
     skill_suggestions = "".join(
         f'<option value="{escape(name, quote=True)}"></option>'
