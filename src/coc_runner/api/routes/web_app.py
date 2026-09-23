@@ -10,6 +10,7 @@ from coc_runner.api.web_check_prompt import (
 import json
 import os
 import re
+from secrets import randbelow
 from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
@@ -191,6 +192,10 @@ from coc_runner.domain.character_creation import (
     SkillPointBudgetStatus,
     calculate_occupation_skill_point_budget,
     resolve_expected_skill_base_value,
+)
+from coc_runner.domain.character_age_adjustment import (
+    apply_investigator_age_adjustment,
+    rebase_age_derived_skill_allocations,
 )
 from coc_runner.domain.development import (
     COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
@@ -8907,6 +8912,13 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "residence",
     "hometown",
     "starting_luck",
+    "age_strength_loss",
+    "age_constitution_loss",
+    "age_dexterity_loss",
+    "age_size_loss",
+    "age_adjustment_applied",
+    "age_adjustment_applied_age",
+    "age_adjustment_before",
     "occupation_point_formula",
     "occupation_bonus_attribute",
     "occupation_credit_rating_minimum",
@@ -9051,6 +9063,13 @@ def _default_manual_investigator_form_values(
         "residence": "",
         "hometown": "",
         "starting_luck": "50",
+        "age_strength_loss": "0",
+        "age_constitution_loss": "0",
+        "age_dexterity_loss": "0",
+        "age_size_loss": "0",
+        "age_adjustment_applied": "",
+        "age_adjustment_applied_age": "",
+        "age_adjustment_before": "",
         "occupation_point_formula": occupation_formula.value,
         "occupation_bonus_attribute": (
             occupation_bonus_attribute.value
@@ -9105,6 +9124,13 @@ def _manual_investigator_form_values_from_source(
         "residence": draft.residence or "",
         "hometown": draft.hometown or "",
         "starting_luck": str(draft.starting_luck),
+        "age_strength_loss": "0",
+        "age_constitution_loss": "0",
+        "age_dexterity_loss": "0",
+        "age_size_loss": "0",
+        "age_adjustment_applied": "",
+        "age_adjustment_applied_age": "",
+        "age_adjustment_before": "",
         "occupation_point_formula": draft.occupation_point_formula.value,
         "occupation_bonus_attribute": (
             draft.occupation_bonus_attribute.value
@@ -9190,9 +9216,128 @@ def _parse_manual_investigator_integer(
     return parsed
 
 
+def _roll_age_percentile() -> int:
+    return randbelow(100) + 1
+
+
+def _roll_age_d10() -> int:
+    return randbelow(10) + 1
+
+
+def _roll_age_d6() -> int:
+    return randbelow(6) + 1
+
+
+def _apply_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
+    if values.get("age_adjustment_applied") == "confirmed":
+        raise ValueError("年龄补正不可重复应用；请重新选择人物卡起点。")
+    age = _parse_manual_investigator_integer(
+        values, field_name="age", label="年龄", minimum=15, maximum=99
+    )
+    original_attributes = CharacterAttributes.model_validate(
+        {
+            name: _parse_manual_investigator_integer(
+                values,
+                field_name=f"attribute_{name}",
+                label=label,
+                minimum=1,
+                maximum=99,
+            )
+            for name, label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+        }
+    )
+    result = apply_investigator_age_adjustment(
+        age=age,
+        attributes=original_attributes,
+        starting_luck=_parse_manual_investigator_integer(
+            values,
+            field_name="starting_luck",
+            label="幸运",
+            minimum=0,
+            maximum=99,
+        ),
+        strength_loss=_parse_manual_investigator_integer(
+            values, field_name="age_strength_loss", label="STR 减点", minimum=0, maximum=99
+        ),
+        constitution_loss=_parse_manual_investigator_integer(
+            values, field_name="age_constitution_loss", label="CON 减点", minimum=0, maximum=99
+        ),
+        dexterity_loss=_parse_manual_investigator_integer(
+            values, field_name="age_dexterity_loss", label="DEX 减点", minimum=0, maximum=99
+        ),
+        size_loss=_parse_manual_investigator_integer(
+            values, field_name="age_size_loss", label="SIZ 减点", minimum=0, maximum=99
+        ),
+        roll_percentile=_roll_age_percentile,
+        roll_d10=_roll_age_d10,
+        roll_d6=_roll_age_d6,
+    )
+    original_skills_text = values.get("skills_text") or ""
+    updated_allocations = rebase_age_derived_skill_allocations(
+        parse_manual_skill_allocation_lines(original_skills_text),
+        original_attributes=original_attributes,
+        adjusted_attributes=result.attributes,
+    )
+
+    values["age_adjustment_before"] = json.dumps(
+        {
+            "attributes": original_attributes.model_dump(),
+            "starting_luck": values["starting_luck"],
+            "skills_text": original_skills_text,
+        },
+        ensure_ascii=False,
+    )
+    for name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
+        values[f"attribute_{name}"] = str(getattr(result.attributes, name))
+    values["starting_luck"] = str(result.starting_luck)
+    values["skills_text"] = format_manual_skill_allocation_lines(updated_allocations)
+    values["age_adjustment_applied"] = "confirmed"
+    values["age_adjustment_applied_age"] = str(age)
+    values["keeper_review_confirmed"] = ""
+    roll_summary = "、".join(
+        f"{item.percentile}（教育 +{item.gain}）"
+        for item in result.education_rolls
+    ) or "无教育增强检定"
+    luck_summary = (
+        f"；第二次幸运骰 {result.alternate_luck_roll}，取较高结果"
+        if result.alternate_luck_roll is not None
+        else ""
+    )
+    return f"年龄补正已应用；教育增强骰：{roll_summary}{luck_summary}。请核对最终属性和技能后再保存。"
+
+
+def _undo_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
+    if values.get("age_adjustment_applied") != "confirmed":
+        raise ValueError("当前人物卡没有可撤销的年龄补正。")
+    try:
+        before = json.loads(values.get("age_adjustment_before") or "")
+        attributes = CharacterAttributes.model_validate(before["attributes"])
+        starting_luck = int(before["starting_luck"])
+        skills_text = str(before["skills_text"])
+        if not 0 <= starting_luck <= 99:
+            raise ValueError("invalid luck")
+        parse_manual_skill_allocation_lines(skills_text)
+    except (TypeError, KeyError, ValueError, ValidationError) as exc:
+        raise ValueError("年龄补正前的数据不完整；请重新选择人物卡起点。") from exc
+    for name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
+        values[f"attribute_{name}"] = str(getattr(attributes, name))
+    values["starting_luck"] = str(starting_luck)
+    values["skills_text"] = skills_text
+    values["age_adjustment_applied"] = ""
+    values["age_adjustment_applied_age"] = ""
+    values["age_adjustment_before"] = ""
+    values["keeper_review_confirmed"] = ""
+    return "年龄补正已撤销；原始属性、幸运和技能分配已恢复，可修改年龄或减点后重新应用。"
+
+
 def _build_manual_investigator_draft_from_form(
     values: Mapping[str, str],
 ) -> ManualInvestigatorDraft:
+    if (
+        values.get("age_adjustment_applied") == "confirmed"
+        and values.get("age_adjustment_applied_age") != values.get("age")
+    ):
+        raise ValueError("年龄已在补正后改变；请重新选择人物卡起点并应用年龄补正。")
     attributes = {
         attribute_name: _parse_manual_investigator_integer(
             values,
@@ -9629,6 +9774,33 @@ def _render_manual_investigator_creation_page(
         if values.get("keeper_skill_rule_override_confirmed") == "confirmed"
         else ""
     )
+    age_adjustment_action = (
+        '<p class="helper">年龄补正已应用。当前属性是补正后的最终值；保存前仍须 Keeper 复核。</p>'
+        '<button class="button-button secondary" type="submit" name="intent" value="undo_age_adjustment" formnovalidate>撤销年龄补正（不保存）</button>'
+        if values.get("age_adjustment_applied") == "confirmed"
+        else '<button class="button-button secondary" type="submit" name="intent" value="apply_age_adjustment" formnovalidate>应用年龄补正（不保存）</button>'
+    )
+    age_assistant_html = (
+        ""
+        if is_edit
+        else f"""
+        <fieldset>
+          <legend>年龄补正辅助</legend>
+          <input type="hidden" name="age_adjustment_applied" value="{escape(str(values.get('age_adjustment_applied') or ''), quote=True)}" />
+          <input type="hidden" name="age_adjustment_applied_age" value="{escape(str(values.get('age_adjustment_applied_age') or ''), quote=True)}" />
+          <input type="hidden" name="age_adjustment_before" value="{escape(str(values.get('age_adjustment_before') or ''), quote=True)}" />
+          <p class="helper">仅用于新人物卡。上方填写的是未经过年龄补正的属性；先按年龄分配减点，再点击应用。15–19 岁在 STR 与 SIZ 间合计减 5，EDU 减 5，可重掷一次幸运取较高值；20–39 岁只进行 1 次 EDU 增强检定；40 岁以上按年龄段分配 STR / CON / DEX 减点，同时降低 APP 并进行 EDU 增强检定。90 岁以上需 Keeper 手动裁定。</p>
+          <p class="helper">40–49 岁：体能合计减 5、APP 减 5、EDU 检定 2 次；50–59 岁：减 10 / 10、3 次；60–69 岁：减 20 / 15、4 次；70–79 岁：减 40 / 20、4 次；80–89 岁：减 80 / 25、4 次。规则锚点：核心规则书第三章（PDF p25），空白人物卡“年龄补正”。</p>
+          <div class="field-grid">
+            <label>STR 减点<input type="number" name="age_strength_loss" min="0" max="99" value="{escape(str(values.get('age_strength_loss') or '0'), quote=True)}" /></label>
+            <label>CON 减点<input type="number" name="age_constitution_loss" min="0" max="99" value="{escape(str(values.get('age_constitution_loss') or '0'), quote=True)}" /></label>
+            <label>DEX 减点<input type="number" name="age_dexterity_loss" min="0" max="99" value="{escape(str(values.get('age_dexterity_loss') or '0'), quote=True)}" /></label>
+            <label>SIZ 减点（仅 15–19 岁）<input type="number" name="age_size_loss" min="0" max="99" value="{escape(str(values.get('age_size_loss') or '0'), quote=True)}" /></label>
+          </div>
+          {age_adjustment_action}
+        </fieldset>
+        """
+    )
     occupation_formula_options = "".join(
         (
             f'<option value="{escape(formula.value, quote=True)}" '
@@ -9741,6 +9913,7 @@ def _render_manual_investigator_creation_page(
                 </label>
               </div>
             </fieldset>
+            {age_assistant_html}
             <fieldset>
               <legend>技能与装备</legend>
               <div class="field-grid">
@@ -26102,6 +26275,18 @@ async def web_app_create_manual_investigator(
     values = _normalize_manual_investigator_form_values(raw_form)
     intent = _normalize_form_text(raw_form.get("intent")) or "preview"
     try:
+        if intent == "apply_age_adjustment":
+            notice = _apply_manual_investigator_age_adjustment(values)
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                notice=notice,
+            )
+        if intent == "undo_age_adjustment":
+            notice = _undo_manual_investigator_age_adjustment(values)
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                notice=notice,
+            )
         draft = _build_manual_investigator_draft_from_form(values)
         preview = build_manual_investigator_preview(draft)
         if intent == "preview":
