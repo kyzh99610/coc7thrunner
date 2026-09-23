@@ -1328,3 +1328,37 @@ def test_form_parser_keeps_selected_profile_values_and_private_fields() -> None:
     assert draft.player_private_notes == "PLAYER-PRIVATE-WEB-NOTE"
     assert draft.keeper_secret == "KEEPER-ONLY-WEB-SECRET"
     assert draft.keeper_review_confirmed is True
+
+
+def test_manual_builder_previews_and_blocks_template_skill_mismatch(
+    client: TestClient,
+) -> None:
+    values = _form(preset_id="archive_researcher", confirmed=True)
+    values["skills_text"] += "\n急救=30+1+0"
+
+    preview = client.post(
+        "/app/investigators/new", data={**values, "intent": "preview"}
+    )
+    assert preview.status_code == 200
+    assert "职业技能资格审查" in preview.text
+    assert "职业点投向模板外技能：急救" in preview.text
+    assert "预设不匹配，不能保存" in preview.text
+
+    save = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+        follow_redirects=False,
+    )
+    assert save.status_code != 303
+    assert "职业点与原创职业模板不一致" in save.text
+
+
+def test_manual_builder_keeps_template_during_saved_card_edit(
+    client: TestClient,
+) -> None:
+    source_id = _save_manual_card(client, preset_id="archive_researcher")
+    response = client.get(f"/app/knowledge/{source_id}/edit-investigator")
+
+    assert response.status_code == 200
+    assert 'name="occupation_template_id"' in response.text
+    assert 'value="archive_researcher" selected' in response.text

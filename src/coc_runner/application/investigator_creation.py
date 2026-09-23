@@ -30,6 +30,10 @@ from coc_runner.domain.character_creation import (
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
 )
+from coc_runner.domain.investigator_occupation_templates import (
+    OccupationTemplateReview,
+    review_occupation_template,
+)
 from coc_runner.domain.dice import compute_damage_bonus_expression
 from coc_runner.domain.combat import (
     format_melee_damage_profile,
@@ -96,6 +100,7 @@ class ManualInvestigatorDraft(BaseModel):
     investigator_name: str = Field(min_length=1, max_length=80)
     player_name: str | None = Field(default=None, max_length=80)
     occupation: str = Field(min_length=1, max_length=80)
+    occupation_template_id: str | None = Field(default=None, max_length=60)
     era: InvestigatorFinancialEra = InvestigatorFinancialEra.NINETEEN_TWENTIES
     age: int = Field(ge=15, le=99)
     sex: str | None = Field(default=None, max_length=40)
@@ -153,6 +158,7 @@ class ManualInvestigatorDraft(BaseModel):
 
     @field_validator(
         "player_name",
+        "occupation_template_id",
         "sex",
         "residence",
         "hometown",
@@ -215,6 +221,16 @@ class ManualInvestigatorDraft(BaseModel):
             occupation_maximum=self.occupation_credit_rating_maximum,
             keeper_override_used=self.keeper_skill_rule_override,
         )
+        review_occupation_template(
+            template_id=self.occupation_template_id,
+            occupation=self.occupation,
+            formula=self.occupation_point_formula,
+            bonus_attribute=self.occupation_bonus_attribute,
+            credit_minimum=self.occupation_credit_rating_minimum,
+            credit_maximum=self.occupation_credit_rating_maximum,
+            allocations=self.skill_allocations,
+            keeper_override_used=self.keeper_skill_rule_override,
+        )
         return self
 
     @property
@@ -243,6 +259,7 @@ class ManualInvestigatorPreview(BaseModel):
     skill_point_budget: InvestigatorSkillPointBudget
     skill_base_value_review: InvestigatorSkillBaseValueReview
     credit_rating_review: InvestigatorCreditRatingReview
+    occupation_template_review: OccupationTemplateReview
     financial_profile: InvestigatorFinancialProfile | None = None
     skill_count: int = Field(ge=3)
     inventory_count: int = Field(ge=0)
@@ -837,6 +854,7 @@ def manual_investigator_draft_from_source(
         investigator_name=extraction.investigator_name,
         player_name=extraction.player_name,
         occupation=extraction.occupation or "",
+        occupation_template_id=metadata.get("occupation_template_id") or None,
         era=extraction.era,
         age=extraction.age,
         sex=extraction.sex,
@@ -900,6 +918,16 @@ def build_manual_investigator_preview(
         occupation_maximum=draft.occupation_credit_rating_maximum,
         keeper_override_used=draft.keeper_skill_rule_override,
     )
+    occupation_template_review = review_occupation_template(
+        template_id=draft.occupation_template_id,
+        occupation=draft.occupation,
+        formula=draft.occupation_point_formula,
+        bonus_attribute=draft.occupation_bonus_attribute,
+        credit_minimum=draft.occupation_credit_rating_minimum,
+        credit_maximum=draft.occupation_credit_rating_maximum,
+        allocations=draft.skill_allocations,
+        keeper_override_used=draft.keeper_skill_rule_override,
+    )
     financial_profile = (
         calculate_investigator_financial_profile(
             credit_rating=credit_rating_review.credit_rating,
@@ -941,6 +969,7 @@ def build_manual_investigator_preview(
         skill_point_budget=skill_point_budget,
         skill_base_value_review=skill_base_value_review,
         credit_rating_review=credit_rating_review,
+        occupation_template_review=occupation_template_review,
         financial_profile=financial_profile,
         skill_count=len(draft.skills),
         inventory_count=len(draft.starting_inventory),
@@ -1005,6 +1034,14 @@ def build_manual_investigator_source(
                 occupation_maximum=credit_review.occupation_maximum,
                 credit_rating=credit_review.credit_rating,
                 issues=[issue.issue_kind.value for issue in credit_review.issues],
+            )
+        )
+    if not preview.occupation_template_review.save_allowed:
+        raise ValueError(
+            _creation_error(
+                "manual_character_occupation_template_unverified",
+                "职业点与原创职业模板不一致；请修正分配，或由 Keeper 明确覆盖并填写理由。",
+                issues=list(preview.occupation_template_review.issues),
             )
         )
     if preview.financial_profile is None:
@@ -1124,6 +1161,10 @@ def build_manual_investigator_source(
             "spending_level_cents": str(financial_profile.spending_level_cents),
             "spending_level_label": financial_profile.spending_level_label,
             "occupation_point_formula": draft.occupation_point_formula.value,
+            "occupation_template_id": draft.occupation_template_id or "",
+            "occupation_template_review_status": (
+                preview.occupation_template_review.status
+            ),
             "occupation_bonus_attribute": (
                 draft.occupation_bonus_attribute.value
                 if draft.occupation_bonus_attribute is not None
@@ -1260,6 +1301,10 @@ def build_manual_investigator_source(
             "other_assets_label": financial_profile.other_assets_label,
             "spending_level_label": financial_profile.spending_level_label,
             "occupation_point_formula": draft.occupation_point_formula.value,
+            "occupation_template_id": draft.occupation_template_id or "",
+            "occupation_template_review_status": (
+                preview.occupation_template_review.status
+            ),
             "occupation_point_budget": str(preview.skill_point_budget.occupation_budget),
             "occupation_points_spent": str(preview.skill_point_budget.occupation_spent),
             "personal_interest_point_budget": str(

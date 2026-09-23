@@ -197,6 +197,9 @@ from coc_runner.domain.character_age_adjustment import (
     apply_investigator_age_adjustment,
     rebase_age_derived_skill_allocations,
 )
+from coc_runner.domain.investigator_occupation_templates import (
+    ORIGINAL_OCCUPATION_TEMPLATES,
+)
 from coc_runner.domain.development import (
     COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
     COC7_DEVELOPMENT_RULE_REFERENCE,
@@ -8903,6 +8906,7 @@ _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS: tuple[tuple[str, str], ...] = (
 _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "creation_request_id",
     "preset_id",
+    "occupation_template_id",
     "investigator_name",
     "player_name",
     "occupation",
@@ -8954,16 +8958,8 @@ _MANUAL_INVESTIGATOR_PRESET_POINT_FORMULAS: dict[
     str,
     tuple[OccupationPointFormula, OccupationBonusAttribute | None],
 ] = {
-    "field_investigator": (
-        OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2,
-        OccupationBonusAttribute.DEXTERITY,
-    ),
-    "archive_researcher": (OccupationPointFormula.EDUCATION_X4, None),
-    "field_medic": (OccupationPointFormula.EDUCATION_X4, None),
-    "mechanic_driver": (
-        OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2,
-        OccupationBonusAttribute.DEXTERITY,
-    ),
+    template_id: (template.formula, template.bonus_attribute)
+    for template_id, template in ORIGINAL_OCCUPATION_TEMPLATES.items()
 }
 
 
@@ -9054,6 +9050,7 @@ def _default_manual_investigator_form_values(
     values = {
         "creation_request_id": uuid4().hex,
         "preset_id": preset_id,
+        "occupation_template_id": preset_id,
         "investigator_name": "",
         "player_name": "",
         "occupation": str(profile["occupation"]),
@@ -9115,6 +9112,7 @@ def _manual_investigator_form_values_from_source(
     values = {
         "creation_request_id": draft.creation_request_id,
         "preset_id": "",
+        "occupation_template_id": draft.occupation_template_id or "",
         "investigator_name": draft.investigator_name,
         "player_name": draft.player_name or "",
         "occupation": draft.occupation,
@@ -9359,6 +9357,7 @@ def _build_manual_investigator_draft_from_form(
         investigator_name=str(values.get("investigator_name") or ""),
         player_name=str(values.get("player_name") or ""),
         occupation=str(values.get("occupation") or ""),
+        occupation_template_id=str(values.get("occupation_template_id") or ""),
         era=str(values.get("era") or "1920s"),
         age=_parse_manual_investigator_integer(
             values,
@@ -9580,6 +9579,21 @@ def _render_manual_investigator_preview(
     )
     if not credit_issue_items:
         credit_issue_items = "<li>最终信用评级与职业范围及点数投入顺序一致。</li>"
+    template_review = preview.occupation_template_review
+    template_status_label = {
+        "verified": "原创预设职业点已核验",
+        "requires_keeper_override": "预设不匹配，不能保存",
+        "keeper_override": "Keeper 已覆盖预设差异",
+        "custom_keeper_review": "自定义职业，需 Keeper 人工核对",
+    }[template_review.status]
+    template_issue_items = "".join(
+        f"<li>{escape(issue)}</li>" for issue in template_review.issues
+    )
+    template_skill_text = (
+        "、".join(template_review.allowed_skills)
+        if template_review.allowed_skills
+        else "未选择预设；职业技能资格由 Keeper 按所用职业条目核对。"
+    )
     financial = preview.financial_profile
     financial_profile_html = (
         f"""
@@ -9642,6 +9656,15 @@ def _render_manual_investigator_preview(
             <li>兴趣点（INT × 2）：{budget.personal_interest_spent} / {budget.personal_interest_budget}；剩余 {budget.personal_interest_remaining}</li>
             <li>Keeper 技能规则覆盖：{'已启用' if budget.keeper_override_used else '未启用'}</li>
           </ul>
+        </article>
+        <article class="list-card">
+          <div class="list-head">
+            <h3>职业技能资格审查</h3>
+            <span class="tag {'warn' if template_review.issues or template_review.template_id is None else ''}">{escape(template_status_label)}</span>
+          </div>
+          <p>原创预设可投职业点技能：{escape(template_skill_text)}</p>
+          <ul class="meta-list">{template_issue_items or '<li>职业点未投向预设外技能。</li>'}</ul>
+          <p class="helper">兴趣点可投其他普通技能；克苏鲁神话在创建时不能分配。原创预设不是规则书官方职业表；自定义职业由 Keeper 人工复核。</p>
         </article>
         <article class="list-card">
           <div class="list-head">
@@ -9809,6 +9832,12 @@ def _render_manual_investigator_creation_page(
         )
         for formula, label in OCCUPATION_POINT_FORMULA_LABELS.items()
     )
+    occupation_template_options = '<option value="">自定义职业（Keeper 人工核对）</option>' + "".join(
+        f'<option value="{escape(template_id, quote=True)}" '
+        f'{"selected" if values.get("occupation_template_id") == template_id else ""}>'
+        f'{escape(template.occupation)}（原创预设）</option>'
+        for template_id, template in ORIGINAL_OCCUPATION_TEMPLATES.items()
+    )
     occupation_attribute_options = '<option value="">不使用 / EDU × 4</option>' + "".join(
         (
             f'<option value="{escape(attribute.value, quote=True)}" '
@@ -9916,6 +9945,10 @@ def _render_manual_investigator_creation_page(
             {age_assistant_html}
             <fieldset>
               <legend>技能与装备</legend>
+              <label>职业技能资格模板
+                <select name="occupation_template_id">{occupation_template_options}</select>
+              </label>
+              <p class="helper">选择原创预设后，职业点只能投向该模板列出的技能；兴趣点仍可投其他普通技能。若自定义职业或修改了预设职业定义，请选择“自定义职业”，由 Keeper 按实际职业条目逐项核对。预设不是规则书官方职业表。</p>
               <div class="field-grid">
                 <label>职业技能点公式
                   <select name="occupation_point_formula">{occupation_formula_options}</select>
