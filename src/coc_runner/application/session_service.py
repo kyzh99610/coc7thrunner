@@ -573,6 +573,8 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     action_resolved_player_action_ids,
+    expands_source_action_audience,
+    extract_source_player_action_ids,
     inspect_player_turn,
     require_rule_check_adjustment_open,
 )
@@ -19231,6 +19233,11 @@ class SessionService:
                 }
             )
 
+        investigator_ids = {
+            participant.actor_id
+            for participant in session.participants
+            if participant.actor_id != session.keeper_id
+        }
         if request.visibility_scope == VisibilityScope.PUBLIC:
             visible_to: list[str] = []
         elif request.visibility_scope == VisibilityScope.KP_ONLY:
@@ -19241,11 +19248,6 @@ class SessionService:
                 if request.visibility_scope == VisibilityScope.SHARED_SUBSET
                 else [request.recipient_actor_id or ""]
             )
-            investigator_ids = {
-                participant.actor_id
-                for participant in session.participants
-                if participant.actor_id != session.keeper_id
-            }
             if any(actor_id not in investigator_ids for actor_id in recipients):
                 raise ValueError(
                     self._message(
@@ -19255,6 +19257,23 @@ class SessionService:
                     )
                 )
             visible_to = list(recipients)
+
+        if source_player_action_ids:
+            expands_audience = expands_source_action_audience(
+                [pending_action_by_id[source_id] for source_id in source_player_action_ids],
+                result_scope=request.visibility_scope,
+                result_visible_to=visible_to,
+                investigator_ids=investigator_ids,
+            )
+            if expands_audience:
+                if not request.audience_expansion_confirmed:
+                    raise ValueError(
+                        self._message(
+                            "keeper_narration_audience_expansion_unconfirmed",
+                            effective_language,
+                        )
+                    )
+                structured_action["audience_expansion_confirmed"] = True
 
         response = self.submit_manual_action(
             session_id,
@@ -19269,6 +19288,7 @@ class SessionService:
                 visible_to=visible_to,
                 language_preference=effective_language,
             ),
+            _validated_player_resolution=True,
         )
         if source_player_action_ids:
             response.message = (
@@ -21079,6 +21099,8 @@ class SessionService:
         self,
         session_id: str,
         request: ManualActionRequest,
+        *,
+        _validated_player_resolution: bool = False,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -21121,6 +21143,20 @@ class SessionService:
             ),
         )
         try:
+            if (
+                request.structured_action.get("resolves_player_actions") is True
+                and request.structured_action.get("type") in {
+                    KEEPER_NARRATION_ACTION_TYPE,
+                    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+                    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+                    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+                }
+                and not _validated_player_resolution
+            ):
+                raise ValueError(
+                    self._message("manual_action_reserved_resolution", effective_language)
+                )
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=actor_id,
@@ -21132,6 +21168,36 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            source_ids = extract_source_player_action_ids(request.structured_action)
+            if source_ids:
+                sources_by_id = {
+                    action.action_id: action for action in session.authoritative_actions
+                }
+                source_actions = [
+                    sources_by_id[source_id]
+                    for source_id in source_ids
+                    if source_id in sources_by_id
+                ]
+                investigator_ids = {
+                    participant.actor_id
+                    for participant in session.participants
+                    if participant.actor_id != session.keeper_id
+                }
+                if (
+                    expands_source_action_audience(
+                        source_actions,
+                        result_scope=request.visibility_scope,
+                        result_visible_to=visible_to,
+                        investigator_ids=investigator_ids,
+                    )
+                    and request.structured_action.get("audience_expansion_confirmed") is not True
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_narration_audience_expansion_unconfirmed",
+                            effective_language,
+                        )
+                    )
             rules_grounding = self._ground_rules_for_action(
                 actor_id=actor_id,
                 actor_type=request.actor_type,
@@ -31940,6 +32006,7 @@ class SessionService:
             "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
             "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
             "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
+            "keeper_narration_audience_expansion_unconfirmed": "裁定将局部声明传给原接收范围以外的调查员；请明确确认跨组传达。",
             "keeper_narration_recipient_invalid": "私密叙事目标 {actor_id} 不是本局调查员。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "combined_skill_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消组合技能检定请求。",
@@ -32013,6 +32080,7 @@ class SessionService:
             "san_aftermath_invalid": "理智后续状态请求无效。",
             "san_aftermath_resolution_invalid": "这条理智后续缺少关联调查员或人工裁定字段，未修改角色状态。",
             "manual_action_recorded": "已记录手动权威行动",
+            "manual_action_reserved_resolution": "玩家声明的正式裁定必须通过对应的 Keeper 专用流程提交。",
             "draft_recorded": "已记录待审核行动草稿",
             "kp_draft_recorded": "已记录 KP 待审核草稿",
             "draft_rationale": "AI 调查员行动草稿，等待人工审核",
@@ -32503,6 +32571,7 @@ class SessionService:
             "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
             "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",
             "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",
+            "keeper_narration_audience_expansion_unconfirmed": "This ruling would relay a local declaration beyond its original audience; explicitly confirm cross-group sharing.",
             "keeper_narration_recipient_invalid": "Private narration recipient {actor_id} is not an investigator in this session.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "combined_skill_prompt_operator_not_authorized": "Only the session Keeper may create or cancel combined skill check requests.",
@@ -32576,6 +32645,7 @@ class SessionService:
             "san_aftermath_invalid": "The SAN aftermath request is invalid.",
             "san_aftermath_resolution_invalid": "This SAN aftermath is missing its investigator or adjudication fields; character state was not changed.",
             "manual_action_recorded": "Manual authoritative action recorded",
+            "manual_action_reserved_resolution": "Resolve player declarations through the dedicated Keeper workflow.",
             "draft_recorded": "Reviewable AI draft recorded",
             "kp_draft_recorded": "Reviewable KP draft recorded",
             "draft_rationale": "AI investigator draft pending human review",

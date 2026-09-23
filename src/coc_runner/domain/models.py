@@ -6527,6 +6527,7 @@ class KeeperNarrationRequest(BaseModel):
     recipient_actor_ids: list[str] = Field(default_factory=list, max_length=4)
     source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
     narration_confirmed: bool
+    audience_expansion_confirmed: bool = False
     language_preference: LanguagePreference | None = None
 
     @field_validator("narration_text", "recipient_actor_id")

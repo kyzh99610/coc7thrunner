@@ -13233,6 +13233,7 @@ def _render_keeper_narration_controls(
             {pending_actions_html}
             <label>叙事可见范围
               <select name="visibility_scope" required>
+                <option value="">请选择叙事可见范围</option>
                 <option value="public">全桌公开</option>
                 <option value="investigator_private">单名调查员私语</option>
                 <option value="shared_subset">指定调查员小组</option>
@@ -13248,6 +13249,7 @@ def _render_keeper_narration_controls(
             <label>Keeper 正式叙事
               <textarea name="narration_text" maxlength="2000" rows="5" placeholder="描述调查员此刻真正看到、听到或经历的结果；不要在公开叙事中填写 Keeper-only 真相。" required></textarea>
             </label>
+            <label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" /> 若所选声明原本只供局部小组或个人查看，我明确确认这段审阅后的结果可传给原接收范围以外的调查员</label>
             <label class="checkbox-row"><input type="checkbox" name="narration_confirmed" value="true" required /> 我确认这段文字现在就作为正式叙事写入本局历史</label>
             <button class="button-button secondary" type="submit">记录 Keeper 叙事</button>
           </form>
@@ -13257,7 +13259,7 @@ def _render_keeper_narration_controls(
         <div class="list-head"><h3>Keeper 正式叙事</h3><span class="tag">无 AI 也可继续</span></div>
         <p class="helper">这是人类 Keeper 直接确认的 authoritative narration，不经过 AI 草稿审查。可公开给全桌、私语一名调查员、告知指定小组，或仅作为 Keeper 记录。</p>
         <p class="meta-line">这里只记录文字，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck、状态或 review。勾选声明只表示 Keeper 已裁定其叙事结果；需要数值变化时请使用对应规则控件。</p>
-        <p class="meta-line">公开叙事可一次裁定多名调查员；私语只能裁定接收者自己的单条声明；小组裁定必须包含全部所选声明的作者；Keeper-only 记录不能关闭玩家声明。</p>
+        <p class="meta-line">公开叙事可一次裁定多名调查员；私语只能裁定接收者自己的单条声明；小组裁定必须包含全部所选声明的作者。跨组传播局部声明必须单独确认；只传播 Keeper 审阅后的结果，不自动公开原声明全文。Keeper-only 记录不能关闭玩家声明。</p>
         {controls}
       </article>
     """
@@ -30942,6 +30944,9 @@ async def web_app_keeper_narration(
                 ),
                 narration_confirmed=(
                     _normalize_form_text(form.get("narration_confirmed")) == "true"
+                ),
+                audience_expansion_confirmed=(
+                    _normalize_form_text(form.get("audience_expansion_confirmed")) == "true"
                 ),
             ),
         )
