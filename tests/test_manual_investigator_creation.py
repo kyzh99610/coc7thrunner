@@ -622,7 +622,7 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
         "意志 POW",
         "教育 EDU",
         "职业技能点公式",
-        "技能名=基础值+职业点+兴趣点",
+        "技能分配文本（技能名=初始+职业点+兴趣点）",
         "兴趣点（INT × 2）",
         "职业信用评级下限",
         "职业信用评级上限",
@@ -630,6 +630,12 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
         "Keeper 明确覆盖技能规则",
     ):
         assert label in html
+    assert 'name="skill_row_0_name"' in html
+    assert 'name="skill_row_0_base"' in html
+    assert 'name="skill_row_0_occupation"' in html
+    assert 'name="skill_row_0_interest"' in html
+    assert 'name="skill_entry_mode"' in html
+    assert 'value="add_skill_rows" formnovalidate' in html
 
 
 def test_manual_investigator_preview_displays_shotgun_damage_and_range_bands(
@@ -1362,3 +1368,139 @@ def test_manual_builder_keeps_template_during_saved_card_edit(
     assert response.status_code == 200
     assert 'name="occupation_template_id"' in response.text
     assert 'value="archive_researcher" selected' in response.text
+
+
+def _grid_form(values: dict[str, str]) -> dict[str, str]:
+    data = dict(values)
+    allocations = parse_manual_skill_allocation_lines(data["skills_text"])
+    data["skill_entry_mode"] = "grid"
+    data["skill_grid_row_count"] = str(len(allocations) + 3)
+    for index, allocation in enumerate(allocations):
+        data[f"skill_row_{index}_name"] = allocation.skill_name
+        data[f"skill_row_{index}_base"] = str(allocation.base_value)
+        data[f"skill_row_{index}_occupation"] = str(allocation.occupation_points)
+        data[f"skill_row_{index}_interest"] = str(allocation.personal_interest_points)
+    for index in range(len(allocations), len(allocations) + 3):
+        for field in ("name", "base", "occupation", "interest"):
+            data[f"skill_row_{index}_{field}"] = ""
+    return data
+
+
+def test_manual_builder_grid_saves_without_formula_editing(client: TestClient) -> None:
+    values = _grid_form(_form(creation_request_id="c" * 32, confirmed=True))
+    values["skill_row_1_occupation"] = "44"
+    values["skill_row_1_interest"] = "1"
+    values["skills_text"] = "克苏鲁神话=0+100+0"
+
+    preview = client.post(
+        "/app/investigators/new", data={**values, "intent": "preview"}
+    )
+    assert preview.status_code == 200
+    assert "侦查：25 基础 + 44 职业 + 1 兴趣" in preview.text
+    assert "克苏鲁神话=0+100+0" not in preview.text
+
+    saved = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    source = client.app.state.knowledge_service.get_source(
+        saved.headers["location"].rsplit("/", 1)[-1]
+    )
+    assert source.character_sheet_extraction is not None
+    allocations = json.loads(
+        source.character_sheet_extraction.source_metadata["skill_allocations_json"]
+    )
+    assert allocations[1]["occupation_points"] == 44
+    assert allocations[1]["personal_interest_points"] == 1
+
+
+def test_manual_builder_adds_grid_rows_without_saving(client: TestClient) -> None:
+    values = _grid_form(_form())
+    initial_count = int(values["skill_grid_row_count"])
+    values[f"skill_row_{initial_count - 3}_name"] = "历史"
+    values[f"skill_row_{initial_count - 3}_base"] = "5"
+    values[f"skill_row_{initial_count - 3}_occupation"] = "0"
+    values[f"skill_row_{initial_count - 3}_interest"] = "1"
+    before = len(client.app.state.knowledge_service.list_sources())
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "add_skill_rows"}
+    )
+
+    assert response.status_code == 200
+    assert f'name="skill_grid_row_count" value="{initial_count + 3}"' in response.text
+    assert 'value="历史"' in response.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_manual_builder_grid_rejects_incomplete_row_without_write(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(confirmed=True))
+    index = int(values["skill_grid_row_count"]) - 1
+    values[f"skill_row_{index}_occupation"] = "3"
+    before = len(client.app.state.knowledge_service.list_sources())
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "save"}
+    )
+
+    assert response.status_code == 400
+    assert "技能第" in response.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_manual_builder_advanced_text_mode_keeps_legacy_input(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form())
+    values["skill_entry_mode"] = "text"
+    values["skill_row_0_name"] = "错误的表格值"
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "preview"}
+    )
+
+    assert response.status_code == 200
+    assert "图书馆使用：20 基础" in response.text
+    assert "错误的表格值：" not in response.text
+
+
+def test_manual_builder_grid_rejects_duplicate_and_excess_rows(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(confirmed=True))
+    values["skill_row_1_name"] = values["skill_row_0_name"]
+    before = len(client.app.state.knowledge_service.list_sources())
+
+    duplicate = client.post(
+        "/app/investigators/new", data={**values, "intent": "save"}
+    )
+    assert duplicate.status_code == 400
+    assert "填写了多次" in duplicate.text
+
+    values["skill_row_1_name"] = "侦查"
+    values["skill_row_60_name"] = "额外技能"
+    excess = client.post(
+        "/app/investigators/new", data={**values, "intent": "save"}
+    )
+    assert excess.status_code == 400
+    assert "技能填写超过 60 行" in excess.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_manual_builder_grid_escapes_untrusted_skill_name(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form())
+    values["skill_row_0_name"] = "<script>alert(1)</script>"
+
+    response = client.post(
+        "/app/investigators/new", data={**values, "intent": "preview"}
+    )
+
+    assert response.status_code == 200
+    assert "<script>alert(1)</script>" not in response.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text

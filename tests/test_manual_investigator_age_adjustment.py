@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -207,6 +208,42 @@ def test_web_age_assistant_preserves_form_and_rebases_derived_skill_values(
     assert "年龄补正已应用" in response.text
     assert "测试调查员" in response.text
     assert 'name="age_adjustment_applied" value="confirmed"' in response.text
+
+
+def test_web_age_assistant_rebuilds_grid_from_adjusted_skill_bases(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: 1)
+    values = _default_manual_investigator_form_values()
+    values.update(
+        {
+            "age": "42",
+            "age_dexterity_loss": "5",
+            "skill_entry_mode": "grid",
+            "skill_grid_row_count": "3",
+            "skill_row_0_name": "闪避",
+            "skill_row_0_base": "32",
+            "skill_row_0_occupation": "0",
+            "skill_row_0_interest": "10",
+            "skill_row_1_name": "母语（中文）",
+            "skill_row_1_base": "75",
+            "skill_row_1_occupation": "0",
+            "skill_row_1_interest": "0",
+            "skill_row_2_name": "信用评级",
+            "skill_row_2_base": "0",
+            "skill_row_2_occupation": "20",
+            "skill_row_2_interest": "0",
+            "intent": "apply_age_adjustment",
+        }
+    )
+
+    response = client.post("/app/investigators/new", data=values)
+
+    assert response.status_code == 200
+    assert "闪避=30+0+10" in response.text
+    assert re.search(r'name="skill_row_0_base"[^>]*value="30"', response.text)
+    assert re.search(r'name="skill_row_1_base"[^>]*value="\d+"', response.text)
 
 
 def test_age_assistant_can_run_before_required_identity_fields(client: TestClient) -> None:

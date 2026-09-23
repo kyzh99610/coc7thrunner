@@ -8844,6 +8844,27 @@ a {
 .field-grid {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
+.skill-allocation-list {
+  display: grid;
+  gap: 8px;
+}
+.skill-allocation-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 2fr) repeat(3, minmax(80px, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.66);
+}
+@media (max-width: 640px) {
+  .skill-allocation-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .skill-allocation-row label:first-child {
+    grid-column: 1 / -1;
+  }
+}
 .radio-grid {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }

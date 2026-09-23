@@ -8927,6 +8927,8 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "occupation_bonus_attribute",
     "occupation_credit_rating_minimum",
     "occupation_credit_rating_maximum",
+    "skill_entry_mode",
+    "skill_grid_row_count",
     "skills_text",
     "inventory_text",
     "weapons_text",
@@ -9079,6 +9081,8 @@ def _default_manual_investigator_form_values(
         "occupation_credit_rating_maximum": str(
             credit_rating_range["maximum"]
         ),
+        "skill_entry_mode": "grid",
+        "skill_grid_row_count": "",
         "skills_text": format_manual_skill_allocation_lines(skill_allocations),
         "inventory_text": "\n".join(
             _MANUAL_INVESTIGATOR_PRESET_INVENTORY.get(preset_id, [])
@@ -9141,6 +9145,8 @@ def _manual_investigator_form_values_from_source(
         "occupation_credit_rating_maximum": str(
             draft.occupation_credit_rating_maximum
         ),
+        "skill_entry_mode": "grid",
+        "skill_grid_row_count": "",
         "skills_text": format_manual_skill_allocation_lines(
             draft.skill_allocations
         ),
@@ -9182,7 +9188,79 @@ def _normalize_manual_investigator_form_values(
         values[f"attribute_{attribute_name}"] = str(
             form.get(f"attribute_{attribute_name}") or ""
         )
+    grid_indexes: set[int] = set()
+    for field_name, raw_value in form.items():
+        match = re.fullmatch(
+            r"skill_row_(\d+)_(name|base|occupation|interest)", field_name
+        )
+        if match is None:
+            continue
+        raw_index = match.group(1)
+        row_index = int(raw_index) if len(raw_index) <= 2 else 60
+        if row_index < 60:
+            values[field_name] = str(raw_value or "")
+            grid_indexes.add(row_index)
+        elif values["skill_entry_mode"] == "grid":
+            values["skill_grid_overflow"] = "true"
+    if values["skill_entry_mode"] == "grid" and grid_indexes:
+        values["skill_grid_row_count"] = str(max(grid_indexes) + 1)
+        values["skills_text"] = _manual_investigator_skill_grid_text(values)
     return values
+
+
+def _manual_investigator_skill_grid_text(values: Mapping[str, str]) -> str:
+    row_count = min(60, int(values.get("skill_grid_row_count") or "0"))
+    lines: list[str] = []
+    for index in range(row_count):
+        name = str(values.get(f"skill_row_{index}_name") or "").strip()
+        base = str(values.get(f"skill_row_{index}_base") or "").strip()
+        occupation = str(values.get(f"skill_row_{index}_occupation") or "").strip()
+        interest = str(values.get(f"skill_row_{index}_interest") or "").strip()
+        if not name and all(value in {"", "0"} for value in (base, occupation, interest)):
+            continue
+        lines.append(f"{name}={base}+{occupation}+{interest}")
+    return "\n".join(lines)
+
+
+def _manual_investigator_skill_grid_rows(
+    values: Mapping[str, str],
+) -> list[dict[str, str]]:
+    posted_rows = any(key.startswith("skill_row_") for key in values)
+    if posted_rows:
+        row_count = min(60, int(values.get("skill_grid_row_count") or "0"))
+        rows = [
+            {
+                field: str(values.get(f"skill_row_{index}_{field}") or "")
+                for field in ("name", "base", "occupation", "interest")
+            }
+            for index in range(row_count)
+        ]
+    else:
+        try:
+            allocations = parse_manual_skill_allocation_lines(
+                str(values.get("skills_text") or "")
+            )
+        except ValueError:
+            allocations = []
+        rows = [
+            {
+                "name": item.skill_name,
+                "base": str(item.base_value),
+                "occupation": str(item.occupation_points),
+                "interest": str(item.personal_interest_points),
+            }
+            for item in allocations
+        ]
+    try:
+        requested_count = int(values.get("skill_grid_row_count") or "0")
+    except ValueError:
+        requested_count = 0
+    target_count = min(60, max(len(rows) + (0 if posted_rows else 3), requested_count))
+    rows.extend(
+        {"name": "", "base": "", "occupation": "", "interest": ""}
+        for _ in range(target_count - len(rows))
+    )
+    return rows
 
 
 def _parse_manual_investigator_integer(
@@ -9331,6 +9409,14 @@ def _undo_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
 def _build_manual_investigator_draft_from_form(
     values: Mapping[str, str],
 ) -> ManualInvestigatorDraft:
+    if values.get("skill_grid_overflow") == "true":
+        raise ValueError(
+            _manual_investigator_error(
+                code="manual_character_skill_grid_overflow",
+                message="技能填写超过 60 行，请删减后再预览或保存。",
+                field_name="skill_grid_row_count",
+            )
+        )
     if (
         values.get("age_adjustment_applied") == "confirmed"
         and values.get("age_adjustment_applied_age") != values.get("age")
@@ -9838,6 +9924,38 @@ def _render_manual_investigator_creation_page(
         f'{escape(template.occupation)}（原创预设）</option>'
         for template_id, template in ORIGINAL_OCCUPATION_TEMPLATES.items()
     )
+    skill_grid_rows = _manual_investigator_skill_grid_rows(values)
+    skill_grid_items = "".join(
+        f"""
+        <div class="skill-allocation-row">
+          <label>技能 {index + 1}
+            <input type="text" name="skill_row_{index}_name" maxlength="120" autocomplete="off"
+              value="{escape(row['name'], quote=True)}" />
+          </label>
+          <label>初始
+            <input type="number" name="skill_row_{index}_base" min="0" max="100" step="1"
+              value="{escape(row['base'], quote=True)}" />
+          </label>
+          <label>职业点
+            <input type="number" name="skill_row_{index}_occupation" min="0" max="100" step="1"
+              value="{escape(row['occupation'], quote=True)}" />
+          </label>
+          <label>兴趣点
+            <input type="number" name="skill_row_{index}_interest" min="0" max="100" step="1"
+              value="{escape(row['interest'], quote=True)}" />
+          </label>
+        </div>
+        """
+        for index, row in enumerate(skill_grid_rows)
+    )
+    skill_entry_mode_options = (
+        '<option value="grid" '
+        f'{"selected" if values.get("skill_entry_mode") != "text" else ""}>'
+        '逐项填写（推荐）</option>'
+        '<option value="text" '
+        f'{"selected" if values.get("skill_entry_mode") == "text" else ""}>'
+        '高级文本格式</option>'
+    )
     occupation_attribute_options = '<option value="">不使用 / EDU × 4</option>' + "".join(
         (
             f'<option value="{escape(attribute.value, quote=True)}" '
@@ -9964,10 +10082,20 @@ def _render_manual_investigator_creation_page(
                 </label>
               </div>
               <p class="helper">职业条目若写 EDU × 4，请选择“不使用”；若写 EDU × 2 + 属性 × 2，请按职业允许范围选择 EDU / STR / DEX / APP / POW。系统会核验信用评级是否在职业范围内，并要求先用职业点达到下限；职业条目对应关系仍由 Keeper 复核。</p>
-              <label>技能分配（每行一项：技能名=基础值+职业点+兴趣点）
-                <textarea name="skills_text" rows="12" maxlength="4000" required>{escape(str(values.get('skills_text') or ''))}</textarea>
+              <label>技能填写方式
+                <select name="skill_entry_mode">{skill_entry_mode_options}</select>
               </label>
-              <p class="helper">例如“侦查=25+45+0”得到最终 70；“信用评级=0+20+0”得到 20。至少 3 项、最多 60 项；系统按空白人物卡的“初始 / 职业 / 兴趣”列核验标准基础值，并计算职业预算与兴趣点（INT × 2）预算。</p>
+              <p class="helper">默认逐项填写，直接修改数字，无需写公式。空白行可添加技能；初始值请对照空白人物卡，系统会复核。至少 3 项、最多 60 项；职业点与兴趣点（INT × 2）分别计入预算。</p>
+              <input type="hidden" name="skill_grid_row_count" value="{len(skill_grid_rows)}" />
+              <div class="skill-allocation-list">{skill_grid_items}</div>
+              <button class="button-button secondary" type="submit" name="intent" value="add_skill_rows" formnovalidate>再添加 3 项技能（不保存）</button>
+              <details class="collapsible-surface">
+                <summary>高级文本输入（仅选择“高级文本格式”时使用）</summary>
+                <label>技能分配文本（技能名=初始+职业点+兴趣点）
+                  <textarea name="skills_text" rows="12" maxlength="4000">{escape(str(values.get('skills_text') or ''))}</textarea>
+                </label>
+                <p class="helper">例如“侦查=25+45+0”、“信用评级=0+20+0”。选择逐项填写时，这段文本不会覆盖上方数字；选择高级文本格式时，则以此处文本为准。</p>
+              </details>
               <label class="checkbox-row">
                 <input type="checkbox" name="keeper_skill_rule_override_confirmed" value="confirmed" {skill_rule_override_checked} />
                 Keeper 明确覆盖技能规则（仅用于经讨论的超额预算、信用评级例外、非标准技能或特殊基础值）。
@@ -26310,16 +26438,29 @@ async def web_app_create_manual_investigator(
     try:
         if intent == "apply_age_adjustment":
             notice = _apply_manual_investigator_age_adjustment(values)
+            for key in tuple(values):
+                if key.startswith("skill_row_"):
+                    del values[key]
+            values["skill_grid_row_count"] = ""
             return _render_manual_investigator_creation_page(
                 form_values=values,
                 notice=notice,
             )
         if intent == "undo_age_adjustment":
             notice = _undo_manual_investigator_age_adjustment(values)
+            for key in tuple(values):
+                if key.startswith("skill_row_"):
+                    del values[key]
+            values["skill_grid_row_count"] = ""
             return _render_manual_investigator_creation_page(
                 form_values=values,
                 notice=notice,
             )
+        if intent == "add_skill_rows":
+            values["skill_grid_row_count"] = str(
+                min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)
+            )
+            return _render_manual_investigator_creation_page(form_values=values)
         draft = _build_manual_investigator_draft_from_form(values)
         preview = build_manual_investigator_preview(draft)
         if intent == "preview":
@@ -33377,6 +33518,16 @@ async def web_app_update_manual_investigator(
                     scope="manual_investigator_edit",
                     source_id=source_id,
                 )
+            )
+        if intent == "add_skill_rows":
+            values["skill_grid_row_count"] = str(
+                min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)
+            )
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                edit_source_id=source_id,
+                expected_fingerprint=expected_fingerprint,
+                previous_skill_rule_override_used=previous_override_used,
             )
         draft = _build_manual_investigator_draft_from_form(values)
         if manual_investigator_source_id(draft.creation_request_id) != source_id:
