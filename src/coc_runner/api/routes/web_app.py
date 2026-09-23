@@ -190,6 +190,7 @@ from coc_runner.domain.character_creation import (
     SkillBaseValueIssueKind,
     SkillBaseValueReviewStatus,
     SkillPointBudgetStatus,
+    calculate_investigator_skill_point_budget,
     calculate_occupation_skill_point_budget,
     resolve_expected_skill_base_value,
 )
@@ -199,6 +200,7 @@ from coc_runner.domain.character_age_adjustment import (
 )
 from coc_runner.domain.investigator_occupation_templates import (
     ORIGINAL_OCCUPATION_TEMPLATES,
+    review_occupation_template,
 )
 from coc_runner.domain.development import (
     COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
@@ -9305,6 +9307,90 @@ def _manual_investigator_skill_grid_rows(
     return rows
 
 
+def _render_manual_investigator_skill_allocation_guidance(
+    values: Mapping[str, str],
+) -> str:
+    try:
+        attributes = CharacterAttributes.model_validate(
+            {
+                name: int(values[f"attribute_{name}"])
+                for name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+            }
+        )
+        allocations = parse_manual_skill_allocation_lines(
+            str(values.get("skills_text") or "")
+        )
+        formula = OccupationPointFormula(
+            str(values.get("occupation_point_formula") or "")
+        )
+        raw_bonus = str(values.get("occupation_bonus_attribute") or "")
+        bonus = OccupationBonusAttribute(raw_bonus) if raw_bonus else None
+        budget = calculate_investigator_skill_point_budget(
+            attributes=attributes,
+            formula=formula,
+            bonus_attribute=bonus,
+            allocations=allocations,
+        )
+        template_review = review_occupation_template(
+            template_id=str(values.get("occupation_template_id") or "") or None,
+            occupation=str(values.get("occupation") or ""),
+            formula=formula,
+            bonus_attribute=bonus,
+            credit_minimum=_parse_manual_investigator_integer(
+                values,
+                field_name="occupation_credit_rating_minimum",
+                label="职业信用评级下限",
+                minimum=0,
+                maximum=99,
+            ),
+            credit_maximum=_parse_manual_investigator_integer(
+                values,
+                field_name="occupation_credit_rating_maximum",
+                label="职业信用评级上限",
+                minimum=0,
+                maximum=99,
+            ),
+            allocations=allocations,
+            keeper_override_used=False,
+        )
+    except (KeyError, TypeError, ValueError, ValidationError):
+        return (
+            '<div class="feedback feedback-warning" id="skill-allocation-guidance">'
+            '<strong>技能点尚无法核对</strong>'
+            '<p>请先修正属性、职业公式和技能行；完整规则问题仍以人物卡预览为准。</p>'
+            '</div>'
+        )
+    issues = "".join(f"<li>{escape(issue)}</li>" for issue in template_review.issues)
+    if template_review.template_id is None:
+        template_note = "自定义职业的可投技能仍需 Keeper 对照职业条目核对。"
+    elif issues:
+        template_note = "所选原创职业模板有待修正之处。"
+    else:
+        template_note = "职业点投向符合所选原创职业模板。"
+    allowed_skills = (
+        "、".join(template_review.allowed_skills)
+        if template_review.allowed_skills
+        else "由 Keeper 按自定义职业条目核对"
+    )
+    warning_class = " warn" if not budget.within_budget or issues else ""
+    return f"""
+      <div class="list-card" id="skill-allocation-guidance" aria-live="polite">
+        <div class="list-head">
+          <strong>技能点分配速览</strong>
+          <span class="tag{warning_class}">{'超额或待修正' if warning_class else '点数预算内'}</span>
+        </div>
+        <p class="helper">显示上次页面刷新时的数值；修改后点“核对已分配点数”更新。这里只核对点数和原创职业模板，保存前仍需完整预览与 Keeper 确认。</p>
+        <ul class="meta-list">
+          <li>职业点：已分配 {budget.occupation_spent} / {budget.occupation_budget}，剩余 {budget.occupation_remaining}</li>
+          <li>兴趣点（INT × 2）：已分配 {budget.personal_interest_spent} / {budget.personal_interest_budget}，剩余 {budget.personal_interest_remaining}</li>
+          <li>{escape(template_note)}</li>
+          {issues}
+        </ul>
+        <details><summary>查看可投职业点技能</summary><p>{escape(allowed_skills)}</p></details>
+      </div>
+    """
+
+
 def _parse_manual_investigator_integer(
     values: Mapping[str, str],
     *,
@@ -10012,6 +10098,9 @@ def _render_manual_investigator_creation_page(
         """
         for index, row in enumerate(skill_grid_rows)
     )
+    skill_allocation_guidance = _render_manual_investigator_skill_allocation_guidance(
+        values
+    )
     skill_entry_mode_options = (
         '<option value="grid" '
         f'{"selected" if values.get("skill_entry_mode") != "text" else ""}>'
@@ -10150,9 +10239,11 @@ def _render_manual_investigator_creation_page(
                 <select name="skill_entry_mode">{skill_entry_mode_options}</select>
               </label>
               <p class="helper">默认逐项填写，直接修改数字，无需写公式。技能名可从建议中选择；初始值留空时，预览或点击补齐会按空白人物卡规则填写可识别技能。明确填写的初始值不会被悄悄改写；自定义技能仍需 Keeper 核对。至少 3 项、最多 60 项；职业点与兴趣点（INT × 2）分别计入预算。</p>
+              {skill_allocation_guidance}
               <datalist id="manual-skill-suggestions">{skill_suggestions}</datalist>
               <input type="hidden" name="skill_grid_row_count" value="{len(skill_grid_rows)}" />
               <div class="skill-allocation-list">{skill_grid_items}</div>
+              <button class="button-button secondary" type="submit" name="intent" value="check_skill_allocation" formnovalidate>核对已分配点数（不保存）</button>
               <button class="button-button secondary" type="submit" name="intent" value="fill_skill_bases" formnovalidate>补齐可识别技能初始值（不保存）</button>
               <button class="button-button secondary" type="submit" name="intent" value="add_skill_rows" formnovalidate>再添加 3 项技能（不保存）</button>
               <details class="collapsible-surface">
@@ -26527,6 +26618,8 @@ async def web_app_create_manual_investigator(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)
             )
             return _render_manual_investigator_creation_page(form_values=values)
+        if intent == "check_skill_allocation":
+            return _render_manual_investigator_creation_page(form_values=values)
         if intent == "fill_skill_bases":
             return _render_manual_investigator_creation_page(
                 form_values=values,
@@ -33598,6 +33691,13 @@ async def web_app_update_manual_investigator(
             values["skill_grid_row_count"] = str(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)
             )
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                edit_source_id=source_id,
+                expected_fingerprint=expected_fingerprint,
+                previous_skill_rule_override_used=previous_override_used,
+            )
+        if intent == "check_skill_allocation":
             return _render_manual_investigator_creation_page(
                 form_values=values,
                 edit_source_id=source_id,

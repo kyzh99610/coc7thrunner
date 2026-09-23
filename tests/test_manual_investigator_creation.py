@@ -1582,3 +1582,136 @@ def test_manual_builder_does_not_silently_correct_explicit_base(
 
     assert response.status_code == 400
     assert "技能基础值与空白人物卡不一致" in response.text
+
+
+def test_manual_builder_shows_skill_budget_before_full_preview(
+    client: TestClient,
+) -> None:
+    response = client.get("/app/investigators/new?preset=archive_researcher")
+
+    assert response.status_code == 200
+    assert "技能点分配速览" in response.text
+    assert "职业点：已分配 295 / 320，剩余 25" in response.text
+    assert "兴趣点（INT × 2）：已分配 0 / 160，剩余 160" in response.text
+    assert 'value="check_skill_allocation" formnovalidate' in response.text
+    assert "查看可投职业点技能" in response.text
+
+
+def test_manual_builder_checks_changed_skill_points_without_saving(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher"))
+    values["skill_row_0_occupation"] = "45"
+    values["skill_row_0_interest"] = "20"
+    before = len(client.app.state.knowledge_service.list_sources())
+
+    response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "check_skill_allocation"},
+    )
+
+    assert response.status_code == 200
+    assert "职业点：已分配 290 / 320，剩余 30" in response.text
+    assert "兴趣点（INT × 2）：已分配 20 / 160，剩余 140" in response.text
+    assert "点数预算内" in response.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_manual_builder_budget_guidance_warns_on_overspend_and_template_skill(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher"))
+    index = int(values["skill_grid_row_count"]) - 3
+    values["skill_row_0_occupation"] = "70"
+    values["skill_row_1_occupation"] = "75"
+    values[f"skill_row_{index}_name"] = "潜行"
+    values[f"skill_row_{index}_occupation"] = "10"
+    values[f"skill_row_{index}_interest"] = "0"
+
+    response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "check_skill_allocation"},
+    )
+
+    assert response.status_code == 200
+    assert "职业点：已分配 335 / 320，剩余 -15" in response.text
+    assert "超额或待修正" in response.text
+    assert "职业点投向模板外技能：潜行" in response.text
+
+
+def test_manual_builder_budget_guidance_fails_closed_on_incomplete_row(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher"))
+    values["skill_row_0_occupation"] = "not-a-number"
+
+    response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "check_skill_allocation"},
+    )
+
+    assert response.status_code == 200
+    assert "技能点尚无法核对" in response.text
+    assert "点数预算内" not in response.text
+
+
+def test_manual_builder_edit_budget_check_preserves_saved_source(
+    client: TestClient,
+) -> None:
+    source_id = _save_manual_card(client, preset_id="archive_researcher")
+    before = client.app.state.knowledge_service.get_source(source_id)
+    values = _grid_form(_form(preset_id="archive_researcher", confirmed=True))
+
+    response = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **values,
+            "expected_fingerprint": manual_investigator_creation_fingerprint(before),
+            "intent": "check_skill_allocation",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "职业点：已分配 295 / 320，剩余 25" in response.text
+    assert client.app.state.knowledge_service.get_source(source_id) == before
+
+
+def test_manual_builder_budget_guidance_escapes_untrusted_skill_name(
+    client: TestClient,
+) -> None:
+    values = _grid_form(_form(preset_id="archive_researcher"))
+    index = int(values["skill_grid_row_count"]) - 3
+    values[f"skill_row_{index}_name"] = "<img src=x onerror=alert(1)>"
+    values[f"skill_row_{index}_base"] = "20"
+    values[f"skill_row_{index}_occupation"] = "1"
+    values[f"skill_row_{index}_interest"] = "0"
+
+    response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "check_skill_allocation"},
+    )
+
+    assert response.status_code == 200
+    assert "<img src=x onerror=alert(1)>" not in response.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in response.text
+
+
+def test_manual_builder_edit_budget_check_rejects_stale_fingerprint(
+    client: TestClient,
+) -> None:
+    source_id = _save_manual_card(client, preset_id="archive_researcher")
+    before = client.app.state.knowledge_service.get_source(source_id)
+    values = _grid_form(_form(preset_id="archive_researcher", confirmed=True))
+
+    response = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **values,
+            "expected_fingerprint": "stale-fingerprint",
+            "intent": "check_skill_allocation",
+        },
+    )
+
+    assert response.status_code == 409
+    assert "当前表单没有覆盖较新的内容" in response.text
+    assert client.app.state.knowledge_service.get_source(source_id) == before
