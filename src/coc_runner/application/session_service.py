@@ -214,6 +214,7 @@ from coc_runner.domain.models import (
     ChasePursuerState,
     ChaseQuarryMovementRecord,
     ChaseSpeedCheckRecord,
+    ChaseStageRecord,
     CombatContext,
     CombatSweepTransitionFact,
     CombatTurnEntry,
@@ -508,6 +509,8 @@ from coc_runner.domain.models import (
     StartCombatContextResponse,
     StartChaseRequest,
     StartChaseResponse,
+    UpdateChaseStageRequest,
+    UpdateChaseStageResponse,
     StatusEffect,
     UpsertSuggestionHookRequest,
     UpdateKeeperPromptRequest,
@@ -8153,6 +8156,20 @@ class SessionService:
                 escape_threshold=request.escape_threshold,
                 difficulty=request.difficulty,
                 obstacle_label=request.obstacle_label,
+                stage_history=(
+                    [
+                        ChaseStageRecord(
+                            stage_number=1,
+                            started_round=1,
+                            public_goal=request.public_stage_goal,
+                            risk_node_label=request.obstacle_label,
+                            difficulty=request.difficulty,
+                            created_at=current_time,
+                        )
+                    ]
+                    if request.rules_profile == ChaseRulesProfile.LEGACY_GAP
+                    else []
+                ),
                 max_rounds=request.max_rounds,
                 obstacles=obstacles,
                 status=(
@@ -8175,6 +8192,11 @@ class SessionService:
                     "starting_lead": request.starting_lead,
                     "escape_threshold": request.escape_threshold,
                     "rules_profile": request.rules_profile.value,
+                    "public_stage_goal": (
+                        request.public_stage_goal
+                        if request.rules_profile == ChaseRulesProfile.LEGACY_GAP
+                        else None
+                    ),
                     "quarry_speed_check_adjustment": (
                         request.quarry_speed_check_adjustment
                     ),
@@ -8219,6 +8241,127 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def update_chase_stage(
+        self,
+        session_id: str,
+        request: UpdateChaseStageRequest,
+    ) -> UpdateChaseStageResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        language = self._resolve_language(
+            request.language_preference, session.language_preference
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=language,
+            error_detail=build_session_action_error_detail(
+                code="chase_stage_operator_not_authorized",
+                message=self._message("keeper_prompt_operator_not_authorized", language),
+                scope="chase_stage_operator",
+                session_id=session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以更新追逐阶段。")
+        self._require_no_active_development_phase(session, language)
+        chase = session.chase_context
+        if chase is None or chase.rules_profile != ChaseRulesProfile.LEGACY_GAP:
+            raise ValueError("只有房规简化追逐可以切换阶段目标与风险节点。")
+        if chase.status != ChaseStatus.ACTIVE:
+            raise ConflictError("追逐正在等待 Keeper 结算或已经结束，不能切换阶段。")
+        if chase.acted_actor_ids:
+            raise ConflictError("本轮已有调查员行动；请在下一轮开始前切换阶段。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        current_goal = (
+            chase.stage_history[-1].public_goal
+            if chase.stage_history else "追上目标"
+        )
+        if (
+            current_goal == request.public_stage_goal
+            and chase.obstacle_label == request.risk_node_label
+            and chase.difficulty == request.difficulty
+        ):
+            raise ValueError("阶段目标、风险节点与难度均未变化。")
+        previous = {
+            "public_goal": current_goal,
+            "risk_node_label": chase.obstacle_label,
+            "difficulty": chase.difficulty.value,
+        }
+        current_time = datetime.now(timezone.utc)
+        if not chase.stage_history:
+            chase.stage_history.append(
+                ChaseStageRecord(
+                    stage_number=1,
+                    started_round=1,
+                    public_goal=current_goal,
+                    risk_node_label=chase.obstacle_label,
+                    difficulty=chase.difficulty,
+                    created_at=chase.started_at,
+                )
+            )
+        if chase.stage_history[-1].started_round == chase.round_number:
+            stage_number = chase.stage_history[-1].stage_number
+            chase.stage_history[-1] = ChaseStageRecord(
+                stage_number=stage_number,
+                started_round=chase.round_number,
+                public_goal=request.public_stage_goal,
+                risk_node_label=request.risk_node_label,
+                difficulty=request.difficulty,
+                created_at=current_time,
+            )
+        else:
+            if len(chase.stage_history) >= 20:
+                raise ValueError("本场追逐已达到阶段记录上限。")
+            stage_number = len(chase.stage_history) + 1
+            chase.stage_history.append(
+                ChaseStageRecord(
+                    stage_number=stage_number,
+                    started_round=chase.round_number,
+                    public_goal=request.public_stage_goal,
+                    risk_node_label=request.risk_node_label,
+                    difficulty=request.difficulty,
+                    created_at=current_time,
+                )
+            )
+        chase.obstacle_label = request.risk_node_label
+        chase.difficulty = request.difficulty
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=chase.chase_id,
+            current_time=current_time,
+            details={
+                "chase_action": "stage_update",
+                "stage_number": stage_number,
+                "round_number": chase.round_number,
+                "previous": previous,
+                "public_goal": request.public_stage_goal,
+                "risk_node_label": request.risk_node_label,
+                "difficulty": request.difficulty.value,
+                "rule_reference": "house_rules.md §8.2",
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_chase_stage_updated",
+            language=language,
+        )
+        return UpdateChaseStageResponse(
+            message="追逐阶段已更新。" if language == LanguagePreference.ZH_CN else "Chase stage updated.",
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=language,
+            chase_context=chase,
+        )
 
     def perform_investigator_chase_action(
         self,
@@ -8364,6 +8507,14 @@ class SessionService:
                     structured_action_updates={
                         "chase_id": chase.chase_id,
                         "chase_round": action_round,
+                        "stage_number": (
+                            chase.stage_history[-1].stage_number
+                            if chase.stage_history else None
+                        ),
+                        "public_stage_goal": (
+                            chase.stage_history[-1].public_goal
+                            if chase.stage_history else None
+                        ),
                         "obstacle_label": chase.obstacle_label,
                         "difficulty": chase.difficulty.value,
                         "pursuer_movement_rate": pursuer.movement_rate,
@@ -8389,6 +8540,10 @@ class SessionService:
                     display_name=participant.display_name,
                     round_number=int(
                         authoritative_action.structured_action["chase_round"]
+                    ),
+                    stage_number=(
+                        chase.stage_history[-1].stage_number
+                        if chase.stage_history else None
                     ),
                     skill_name=normalized_skill_name,
                     skill_value=skill_value,

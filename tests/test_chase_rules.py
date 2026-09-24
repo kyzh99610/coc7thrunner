@@ -232,6 +232,62 @@ def _valid_chase_context_payload() -> dict[str, object]:
                 }
             ]
         },
+        {
+            "stage_history": [
+                {
+                    "stage_number": 2,
+                    "started_round": 1,
+                    "public_goal": "追上目标",
+                    "risk_node_label": "穿越当前障碍",
+                    "difficulty": "regular",
+                }
+            ]
+        },
+        {
+            "stage_history": [
+                {
+                    "stage_number": 1,
+                    "started_round": 2,
+                    "public_goal": "追上目标",
+                    "risk_node_label": "穿越当前障碍",
+                    "difficulty": "regular",
+                }
+            ]
+        },
+        {
+            "stage_history": [
+                {
+                    "stage_number": 1,
+                    "started_round": 1,
+                    "public_goal": "追上目标",
+                    "risk_node_label": "不同的障碍",
+                    "difficulty": "regular",
+                }
+            ]
+        },
+        {
+            "stage_history": [
+                {
+                    "stage_number": 1,
+                    "started_round": 1,
+                    "public_goal": "   ",
+                    "risk_node_label": "穿越当前障碍",
+                    "difficulty": "regular",
+                }
+            ]
+        },
+        {
+            "rules_profile": "positioned_coc7",
+            "stage_history": [
+                {
+                    "stage_number": 1,
+                    "started_round": 1,
+                    "public_goal": "追上目标",
+                    "risk_node_label": "穿越当前障碍",
+                    "difficulty": "regular",
+                }
+            ],
+        },
     ],
 )
 def test_chase_context_rejects_inconsistent_restored_state(

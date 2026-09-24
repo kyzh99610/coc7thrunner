@@ -217,10 +217,12 @@ from coc_runner.domain.chase import (
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
+    ChaseDifficulty,
     ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseQuarryKind,
     ChaseRulesProfile,
+    ChaseStatus,
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.firearm_profiles import (
@@ -395,6 +397,7 @@ from coc_runner.domain.models import (
     SessionStatus,
     StartCombatContextRequest,
     StartChaseRequest,
+    UpdateChaseStageRequest,
     UpdateCheckpointRequest,
     UpdateKeeperPromptRequest,
     UpdateSessionLifecycleRequest,
@@ -18201,6 +18204,7 @@ def _render_keeper_chase_controls(
             </select>
           </label>
           <label>当前风险节点 / 关键障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
+          <label>公开阶段目标（调查员可见）<input name="public_stage_goal" maxlength="120" value="追上目标" required /></label>
           <p class="helper">房规默认简化追逐：Keeper 先说明阶段目标与风险节点；每名追逐者每轮选择一次关键技能检定，系统记录距离变化，追上或逃脱仍由 Keeper 确认。阶段切换由 Keeper 主持，不会自动改写当前障碍；此模式不使用 CON 速度检定、DEX 顺序或行动点。</p>
           <p class="helper">如本场需要完整追逐，请明确选择定位式规则并展开专用设置；真人调查员随后进行 CON 速度检定，系统分配位置与行动点并按 DEX 排序。</p>
           <p class="helper">追逐检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
@@ -18355,6 +18359,7 @@ def _render_keeper_chase_controls(
     else:
         recent_actions = "".join(
             f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+            f'{f"阶段 {escape(str(item.get("stage_number")))} · " if item.get("stage_number") else ""}'
             f'{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
             f'{escape(str(item.get("skill_name") or "技能"))} '
             f'{escape(str((item.get("roll") or {}).get("total") or "—"))} · '
@@ -18524,6 +18529,55 @@ def _render_keeper_chase_controls(
         target_summary = f"MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}"
         turn_summary = "<li>每名追逐者每轮一次关键检定；不使用 DEX 顺序或行动点。</li>"
         rules_reference = "house_rules.md §8.2（简化追逐）"
+    stage_controls = ""
+    if not positioned:
+        stages = [
+            item for item in chase.get("stage_history") or []
+            if isinstance(item, dict)
+        ]
+        current_stage = stages[-1] if stages else {}
+        current_goal = str(current_stage.get("public_goal") or "追上目标")
+        stage_history_lines = "".join(
+            f'<li>阶段 {escape(str(item.get("stage_number") or "—"))} · '
+            f'第 {escape(str(item.get("started_round") or "—"))} 轮起 · '
+            f'{escape(str(item.get("public_goal") or "—"))} · '
+            f'{escape(str(item.get("risk_node_label") or "—"))} · '
+            f'{escape(str(item.get("difficulty") or "regular"))}</li>'
+            for item in stages
+        )
+        if chase_status == ChaseStatus.ACTIVE.value and not acted:
+            difficulty_options = "".join(
+                f'<option value="{difficulty.value}"'
+                f'{" selected" if str(chase.get("difficulty")) == difficulty.value else ""}>'
+                f'{label}</option>'
+                for difficulty, label in (
+                    (ChaseDifficulty.REGULAR, "普通"),
+                    (ChaseDifficulty.HARD, "困难"),
+                    (ChaseDifficulty.EXTREME, "极难"),
+                )
+            )
+            stage_controls = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/stage">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label>公开阶段目标（调查员可见，不写 Keeper 秘密）
+                  <input name="public_stage_goal" maxlength="120" value="{escape(current_goal, quote=True)}" required />
+                </label>
+                <label>本阶段风险节点
+                  <input name="risk_node_label" maxlength="120" value="{escape(str(chase.get('obstacle_label') or ''), quote=True)}" required />
+                </label>
+                <label>关键检定难度<select name="difficulty">{difficulty_options}</select></label>
+                <p class="helper">只在本轮无人行动时修改；不重置距离，也不追改已记录的检定。阶段目标与风险节点会公开给本场调查员。</p>
+                <button class="button-button secondary" type="submit">更新简化追逐阶段</button>
+              </form>
+            """
+        elif chase_status == ChaseStatus.ACTIVE.value:
+            stage_controls = '<p class="helper">本轮已有调查员行动；请等下一轮开始再切换公开阶段。</p>'
+        stage_controls = (
+            f'<p>当前公开阶段目标：{escape(current_goal)}</p>'
+            + stage_controls
+            + (f'<details><summary>阶段记录</summary><ul class="meta-list">{stage_history_lines}</ul></details>' if stage_history_lines else "")
+        )
     return f"""
       <article id="keeper-chase-control" class="list-card">
         <div class="list-head">
@@ -18541,6 +18595,7 @@ def _render_keeper_chase_controls(
           <li>人物卡来源：{escape(COC7_CHASE_SHEET_REFERENCE)}</li>
         </ul>
         <ul class="meta-list">{pursuer_lines}</ul>
+        {stage_controls}
         {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
@@ -18849,7 +18904,7 @@ def _render_investigator_chase_controls(
             action_html = f"""
               <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
                 <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
-                <label>由你选择本轮使用的技能<select name="skill_name">{skill_option_html}</select></label>
+                <label>由你选择本轮使用的技能<select name="skill_name" required><option value="" selected disabled>请选择符合当前风险的技能</option>{skill_option_html}</select></label>
                 <button class="button-button secondary" type="submit">进行本轮追逐检定</button>
               </form>
               <p class="helper">AI 不会替你选择技能或行动；系统只记录确定性掷骰与距离变化。</p>
@@ -18902,6 +18957,16 @@ def _render_investigator_chase_controls(
         )
         turn_detail = "每名追逐者每轮一次检定；不使用 DEX 顺序或行动点"
         rules_reference = "house_rules.md §8.2（简化追逐）"
+    stages = [
+        item for item in chase.get("stage_history") or []
+        if isinstance(item, dict)
+    ]
+    current_stage = stages[-1] if stages else {}
+    stage_line = (
+        f'<p>当前公开阶段目标（阶段 {escape(str(current_stage.get("stage_number") or 1))}）：'
+        f'{escape(str(current_stage.get("public_goal") or "追上目标"))}</p>'
+        if not positioned else ""
+    )
     return f"""
       <section id="investigator-chase-control" class="surface">
         <div class="surface-header">
@@ -18914,6 +18979,7 @@ def _render_investigator_chase_controls(
           <article class="metric"><p class="metric-label">你的追逐状态</p><strong>{own_status}</strong><span>{own_detail}</span></article>
         </div>
         <p>场地要素：{escape(obstacle_line)}</p>
+        {stage_line}
         <p class="helper">规则模式：{escape(rules_profile)} · {turn_detail}</p>
         <p class="helper">{escape(rules_reference)} · {escape(COC7_CHASE_SHEET_REFERENCE)}</p>
         {action_html}
@@ -30898,6 +30964,7 @@ async def web_app_keeper_chase_start(
                 escape_threshold=form.get("escape_threshold") or "",
                 difficulty=_normalize_form_text(form.get("difficulty")) or "regular",
                 obstacle_label=_normalize_form_text(form.get("obstacle_label")) or "",
+                public_stage_goal=_normalize_form_text(form.get("public_stage_goal")) or "追上目标",
                 max_rounds=form.get("max_rounds") or "",
                 rules_profile=(
                     _normalize_form_text(form.get("rules_profile"))
@@ -30922,6 +30989,50 @@ async def web_app_keeper_chase_start(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "chase_start", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/chase/stage", response_class=HTMLResponse)
+async def web_app_keeper_chase_stage(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.update_chase_stage(
+            session_id,
+            UpdateChaseStageRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                public_stage_goal=_normalize_form_text(form.get("public_stage_goal")) or "",
+                risk_node_label=_normalize_form_text(form.get("risk_node_label")) or "",
+                difficulty=_normalize_form_text(form.get("difficulty")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={"kind": "chase_stage", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

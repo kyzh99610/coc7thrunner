@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import coc_runner.application.session_service as session_service_module
+from coc_runner.main import create_app
 from coc_runner.domain.chase import ChaseDifficulty, ChaseRulesProfile, ChaseStatus
 from coc_runner.domain.dice import D100Roll, RollOutcome
 from coc_runner.domain.errors import ConflictError
@@ -15,6 +16,7 @@ from coc_runner.domain.models import (
     KeeperChaseDecisionRequest,
     StartCombatContextRequest,
     StartChaseRequest,
+    UpdateChaseStageRequest,
 )
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot, _import_snapshot
@@ -455,6 +457,10 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     assert investigator_before.status_code == 200
     assert "追逐现场" in investigator_before.text
     assert "由你选择本轮使用的技能" in investigator_before.text
+    assert (
+        '<select name="skill_name" required><option value="" selected disabled>'
+        '请选择符合当前风险的技能</option>'
+    ) in investigator_before.text
     assert "进行本轮追逐检定" in investigator_before.text
     assert "跃过积水木箱" in investigator_before.text
     assert "房规简化追逐" in investigator_before.text
@@ -462,6 +468,16 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     assert "AP 1/1" not in investigator_before.text
     assert "先做速度检定，再按 DEX 顺序" not in investigator_before.text
     assert "SECRET_CHASE_TRUTH" not in investigator_before.text
+
+    missing_skill = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/chase/action",
+        data={
+            "expected_state_version": str(_get_snapshot(client, session_id)["state_version"]),
+            "skill_name": "",
+        },
+    )
+    assert missing_skill.status_code == 400
+    assert _get_snapshot(client, session_id)["chase_context"]["action_history"] == []
 
     _fixed_rolls(
         monkeypatch,
@@ -515,3 +531,214 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     )
     assert "追逐已结束：caught" in investigator_after.text
     assert "SECRET_CHASE_TRUTH" not in investigator_after.text
+
+
+def test_simplified_chase_stage_updates_only_between_rounds_and_preserves_receipts(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, version = _start_active_chase_session(client, include_bystander=False)
+    service = client.app.state.session_service
+    started = service.start_chase_context(
+        session_id,
+        StartChaseRequest(
+            operator_id=KEEPER_ID,
+            quarry_id="npc.runner",
+            quarry_movement_rate=7,
+            pursuer_actor_ids=["investigator-1", "investigator-2"],
+            starting_lead=5,
+            escape_threshold=8,
+            difficulty=ChaseDifficulty.REGULAR,
+            obstacle_label="湿滑栈道",
+            public_stage_goal="越过栈道",
+            max_rounds=4,
+            expected_state_version=version,
+        ),
+    )
+    before = client.get(f"/app/sessions/{session_id}/keeper")
+    assert 'action="/app/sessions/' in before.text
+    assert 'name="public_stage_goal"' in before.text
+    assert "越过栈道" in before.text
+    assert "SECRET_CHASE_TRUTH" not in client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    ).text
+
+    revised = client.post(
+        f"/app/sessions/{session_id}/keeper/chase/stage",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(started.state_version),
+            "public_stage_goal": "找到防波堤出口",
+            "risk_node_label": "铁栅门",
+            "difficulty": "hard",
+        },
+    )
+    assert revised.status_code == 200
+    assert "追逐阶段已更新" in revised.text
+    first_stage = _get_snapshot(client, session_id)["chase_context"]
+    assert len(first_stage["stage_history"]) == 1
+    assert first_stage["stage_history"][0]["stage_number"] == 1
+    assert first_stage["stage_history"][0]["public_goal"] == "找到防波堤出口"
+    assert first_stage["difficulty"] == "hard"
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "当前公开阶段目标（阶段 1）：找到防波堤出口" in player_page.text
+    assert "铁栅门" in player_page.text
+    assert "SECRET_CHASE_TRUTH" not in player_page.text
+
+    _fixed_rolls(
+        monkeypatch,
+        iter([
+            _roll(50, RollOutcome.SUCCESS),
+            _roll(50, RollOutcome.SUCCESS),
+            _roll(30, RollOutcome.HARD_SUCCESS),
+        ]),
+    )
+    first_action = service.perform_investigator_chase_action(
+        session_id,
+        InvestigatorChaseActionRequest(
+            actor_id="investigator-1",
+            skill_name="跳跃",
+            expected_state_version=_get_snapshot(client, session_id)["state_version"],
+        ),
+    )
+    assert first_action.effective_success is False
+    middle = _get_snapshot(client, session_id)
+    assert middle["chase_context"]["action_history"][0]["stage_number"] == 1
+    blocked = client.post(
+        f"/app/sessions/{session_id}/keeper/chase/stage",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(middle["state_version"]),
+            "public_stage_goal": "穿过岔路",
+            "risk_node_label": "积水木箱",
+            "difficulty": "regular",
+        },
+    )
+    assert blocked.status_code in {400, 409}
+    assert _get_snapshot(client, session_id) == middle
+
+    service.perform_investigator_chase_action(
+        session_id,
+        InvestigatorChaseActionRequest(
+            actor_id="investigator-2",
+            skill_name="跳跃",
+            expected_state_version=middle["state_version"],
+        ),
+    )
+    round_two = _get_snapshot(client, session_id)
+    assert round_two["chase_context"]["round_number"] == 2
+    updated = service.update_chase_stage(
+        session_id,
+        UpdateChaseStageRequest(
+            operator_id=KEEPER_ID,
+            public_stage_goal="穿过岔路",
+            risk_node_label="积水木箱",
+            difficulty=ChaseDifficulty.REGULAR,
+            expected_state_version=round_two["state_version"],
+        ),
+    )
+    assert updated.chase_context.current_gap == round_two["chase_context"]["current_gap"]
+    assert [item.stage_number for item in updated.chase_context.stage_history] == [1, 2]
+    assert [item.started_round for item in updated.chase_context.stage_history] == [1, 2]
+    with pytest.raises(ConflictError):
+        service.update_chase_stage(
+            session_id,
+            UpdateChaseStageRequest(
+                operator_id=KEEPER_ID,
+                public_stage_goal="过期提交",
+                risk_node_label="过期障碍",
+                difficulty=ChaseDifficulty.EXTREME,
+                expected_state_version=round_two["state_version"],
+            ),
+        )
+    third_action = service.perform_investigator_chase_action(
+        session_id,
+        InvestigatorChaseActionRequest(
+            actor_id="investigator-1",
+            skill_name="跳跃",
+            expected_state_version=updated.state_version,
+        ),
+    )
+    assert third_action.effective_success is True
+    final = _get_snapshot(client, session_id)["chase_context"]
+    assert [item["stage_number"] for item in final["action_history"]] == [1, 1, 2]
+    assert [item["difficulty"] for item in final["action_history"]] == ["hard", "hard", "regular"]
+    assert final["stage_history"][0]["risk_node_label"] == "铁栅门"
+    assert final["stage_history"][1]["risk_node_label"] == "积水木箱"
+    assert "阶段 2" in client.get(f"/app/sessions/{session_id}/keeper").text
+    with TestClient(create_app(client.app.state.settings)) as resumed:
+        restored = _get_snapshot(resumed, session_id)["chase_context"]
+        assert restored["stage_history"] == final["stage_history"]
+        assert restored["action_history"] == final["action_history"]
+        assert "穿过岔路" in resumed.get(
+            f"/app/sessions/{session_id}/investigator/investigator-2"
+        ).text
+
+
+def test_chase_stage_change_rejects_wrong_keeper_and_positioned_chase(
+    client: TestClient,
+) -> None:
+    session_id, version = _start_active_chase_session(client, include_bystander=False)
+    started = _start_chase(client, session_id, version)
+    original = _get_snapshot(client, session_id)
+    with pytest.raises(PermissionError):
+        client.app.state.session_service.update_chase_stage(
+            session_id,
+            UpdateChaseStageRequest(
+                operator_id="investigator-1",
+                public_stage_goal="夺取箱子",
+                risk_node_label="拐角",
+                difficulty=ChaseDifficulty.HARD,
+                expected_state_version=started.state_version,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == original
+
+    malicious = '<img src=x onerror=alert(1)>'
+    safe_stage = client.post(
+        f"/app/sessions/{session_id}/keeper/chase/stage",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(started.state_version),
+            "public_stage_goal": malicious,
+            "risk_node_label": "拐角 <script>alert(1)</script>",
+            "difficulty": "hard",
+        },
+    )
+    assert safe_stage.status_code == 200
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert malicious not in safe_stage.text
+    assert malicious not in player_page.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in player_page.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in player_page.text
+
+    positioned_id, positioned_version = _start_active_chase_session(
+        client, include_bystander=False
+    )
+    positioned = client.app.state.session_service.start_chase_context(
+        positioned_id,
+        StartChaseRequest(
+            operator_id=KEEPER_ID,
+            quarry_id="npc.runner",
+            quarry_movement_rate=7,
+            pursuer_actor_ids=["investigator-1", "investigator-2"],
+            rules_profile=ChaseRulesProfile.POSITIONED_COC7,
+            expected_state_version=positioned_version,
+        ),
+    )
+    with pytest.raises(ValueError, match="只有房规简化追逐"):
+        client.app.state.session_service.update_chase_stage(
+            positioned_id,
+            UpdateChaseStageRequest(
+                operator_id=KEEPER_ID,
+                public_stage_goal="夺取箱子",
+                risk_node_label="拐角",
+                difficulty=ChaseDifficulty.HARD,
+                expected_state_version=positioned.state_version,
+            ),
+        )
+    assert _get_snapshot(client, positioned_id)["chase_context"]["stage_history"] == []

@@ -2527,6 +2527,7 @@ class ChaseActionRecord(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)
     round_number: int = Field(ge=1, le=100)
+    stage_number: int | None = Field(default=None, ge=1, le=20)
     skill_name: str = Field(min_length=1, max_length=80)
     skill_value: int = Field(ge=0)
     roll: D100Roll
@@ -2536,6 +2537,23 @@ class ChaseActionRecord(BaseModel):
     gap_delta: int = Field(ge=-4, le=4)
     gap_after: int = Field(ge=0, le=20)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class ChaseStageRecord(BaseModel):
+    stage_number: int = Field(ge=1, le=20)
+    started_round: int = Field(ge=1, le=100)
+    public_goal: str = Field(min_length=1, max_length=120)
+    risk_node_label: str = Field(min_length=1, max_length=120)
+    difficulty: ChaseDifficulty
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("public_goal", "risk_node_label")
+    @classmethod
+    def normalize_public_stage_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("chase stage text must not be blank")
+        return normalized
 
 
 class ChaseMeleeConflictRecord(BaseModel):
@@ -2695,6 +2713,7 @@ class ChaseContext(BaseModel):
     max_rounds: int = Field(default=6, ge=1, le=20)
     acted_actor_ids: list[str] = Field(default_factory=list)
     action_history: list[ChaseActionRecord] = Field(default_factory=list, max_length=100)
+    stage_history: list[ChaseStageRecord] = Field(default_factory=list, max_length=20)
     speed_check_history: list[ChaseSpeedCheckRecord] = Field(
         default_factory=list,
         max_length=4,
@@ -2767,6 +2786,40 @@ class ChaseContext(BaseModel):
             raise ValueError("chase action history receipt ids must be unique")
         if any(entry.round_number > self.round_number for entry in self.action_history):
             raise ValueError("chase action history cannot reference a future round")
+        if self.stage_history:
+            if self.rules_profile != ChaseRulesProfile.LEGACY_GAP:
+                raise ValueError("only simplified chases may contain stage history")
+            if [entry.stage_number for entry in self.stage_history] != list(
+                range(1, len(self.stage_history) + 1)
+            ):
+                raise ValueError("chase stage numbers must be contiguous")
+            stage_rounds = [entry.started_round for entry in self.stage_history]
+            if stage_rounds[0] != 1 or stage_rounds != sorted(set(stage_rounds)):
+                raise ValueError("chase stage rounds must begin at one and increase")
+            if stage_rounds[-1] > self.round_number:
+                raise ValueError("chase stage cannot start in a future round")
+            active_stage = self.stage_history[-1]
+            if (
+                active_stage.risk_node_label != self.obstacle_label
+                or active_stage.difficulty != self.difficulty
+            ):
+                raise ValueError("active chase stage must match the current risk node")
+            for action in self.action_history:
+                if action.stage_number is None:
+                    continue
+                if action.stage_number > len(self.stage_history):
+                    raise ValueError("chase action references an unknown stage")
+                stage_index = action.stage_number - 1
+                stage_start = stage_rounds[stage_index]
+                stage_end = (
+                    stage_rounds[stage_index + 1]
+                    if stage_index + 1 < len(stage_rounds)
+                    else self.round_number + 1
+                )
+                if not stage_start <= action.round_number < stage_end:
+                    raise ValueError("chase action stage does not match its round")
+        elif any(action.stage_number is not None for action in self.action_history):
+            raise ValueError("chase action stage requires stage history")
         speed_actor_ids = [entry.actor_id for entry in self.speed_check_history]
         if len(speed_actor_ids) != len(set(speed_actor_ids)):
             raise ValueError("chase speed check actors must be unique")
@@ -5998,6 +6051,7 @@ class StartChaseRequest(BaseModel):
     escape_threshold: int = Field(default=8, ge=2, le=20)
     difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
     obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
+    public_stage_goal: str = Field(default="追上目标", min_length=1, max_length=120)
     max_rounds: int = Field(default=6, ge=1, le=20)
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     quarry_dexterity: int = Field(default=50, ge=1, le=99)
@@ -6018,10 +6072,38 @@ class StartChaseRequest(BaseModel):
         self.pursuer_actor_ids = normalized_actor_ids
         self.quarry_id = self.quarry_id.strip()
         self.obstacle_label = self.obstacle_label.strip()
+        self.public_stage_goal = self.public_stage_goal.strip()
+        if not self.obstacle_label or not self.public_stage_goal:
+            raise ValueError("chase risk node and public stage goal must not be blank")
         return self
 
 
 class StartChaseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    chase_context: ChaseContext
+
+
+class UpdateChaseStageRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    public_stage_goal: str = Field(min_length=1, max_length=120)
+    risk_node_label: str = Field(min_length=1, max_length=120)
+    difficulty: ChaseDifficulty
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def normalize_stage_text(self) -> "UpdateChaseStageRequest":
+        self.public_stage_goal = self.public_stage_goal.strip()
+        self.risk_node_label = self.risk_node_label.strip()
+        if not self.public_stage_goal or not self.risk_node_label:
+            raise ValueError("chase stage goal and risk node must not be blank")
+        return self
+
+
+class UpdateChaseStageResponse(BaseModel):
     message: str
     session_id: str
     state_version: int
