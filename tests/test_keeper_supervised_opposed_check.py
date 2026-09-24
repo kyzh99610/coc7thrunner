@@ -167,6 +167,8 @@ def test_keeper_prompt_locks_current_values_and_route_records_public_safe_receip
 ) -> None:
     session_id = _start_session(client, participants=2)
     source_action_id = _declare_action(client, session_id)
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert '<option value="" selected disabled>请明确选择技能或属性</option>' in keeper_page.text
     before = _snapshot(client, session_id)
     prompt_response = _request_prompt(
         client,

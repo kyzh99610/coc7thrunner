@@ -192,6 +192,7 @@ from coc_runner.domain.character_creation import (
     SkillPointBudgetStatus,
     calculate_investigator_skill_point_budget,
     calculate_occupation_skill_point_budget,
+    effective_investigator_skill_scores,
     resolve_expected_skill_base_value,
     suggested_investigator_skill_names,
 )
@@ -1863,19 +1864,17 @@ def _investigator_skill_options(
         if isinstance(participant, dict) and isinstance(participant.get("character"), dict)
         else {}
     )
-    merged_skills: dict[str, int] = {}
-    character_skills = character.get("skills")
-    if isinstance(character_skills, dict):
-        for skill_name, score in character_skills.items():
-            normalized = str(skill_name).strip()
-            if normalized:
-                merged_skills[normalized] = int(score)
-    baseline_skills = own_character_state.get("skill_baseline")
-    if isinstance(baseline_skills, dict):
-        for skill_name, score in baseline_skills.items():
-            normalized = str(skill_name).strip()
-            if normalized:
-                merged_skills[normalized] = int(score)
+    raw_attributes = character.get("attributes")
+    attributes = (
+        CharacterAttributes.model_validate(raw_attributes)
+        if isinstance(raw_attributes, dict)
+        else None
+    )
+    merged_skills = effective_investigator_skill_scores(
+        attributes=attributes,
+        listed_skills=character.get("skills") or {},
+        current_skills=own_character_state.get("skill_baseline") or {},
+    )
     return sorted(merged_skills.items(), key=lambda item: (-item[1], item[0]))
 
 
@@ -1949,7 +1948,7 @@ def _render_investigator_check_reference(
     return f"""
       <details id="investigator-check-reference">
         <summary class="collapsible-summary">人物卡检定速查 · {len(attributes)} 项属性 / {len(skills)} 项技能</summary>
-        <p class="helper">普通、困难、极难为 d100 掷骰上限；成功等级由规则引擎记录，重要解释由 Keeper 复核，当前 campaign 的人工裁定优先。依据核心规则书第 3 章、空白人物卡与 house_rules.md 6.1，显示当前人物卡数值。</p>
+        <p class="helper">普通、困难、极难为 d100 掷骰上限；成功等级由规则引擎记录，重要解释由 Keeper 复核，当前 campaign 的人工裁定优先。依据核心规则书第 3 章、空白人物卡与 house_rules.md 6.1；已记录技能值优先，未记录的通用技能使用空白人物卡初始值，时代特定技能不自动推定。</p>
         {f'<h4>属性</h4><ul class="meta-list">{attribute_rows}</ul>' if attribute_rows else ''}
         {f'<h4>技能</h4><ul class="meta-list">{skill_rows}</ul>' if skill_rows else ''}
       </details>
@@ -16374,17 +16373,16 @@ def _render_keeper_combined_skill_check_controls(
             if len(skill_options) < 2:
                 continue
 
-            def options_html(*, selected_index: int | None, optional: bool) -> str:
+            def options_html(*, optional: bool) -> str:
                 empty_option = (
                     '<option value="">不使用此额外技能</option>'
                     if optional
-                    else ""
+                    else '<option value="" selected disabled>请明确选择技能</option>'
                 )
                 return empty_option + "".join(
-                    f'<option value="{escape(skill_name, quote=True)}"'
-                    f"{' selected' if index == selected_index else ''}>"
+                    f'<option value="{escape(skill_name, quote=True)}">'
                     f"{escape(skill_name)} ({escape(str(skill_value))})</option>"
-                    for index, (skill_name, skill_value) in enumerate(skill_options)
+                    for skill_name, skill_value in skill_options
                 )
 
             target_name = str(
@@ -16400,10 +16398,10 @@ def _render_keeper_combined_skill_check_controls(
                   <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag">待指定规则</span></div>
                   <p><strong>玩家声明：</strong>{escape(_excerpt(action.get('text'), limit=220))}</p>
                   <div class="field-grid">
-                    <label>第一项技能<select name="skill_name_1" required>{options_html(selected_index=0, optional=False)}</select></label>
-                    <label>第二项技能<select name="skill_name_2" required>{options_html(selected_index=1, optional=False)}</select></label>
-                    <label>第三项技能（可选）<select name="skill_name_3">{options_html(selected_index=None, optional=True)}</select></label>
-                    <label>第四项技能（可选）<select name="skill_name_4">{options_html(selected_index=None, optional=True)}</select></label>
+                    <label>第一项技能<select name="skill_name_1" required>{options_html(optional=False)}</select></label>
+                    <label>第二项技能<select name="skill_name_2" required>{options_html(optional=False)}</select></label>
+                    <label>第三项技能（可选）<select name="skill_name_3">{options_html(optional=True)}</select></label>
+                    <label>第四项技能（可选）<select name="skill_name_4">{options_html(optional=True)}</select></label>
                   </div>
                   <label>聚合方式
                     <select name="resolution_mode" required>
@@ -16586,7 +16584,7 @@ def _render_keeper_opposed_check_controls(
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
                   <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag">待指定对抗</span></div>
                   <p><strong>调查员目标：</strong>{escape(_excerpt(action.get('text'), limit=220))}</p>
-                  <label>调查员使用的技能或属性<select name="actor_check_ref" required>{check_options}</select></label>
+                  <label>调查员使用的技能或属性<select name="actor_check_ref" required><option value="" selected disabled>请明确选择技能或属性</option>{check_options}</select></label>
                   <div class="field-grid">
                     <label>对手与检定项目<input name="opponent_label" maxlength="80" required placeholder="例如：守卫的意志" /></label>
                     <label>对手当前值<input type="number" name="opponent_target_value" min="1" max="999" required value="50" /></label>
@@ -21960,7 +21958,7 @@ def _render_investigator_skill_form(
         }
         <label>
           技能
-          <select name="skill_name">{options}</select>
+          <select name="skill_name" required><option value="" selected disabled>请选择本次检定技能</option>{options}</select>
         </label>
         <label>
           奖惩骰
@@ -23365,7 +23363,7 @@ def _render_investigator_first_aid_form(
           </label>
           <label>
             技能
-            <select name="first_aid_skill_name">{skill_html}</select>
+            <select name="first_aid_skill_name" required><option value="" selected disabled>请选择急救技能</option>{skill_html}</select>
           </label>
         </div>
         <button class="button-button secondary" type="submit">紧急急救</button>

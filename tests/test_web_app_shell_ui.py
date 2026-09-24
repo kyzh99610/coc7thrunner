@@ -7145,7 +7145,8 @@ def test_web_app_investigator_workspace_preserves_secret_boundary_and_action_gro
     assert 'name="attack_target_value"' not in html
     assert 'name="defense_target_value"' not in html
     assert 'name="damage_expression"' not in html
-    assert "当前角色没有急救或医学技能可用于紧急急救。" in html
+    assert '<select name="first_aid_skill_name" required>' in html
+    assert '<option value="急救">急救 (30)</option>' in html
     assert "林舟 的私人笔记" in html
     assert "周岚 的私人笔记" not in html
     assert "会话生命周期" not in html

@@ -108,6 +108,7 @@ from coc_runner.domain.character_state_adjustment import (
     MANAGED_WOUND_STATE_FIELDS,
     plan_character_state_adjustment,
 )
+from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -908,12 +909,13 @@ class SessionService:
         participant: SessionParticipant,
         character_state: SessionCharacterState | None,
     ) -> dict[str, int]:
-        scores = {name: int(value) for name, value in participant.character.skills.items()}
-        if character_state is not None:
-            scores.update(
-                {name: int(value) for name, value in character_state.skill_baseline.items()}
-            )
-        return scores
+        return effective_investigator_skill_scores(
+            attributes=participant.character.attributes,
+            listed_skills=participant.character.skills,
+            current_skills=(
+                character_state.skill_baseline if character_state is not None else None
+            ),
+        )
 
     def _roll_development_die(self, sides: int) -> int:
         value = int(self.development_die_roller(sides))

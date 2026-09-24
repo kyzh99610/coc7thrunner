@@ -145,7 +145,8 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     assert 'name="source_label"' not in html
     assert 'name="success_loss"' not in html
     assert 'name="failure_loss"' not in html
-    assert "当前角色没有急救或医学技能可用于紧急急救。" in html
+    assert '<select name="first_aid_skill_name" required>' in html
+    assert '<option value="急救">急救 (30)</option>' in html
     for field_name in (
         "skill_name",
         "attribute_name",

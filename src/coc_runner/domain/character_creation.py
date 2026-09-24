@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -162,6 +163,43 @@ _STANDARD_SKILL_BASES_BY_NAME: dict[str, int] = {
 STANDARD_SKILL_FIXED_BASE_VALUES: dict[str, int] = {
     _skill_key(name): value for name, value in _STANDARD_SKILL_BASES_BY_NAME.items()
 }
+
+_ERA_SPECIFIC_OR_ALIAS_SKILLS = frozenset(
+    {
+        "Cthulhu Mythos",
+        "克苏鲁神话",
+        "计算机使用",
+        "计算机使用 Ω",
+        "电子学",
+        "电子学 Ω",
+        "驾驶（汽车）",
+    }
+)
+
+
+def effective_investigator_skill_scores(
+    *,
+    attributes: CharacterAttributes | None,
+    listed_skills: Mapping[str, int],
+    current_skills: Mapping[str, int] | None = None,
+) -> dict[str, int]:
+    """Resolve ordinary sheet bases without inventing era-specific training."""
+    scores = (
+        {
+            name: value
+            for name, value in _STANDARD_SKILL_BASES_BY_NAME.items()
+            if value > 0 and name not in _ERA_SPECIFIC_OR_ALIAS_SKILLS
+        }
+        if attributes is not None
+        else {}
+    )
+    if attributes is not None:
+        scores["闪避"] = attributes.dexterity // 2
+        scores["母语"] = attributes.education
+    scores.update({name: int(value) for name, value in listed_skills.items()})
+    if current_skills is not None:
+        scores.update({name: int(value) for name, value in current_skills.items()})
+    return scores
 
 _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {
     "格斗": {
