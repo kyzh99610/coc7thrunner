@@ -11,6 +11,7 @@ import coc_runner.application.ai_turn_loop_service as ai_turn_loop_service
 import coc_runner.cli.local_provider_smoke as local_provider_smoke
 from coc_runner.application.ai_turn_loop_service import LocalhostHttpClient
 from coc_runner.cli.local_provider_smoke import run_manual_local_provider_smoke
+from coc_runner.config import DEFAULT_LOCAL_DB_URL
 from tests.test_ai_turn_loop import (
     _FORBIDDEN_AI_PROVENANCE_MARKERS,
     _CapturingUrlOpener,
@@ -161,7 +162,7 @@ def test_manual_smoke_cli_keeper_dry_run_with_fake_opener(
     assert payload["proposal"]["kind"] == "keeper_supervised_turn_hint"
     assert payload["validation"]["is_valid"] is True
     assert payload["trace"]["result_status"] == "dry_run_valid"
-    assert service_calls == ["sqlite:///./data/coc_runner.db"]
+    assert service_calls == [DEFAULT_LOCAL_DB_URL]
     assert client_calls == ["http_client"]
     assert len(opener.requests) == 1
     sent_request, timeout = opener.requests[0]

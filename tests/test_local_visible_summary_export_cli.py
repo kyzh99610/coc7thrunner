@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import coc_runner.cli.local_visible_summary_export as local_visible_summary_export
 from coc_runner.cli.local_visible_summary_export import run_local_visible_summary_export
+from coc_runner.config import DEFAULT_LOCAL_DB_URL
 from tests.test_ai_turn_loop import _keeper_state
 from tests.test_keeper_dashboard_ui import _start_keeper_dashboard_session
 
@@ -75,7 +76,7 @@ def test_keeper_export_writes_visible_summary_json_from_session_context(
     exported = json.loads(output_path.read_text(encoding="utf-8"))
     assert exit_code == 0
     assert payload["ok"] is True
-    assert service_calls == ["sqlite:///./data/coc_runner.db"]
+    assert service_calls == [DEFAULT_LOCAL_DB_URL]
     assert exported["role"] == "keeper"
     assert exported["actor_id"] is None
     assert exported["state_version"] == before_state["state_version"]

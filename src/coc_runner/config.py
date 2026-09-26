@@ -14,6 +14,7 @@ OLLAMA_DEFAULT_MODEL = "qwen3:14b"
 OLLAMA_QUALITY_MODEL = "qwen3:30b"
 OLLAMA_FALLBACK_MODEL = "gemma3:12b"
 OLLAMA_BLOCKED_RUNTIME_DEFAULT_PREFIXES = ("qwen3-coder-next",)
+DEFAULT_LOCAL_DB_URL = "sqlite:///./build-artifacts/local-app/coc_runner.sqlite"
 LocalLLMProviderSetting = Literal["openai_compatible", "ollama", "llamacpp"]
 
 
@@ -64,7 +65,7 @@ def resolve_ollama_model_selection(configured_model: str | None) -> OllamaModelS
 
 class Settings(BaseModel):
     app_name: str = "CoC Runner MVP"
-    db_url: str = Field(default="sqlite:///./data/coc_runner.db")
+    db_url: str = Field(default=DEFAULT_LOCAL_DB_URL)
     default_language: LanguagePreference = LanguagePreference.ZH_CN
     behavior_memory_limit: int = Field(default=5, ge=1)
     local_llm_enabled: bool = False
@@ -111,7 +112,7 @@ def get_settings() -> Settings:
             raise ValueError("COC_RUNNER_DICE_STYLE_PROVIDER_COMMAND_JSON must be a JSON string array")
         dice_style_provider_command = tuple(parsed_provider_command)
     return Settings(
-        db_url=os.getenv("COC_RUNNER_DB_URL", "sqlite:///./data/coc_runner.db"),
+        db_url=os.getenv("COC_RUNNER_DB_URL", DEFAULT_LOCAL_DB_URL),
         default_language=os.getenv("COC_RUNNER_DEFAULT_LANGUAGE", LanguagePreference.ZH_CN),
         behavior_memory_limit=int(os.getenv("COC_RUNNER_BEHAVIOR_MEMORY_LIMIT", "5")),
         local_llm_enabled=os.getenv("COC_RUNNER_LOCAL_LLM_ENABLED", "").strip().lower()

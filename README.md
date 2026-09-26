@@ -87,8 +87,11 @@ Useful local entrypoints:
 - Main app: `http://127.0.0.1:8000/app/`
 - Playtest UI: `http://127.0.0.1:8000/playtest/sessions`
 
-The normal app uses `data/coc_runner.db` by default. AI Sandbox smoke and
-artifact flows must not touch that database.
+The normal app now uses the isolated, Git-ignored
+`build-artifacts/local-app/coc_runner.sqlite` by default. The historical
+`data/coc_runner.db` is read-only and rejected before the app opens a database
+connection. To continue a particular local run, keep its isolated DB file and
+use the same explicit `COC_RUNNER_DB_URL`; do not point the app at the historical DB.
 
 ## Run The Dev Cyber-cricket GUI
 

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import unquote
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
@@ -14,6 +16,10 @@ class Database:
     SQLITE_BUSY_TIMEOUT_SECONDS = 1.0
 
     def __init__(self, db_url: str) -> None:
+        if _targets_protected_production_db(db_url):
+            raise ValueError(
+                "data/coc_runner.db is read-only; choose an isolated local SQLite database."
+            )
         self.db_url = db_url
         self._ensure_sqlite_directory()
         connect_args = (
@@ -69,3 +75,23 @@ class Database:
             )
         finally:
             cursor.close()
+
+
+def _targets_protected_production_db(db_url: str) -> bool:
+    if not db_url.startswith("sqlite"):
+        return False
+    database_name = make_url(db_url).database
+    if not database_name or database_name == ":memory:":
+        return False
+    decoded_name = unquote(database_name)
+    if decoded_name.casefold().startswith("file:"):
+        decoded_name = decoded_name[5:].split("?", 1)[0]
+    parts = tuple(
+        part.casefold()
+        for part in decoded_name.replace("\\", "/").split("/")
+        if part and part != "."
+    )
+    if parts[-2:] == ("data", "coc_runner.db"):
+        return True
+    protected_path = Path(__file__).resolve().parents[3] / "data" / "coc_runner.db"
+    return Path(decoded_name).resolve(strict=False) == protected_path.resolve(strict=False)

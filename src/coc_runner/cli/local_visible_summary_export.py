@@ -10,13 +10,14 @@ from coc_runner.application.ai_provider_contracts import AiTableRole, JsonObject
 from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.ai_visible_summary_builder import AiVisibleSummaryBuilder
 from coc_runner.application.session_service import SessionService
+from coc_runner.config import DEFAULT_LOCAL_DB_URL
 from coc_runner.domain.models import LanguagePreference
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
 from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
 
 
-DEFAULT_DB_URL = "sqlite:///./data/coc_runner.db"
+DEFAULT_DB_URL = DEFAULT_LOCAL_DB_URL
 
 
 def build_parser() -> argparse.ArgumentParser:
