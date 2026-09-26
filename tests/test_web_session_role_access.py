@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.config import Settings
+from coc_runner.domain.models import SessionStartRequest
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
 
@@ -32,6 +33,173 @@ def _setup_payload() -> dict[str, str]:
 def _copy_cookies(source: TestClient, target: TestClient) -> None:
     for cookie in source.cookies.jar:
         target.cookies.set(cookie.name, cookie.value)
+
+
+def _seed_legacy_session(app, session_id: str) -> None:
+    app.state.session_service.start_session(
+        SessionStartRequest.model_validate(
+            {
+                "session_id": session_id,
+                "keeper_name": "旧团主持人",
+                "scenario": make_scenario(),
+                "participants": [make_participant("investigator-1", "林舟")],
+            }
+        )
+    )
+
+
+def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-copy.sqlite"
+    app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}", local_llm_enabled=False))
+    legacy_id = "session-legacy-copy"
+    with _network_client(app) as keeper, _network_client(app) as stranger:
+        _seed_legacy_session(app, legacy_id)
+        original = app.state.session_service.snapshot_session(legacy_id)
+        page = keeper.get(f"/app/sessions/{legacy_id}/access")
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-store"
+        assert "旧团尚未启用角色隔离" in page.text
+        assert "原团仍保留且不受角色码保护" in page.text
+        assert "创建受保护副本" in page.text
+        assert 'class="checkbox-line"' in page.text
+
+        unconfirmed = keeper.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={},
+            headers={"origin": LOCAL_ORIGIN},
+        )
+        assert unconfirmed.status_code == 400
+        assert len(app.state.session_service.list_sessions()) == 1
+
+        copied = keeper.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        )
+        assert copied.status_code == 303
+        new_id = copied.headers["location"].split("/")[3]
+        assert new_id != legacy_id
+        assert app.state.session_role_access.is_protected(new_id)
+        assert not app.state.session_role_access.is_protected(legacy_id)
+        assert keeper.cookies.get(session_role_cookie_name(new_id))
+        assert stranger.get(f"/app/sessions/{new_id}/keeper").status_code == 403
+        assert stranger.get(f"/app/sessions/{legacy_id}/keeper").status_code == 200
+        new_page = keeper.get(copied.headers["location"])
+        assert new_page.status_code == 200
+        assert "已创建受保护副本" in new_page.text
+        assert "旧链接仍可被本机其他浏览器访问" in new_page.text
+        player_code_match = re.search(
+            r'<code class="role-code" data-actor-id="investigator-1">([0-9a-f]{64})</code>',
+            new_page.text,
+        )
+        assert player_code_match is not None
+        assert stranger.get(f"/app/sessions/{new_id}/join").status_code == 200
+        joined = stranger.post(
+            f"/app/sessions/{new_id}/join",
+            data={"code": player_code_match.group(1)},
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        )
+        assert joined.status_code == 303
+        assert stranger.get(f"/app/sessions/{new_id}/investigator/investigator-1").status_code == 200
+        assert stranger.get(f"/app/sessions/{new_id}/keeper").status_code == 403
+        new_snapshot = app.state.session_service.snapshot_session(new_id)
+        assert new_snapshot["keeper_name"] == original["keeper_name"]
+        assert new_snapshot["participants"] == original["participants"]
+        assert new_snapshot["scenario"] == original["scenario"]
+        assert app.state.session_service.snapshot_session(legacy_id) == original
+
+        repeated = keeper.post(
+            f"/app/sessions/{new_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        )
+        assert repeated.status_code == 303
+        assert len(app.state.session_service.list_sessions()) == 2
+
+
+def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-copy-gate.sqlite"
+    app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}", local_llm_enabled=False))
+    legacy_id = "session-legacy-gated-copy"
+    with _network_client(app) as keeper, _network_client(app) as stranger, _network_client(app) as player:
+        _seed_legacy_session(app, legacy_id)
+        assert keeper.get("/app/setup").status_code == 200
+        protected = keeper.post(
+            "/app/setup",
+            data=_setup_payload(),
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        )
+        assert protected.status_code == 303
+        protected_id = protected.headers["location"].removeprefix("/app/sessions/")
+        protected_access = keeper.get(f"/app/sessions/{protected_id}/access")
+        player_code_match = re.search(
+            r'<code class="role-code" data-actor-id="investigator-1">([0-9a-f]{64})</code>',
+            protected_access.text,
+        )
+        assert player_code_match is not None
+        assert player.get(f"/app/sessions/{protected_id}/join").status_code == 200
+        assert player.post(
+            f"/app/sessions/{protected_id}/join",
+            data={"code": player_code_match.group(1)},
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        ).status_code == 303
+        blocked_page = stranger.get(f"/app/sessions/{legacy_id}/access")
+        assert blocked_page.status_code == 200
+        assert "请先在此浏览器用那个团的主持人恢复码加入" in blocked_page.text
+        assert "创建受保护副本</button>" not in blocked_page.text
+        blocked = stranger.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+        )
+        assert blocked.status_code == 403
+        assert player.get(f"/app/sessions/{legacy_id}/access").status_code == 200
+        assert player.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+        ).status_code == 403
+        assert len(app.state.session_service.list_sessions()) == 2
+
+        assert keeper.get(f"/app/sessions/{legacy_id}/access").status_code == 200
+        copied = keeper.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+            follow_redirects=False,
+        )
+        assert copied.status_code == 303
+        assert len(app.state.session_service.list_sessions()) == 3
+
+
+def test_legacy_copy_does_not_expose_import_errors(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "legacy-copy-error.sqlite"
+    app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}", local_llm_enabled=False))
+    legacy_id = "session-legacy-copy-error"
+    with _network_client(app) as keeper:
+        _seed_legacy_session(app, legacy_id)
+        original = app.state.session_service.snapshot_session(legacy_id)
+        assert keeper.get(f"/app/sessions/{legacy_id}/access").status_code == 200
+
+        def fail_import(*_args, **_kwargs):
+            raise ValueError("private_notes: should not be shown")
+
+        monkeypatch.setattr(app.state.session_service, "import_session", fail_import)
+        failed = keeper.post(
+            f"/app/sessions/{legacy_id}/access/protected-copy",
+            data={"copy_confirmed": "true"},
+            headers={"origin": LOCAL_ORIGIN},
+        )
+        assert failed.status_code == 400
+        assert "无法复制此旧团；原团保持不变" in failed.text
+        assert "private_notes" not in failed.text
+        assert app.state.session_service.snapshot_session(legacy_id) == original
+        assert len(app.state.session_service.list_sessions()) == 1
 
 
 def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Path) -> None:

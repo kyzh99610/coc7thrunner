@@ -37,7 +37,10 @@ from coc_runner.api.dependencies import (
     get_session_service,
 )
 from coc_runner.api.json_file_upload import read_json_file_upload
-from coc_runner.api.local_web_trust import set_session_role_cookie
+from coc_runner.api.local_web_trust import (
+    has_local_keeper_access,
+    set_session_role_cookie,
+)
 from coc_runner.api.session_role_start import (
     prepare_session_role_start,
     reserve_restored_session_role,
@@ -27371,18 +27374,19 @@ async def web_app_session_join_submit(
 def web_app_session_access(
     session_id: str,
     request: Request,
+    protected_copy: str | None = None,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     access = request.app.state.session_role_access
-    if not access.is_protected(session_id):
-        return HTMLResponse(
-            "旧团尚未启用角色加入码，请勿向其他浏览器共享此团链接。",
-            status_code=status.HTTP_409_CONFLICT,
-        )
     try:
         snapshot = service.snapshot_session(session_id)
     except LookupError:
         return HTMLResponse("会话不存在。", status_code=status.HTTP_404_NOT_FOUND)
+    if not access.is_protected(session_id):
+        can_copy = not access.protected_session_ids() or has_local_keeper_access(
+            request, access
+        )
+        return _render_legacy_session_access_page(session_id, can_copy=can_copy)
     roles = [("keeper", str(snapshot.get("keeper_name") or "主持人"))]
     roles.extend(
         (str(participant.get("actor_id")), str(participant.get("display_name") or "调查员"))
@@ -27406,6 +27410,11 @@ def web_app_session_access(
             summary="每位调查员只领取自己的加入码；主持人恢复码请私下保存，不要转发。",
             actions=[("返回主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
         )
+        + (
+            '<p class="notice">已创建受保护副本。原团没有被删除，旧链接仍可被本机其他浏览器访问；今后请使用此新团。</p>'
+            if protected_copy == "1"
+            else ""
+        )
         + f"""
         <section class="surface" id="session-role-access">
           <h2>会话 {escape(session_id)}</h2>
@@ -27423,6 +27432,108 @@ def web_app_session_access(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+def _render_legacy_session_access_page(
+    session_id: str,
+    *,
+    can_copy: bool,
+    error: str | None = None,
+) -> HTMLResponse:
+    copy_href = f"/app/sessions/{quote(session_id, safe='')}/access/protected-copy"
+    warning = (
+        '<p class="notice warn">同库已有受保护团。请先在此浏览器用那个团的主持人恢复码加入，才能复制旧团。</p>'
+        if not can_copy
+        else ""
+    )
+    form = (
+        f"""
+        <form method="post" action="{escape(copy_href, quote=True)}" class="form-stack">
+          <label class="checkbox-line">
+            <input type="checkbox" name="copy_confirmed" value="true" required />
+            <span>我理解原团仍保留且不受角色码保护，并确认创建独立的新副本。</span>
+          </label>
+          <button class="button-button" type="submit">创建受保护副本</button>
+        </form>
+        """
+        if can_copy
+        else ""
+    )
+    body = (
+        _page_head(
+            eyebrow="会话角色访问",
+            title="旧团尚未启用角色隔离",
+            summary="这个团创建于角色加入码启用之前。旧链接仍可在本机直接打开，不能假定它已有私密隔离。",
+            actions=[("返回旧团主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
+        )
+        + (f'<p class="notice warn">{escape(error)}</p>' if error else "")
+        + f"""
+        <section class="surface">
+          <h2>为此团创建受保护副本</h2>
+          <p>复制当前人物、线索与场景状态到新会话，并生成主持人与各调查员的独立加入码。</p>
+          <p>此操作不会删除、覆盖或锁住原团；此前通过旧链接看过的内容也无法撤回。</p>
+          {warning}{form}
+        </section>
+        """
+    )
+    response = render_web_app_shell(
+        title="旧团角色隔离",
+        sidebar_html=_render_sidebar(active_section="keeper"),
+        body_html=body,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.post("/sessions/{session_id}/access/protected-copy", response_class=HTMLResponse)
+async def web_app_legacy_session_protected_copy(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if access.is_protected(session_id):
+        return RedirectResponse(
+            f"/app/sessions/{quote(session_id, safe='')}/access",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    if access.protected_session_ids() and not has_local_keeper_access(request, access):
+        return HTMLResponse(
+            "请先用已有受保护团的主持人恢复码加入。",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except LookupError:
+        return HTMLResponse("会话不存在。", status_code=status.HTTP_404_NOT_FOUND)
+    form = await _read_form_payload(request)
+    if _normalize_form_text(form.get("copy_confirmed")) != "true":
+        return _render_legacy_session_access_page(
+            session_id,
+            can_copy=True,
+            error="请先确认这会创建独立副本，原团仍可通过旧链接访问。",
+        )
+    try:
+        new_session_id = reserve_restored_session_role(request)
+        copied = service.import_session(snapshot, new_session_id=new_session_id)
+    except (ValidationError, ConflictError, ValueError):
+        return _render_legacy_session_access_page(
+            session_id,
+            can_copy=True,
+            error="无法复制此旧团；原团保持不变。请检查存档后重试。",
+        )
+    return set_session_role_cookie(
+        RedirectResponse(
+            f"/app/sessions/{quote(copied.new_session_id, safe='')}/access?protected_copy=1",
+            status_code=status.HTTP_303_SEE_OTHER,
+        ),
+        access=access,
+        session_id=copied.new_session_id,
+        role="keeper",
+        secure=request.url.scheme == "https",
+    )
 
 
 @router.get("/sessions/{session_id}/keeper", response_class=HTMLResponse)
