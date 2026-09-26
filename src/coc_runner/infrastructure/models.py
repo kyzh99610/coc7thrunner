@@ -28,6 +28,16 @@ class SessionRecord(Base):
     )
 
 
+class SessionRoleAccessRecord(Base):
+    __tablename__ = "session_role_access"
+
+    session_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    secret_hex: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
 class SessionSnapshotRecord(Base):
     __tablename__ = "session_snapshots"
 

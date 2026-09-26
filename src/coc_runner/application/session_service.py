@@ -3288,6 +3288,8 @@ class SessionService:
         session_id: str,
         checkpoint_id: str,
         request: RestoreCheckpointRequest,
+        *,
+        new_session_id: str | None = None,
     ) -> RestoreCheckpointResponse:
         error_language = self._resolve_language(request.language_preference)
         checkpoint = self.repository.get_checkpoint(session_id, checkpoint_id)
@@ -3309,6 +3311,7 @@ class SessionService:
         import_response = self.import_session(
             checkpoint.snapshot_payload,
             language_preference=request.language_preference,
+            new_session_id=new_session_id,
         )
         return RestoreCheckpointResponse(
             checkpoint_id=checkpoint.checkpoint_id,
@@ -3495,6 +3498,7 @@ class SessionService:
         payload: dict[str, Any],
         *,
         language_preference: LanguagePreference | None = None,
+        new_session_id: str | None = None,
     ) -> SessionImportResponse:
         requested_language = self._resolve_language(language_preference)
         original_session_id_hint = (
@@ -3522,7 +3526,7 @@ class SessionService:
         )
 
         restored_session = imported_session.model_copy(deep=True)
-        restored_session.session_id = f"session-{uuid4().hex}"
+        restored_session.session_id = new_session_id or f"session-{uuid4().hex}"
         restored_session.state_version = 1
         restored_session.created_at = current_time
         restored_session.updated_at = current_time

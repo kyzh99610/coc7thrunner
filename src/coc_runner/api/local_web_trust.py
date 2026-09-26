@@ -6,25 +6,50 @@ import re
 import secrets
 from dataclasses import dataclass
 from html import escape
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
+from coc_runner.application.session_role_access import SessionRoleAccessService
+
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
 LOCAL_PROOF_COOKIE_PREFIX = "coc_runner_local_proof_"
 LOCAL_CAPABILITY_MAX_AGE_SECONDS = 8 * 60 * 60
+SESSION_ROLE_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _SESSION_PATH = re.compile(
     r"^/(?:app/|playtest/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
+)
+_INVESTIGATOR_PATH = re.compile(
+    r"^/(?:app|playtest)/sessions/[^/?#]+/investigator/(?P<actor_id>[^/?#]+)(?:/|$)"
+)
+_JOIN_PATH = re.compile(r"^/app/sessions/[^/?#]+/join$")
+_KEEPER_GLOBAL_PREFIXES = (
+    "/app/knowledge",
+    "/playtest/knowledge",
+    "/knowledge/",
+    "/app/experimental-ai-demo",
+    "/app/investigators/new",
+)
+_KEEPER_GLOBAL_PATHS = frozenset(
+    {
+        "/app/setup",
+        "/playtest/sessions/create",
+        "/sessions/start",
+        "/sessions/import",
+        "/app/scenario-scaffold",
+        "/app/bounded-sequence-review",
+    }
 )
 _SETUP_PATHS = frozenset(
     {
         "/app/setup",
         "/playtest/sessions/create",
         "/sessions/start",
+        "/sessions/import",
     }
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -53,12 +78,66 @@ def local_trust_proof_cookie_name(scope: LocalTrustScope | str) -> str:
     return f"{LOCAL_PROOF_COOKIE_PREFIX}{suffix}"
 
 
+def session_role_cookie_name(session_id: str) -> str:
+    suffix = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+    return f"coc_runner_session_role_{suffix}"
+
+
+def set_session_role_cookie(
+    response: Response,
+    *,
+    access: SessionRoleAccessService,
+    session_id: str,
+    role: str,
+    secure: bool,
+) -> Response:
+    response.set_cookie(
+        session_role_cookie_name(session_id),
+        f"{role}.{access.code_for(session_id, role)}",
+        max_age=SESSION_ROLE_COOKIE_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=secure,
+        samesite="strict",
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def session_role_from_request(
+    request: Request,
+    access: SessionRoleAccessService,
+    session_id: str,
+) -> str | None:
+    role, separator, code = request.cookies.get(
+        session_role_cookie_name(session_id), ""
+    ).rpartition(".")
+    if not separator or not role:
+        return None
+    return role if access.verify_code(session_id, role, code) else None
+
+
+def has_local_keeper_access(request: Request, access: SessionRoleAccessService) -> bool:
+    return any(
+        session_role_from_request(request, access, session_id) == "keeper"
+        for session_id in access.protected_session_ids()
+    )
+
+
 class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
     """Protect real localhost mutations with same-origin, process-local capabilities."""
 
-    def __init__(self, app, *, signing_secret: bytes | None = None) -> None:
+    def __init__(
+        self,
+        app,
+        *,
+        signing_secret: bytes | None = None,
+        enforce_session_roles: bool = False,
+    ) -> None:
         super().__init__(app)
         self._signing_secret = signing_secret or secrets.token_bytes(32)
+        self._enforce_session_roles = enforce_session_roles
 
     async def dispatch(
         self,
@@ -76,6 +155,33 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             )
 
         scope = local_trust_scope_for_path(request.url.path)
+        if self._enforce_session_roles:
+            global_role_error = self._global_role_error(request)
+            if global_role_error is not None:
+                return global_role_error
+            if scope.value.startswith("session:"):
+                role_error = self._session_role_error(request, scope)
+                if role_error is not None:
+                    return role_error
+            query_session_ids = request.query_params.getlist("session_id")
+            if query_session_ids:
+                if (
+                    len(query_session_ids) != 1
+                    or not query_session_ids[0]
+                    or len(query_session_ids[0]) > 80
+                ):
+                    return _rejection_response(
+                        request,
+                        code="session_role_invalid_scope",
+                        message="会话标识无效。",
+                    )
+                role_error = self._session_role_error(
+                    request,
+                    LocalTrustScope(f"session:{query_session_ids[0]}"),
+                    require_keeper=True,
+                )
+                if role_error is not None:
+                    return role_error
         if request.method.upper() not in _SAFE_METHODS:
             origin_error = _same_origin_error(request, host)
             if origin_error is not None:
@@ -93,6 +199,15 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
 
         context_id, context_cookie = self._resolve_context_for_safe_request(request)
         response = await call_next(request)
+        created_session_id = getattr(request.state, "session_role_created_id", None)
+        if isinstance(created_session_id, str):
+            response = set_session_role_cookie(
+                response,
+                access=request.app.state.session_role_access,
+                session_id=created_session_id,
+                role="keeper",
+                secure=request.url.scheme == "https",
+            )
         if request.method.upper() in _SAFE_METHODS:
             self._set_capability_cookies(
                 response,
@@ -102,6 +217,65 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                 scope=scope,
             )
         return response
+
+    @staticmethod
+    def _global_role_error(request: Request) -> Response | None:
+        path = request.url.path
+        if path not in _KEEPER_GLOBAL_PATHS and not path.startswith(
+            _KEEPER_GLOBAL_PREFIXES
+        ):
+            return None
+        access: SessionRoleAccessService | None = getattr(
+            request.app.state, "session_role_access", None
+        )
+        if access is None:
+            return _rejection_response(
+                request,
+                code="session_role_unavailable",
+                message="角色访问检查暂不可用，已拒绝访问主持人资料。",
+            )
+        if not access.protected_session_ids() or has_local_keeper_access(request, access):
+            return None
+        return _rejection_response(
+            request,
+            code="local_keeper_role_required",
+            message="此本地资料只供主持人查看；请先用主持人恢复码加入已有团。",
+        )
+
+    @staticmethod
+    def _session_role_error(
+        request: Request,
+        scope: LocalTrustScope,
+        *,
+        require_keeper: bool = False,
+    ) -> Response | None:
+        if not require_keeper and _JOIN_PATH.fullmatch(request.url.path):
+            return None
+        access: SessionRoleAccessService | None = getattr(
+            request.app.state, "session_role_access", None
+        )
+        if access is None:
+            return _rejection_response(
+                request,
+                code="session_role_unavailable",
+                message="角色访问检查暂不可用，已拒绝访问会话。",
+            )
+        session_id = scope.value.removeprefix("session:")
+        if not access.is_protected(session_id):
+            return None
+        role = session_role_from_request(request, access, session_id)
+        actor_match = _INVESTIGATOR_PATH.match(request.url.path)
+        actor_id = unquote(actor_match.group("actor_id")) if actor_match else None
+        if role == "keeper" or (
+            not require_keeper and actor_id is not None and role == actor_id
+        ):
+            return None
+        return _rejection_response(
+            request,
+            code="session_role_required",
+            message="此团需要对应的角色加入码；当前浏览器没有访问该视图的权限。",
+            join_href=f"/app/sessions/{quote(session_id, safe='')}/join",
+        )
 
     def _resolve_context_for_safe_request(
         self,
@@ -234,13 +408,19 @@ def _rejection_response(
     *,
     code: str,
     message: str,
+    join_href: str | None = None,
 ) -> Response:
-    headers = {"Cache-Control": "no-store"}
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if _prefers_html(request):
+        join_link = (
+            f'<p><a href="{escape(join_href, quote=True)}">使用加入码进入此团</a></p>'
+            if join_href is not None
+            else ""
+        )
         return HTMLResponse(
             "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
             f"<title>本地请求已拒绝</title><body><h1>操作未执行</h1><p>{escape(message)}</p>"
-            "<p>请返回本地页面，刷新后再试。</p></body></html>",
+            f"{join_link}<p>请返回本地页面，刷新后再试。</p></body></html>",
             status_code=403,
             headers=headers,
         )

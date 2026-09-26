@@ -215,7 +215,7 @@ def _spawn_pair(target, args: tuple[Any, ...]) -> list[dict[str, Any]]:
         result_queue.close()
 
 
-def test_same_session_id_setup_race_is_idempotent_across_processes(
+def test_same_session_id_setup_race_denies_uncredentialed_second_process(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "same-session-create.db"
@@ -228,8 +228,8 @@ def test_same_session_id_setup_race_is_idempotent_across_processes(
     )
 
     assert all("error" not in result for result in results), results
-    assert [result["status_code"] for result in results] == [201, 201], results
-    assert {result["session_id"] for result in results} == {session_id}
+    assert sorted(result["status_code"] for result in results) == [201, 403], results
+    assert {result["session_id"] for result in results} == {session_id, None}
     assert _table_count(db_path, "sessions", session_id=session_id) == 1
     assert _table_count(db_path, "session_snapshots", session_id=session_id) == 1
     _assert_sqlite_healthy(db_path)

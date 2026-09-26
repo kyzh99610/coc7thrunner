@@ -2,11 +2,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from coc_runner.api.dependencies import get_session_service
+from coc_runner.api.local_web_trust import set_session_role_cookie
+from coc_runner.api.session_role_start import (
+    SessionRoleStartDenied,
+    prepare_session_role_start,
+    reserve_restored_session_role,
+)
 from coc_runner.application.ai_table_turn_loop_service import (
     AiTableTurnLoopMode,
     AiTableTurnLoopOperation,
@@ -26,6 +32,7 @@ from coc_runner.application.ai_turn_loop_service import (
     stable_fingerprint,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.session_continuity import deterministic_follow_up_session_id
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     ApplyCharacterImportRequest,
@@ -445,10 +452,31 @@ def _ai_step_state_version(
 @router.post("/start", response_model=SessionStartResponse, status_code=status.HTTP_201_CREATED)
 def start_session(
     request: SessionStartRequest,
+    http_request: Request,
+    response: Response,
     service: SessionService = Depends(get_session_service),
 ) -> SessionStartResponse:
     try:
-        return service.start_session(request)
+        prepared, protected = prepare_session_role_start(
+            request=http_request,
+            service=service,
+            start_request=request,
+        )
+        result = service.start_session(prepared)
+        if protected:
+            set_session_role_cookie(
+                response,
+                access=http_request.app.state.session_role_access,
+                session_id=result.session_id,
+                role="keeper",
+                secure=http_request.url.scheme == "https",
+            )
+        return result
+    except SessionRoleStartDenied as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -479,10 +507,27 @@ def start_session(
 def start_follow_up_session(
     session_id: str,
     request: KeeperFollowUpSessionRequest,
+    http_request: Request,
+    response: Response,
     service: SessionService = Depends(get_session_service),
 ) -> KeeperFollowUpSessionResponse:
     try:
-        return service.start_follow_up_session(session_id, request)
+        source = service.repository.get(session_id)
+        if source is None:
+            raise LookupError(session_id)
+        access = http_request.app.state.session_role_access
+        access.reserve(deterministic_follow_up_session_id(source))
+        result = service.start_follow_up_session(session_id, request)
+        if not access.is_protected(result.session_id):
+            access.reserve(result.session_id)
+        set_session_role_cookie(
+            response,
+            access=access,
+            session_id=result.session_id,
+            role="keeper",
+            secure=http_request.url.scheme == "https",
+        )
+        return result
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1879,10 +1924,26 @@ def restore_checkpoint(
     session_id: str,
     checkpoint_id: str,
     request: RestoreCheckpointRequest,
+    http_request: Request,
+    response: Response,
     service: SessionService = Depends(get_session_service),
 ) -> RestoreCheckpointResponse:
     try:
-        return service.restore_checkpoint(session_id, checkpoint_id, request)
+        new_session_id = reserve_restored_session_role(http_request)
+        result = service.restore_checkpoint(
+            session_id,
+            checkpoint_id,
+            request,
+            new_session_id=new_session_id,
+        )
+        set_session_role_cookie(
+            response,
+            access=http_request.app.state.session_role_access,
+            session_id=result.new_session_id,
+            role="keeper",
+            secure=http_request.url.scheme == "https",
+        )
+        return result
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1940,14 +2001,26 @@ def import_checkpoint(
 @router.post("/import", response_model=SessionImportResponse, status_code=status.HTTP_201_CREATED)
 def import_session(
     payload: dict[str, Any],
+    request: Request,
+    response: Response,
     language_preference: LanguagePreference | None = Query(default=None),
     service: SessionService = Depends(get_session_service),
 ) -> SessionImportResponse:
     try:
-        return service.import_session(
+        new_session_id = reserve_restored_session_role(request)
+        result = service.import_session(
             payload,
             language_preference=language_preference,
+            new_session_id=new_session_id,
         )
+        set_session_role_cookie(
+            response,
+            access=request.app.state.session_role_access,
+            session_id=result.new_session_id,
+            role="keeper",
+            secure=request.url.scheme == "https",
+        )
+        return result
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

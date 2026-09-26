@@ -6,14 +6,17 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
+from coc_runner.api.local_web_trust import set_session_role_cookie
+from coc_runner.api.session_role_start import reserve_restored_session_role
 from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
 from coc_runner.api.keeper_operator_snapshot_panel import (
     render_keeper_operator_turn_snapshot_panel,
 )
+from coc_runner.api.session_role_visibility import visible_keeper_sessions
 from coc_runner.api.routes.playtest_knowledge import router as playtest_knowledge_router
 from coc_runner.api.routes.playtest_setup import router as playtest_setup_router
 from coc_runner.api.routes.playtest_shared import (
@@ -3223,10 +3226,14 @@ def _render_playtest_rules_query_from_service(
 
 def _render_playtest_session_index_from_service(
     *,
+    request: Request,
     service: SessionService,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    sessions = [session.model_dump(mode="json") for session in service.list_sessions()]
+    sessions = [
+        session.model_dump(mode="json")
+        for session in visible_keeper_sessions(request, service)
+    ]
     return _render_playtest_session_index_page(
         sessions=sessions,
         status_code=status_code,
@@ -4855,19 +4862,21 @@ def _render_investigator_page_from_service(
 
 @router.get("/sessions", response_class=HTMLResponse)
 def playtest_session_index_page(
+    request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    return _render_playtest_session_index_from_service(service=service)
+    return _render_playtest_session_index_from_service(request=request, service=service)
 
 
 @router.get("/groups/{group_name}", response_class=HTMLResponse)
 def playtest_group_page(
     group_name: str,
+    request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     sessions = [
         session.model_dump(mode="json")
-        for session in service.list_sessions()
+        for session in visible_keeper_sessions(request, service)
         if _playtest_group_label(session.playtest_group, empty_label="") == group_name
     ]
     return _render_playtest_group_page(
@@ -6348,19 +6357,28 @@ def delete_checkpoint_via_ui(
 def restore_checkpoint_via_ui(
     session_id: str,
     checkpoint_id: str,
+    request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     try:
+        new_session_id = reserve_restored_session_role(request)
         restore_response = service.restore_checkpoint(
             session_id,
             checkpoint_id,
             RestoreCheckpointRequest(),
+            new_session_id=new_session_id,
         )
-        return _render_checkpoint_page_from_service(
-            service=service,
-            session_id=session_id,
-            restore_result=restore_response.model_dump(mode="json"),
-            status_code=status.HTTP_200_OK,
+        return set_session_role_cookie(
+            _render_checkpoint_page_from_service(
+                service=service,
+                session_id=session_id,
+                restore_result=restore_response.model_dump(mode="json"),
+                status_code=status.HTTP_200_OK,
+            ),
+            access=request.app.state.session_role_access,
+            session_id=restore_response.new_session_id,
+            role="keeper",
+            secure=request.url.scheme == "https",
         )
     except (LookupError, ConflictError, ValueError) as exc:
         return _render_playtest_exception(

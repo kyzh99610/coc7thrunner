@@ -35,6 +35,7 @@ class Database:
             RuleChunkRecord,
             SessionCheckpointRecord,
             SessionRecord,
+            SessionRoleAccessRecord,
             SessionSnapshotRecord,
         )
 
@@ -42,6 +43,7 @@ class Database:
             self.engine,
             tables=[
                 SessionRecord.__table__,
+                SessionRoleAccessRecord.__table__,
                 SessionSnapshotRecord.__table__,
                 SessionCheckpointRecord.__table__,
                 KnowledgeSourceRecord.__table__,

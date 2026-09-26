@@ -37,6 +37,13 @@ from coc_runner.api.dependencies import (
     get_session_service,
 )
 from coc_runner.api.json_file_upload import read_json_file_upload
+from coc_runner.api.local_web_trust import set_session_role_cookie
+from coc_runner.api.session_role_start import (
+    prepare_session_role_start,
+    reserve_restored_session_role,
+)
+from coc_runner.api.session_role_visibility import visible_keeper_sessions
+from coc_runner.application.session_continuity import deterministic_follow_up_session_id
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.api.keeper_operator_snapshot_panel import (
     render_keeper_operator_turn_snapshot_panel,
@@ -20232,6 +20239,7 @@ def _render_keeper_workspace_page(
     )
     keeper_head_actions = [
         ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+        ("角色加入码", f"/app/sessions/{session_id}/access", "ghost"),
         ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
         ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
         ("高级主持人详情", f"/playtest/sessions/{session_id}/keeper", ""),
@@ -26702,9 +26710,10 @@ def web_app_root() -> RedirectResponse:
 
 @router.get("/first-playable", response_class=HTMLResponse)
 def web_app_first_playable(
+    request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    sessions = service.list_sessions()
+    sessions = visible_keeper_sessions(request, service)
     latest_session = sessions[0].model_dump(mode="json") if sessions else None
     return _render_first_playable_walkthrough_page(
         latest_session=latest_session,
@@ -26888,10 +26897,14 @@ async def web_app_create_session(
     )
     try:
         start_request = _build_playtest_setup_request(form)
+        role_access = request.app.state.session_role_access
+        start_request, protected = prepare_session_role_start(
+            request=request, service=service, start_request=start_request
+        )
         response = service.start_session(start_request)
         if demo_boot_enabled and launch_target == "experimental_ai_demo":
             if autorun_live_playthrough:
-                return _render_experimental_ai_demo_live_playthrough_from_service(
+                page = _render_experimental_ai_demo_live_playthrough_from_service(
                     service=service,
                     local_llm_service=local_llm_service,
                     session_id=response.session_id,
@@ -26906,8 +26919,8 @@ async def web_app_create_session(
                         "launcher / demo boot 已创建 sample session，并直接进入 supervised review playthrough preview。"
                     ),
                 )
-            if autorun_one_shot:
-                return _render_experimental_ai_demo_one_shot_run_from_service(
+            elif autorun_one_shot:
+                page = _render_experimental_ai_demo_one_shot_run_from_service(
                     service=service,
                     local_llm_service=local_llm_service,
                     session_id=response.session_id,
@@ -26919,16 +26932,29 @@ async def web_app_create_session(
                         "launcher / demo boot 已创建 sample session，并直接复用现有 bounded supervised observer 主链。"
                     ),
                 )
-            return RedirectResponse(
-                url=_experimental_ai_demo_session_boot_href_with_recall(
-                    response.session_id,
-                    recall=last_run_recall,
-                ),
+            else:
+                page = RedirectResponse(
+                    url=_experimental_ai_demo_session_boot_href_with_recall(
+                        response.session_id,
+                        recall=last_run_recall,
+                    ),
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
+        else:
+            page = RedirectResponse(
+                url=f"/app/sessions/{response.session_id}",
                 status_code=status.HTTP_303_SEE_OTHER,
             )
-        return RedirectResponse(
-            url=f"/app/sessions/{response.session_id}",
-            status_code=status.HTTP_303_SEE_OTHER,
+        return (
+            set_session_role_cookie(
+                page,
+                access=role_access,
+                session_id=response.session_id,
+                role="keeper",
+                secure=request.url.scheme == "https",
+            )
+            if protected
+            else page
         )
     except (ValidationError, ConflictError, LookupError, ValueError) as exc:
         return _render_setup_page(
@@ -26944,10 +26970,14 @@ async def web_app_create_session(
 
 @router.get("/sessions", response_class=HTMLResponse)
 def web_app_sessions(
+    request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     return _render_sessions_page(
-        sessions=[session.model_dump(mode="json") for session in service.list_sessions()]
+        sessions=[
+            session.model_dump(mode="json")
+            for session in visible_keeper_sessions(request, service)
+        ]
     )
 
 
@@ -27018,7 +27048,8 @@ async def web_app_experimental_ai_demo_react_shell_bootstrap(
         )
     session_loop_store = _read_experimental_autonomous_session_loop_store(request)
     existing_sessions = [
-        session.model_dump(mode="json") for session in service.list_sessions()
+        session.model_dump(mode="json")
+        for session in visible_keeper_sessions(request, service)
     ]
     session_id = (
         None
@@ -27032,8 +27063,13 @@ async def web_app_experimental_ai_demo_react_shell_bootstrap(
                 scenario_template=targeted_scenario_template
             )
         )
+        start_request, protected = prepare_session_role_start(
+            request=request, service=service, start_request=start_request
+        )
         start_response = service.start_session(start_request)
         session_id = start_response.session_id
+        if protected:
+            request.state.session_role_created_id = session_id
         bootstrap_notice = "React renderer shell 已创建 fresh demo session。"
     else:
         bootstrap_notice = "React renderer shell 已复用最近一个 demo session。"
@@ -27137,6 +27173,7 @@ async def web_app_experimental_ai_demo_react_shell_bootstrap(
 
 @router.get("/experimental-ai-demo", include_in_schema=False)
 def web_app_experimental_ai_demo_launcher_entry(
+    request: Request,
     demo_boot: str | None = None,
     fresh: str | None = None,
     live_beta: str | None = None,
@@ -27161,7 +27198,10 @@ def web_app_experimental_ai_demo_launcher_entry(
             "last_run_model": last_run_model,
         }
     )
-    sessions = [session.model_dump(mode="json") for session in service.list_sessions()]
+    sessions = [
+        session.model_dump(mode="json")
+        for session in visible_keeper_sessions(request, service)
+    ]
     if demo_boot_enabled:
         if live_beta_enabled:
             return RedirectResponse(
@@ -27204,11 +27244,12 @@ def web_app_experimental_ai_demo_launcher_entry(
 @router.get("/groups/{group_name}", response_class=HTMLResponse)
 def web_app_group(
     group_name: str,
+    request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     sessions = [
         session.model_dump(mode="json")
-        for session in service.list_sessions()
+        for session in visible_keeper_sessions(request, service)
         if _group_label(session.playtest_group, empty_label="") == group_name
     ]
     return _render_group_page(group_name=group_name, sessions=sessions)
@@ -27235,6 +27276,153 @@ def web_app_session_overview(
             status_code=status.HTTP_404_NOT_FOUND,
         )
     return _render_session_overview_page(session_id=session_id, snapshot=snapshot)
+
+
+def _render_session_join_page(
+    session_id: str,
+    *,
+    invalid_code: bool = False,
+) -> HTMLResponse:
+    join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
+    body = (
+        _page_head(
+            eyebrow="会话角色访问",
+            title="加入本地跑团",
+            summary="向主持人索取此团对应角色的加入码。不同调查员请使用不同浏览器配置文件。",
+            actions=[("返回会话列表", "/app/sessions", "ghost")],
+        )
+        + (
+            '<p class="notice warn">加入码无效或不属于此团，请向主持人核对。</p>'
+            if invalid_code
+            else ""
+        )
+        + f"""
+        <section class="surface">
+          <h2>会话 {escape(session_id)}</h2>
+          <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
+            <label>角色加入码
+              <input name="code" type="password" autocomplete="off" minlength="64" maxlength="64" required />
+            </label>
+            <button class="button-button" type="submit">进入我的角色视图</button>
+          </form>
+          <p class="helper">加入码仅用于当前本地团。不要把主持人恢复码发给调查员。</p>
+        </section>
+        """
+    )
+    response = render_web_app_shell(
+        title="加入本地跑团",
+        sidebar_html=_render_sidebar(active_section="sessions"),
+        body_html=body,
+        status_code=status.HTTP_403_FORBIDDEN if invalid_code else status.HTTP_200_OK,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.get("/sessions/{session_id}/join", response_class=HTMLResponse)
+def web_app_session_join(
+    session_id: str,
+    request: Request,
+) -> HTMLResponse:
+    if not request.app.state.session_role_access.is_protected(session_id):
+        return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
+    return _render_session_join_page(session_id)
+
+
+@router.post("/sessions/{session_id}/join", response_class=HTMLResponse)
+async def web_app_session_join_submit(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id):
+        return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
+    form = await _read_form_payload(request)
+    code = str(form.get("code") or "")[:129].strip()
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except LookupError:
+        return _render_session_join_page(session_id, invalid_code=True)
+    investigator_ids = [
+        str(participant.get("actor_id"))
+        for participant in snapshot.get("participants") or []
+        if participant.get("kind") == "human"
+    ]
+    role = access.match_join_code(session_id, code, investigator_ids)
+    if role is None:
+        return _render_session_join_page(session_id, invalid_code=True)
+    destination = (
+        f"/app/sessions/{quote(session_id, safe='')}/keeper"
+        if role == "keeper"
+        else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(role, safe='')}"
+    )
+    return set_session_role_cookie(
+        RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER),
+        access=access,
+        session_id=session_id,
+        role=role,
+        secure=request.url.scheme == "https",
+    )
+
+
+@router.get("/sessions/{session_id}/access", response_class=HTMLResponse)
+def web_app_session_access(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id):
+        return HTMLResponse(
+            "旧团尚未启用角色加入码，请勿向其他浏览器共享此团链接。",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except LookupError:
+        return HTMLResponse("会话不存在。", status_code=status.HTTP_404_NOT_FOUND)
+    roles = [("keeper", str(snapshot.get("keeper_name") or "主持人"))]
+    roles.extend(
+        (str(participant.get("actor_id")), str(participant.get("display_name") or "调查员"))
+        for participant in snapshot.get("participants") or []
+        if participant.get("kind") == "human"
+    )
+    cards = "".join(
+        f"""
+        <article class="list-card">
+          <h3>{escape(name)}{' · 主持人恢复码' if role == 'keeper' else ' · 调查员加入码'}</h3>
+          <p>角色 ID：{escape(role)}</p>
+          <code class="role-code" data-actor-id="{escape(role, quote=True)}">{access.code_for(session_id, role)}</code>
+        </article>
+        """
+        for role, name in roles
+    )
+    body = (
+        _page_head(
+            eyebrow="会话角色访问",
+            title="邀请调查员",
+            summary="每位调查员只领取自己的加入码；主持人恢复码请私下保存，不要转发。",
+            actions=[("返回主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
+        )
+        + f"""
+        <section class="surface" id="session-role-access">
+          <h2>会话 {escape(session_id)}</h2>
+          <p>请把会话编号、加入页地址和对应调查员的加入码分别交给本人。</p>
+          <p><a href="/app/sessions/{quote(session_id, safe='')}/join">打开加入页</a></p>
+          <div class="surface-grid">{cards}</div>
+        </section>
+        """
+    )
+    response = render_web_app_shell(
+        title="调查员邀请与角色访问",
+        sidebar_html=_render_sidebar(active_section="keeper"),
+        body_html=body,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @router.get("/sessions/{session_id}/keeper", response_class=HTMLResponse)
@@ -27458,10 +27646,12 @@ async def web_app_keeper_restore_checkpoint(
                     checkpoint_id=checkpoint_id,
                 )
             )
+        new_session_id = reserve_restored_session_role(request)
         response = service.restore_checkpoint(
             session_id,
             checkpoint_id,
             RestoreCheckpointRequest(),
+            new_session_id=new_session_id,
         )
         save_result = (
             "checkpoint-restored-with-warnings"
@@ -27469,12 +27659,18 @@ async def web_app_keeper_restore_checkpoint(
             else "checkpoint-restored"
         )
         query = urlencode({"save_result": save_result})
-        return RedirectResponse(
-            url=(
-                f"/app/sessions/{quote(response.new_session_id, safe='')}/keeper?{query}"
-                "#keeper-checkpoints"
+        return set_session_role_cookie(
+            RedirectResponse(
+                url=(
+                    f"/app/sessions/{quote(response.new_session_id, safe='')}/keeper?{query}"
+                    "#keeper-checkpoints"
+                ),
+                status_code=status.HTTP_303_SEE_OTHER,
             ),
-            status_code=status.HTTP_303_SEE_OTHER,
+            access=request.app.state.session_role_access,
+            session_id=response.new_session_id,
+            role="keeper",
+            secure=request.url.scheme == "https",
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -29176,7 +29372,7 @@ async def web_app_keeper_follow_up_session(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         source, _, _, _ = service.get_keeper_workspace(session_id)
@@ -29189,6 +29385,11 @@ async def web_app_keeper_follow_up_session(
         template = _get_playtest_scenario_template(template_id)
         if template is None:
             raise ValueError("未知的下一场剧本模板；没有创建连续团子场次。")
+        source_session = service.repository.get(session_id)
+        if source_session is None:
+            raise LookupError(session_id)
+        access = request.app.state.session_role_access
+        access.reserve(deterministic_follow_up_session_id(source_session))
         response = service.start_follow_up_session(
             session_id,
             KeeperFollowUpSessionRequest(
@@ -29200,15 +29401,23 @@ async def web_app_keeper_follow_up_session(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
+        if not access.is_protected(response.session_id):
+            access.reserve(response.session_id)
+        return set_session_role_cookie(
+            _render_app_keeper_from_service(
+                service=service,
+                session_id=response.session_id,
+                local_llm_service=local_llm_service,
+                notice=response.message,
+                action_result={
+                    "kind": "follow_up_session_started",
+                    "payload": response.model_dump(mode="json"),
+                },
+            ),
+            access=access,
             session_id=response.session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "follow_up_session_started",
-                "payload": response.model_dump(mode="json"),
-            },
+            role="keeper",
+            secure=request.url.scheme == "https",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

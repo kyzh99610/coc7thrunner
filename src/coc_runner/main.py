@@ -26,10 +26,14 @@ from coc_runner.application.local_llm_service import (
     build_local_llm_service_from_settings,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.config import Settings, get_settings
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
 from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
+from coc_runner.infrastructure.session_role_access_repository import (
+    SqlAlchemySessionRoleAccessRepository,
+)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -58,6 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             default_language=runtime_settings.default_language,
             behavior_memory_limit=runtime_settings.behavior_memory_limit,
         )
+        app.state.session_role_access = SessionRoleAccessService(
+            SqlAlchemySessionRoleAccessRepository(database.session_factory)
+        )
         app.state.knowledge_service = KnowledgeService(
             knowledge_repository,
             default_language=runtime_settings.default_language,
@@ -76,7 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan)
-    app.add_middleware(LocalWebTrustBoundaryMiddleware)
+    app.add_middleware(LocalWebTrustBoundaryMiddleware, enforce_session_roles=True)
     app.add_exception_handler(
         RequestValidationError,
         request_validation_exception_handler,

@@ -8,6 +8,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
+from coc_runner.api.local_web_trust import set_session_role_cookie
+from coc_runner.api.session_role_start import prepare_session_role_start
 from coc_runner.api.routes.playtest_shared import (
     _normalize_form_text,
     _read_form_payload,
@@ -713,11 +715,25 @@ async def create_playtest_session(
     )
     try:
         start_request = _build_playtest_setup_request(form)
+        start_request, protected = prepare_session_role_start(
+            request=request, service=service, start_request=start_request
+        )
         response = service.start_session(start_request)
         session_id = response.session_id
-        return RedirectResponse(
+        page = RedirectResponse(
             url=f"/playtest/sessions/{session_id}/home",
             status_code=status.HTTP_303_SEE_OTHER,
+        )
+        return (
+            set_session_role_cookie(
+                page,
+                access=request.app.state.session_role_access,
+                session_id=session_id,
+                role="keeper",
+                secure=request.url.scheme == "https",
+            )
+            if protected
+            else page
         )
     except (ValidationError, LookupError, ValueError) as exc:
         return _render_playtest_exception(
