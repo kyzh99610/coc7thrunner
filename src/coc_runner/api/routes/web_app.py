@@ -8681,12 +8681,14 @@ def _render_setup_page(
     selected_template_meta = _get_playtest_scenario_template(
         selected_template
     ) or _playtest_scenario_templates()[0]
+    selected_template_badge = (
+        str(selected_template_meta["template_id"]) if demo_boot else "已选场景"
+    )
     group_name = _normalize_form_text(str(values.get("playtest_group") or ""))
     actions: list[tuple[str, str, str]] = [
-        ("返回 Sessions", "/app/sessions", "ghost"),
-        ("创建原创调查员", "/app/investigators/new", ""),
-        ("准备资料", "/app/knowledge", "secondary"),
-        ("旧版 Create", "/playtest/sessions/create", "ghost"),
+        ("返回会话列表", "/app/sessions", "ghost"),
+        ("创建调查员人物卡", "/app/investigators/new", ""),
+        ("查看案件资料", "/app/knowledge", "secondary"),
     ]
     if group_name:
         actions.insert(1, ("返回当前分组", f"/app/groups/{quote(group_name)}", "ghost"))
@@ -8784,14 +8786,14 @@ def _render_setup_page(
         """
         for index in range(1, 5)
     )
-    page_title = "在 App Shell 内创建新局"
+    page_title = "创建新团"
     page_summary = (
-        "create / setup 已收进 Web GUI 壳，仍复用现有 playtest 模板和 start_session 语义，不新开后端产品线。"
+        "选择原创场景，填写主持人与调查员。创建后可在本机继续这场调查。"
     )
-    section_title = "最小 setup"
-    section_summary = "保持现有模板建局语义，只把入口、层级和回链收进统一 app shell。"
-    helper_text = "至少填写 1 名调查员。创建成功后直接进入新的 session overview，而不是跳回旧 launcher。"
-    submit_label = "创建并进入 App Shell"
+    section_title = "开场配置"
+    section_summary = "至少选择一名调查员；未使用的席位可以留空。"
+    helper_text = "至少填写 1 名调查员。使用已导入人物卡时，姓名可留空。创建后进入会话总览。"
+    submit_label = "创建新团并进入总览"
     hidden_fields_html = (
         '<input type="hidden" name="start_request_id" '
         f'value="{escape(start_request_id)}" />'
@@ -8859,7 +8861,7 @@ def _render_setup_page(
         """
     body = (
         _page_head(
-            eyebrow="Setup / Create",
+            eyebrow="新建会话",
             title=page_title,
             summary=page_summary,
             actions=actions,
@@ -8878,7 +8880,7 @@ def _render_setup_page(
             {hidden_fields_html}
             <div class="field-grid">
               <label>
-                Keeper 名称
+                主持人姓名
                 <input
                   type="text"
                   name="keeper_name"
@@ -8897,13 +8899,13 @@ def _render_setup_page(
               </label>
             </div>
             <fieldset>
-              <legend>Scenario Template</legend>
+              <legend>原创场景</legend>
               <div class="radio-grid">{template_cards}</div>
             </fieldset>
             <article class="list-card">
               <div class="list-head">
                 <h3>当前选择</h3>
-                <span class="tag">{escape(str(selected_template_meta['template_id']))}</span>
+                <span class="tag">{escape(selected_template_badge)}</span>
               </div>
               <p><strong>{escape(str(selected_template_meta['title']))}</strong></p>
               <p>{escape(str(selected_template_meta['summary']))}</p>
@@ -8915,13 +8917,13 @@ def _render_setup_page(
             <fieldset>
               <legend>调查员编成（1-4 人）</legend>
               <p class="helper">
-                快速人物定位按 {escape(PLAYTEST_CHARACTER_RULE_REFERENCE)} 的属性、职业与技能步骤制作；
-                它们是原创开局预设，不是完整点数计算器。可直接使用 Web 人物创建器逐项填写并复核，
-                也可填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)} 后在案件资料页直接上传。
+                快速人物定位是原创开局预设，不是完整点数计算器。人物最终定稿须由主持人按房规复核。
+                可在人物卡编辑器逐项填写，或填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)} 后导入。
+                规则依据：{escape(PLAYTEST_CHARACTER_RULE_REFERENCE)}。
               </p>
               <p class="helper">
                 当前有 {escape(str(len(imported_character_options)))} 张已提取调查员卡可选；
-                导入卡会覆盖姓名、职业、属性、技能与 Luck，并保留人工复核标记。
+                选择导入卡时，系统使用该卡的姓名、职业、属性、技能与幸运值；仍需人工复核。
               </p>
               <div class="toolbar">
                 <a class="button-link secondary" href="/app/investigators/new">创建并复核原创人物卡</a>
@@ -8939,7 +8941,7 @@ def _render_setup_page(
         """
     )
     return render_web_app_shell(
-        title="App Setup",
+        title="创建新团",
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
         status_code=status_code,

@@ -643,7 +643,12 @@ def test_web_app_setup_flow_creates_session_inside_app_shell(
 
     assert response.status_code == 200
     html = response.text
-    assert "在 App Shell 内创建新局" in html
+    assert "创建新团" in html
+    assert "开场配置" in html
+    assert "原创场景" in html
+    assert '<span class="tag">已选场景</span>' in html
+    assert "创建新团并进入总览" in html
+    assert "人物最终定稿须由主持人按房规复核" in html
     assert 'name="keeper_name"' in html
     assert 'name="scenario_template"' in html
     assert 'name="investigator_1_name"' in html
