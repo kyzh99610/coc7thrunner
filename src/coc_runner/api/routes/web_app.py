@@ -371,6 +371,7 @@ from coc_runner.domain.models import (
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
     KeeperCampaignWorldTimeAdoptRequest,
+    KeeperSceneCreateRequest,
     KeeperSceneTransitionRequest,
     KeeperInvestigatorSceneRequest,
     KeeperSceneFocusRequest,
@@ -1719,6 +1720,14 @@ def _scene_and_beat(snapshot: dict[str, Any]) -> tuple[str, str | None, str | No
         str(beat_id) if beat_id is not None else None,
         str((beat or {}).get("title") or "") or None,
     )
+
+
+def _current_phase_label(snapshot: dict[str, Any], *, fallback: str) -> str:
+    scene_title, _beat_id, beat_title = _scene_and_beat(snapshot)
+    scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    if scene_id.startswith("scene.keeper-"):
+        return f"临时地点：{scene_title}（模组节点未变）"
+    return str(beat_title or scene_title or fallback)
 
 
 def _detail_block(
@@ -10441,8 +10450,8 @@ def _render_first_playable_walkthrough_page(
     )
     scenario = session.get("scenario") or {}
     scenario_title = str(scenario.get("title") or "尚未选择案件")
-    current_scene, _beat_id, beat_title = _scene_and_beat(session)
-    current_phase = str(beat_title or current_scene or "等待开场")
+    current_scene, _beat_id, _beat_title = _scene_and_beat(session)
+    current_phase = _current_phase_label(session, fallback="等待开场")
     investigator_available = bool(session_id and first_investigator_id)
     role_actions = (
         [
@@ -13422,7 +13431,12 @@ def _render_keeper_scene_transition_controls(
             gate.get("status")
             or ("available" if scene.get("revealed") else "locked")
         )
-        status_label = "可进入" if gate_status == "available" else "已锁定 · 需要 Keeper override"
+        if gate_status == "available":
+            status_label = "可进入"
+        elif scene_id.startswith("scene.keeper-"):
+            status_label = "临时地点 · 需 Keeper 确认进入"
+        else:
+            status_label = "已锁定 · 需要 Keeper override"
         visibility_scope = str(scene.get("visibility_scope") or "public")
         privacy_label = "" if visibility_scope == "public" else " · 私密场景需公开 framing"
         label = f"{scene.get('title') or scene_id} · {status_label}{privacy_label}"
@@ -13447,16 +13461,41 @@ def _render_keeper_scene_transition_controls(
             <label>公开描述（私密场景必填）<textarea name="public_summary" maxlength="600" rows="3" placeholder="只写调查员此刻可见、可听、可感知的内容"></textarea></label>
             <label>公开切换说明（会展示给全桌）<input type="text" name="reason" value="调查员前往新的调查地点" maxlength="200" required /></label>
             <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required /> Keeper 确认立即切换当前场景</label>
-            <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" /> 我明确确认 override 尚未开放的模组场景门槛</label>
+            <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" /> 我明确确认进入尚未开放的模组场景或新登记地点</label>
             <button class="button-button secondary" type="submit">切换当前场景</button>
           </form>
+        """
+    create_form = ""
+    if str(snapshot.get("status") or "") != SessionStatus.COMPLETED.value:
+        create_form = f"""
+          <details id="keeper-create-scene" class="web-shell-advanced">
+            <summary>登记临时调查地点</summary>
+            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scenes">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{state_version}" />
+              <label>地点名称（全桌可见）<input type="text" name="title" maxlength="120" required /></label>
+              <label>到达时的公开描述<textarea name="summary" maxlength="600" rows="3" required></textarea></label>
+              <label>场景类型
+                <select name="phase">
+                  <option value="investigation">调查</option>
+                  <option value="social">社交</option>
+                  <option value="danger">危险</option>
+                  <option value="transition">过渡</option>
+                </select>
+              </label>
+              <label class="checkbox-row"><input type="checkbox" name="creation_confirmed" value="true" required /> 我确认登记这个临时地点；标题和描述不含 Keeper-only 真相</label>
+              <button class="button-button secondary" type="submit">登记场景，不立即切换</button>
+            </form>
+            <p class="helper">新地点初始锁定，不会提前出现在调查员视图。进入时请勾选上方确认，并单独裁定随队移动的待办声明；不会调用 AI 或自动推进时间。</p>
+          </details>
         """
     return f"""
       <article id="keeper-scene-transition" class="list-card">
         <div class="list-head"><h3>场景切换</h3><span class="tag">{escape(str(current_scene.get('title') or '未知场景'))}</span></div>
-        <p class="helper">由 Keeper 明确确认 authored scene transition。公开说明与 framing 会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
-        <p class="meta-line">此处移动全队。移动者的待办声明必须先裁定，或显式勾选随本次切换收束；只移动部分调查员请使用分队移动。不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
+        <p class="helper">由 Keeper 明确确认已登记场景的切换。公开说明与场景描述会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
+        <p class="meta-line">此处移动全队。移动者的待办声明必须先裁定，或显式勾选随本次切换收束；只移动部分调查员请使用分队移动。不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景和新登记地点只能通过单独勾选确认进入。</p>
         {form_html}
+        {create_form}
         {_render_keeper_split_movement(session_id=session_id, snapshot=snapshot)}
       </article>
     """
@@ -13500,7 +13539,7 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) 
           <label>移动者可见的地点名称（隐藏场景必填）<input name="public_title" maxlength="120" /></label>
           <label>移动者可见的环境（隐藏场景必填）<textarea name="public_summary" maxlength="600" rows="3"></textarea></label>
           <label>移动说明（仅移动者可见）<input name="reason" required maxlength="200" /></label>
-          <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" />明确越过尚未开放的场景门槛</label>
+          <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" />明确确认进入尚未开放的模组场景或新登记地点</label>
           <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required />确认只移动勾选调查员</label>
           <button class="button-button secondary" type="submit">确认分队移动</button>
         </form>
@@ -19043,7 +19082,7 @@ def _render_keeper_first_turn_human_surface(
     if not current_keeper_task:
         current_keeper_task = "查看桌面状态并决定下一步"
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
-    current_phase = str(beat_title or current_scene or "会话准备")
+    current_phase = _current_phase_label(snapshot, fallback="会话准备")
     review_status = (
         f"{len(visible_drafts)} 条草稿待人工审查"
         if visible_drafts
@@ -31791,6 +31830,47 @@ async def web_app_keeper_world_time_advance(
                 "kind": "world_time_advanced",
                 "payload": response.model_dump(mode="json"),
             },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/scenes",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_create_scene(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.create_keeper_scene(
+            session_id,
+            KeeperSceneCreateRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                title=_normalize_form_text(form.get("title")) or "",
+                summary=_normalize_form_text(form.get("summary")) or "",
+                phase=_normalize_form_text(form.get("phase")) or "investigation",
+                creation_confirmed=(
+                    _normalize_form_text(form.get("creation_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

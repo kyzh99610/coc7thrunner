@@ -382,6 +382,8 @@ from coc_runner.domain.models import (
     KeeperCombatSweepTransitionResponse,
     KeeperNpcSocialResolutionRequest,
     KeeperNpcSocialResolutionResponse,
+    KeeperSceneCreateRequest,
+    KeeperSceneCreateResponse,
     KeeperSceneTransitionRequest,
     KeeperInvestigatorSceneRequest,
     KeeperSceneFocusRequest,
@@ -19058,6 +19060,91 @@ class SessionService:
         self._save_session(
             session, expected_version=expected_version,
             reason="keeper_investigator_scene_focus", language=language,
+        )
+
+    def create_keeper_scene(
+        self,
+        session_id: str,
+        request: KeeperSceneCreateRequest,
+    ) -> KeeperSceneCreateResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        language = self._resolve_language(
+            request.language_preference, session.language_preference
+        )
+        self._authorize_operator(
+            session, operator_id=request.operator_id, language=language
+        )
+        if session.status == SessionStatus.COMPLETED:
+            raise ValueError("已结束的会话不能新增场景。")
+        if not request.creation_confirmed:
+            raise ValueError("请先确认由 Keeper 登记新场景。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        if any(
+            scene.title.casefold() == request.title.casefold()
+            for scene in session.scenario.scenes
+        ):
+            raise ValueError("同名场景已存在；请使用已登记场景或更换名称。")
+
+        scene = ScenarioScene(
+            scene_id=f"scene.keeper-{uuid4().hex}",
+            title=request.title,
+            summary=request.summary,
+            phase=request.phase,
+            visibility_scope=VisibilityScope.PUBLIC,
+            revealed=False,
+        )
+        current_time = datetime.now(timezone.utc)
+        session.scenario.scenes.append(scene)
+        self.canonical_state_service.synchronize_session_state(
+            session=session, current_time=current_time
+        )
+        message = (
+            "临时场景已登记；尚未切换或向调查员公开。"
+            if language == LanguagePreference.ZH_CN
+            else "The new scene is registered but not entered or revealed."
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                text=message,
+                structured_payload={
+                    "type": "keeper_scene_created",
+                    "scene_id": scene.scene_id,
+                    "title": scene.title,
+                },
+                language_preference=language,
+                created_at=current_time,
+            )
+        )
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=scene.scene_id,
+            current_time=current_time,
+            details={"control_type": "keeper_scene_created"},
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_scene_created",
+            language=language,
+        )
+        return KeeperSceneCreateResponse(
+            message=message,
+            session_id=session_id,
+            state_version=session.state_version,
+            scene_id=scene.scene_id,
+            title=scene.title,
+            language_preference=language,
         )
 
     def transition_keeper_scene(

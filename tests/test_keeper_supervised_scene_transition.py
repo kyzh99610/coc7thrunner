@@ -209,6 +209,154 @@ def _use_next_d100_roll(client: TestClient, total: int) -> None:
     )
 
 
+def test_keeper_registers_unplanned_scene_then_explicitly_moves_party(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=2)
+    before = _get_snapshot(client, session_id)
+    title = "北岸旧电台"
+    summary = "山坡上的电台还亮着一盏灯。"
+    scene_form = {
+        "operator_id": KEEPER_ID,
+        "expected_state_version": str(before["state_version"]),
+        "title": title,
+        "summary": summary,
+        "phase": "investigation",
+        "creation_confirmed": "true",
+    }
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert 'name="creation_confirmed"' in keeper_page.text
+    assert "登记临时调查地点" in keeper_page.text
+
+    unconfirmed = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes",
+        data={**scene_form, "creation_confirmed": "false"},
+    )
+    assert unconfirmed.status_code == 400
+    assert _get_snapshot(client, session_id) == before
+
+    created = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes", data=scene_form
+    )
+    assert created.status_code == 200, created.text
+    after_create = _get_snapshot(client, session_id)
+    new_scenes = [
+        scene for scene in after_create["scenario"]["scenes"]
+        if scene["title"] == title
+    ]
+    assert len(new_scenes) == 1
+    scene_id = new_scenes[0]["scene_id"]
+    assert not new_scenes[0]["revealed"]
+    assert after_create["current_scene"] == before["current_scene"]
+    assert after_create["scenario"]["clues"] == before["scenario"]["clues"]
+    assert after_create["character_states"] == before["character_states"]
+    assert (
+        after_create["canonical_state"]["world_time_state"]
+        == before["canonical_state"]["world_time_state"]
+    )
+    assert title in created.text
+    assert "临时地点 · 需 Keeper 确认进入" in created.text
+    assert "我明确确认进入尚未开放的模组场景或新登记地点" in created.text
+    for actor_id in ("investigator-1", "investigator-2"):
+        player_page = client.get(
+            f"/app/sessions/{session_id}/investigator/{actor_id}"
+        )
+        assert title not in player_page.text
+        assert summary not in player_page.text
+        player_state = _view(
+            client, session_id, viewer_role="investigator", viewer_id=actor_id
+        )
+        player_state_text = json.dumps(player_state, ensure_ascii=False)
+        assert title not in player_state_text
+        assert summary not in player_state_text
+    public_recap = client.get(f"/app/sessions/{session_id}/recap")
+    assert public_recap.status_code == 200
+    assert title not in public_recap.text
+    assert summary not in public_recap.text
+
+    stale = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes", data=scene_form
+    )
+    assert stale.status_code == 409
+    duplicate = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes",
+        data={**scene_form, "expected_state_version": str(after_create["state_version"])},
+    )
+    assert duplicate.status_code == 400
+    assert _get_snapshot(client, session_id) == after_create
+
+    settings = client.app.state.settings
+    with TestClient(create_app(settings)) as resumed:
+        assert _get_snapshot(resumed, session_id) == after_create
+        action = _declare_travel(
+            resumed, session_id, actor_index=1,
+            text="我提议去北岸旧电台追查可疑灯光。",
+        )
+        current = _get_snapshot(resumed, session_id)
+        blocked = _transition(
+            resumed, session_id,
+            expected_state_version=current["state_version"],
+            target_scene_id=scene_id,
+            source_player_action_ids=[action["action_id"]],
+        )
+        assert blocked.status_code == 400
+        assert _get_snapshot(resumed, session_id) == current
+        unresolved = _transition(
+            resumed, session_id,
+            expected_state_version=current["state_version"],
+            target_scene_id=scene_id,
+            override=True,
+        )
+        assert unresolved.status_code == 409
+        assert _get_snapshot(resumed, session_id) == current
+        moved = _transition(
+            resumed, session_id,
+            expected_state_version=current["state_version"],
+            target_scene_id=scene_id,
+            source_player_action_ids=[action["action_id"]],
+            override=True,
+        )
+        assert moved.status_code == 201, moved.text
+        after_move = _get_snapshot(resumed, session_id)
+        assert after_move["current_scene"]["scene_id"] == scene_id
+        assert not _pending_action_ids(resumed, session_id)
+        assert after_move["scenario"]["clues"] == before["scenario"]["clues"]
+        assert after_move["character_states"] == before["character_states"]
+        assert title in resumed.get(
+            f"/app/sessions/{session_id}/investigator/investigator-2"
+        ).text
+        keeper_after_move = resumed.get(f"/app/sessions/{session_id}/keeper")
+        assert "临时地点：北岸旧电台（模组节点未变）" in keeper_after_move.text
+
+
+def test_keeper_scene_registration_rejects_non_keeper_and_escapes_title(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=1)
+    before = _get_snapshot(client, session_id)
+    data = {
+        "operator_id": "investigator-1",
+        "expected_state_version": str(before["state_version"]),
+        "title": "<script>alert(1)</script>",
+        "summary": "公开描述",
+        "creation_confirmed": "true",
+    }
+    denied = client.post(f"/app/sessions/{session_id}/keeper/scenes", data=data)
+    assert denied.status_code == 403
+    assert _get_snapshot(client, session_id) == before
+    created = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes",
+        data={**data, "operator_id": KEEPER_ID},
+    )
+    assert created.status_code == 200
+    assert "<script>alert(1)</script>" not in created.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in created.text
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "alert(1)" not in player_page.text
+
+
 def test_keeper_transitions_between_available_authored_scenes_without_implicit_effects(
     client: TestClient,
 ) -> None:

@@ -6466,6 +6466,33 @@ class KeeperWorldTimeResponse(BaseModel):
     authoritative_event: SessionEvent
 
 
+class KeeperSceneCreateRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=600)
+    phase: Literal["investigation", "social", "danger", "transition"] = "investigation"
+    creation_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("title", "summary")
+    @classmethod
+    def normalize_scene_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("scene title and summary must not be blank")
+        return normalized
+
+
+class KeeperSceneCreateResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    scene_id: str
+    title: str
+    language_preference: LanguagePreference
+
+
 class KeeperSceneTransitionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
