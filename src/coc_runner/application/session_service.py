@@ -1813,9 +1813,11 @@ class SessionService:
             participant.actor_id: participant.display_name
             for participant in session.participants
         }
+        off_script_scene = keeper_view.current_scene.scene_id.startswith("scene.keeper-")
+        current_scene_id = keeper_view.current_scene.scene_id
         current_beat = (
             keeper_view.progress_state.current_beat
-            if keeper_view.progress_state is not None
+            if keeper_view.progress_state is not None and not off_script_scene
             else None
         )
         current_beat_title = next(
@@ -1826,14 +1828,28 @@ class SessionService:
             ),
             None,
         )
-        summary_lines = [
-            line
-            for line in (
-                self._context_pack_excerpt(line, limit=120)
-                for line in workflow.summary.summary_lines[:5]
-            )
-            if line
-        ]
+        if off_script_scene:
+            summary_lines = [
+                line
+                for line in (
+                    self._context_pack_excerpt(keeper_view.current_scene.summary, limit=120),
+                    (
+                        "当前是 Keeper 临时地点；原模组节点与目标保留，按此地的玩家行动裁定。"
+                        if session.language_preference == LanguagePreference.ZH_CN
+                        else "Keeper-created scene; authored beats remain intact while play follows this location."
+                    ),
+                )
+                if line
+            ]
+        else:
+            summary_lines = [
+                line
+                for line in (
+                    self._context_pack_excerpt(line, limit=120)
+                    for line in workflow.summary.summary_lines[:5]
+                )
+                if line
+            ]
         if not summary_lines:
             fallback_line = self._context_pack_excerpt(keeper_view.current_scene.summary, limit=120)
             if fallback_line:
@@ -1846,6 +1862,15 @@ class SessionService:
             )
             if line
         ]
+        current_objectives = (
+            [
+                objective
+                for objective in workflow.unresolved_objectives
+                if objective.scene_id in {None, current_scene_id}
+            ]
+            if off_script_scene
+            else workflow.unresolved_objectives
+        )
         objective_lines = [
             line
             for line in (
@@ -1853,15 +1878,24 @@ class SessionService:
                     objective.text or objective.scene_id,
                     limit=96,
                 )
-                for objective in workflow.unresolved_objectives[:4]
+                for objective in current_objectives[:4]
             )
             if line
         ]
+        current_prompts = (
+            [
+                prompt
+                for prompt in workflow.active_prompts
+                if prompt.scene_id in {None, current_scene_id}
+            ]
+            if off_script_scene
+            else workflow.active_prompts
+        )
         prompt_lines = [
             line
             for line in (
                 self._format_context_prompt_line(prompt)
-                for prompt in workflow.active_prompts[:4]
+                for prompt in current_prompts[:4]
             )
             if line
         ]

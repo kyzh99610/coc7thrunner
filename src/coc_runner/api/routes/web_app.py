@@ -1706,6 +1706,9 @@ def _participant_map(participants: list[dict[str, Any]]) -> dict[str, dict[str, 
 
 def _scene_and_beat(snapshot: dict[str, Any]) -> tuple[str, str | None, str | None]:
     current_scene = snapshot.get("current_scene") or {}
+    scene_title = str(current_scene.get("title") or "未知场景")
+    if str(current_scene.get("scene_id") or "").startswith("scene.keeper-"):
+        return scene_title, None, None
     progress_state = snapshot.get("progress_state") or {}
     scenario = snapshot.get("scenario") or {}
     beat_id = progress_state.get("current_beat")
@@ -1716,7 +1719,7 @@ def _scene_and_beat(snapshot: dict[str, Any]) -> tuple[str, str | None, str | No
     }
     beat = beats_by_id.get(str(beat_id)) if beat_id is not None else None
     return (
-        str(current_scene.get("title") or "未知场景"),
+        scene_title,
         str(beat_id) if beat_id is not None else None,
         str((beat or {}).get("title") or "") or None,
     )
@@ -2289,14 +2292,25 @@ def _keeper_narrative_scope_metadata(
 ) -> dict[str, str]:
     scenario_title = _excerpt((snapshot.get("scenario") or {}).get("title"), limit=48) or session_id
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
-    beat_label = str(beat_title or beat_id or "未命名节点")
+    off_script_scene = str(
+        (snapshot.get("current_scene") or {}).get("scene_id") or ""
+    ).startswith("scene.keeper-")
+    beat_label = str(
+        beat_title or beat_id or (
+            "临时调查地点（模组节点保留）" if off_script_scene else "未命名节点"
+        )
+    )
     return {
         "source_object_kind": "keeper_session",
         "source_object_id": session_id,
         "source_object_label": scenario_title,
         "source_object_type_label": "当前会话",
         "source_context_label": f"基于当前 keeper workspace：{current_scene} / {beat_label}。",
-        "local_context_summary": "当前场景/beat、未完成目标、活跃 prompts、近期事件、战斗摘要与最多 4 条运行时提示。",
+        "local_context_summary": (
+            "当前临时场景、场景内目标、活跃 prompts、近期事件、战斗摘要与最多 4 条运行时提示。"
+            if off_script_scene
+            else "当前场景/beat、未完成目标、活跃 prompts、近期事件、战斗摘要与最多 4 条运行时提示。"
+        ),
     }
 
 
@@ -4927,7 +4941,7 @@ def _render_keeper_compressed_context_block(
     combat_summary = _normalize_form_text(compressed_context.get("combat_summary"))
     narrative_work_summary = _normalize_form_text(compressed_context.get("narrative_work_summary"))
     current_scene = _normalize_form_text(compressed_context.get("current_scene")) or "未知场景"
-    current_beat_title = _normalize_form_text(compressed_context.get("current_beat_title")) or "未命名节点"
+    current_beat_title = _normalize_form_text(compressed_context.get("current_beat_title")) or "暂无当前模组节点"
     in_game_time = _normalize_form_text(compressed_context.get("in_game_time")) or "尚未设置"
     pressure_html = "".join(f"<li>{escape(str(line))}</li>" for line in immediate_pressures[:3])
     focus_html = "".join(f"<li>{escape(str(line))}</li>" for line in next_focus[:3])
@@ -19069,19 +19083,33 @@ def _render_keeper_first_turn_human_surface(
         for prompt in workflow.get("active_prompts") or []
         if isinstance(prompt, dict)
     ]
+    current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
+    current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    off_script_scene = current_scene_id.startswith("scene.keeper-")
+    focus_prompts = (
+        [
+            prompt for prompt in active_prompts
+            if prompt.get("scene_id") in {None, current_scene_id}
+        ]
+        if off_script_scene
+        else active_prompts
+    )
     visible_drafts = [
         draft
         for draft in keeper_view.get("visible_draft_actions") or []
         if isinstance(draft, dict) and draft.get("review_status") == "pending"
     ]
     current_keeper_task = (
-        str(active_prompts[0].get("prompt_text") or "").strip()
-        if active_prompts
-        else "查看桌面状态并决定下一步"
+        str(focus_prompts[0].get("prompt_text") or "").strip()
+        if focus_prompts
+        else (
+            f"根据调查员在{current_scene}的行动裁定下一步"
+            if off_script_scene
+            else "查看桌面状态并决定下一步"
+        )
     )
     if not current_keeper_task:
         current_keeper_task = "查看桌面状态并决定下一步"
-    current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     current_phase = _current_phase_label(snapshot, fallback="会话准备")
     review_status = (
         f"{len(visible_drafts)} 条草稿待人工审查"

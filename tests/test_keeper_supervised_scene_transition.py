@@ -12,6 +12,7 @@ from coc_runner.application.player_turn_resolution import (
 )
 from coc_runner.config import Settings
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
 from coc_runner.domain.models import (
     InvestigatorPushCheckRequest,
     InvestigatorSkillCheckRequest,
@@ -355,6 +356,95 @@ def test_keeper_scene_registration_rejects_non_keeper_and_escapes_title(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert "alert(1)" not in player_page.text
+
+
+def test_off_script_scene_holds_authored_focus_until_keeper_returns(
+    client: TestClient,
+) -> None:
+    started = client.post(
+        "/sessions/start",
+        json={
+            "keeper_name": "KP",
+            "keeper_id": KEEPER_ID,
+            "scenario": fog_harbor_bells_payload(),
+            "participants": [make_participant("investigator-1", "调查员1")],
+        },
+    )
+    assert started.status_code == 201, started.text
+    session_id = started.json()["session_id"]
+    activated = client.post(
+        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        data={"operator_id": KEEPER_ID, "target_status": "active"},
+    )
+    assert activated.status_code == 200
+    service = client.app.state.session_service
+    before = _get_snapshot(client, session_id)
+    authored_scene_id = before["current_scene"]["scene_id"]
+    authored_beat = before["progress_state"]["current_beat"]
+    authored_objective = "选择追查潮湿脚印，或寻找最后见过林守潮的人"
+    original_context = service.build_keeper_context_pack(session_id)
+    assert authored_objective in " ".join(original_context.objective_lines)
+
+    created = client.post(
+        f"/app/sessions/{session_id}/keeper/scenes",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(before["state_version"]),
+            "title": "北岸旧电台",
+            "summary": "山坡上的电台还亮着一盏灯。",
+            "phase": "investigation",
+            "creation_confirmed": "true",
+        },
+    )
+    assert created.status_code == 200, created.text
+    created_state = _get_snapshot(client, session_id)
+    off_script_scene_id = next(
+        scene["scene_id"] for scene in created_state["scenario"]["scenes"]
+        if scene["title"] == "北岸旧电台"
+    )
+    moved = _transition(
+        client, session_id,
+        expected_state_version=created_state["state_version"],
+        target_scene_id=off_script_scene_id,
+        override=True,
+    )
+    assert moved.status_code == 201, moved.text
+    away = _get_snapshot(client, session_id)
+    assert away["progress_state"]["current_beat"] == authored_beat
+    assert away["progress_state"]["active_scene_objectives"] == before["progress_state"]["active_scene_objectives"]
+    off_script_context = service.build_keeper_context_pack(session_id)
+    assert off_script_context.identity.current_scene == "北岸旧电台"
+    assert off_script_context.identity.current_beat is None
+    assert off_script_context.identity.current_beat_title is None
+    assert "山坡上的电台还亮着一盏灯" in " ".join(off_script_context.summary_lines)
+    assert authored_objective not in " ".join(
+        [*off_script_context.summary_lines, *off_script_context.objective_lines,
+         *off_script_context.prompt_lines, *off_script_context.open_threads]
+    )
+    compressed = service.build_keeper_compressed_context_from_context_pack(
+        off_script_context
+    )
+    assert compressed.current_beat_title is None
+    assert "北岸旧电台" in compressed.situation_summary
+    assert authored_objective not in json.dumps(
+        compressed.model_dump(mode="json"), ensure_ascii=False
+    )
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "临时地点：北岸旧电台（模组节点未变）" in keeper_page.text
+    assert "根据调查员在北岸旧电台的行动裁定下一步" in keeper_page.text
+    assert "北岸旧电台 / 临时调查地点（模组节点保留）" in keeper_page.text
+    assert "暂无当前模组节点" in keeper_page.text
+
+    returned = _transition(
+        client, session_id,
+        expected_state_version=away["state_version"],
+        target_scene_id=authored_scene_id,
+    )
+    assert returned.status_code == 201, returned.text
+    restored_context = service.build_keeper_context_pack(session_id)
+    assert restored_context.identity.current_beat == authored_beat
+    assert authored_objective in " ".join(restored_context.objective_lines)
 
 
 def test_keeper_transitions_between_available_authored_scenes_without_implicit_effects(
