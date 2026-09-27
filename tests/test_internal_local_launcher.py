@@ -7,6 +7,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -16,6 +17,8 @@ import httpx
 
 from coc_runner.infrastructure.local_campaign_archive import (
     create_campaign_backup,
+    export_campaign_bundle,
+    import_campaign_bundle,
     restore_campaign_backup,
 )
 
@@ -218,9 +221,12 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     assert 'zip(layout["primary_actions"], primary_commands, strict=True)' in source
     assert 'content_canvas.configure(yscrollcommand=content_scrollbar.set)' in source
     assert 'text="备份本地团"' in source
+    assert 'text="导出单文件备份"' in source
     assert 'text="从备份恢复"' in source
     assert 'command=lambda: _backup_campaign()' in source
+    assert 'command=lambda: _export_campaign()' in source
     assert 'command=lambda: _restore_campaign()' in source
+    assert 'selected_path = import_campaign_bundle(' in source
     assert 'if manager.poll().status != "not_running":' in source
     assert "manager.start()" not in source.split(
         "def run_launcher_window", maxsplit=1
@@ -875,6 +881,22 @@ def test_campaign_survives_restart_and_never_enters_demo_store(tmp_path: Path) -
                 assert not manager.launch_electron_live_beta()
                 backup = create_campaign_backup(tmp_path)
                 assert backup.session_count == 1
+                portable = export_campaign_bundle(
+                    tmp_path, tmp_path / "campaign-transfer.cocsave"
+                )
+                new_installation = tmp_path / "new-installation"
+                imported = import_campaign_bundle(new_installation, portable)
+                assert restore_campaign_backup(
+                    new_installation, imported.path
+                ).session_count == 1
+                with closing(
+                    sqlite3.connect(
+                        new_installation / "local-data" / "campaigns.sqlite"
+                    )
+                ) as transferred:
+                    assert transferred.execute(
+                        "SELECT COUNT(*) FROM sessions"
+                    ).fetchone() == (1,)
                 assert manager.stop()
                 assert manager.start(storage_mode="campaign")
                 assert manager.wait_until_running(timeout_seconds=15.0)

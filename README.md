@@ -105,6 +105,10 @@ checksum file. Keep both files together and private: the database contains
 Keeper-only and investigator-private material. Stop the local service before
 restoring; the old campaign file is preserved as another local backup, and
 invalid or incompatible backups are refused instead of being applied.
+For moving to another installation, **导出单文件备份** creates one local
+.cocsave file. **从备份恢复** can select that file from any local folder;
+the launcher verifies and imports it into its own backup directory before
+offering the same guarded restore. It never overwrites an existing export file.
 
 ## Run The Dev Cyber-cricket GUI
 

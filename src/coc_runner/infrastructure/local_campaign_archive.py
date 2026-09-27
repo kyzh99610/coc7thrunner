@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import zipfile
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from uuid import uuid4
 
 ARCHIVE_FORMAT = "coc7thrunner-local-campaign-v1"
 REQUIRED_TABLES = frozenset({"sessions", "session_snapshots", "session_role_access"})
+MAX_BUNDLE_DATABASE_BYTES = 512 * 1024 * 1024
+MAX_BUNDLE_MANIFEST_BYTES = 16 * 1024
 
 
 class CampaignArchiveError(ValueError):
@@ -253,3 +256,91 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
         raise CampaignArchiveError("restore_failed") from exc
     finally:
         stage_path.unlink(missing_ok=True)
+
+
+def export_campaign_bundle(project_root: Path, destination: Path) -> Path:
+    if destination.suffix.lower() != ".cocsave" or destination.is_symlink():
+        raise CampaignArchiveError("invalid_export_path")
+    if destination.exists():
+        raise CampaignArchiveError("export_path_exists")
+    backup = create_campaign_backup(project_root)
+    if backup.size_bytes > MAX_BUNDLE_DATABASE_BYTES:
+        raise CampaignArchiveError("bundle_too_large")
+    created = False
+    completed = False
+    try:
+        with zipfile.ZipFile(destination, mode="x", compression=zipfile.ZIP_STORED) as bundle:
+            created = True
+            bundle.write(backup.path, arcname="campaigns.sqlite")
+            bundle.write(backup.path.with_suffix(".json"), arcname="manifest.json")
+        completed = True
+        return destination
+    except FileExistsError as exc:
+        raise CampaignArchiveError("export_path_exists") from exc
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise CampaignArchiveError("export_failed") from exc
+    finally:
+        if created and not completed:
+            destination.unlink(missing_ok=True)
+
+
+def import_campaign_bundle(project_root: Path, bundle_path: Path) -> CampaignBackup:
+    if (
+        bundle_path.suffix.lower() != ".cocsave"
+        or not bundle_path.is_file()
+        or bundle_path.is_symlink()
+    ):
+        raise CampaignArchiveError("invalid_bundle")
+    _, backups_dir = _campaign_paths(project_root)
+    try:
+        backups_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise CampaignArchiveError("import_failed") from exc
+    imported_path = backups_dir / _archive_name("campaigns")
+    temporary_path = backups_dir / f".{imported_path.name}.tmp"
+    try:
+        with zipfile.ZipFile(bundle_path, mode="r") as bundle:
+            infos = bundle.infolist()
+            if (
+                len(infos) != 2
+                or {info.filename for info in infos}
+                != {"campaigns.sqlite", "manifest.json"}
+                or any(
+                    info.is_dir()
+                    or info.flag_bits & 1
+                    or info.compress_type != zipfile.ZIP_STORED
+                    for info in infos
+                )
+            ):
+                raise CampaignArchiveError("invalid_bundle")
+            database_info = bundle.getinfo("campaigns.sqlite")
+            manifest_info = bundle.getinfo("manifest.json")
+            if (
+                database_info.file_size > MAX_BUNDLE_DATABASE_BYTES
+                or manifest_info.file_size > MAX_BUNDLE_MANIFEST_BYTES
+            ):
+                raise CampaignArchiveError("bundle_too_large")
+            manifest = json.loads(bundle.read("manifest.json").decode("utf-8"))
+            if not isinstance(manifest, dict):
+                raise CampaignArchiveError("invalid_bundle")
+            with bundle.open("campaigns.sqlite") as source:
+                with temporary_path.open("xb") as destination:
+                    shutil.copyfileobj(source, destination, length=1024 * 1024)
+        check = _check_database(temporary_path)
+        if (
+            manifest.get("format") != ARCHIVE_FORMAT
+            or manifest.get("valid_sqlite") is not True
+            or manifest.get("size_bytes") != temporary_path.stat().st_size
+            or manifest.get("sha256") != _sha256(temporary_path)
+            or manifest.get("schema_signature") != check.schema_signature
+            or manifest.get("session_count") != check.session_count
+        ):
+            raise CampaignArchiveError("backup_verification_failed")
+        os.replace(temporary_path, imported_path)
+        return _write_manifest(imported_path, check)
+    except (OSError, zipfile.BadZipFile, UnicodeError, json.JSONDecodeError) as exc:
+        raise CampaignArchiveError("invalid_bundle") from exc
+    finally:
+        temporary_path.unlink(missing_ok=True)
+        if imported_path.exists() and not imported_path.with_suffix(".json").exists():
+            imported_path.unlink()

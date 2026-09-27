@@ -21,7 +21,8 @@ from urllib.parse import quote, unquote
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
     create_campaign_backup,
-    list_campaign_backups,
+    export_campaign_bundle,
+    import_campaign_bundle,
     restore_campaign_backup,
 )
 
@@ -1664,13 +1665,19 @@ def run_launcher_window(
     ).pack(side="left")
     ttk.Button(
         archive_tools,
+        text="导出单文件备份",
+        command=lambda: _export_campaign(),
+        style="Secondary.TButton",
+    ).pack(side="left", padx=(8, 0))
+    ttk.Button(
+        archive_tools,
         text="从备份恢复",
         command=lambda: _restore_campaign(),
         style="Secondary.TButton",
     ).pack(side="left", padx=(8, 0))
     ttk.Label(
         campaign_frame,
-        text="备份包含主持人秘密和调查员私密资料；复制存档时请同时保留同名校验文件。",
+        text="备份含主持人秘密与调查员私密资料。单文件备份便于搬迁；本机 SQLite 备份需连同校验文件保存。",
         style="CardBody.TLabel",
         wraplength=800,
     ).grid(row=3, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
@@ -1937,6 +1944,12 @@ def run_launcher_window(
         "backup_failed": "备份未完成，请检查本地磁盘与文件权限。",
         "restore_failed": "恢复未完成；原存档未被主动删除。",
         "restored_database_invalid": "恢复后的完整性检查未通过；旧存档副本仍在备份目录。",
+        "invalid_bundle": "备份包格式或内容无效，未导入任何会话。",
+        "bundle_too_large": "备份包超过本地安全体积上限，操作已取消。",
+        "invalid_export_path": "请选择 .cocsave 格式的本地文件名。",
+        "export_path_exists": "目标文件已存在，请选择新文件名，避免覆盖旧备份。",
+        "export_failed": "备份包导出失败，请检查磁盘空间与文件权限。",
+        "import_failed": "备份包导入失败，请检查本地备份目录权限。",
     }
 
     def _show_archive_error(exc: CampaignArchiveError) -> None:
@@ -1955,23 +1968,49 @@ def run_launcher_window(
             "同名 .json 是校验文件；转移备份时请一起保存。",
         )
 
+    def _export_campaign() -> None:
+        try:
+            campaign_db = default_launcher_campaign_db_path(manager.project_root)
+        except ValueError:
+            _show_archive_error(CampaignArchiveError("unsafe_campaign_path"))
+            return
+        if not campaign_db.is_file():
+            _show_archive_error(CampaignArchiveError("no_campaign"))
+            return
+        destination = filedialog.asksaveasfilename(
+            parent=root,
+            title="导出可搬迁的本地团备份",
+            defaultextension=".cocsave",
+            initialfile=f"coc7thrunner-{time.strftime('%Y%m%d-%H%M%S')}.cocsave",
+            filetypes=(("CoC 本地团备份包", "*.cocsave"),),
+        )
+        if not destination:
+            return
+        try:
+            exported = export_campaign_bundle(manager.project_root, Path(destination))
+        except CampaignArchiveError as exc:
+            _show_archive_error(exc)
+            return
+        messagebox.showinfo(
+            "单文件备份已导出",
+            f"备份包：{exported}\n"
+            "其中包含主持人秘密与调查员私密资料，请仅在可信本地位置保存。",
+            parent=root,
+        )
+
     def _restore_campaign() -> None:
         if manager.poll().status != "not_running":
             messagebox.showwarning("请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。")
             return
-        try:
-            backups = list_campaign_backups(manager.project_root)
-        except CampaignArchiveError as exc:
-            _show_archive_error(exc)
-            return
-        if not backups:
-            messagebox.showinfo("没有可用备份", "当前没有通过校验的本地团备份。")
-            return
+        backup_dir = manager.project_root / "local-data" / "backups"
         selected = filedialog.askopenfilename(
             parent=root,
-            title="选择本地团备份",
-            initialdir=str(backups[0].path.parent),
-            filetypes=(("本地团 SQLite 备份", "*.sqlite"),),
+            title="选择本地团备份或单文件备份包",
+            initialdir=str(backup_dir if backup_dir.is_dir() else Path.home()),
+            filetypes=(
+                ("CoC 单文件备份包", "*.cocsave"),
+                ("本机 SQLite 备份", "*.sqlite"),
+            ),
         )
         if not selected:
             return
@@ -1983,7 +2022,12 @@ def run_launcher_window(
         ):
             return
         try:
-            restored = restore_campaign_backup(manager.project_root, Path(selected))
+            selected_path = Path(selected)
+            if selected_path.suffix.lower() == ".cocsave":
+                selected_path = import_campaign_bundle(
+                    manager.project_root, selected_path
+                ).path
+            restored = restore_campaign_backup(manager.project_root, selected_path)
         except CampaignArchiveError as exc:
             _show_archive_error(exc)
             return

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import zipfile
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,8 @@ import pytest
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
     create_campaign_backup,
+    export_campaign_bundle,
+    import_campaign_bundle,
     list_campaign_backups,
     restore_campaign_backup,
 )
@@ -166,6 +169,102 @@ def test_restore_replace_failure_keeps_current_campaign(tmp_path: Path) -> None:
             restore_campaign_backup(tmp_path, backup.path)
     assert database.read_bytes() == before
     assert _secret(database) == "keeper-only-truth"
+
+
+def test_portable_bundle_import_restores_on_new_installation(tmp_path: Path) -> None:
+    source_root = tmp_path / "old-installation"
+    _campaign_db(source_root)
+    bundle_path = tmp_path / "private-save.cocsave"
+    assert export_campaign_bundle(source_root, bundle_path) == bundle_path
+    with zipfile.ZipFile(bundle_path) as bundle:
+        assert set(bundle.namelist()) == {"campaigns.sqlite", "manifest.json"}
+        assert "keeper-only-truth" not in bundle.read("manifest.json").decode("utf-8")
+
+    new_root = tmp_path / "new-installation"
+    imported = import_campaign_bundle(new_root, bundle_path)
+    assert imported.session_count == 1
+    assert imported.path.parent == new_root / "local-data" / "backups"
+    restored = restore_campaign_backup(new_root, imported.path)
+    assert restored.previous_path is None
+    assert _secret(restored.restored_path) == "keeper-only-truth"
+
+
+def test_export_never_overwrites_existing_bundle(tmp_path: Path) -> None:
+    _campaign_db(tmp_path)
+    bundle_path = tmp_path / "save.cocsave"
+    export_campaign_bundle(tmp_path, bundle_path)
+    before = bundle_path.read_bytes()
+    backup_count = len(list_campaign_backups(tmp_path))
+    with pytest.raises(CampaignArchiveError, match="export_path_exists"):
+        export_campaign_bundle(tmp_path, bundle_path)
+    assert bundle_path.read_bytes() == before
+    assert len(list_campaign_backups(tmp_path)) == backup_count
+
+
+def test_import_is_non_destructive_until_explicit_restore(tmp_path: Path) -> None:
+    source_root = tmp_path / "source"
+    _campaign_db(source_root, secret="backup-secret")
+    bundle_path = tmp_path / "transfer.cocsave"
+    export_campaign_bundle(source_root, bundle_path)
+    target_root = tmp_path / "target"
+    target_db = _campaign_db(target_root, secret="current-secret")
+    before = target_db.read_bytes()
+
+    imported = import_campaign_bundle(target_root, bundle_path)
+    assert target_db.read_bytes() == before
+    assert _secret(target_db) == "current-secret"
+    restored = restore_campaign_backup(target_root, imported.path)
+    assert restored.previous_path is not None
+    assert _secret(target_db) == "backup-secret"
+    assert _secret(restored.previous_path) == "current-secret"
+
+
+def test_import_rejects_tampered_or_path_traversal_bundle(tmp_path: Path) -> None:
+    source_root = tmp_path / "old-installation"
+    _campaign_db(source_root)
+    valid_path = tmp_path / "valid.cocsave"
+    export_campaign_bundle(source_root, valid_path)
+    with zipfile.ZipFile(valid_path) as bundle:
+        database_bytes = bundle.read("campaigns.sqlite")
+        manifest = json.loads(bundle.read("manifest.json"))
+
+    new_root = tmp_path / "new-installation"
+    tampered_path = tmp_path / "tampered.cocsave"
+    manifest["sha256"] = "0" * 64
+    with zipfile.ZipFile(tampered_path, mode="w", compression=zipfile.ZIP_STORED) as bundle:
+        bundle.writestr("campaigns.sqlite", database_bytes)
+        bundle.writestr("manifest.json", json.dumps(manifest))
+    with pytest.raises(CampaignArchiveError, match="backup_verification_failed"):
+        import_campaign_bundle(new_root, tampered_path)
+
+    traversal_path = tmp_path / "traversal.cocsave"
+    with zipfile.ZipFile(traversal_path, mode="w", compression=zipfile.ZIP_STORED) as bundle:
+        bundle.writestr("../campaigns.sqlite", database_bytes)
+        bundle.writestr("manifest.json", json.dumps(manifest))
+    with pytest.raises(CampaignArchiveError, match="invalid_bundle"):
+        import_campaign_bundle(new_root, traversal_path)
+    assert not (new_root / "local-data" / "campaigns.sqlite").exists()
+    assert not (new_root / "campaigns.sqlite").exists()
+
+
+def test_import_rejects_non_zip_file(tmp_path: Path) -> None:
+    bundle_path = tmp_path / "invalid.cocsave"
+    bundle_path.write_bytes(b"not-a-backup")
+    with pytest.raises(CampaignArchiveError, match="invalid_bundle"):
+        import_campaign_bundle(tmp_path / "new-installation", bundle_path)
+
+
+def test_import_rejects_oversized_bundle_without_extracting(tmp_path: Path) -> None:
+    _campaign_db(tmp_path)
+    bundle_path = tmp_path / "save.cocsave"
+    export_campaign_bundle(tmp_path, bundle_path)
+    with patch(
+        "coc_runner.infrastructure.local_campaign_archive.MAX_BUNDLE_DATABASE_BYTES",
+        1,
+    ):
+        with pytest.raises(CampaignArchiveError, match="bundle_too_large"):
+            import_campaign_bundle(tmp_path / "other", bundle_path)
+    assert not (tmp_path / "other" / "local-data" / "campaigns.sqlite").exists()
 
 
 def test_campaign_path_symlink_is_rejected(tmp_path: Path) -> None:
