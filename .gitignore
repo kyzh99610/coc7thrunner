@@ -10,6 +10,7 @@ pytestrun/
 pytestrun-new*/
 *.pyc
 data/
+local-data/
 build-artifacts/
 build/
 dist/

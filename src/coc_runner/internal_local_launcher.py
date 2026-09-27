@@ -15,7 +15,7 @@ import urllib.request
 import webbrowser
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Literal, Mapping
 from urllib.parse import quote
 
 
@@ -40,6 +40,8 @@ DEFAULT_ELECTRON_RUNTIME_SPEC = "electron@41.1.1"
 DEFAULT_LAUNCHER_DEMO_DB = (
     Path("build-artifacts") / "local-launcher" / "coc_runner-launcher-demo.db"
 )
+DEFAULT_LAUNCHER_CAMPAIGN_DB = Path("local-data") / "campaigns.sqlite"
+LauncherStorageMode = Literal["demo", "campaign"]
 LOCAL_ELECTRON_BINARY = (
     DEFAULT_ELECTRON_ENTRY_DIR
     / "node_modules"
@@ -118,6 +120,7 @@ class LauncherSnapshot:
     owns_process: bool
     logs: list[str] = field(default_factory=list)
     environment: EnvironmentSnapshot | None = None
+    storage_mode: LauncherStorageMode | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +147,7 @@ class LauncherUXAudit:
     status_cards: tuple[str, ...] = field(default_factory=tuple)
     advanced_diagnostics_default_collapsed: bool = True
     raw_urls_default_collapsed: bool = True
-    recommended_next_action: str = "第一次使用请点：启动全新 Demo"
+    recommended_next_action: str = "准备长期游玩请点：创建本地团"
     copy_style: str = "Chinese-first with short English labels"
     forbidden_ui_changes: tuple[str, ...] = field(default_factory=tuple)
     provider_call_made: bool = False
@@ -184,6 +187,20 @@ def build_internal_launcher_ux_audit() -> LauncherUXAudit:
     return LauncherUXAudit(
         launcher_ux_audit_present=True,
         primary_actions=(
+            LauncherPrimaryActionUX(
+                action_id="new_campaign",
+                label_zh="创建本地团",
+                label_en="New Campaign",
+                recommended_when="准备长期游玩时",
+                safety_note="保存在独立的本地团存档；不会混入试玩数据",
+            ),
+            LauncherPrimaryActionUX(
+                action_id="continue_campaign",
+                label_zh="继续本地团",
+                label_en="Continue Campaign",
+                recommended_when="已有本地团存档时",
+                safety_note="重新打开已保存的会话，不自动推进剧情",
+            ),
             LauncherPrimaryActionUX(
                 action_id="continue_demo",
                 label_zh="继续当前 Demo",
@@ -263,7 +280,8 @@ def build_internal_launcher_ux_audit_smoke_summary() -> dict[str, object]:
         audit.current_ui_character == "internal_debug_tool",
         audit.target_ui_character == "local_kp_launcher",
         primary_ids == {
-            "continue_demo", "fresh_demo", "supervised_review_shell"
+            "new_campaign", "continue_campaign", "continue_demo",
+            "fresh_demo", "supervised_review_shell",
         },
         all(
             action.label_zh and action.label_en and action.safety_note
@@ -398,6 +416,14 @@ def default_launcher_demo_db_url(project_root: Path) -> str:
     return f"sqlite:///{default_launcher_demo_db_path(project_root).as_posix()}"
 
 
+def default_launcher_campaign_db_path(project_root: Path) -> Path:
+    return (project_root / DEFAULT_LAUNCHER_CAMPAIGN_DB).resolve()
+
+
+def default_launcher_campaign_db_url(project_root: Path) -> str:
+    return f"sqlite:///{default_launcher_campaign_db_path(project_root).as_posix()}"
+
+
 def _targets_production_database(db_url: str, project_root: Path) -> bool:
     normalized = db_url.strip().replace("\\", "/").casefold()
     production_path = (project_root / "data" / "coc_runner.db").resolve()
@@ -423,7 +449,11 @@ def build_electron_runner_command_prefix(
 def build_launcher_subprocess_env(
     project_root: Path,
     base_env: Mapping[str, str] | None = None,
+    *,
+    storage_mode: LauncherStorageMode = "demo",
 ) -> dict[str, str]:
+    if storage_mode not in ("demo", "campaign"):
+        raise ValueError("不支持的本地存档模式。")
     env = dict(base_env or os.environ)
     src_path = str(project_root / "src")
     existing_pythonpath = env.get("PYTHONPATH", "")
@@ -444,7 +474,15 @@ def build_launcher_subprocess_env(
             "Local launcher refuses to use data/coc_runner.db; "
             "provide an isolated dev/test SQLite URL instead."
         )
-    if not configured_db_url:
+    if storage_mode == "campaign":
+        campaign_db_url = default_launcher_campaign_db_url(project_root)
+        if configured_db_url and configured_db_url != campaign_db_url:
+            raise ValueError(
+                "本地团不能与自定义数据库地址混用；请清除 COC_RUNNER_DB_URL 后重试。"
+            )
+        default_launcher_campaign_db_path(project_root).parent.mkdir(parents=True, exist_ok=True)
+        env["COC_RUNNER_DB_URL"] = campaign_db_url
+    elif not configured_db_url:
         demo_db_path = default_launcher_demo_db_path(project_root)
         demo_db_path.parent.mkdir(parents=True, exist_ok=True)
         env["COC_RUNNER_DB_URL"] = default_launcher_demo_db_url(project_root)
@@ -740,6 +778,7 @@ class LocalServiceManager:
         self.base_env = dict(base_env or os.environ)
         self.browser_opener = browser_opener or webbrowser.open
         self._process: subprocess.Popen[str] | None = None
+        self._active_storage_mode: LauncherStorageMode | None = None
         self._log_thread: threading.Thread | None = None
         self._log_queue: queue.Queue[str] = queue.Queue()
         self._log_lines: list[str] = []
@@ -819,6 +858,7 @@ class LocalServiceManager:
             owns_process=self._process is not None,
             logs=list(self._log_lines),
             environment=self._environment_snapshot,
+            storage_mode=self._active_storage_mode,
         )
 
     def refresh_environment(self) -> EnvironmentSnapshot:
@@ -829,10 +869,16 @@ class LocalServiceManager:
         )
         return self._environment_snapshot
 
-    def start(self) -> bool:
+    def start(self, *, storage_mode: LauncherStorageMode = "demo") -> bool:
+        if storage_mode not in ("demo", "campaign"):
+            self._last_error = "不支持的本地存档模式。"
+            return False
         self.poll()
         if self._process is not None:
-            return False
+            if self._active_storage_mode == storage_mode:
+                return False
+            if not self.stop():
+                return False
         selected_port = select_launcher_demo_port(
             host=self.host,
             preferred_port=self.port,
@@ -865,10 +911,13 @@ class LocalServiceManager:
             port=self.port,
         )
         try:
+            child_env = build_launcher_subprocess_env(
+                self.project_root, self.base_env, storage_mode=storage_mode
+            )
             self._process = subprocess.Popen(
                 command,
                 cwd=self.project_root,
-                env=build_launcher_subprocess_env(self.project_root, self.base_env),
+                env=child_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -876,12 +925,13 @@ class LocalServiceManager:
                 errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._status = "failed"
             self._status_text = "启动失败"
             self._last_error = str(exc)
             self._process = None
             return False
+        self._active_storage_mode = storage_mode
         self._start_log_thread()
         return True
 
@@ -907,6 +957,7 @@ class LocalServiceManager:
             process.wait(timeout=5)
         self._close_process_output(process)
         self._process = None
+        self._active_storage_mode = None
         self._drain_log_queue()
         if probe_healthz(self.health_url):
             self._status = "failed"
@@ -920,6 +971,17 @@ class LocalServiceManager:
 
     def open_browser(self) -> bool:
         return self._open_url(self.web_url)
+
+    def open_campaign_workspace(self, *, new_session: bool = False) -> bool:
+        snapshot = self.poll()
+        if snapshot.storage_mode != "campaign" or not snapshot.owns_process:
+            self._last_error = "当前未运行本地团服务；请先选择创建或继续本地团。"
+            return False
+        if snapshot.status != "running":
+            self._last_error = "本地团服务尚未就绪，请稍后重试。"
+            return False
+        destination = "/app/setup" if new_session else DEFAULT_WEB_PATH
+        return self._open_url(f"http://{self.host}:{self.port}{destination}")
 
     def open_play_loop_setup(self) -> bool:
         return self.open_play_workspace(new_session=True)
@@ -943,6 +1005,9 @@ class LocalServiceManager:
         live_beta: bool = False,
         scenario_template: str | None = None,
     ) -> bool:
+        if self._active_storage_mode == "campaign":
+            self._last_error = "本地团运行中；请先切换到 Demo，再打开实验入口。"
+            return False
         if not probe_healthz(self.health_url):
             self.poll()
             self._last_error = "当前服务未运行；请先启动本地应用后再打开 experimental AI demo。"
@@ -963,6 +1028,9 @@ class LocalServiceManager:
         )
 
     def launch_electron_live_beta(self, *, scenario_template: str | None = None) -> bool:
+        if self._active_storage_mode == "campaign":
+            self._last_error = "本地团运行中；请先停止本地团，再启动实验 Demo。"
+            return False
         electron_port = select_launcher_demo_port(
             host=self.host,
             preferred_port=self.port,
@@ -1034,6 +1102,7 @@ class LocalServiceManager:
             return self.snapshot()
         self._close_process_output(process)
         self._process = None
+        self._active_storage_mode = None
         self._drain_log_queue()
         if self._status == "stopping":
             self._status = "not_running"
@@ -1189,22 +1258,23 @@ def _environment_display_text(snapshot: EnvironmentSnapshot | None) -> str:
 def build_internal_launcher_layout_model() -> dict[str, object]:
     audit = build_internal_launcher_ux_audit()
     return {
-        "title": "CoC Runner Local KP Console",
+        "title": "本地跑团启动器 · CoC Runner",
         "subtitle": (
-            "本地 / internal 使用：在隔离 demo DB 中启动试玩和人工审查 shell "
-            "(Electron supervised review shell)、查看环境状态。"
-            "AI 草稿仍需人工审核，所有内容仍需人工审查。"
+            "创建或继续你自己的本地团；也可以先试玩 Demo。"
+            "关闭窗口不会删除本地团存档，AI 草稿仍需主持人审查。"
         ),
         "recommended_action_title": "推荐操作",
         "recommended_action_lines": (
-            "第一次体验：启动全新 Demo",
-            "已有会话：继续当前 Demo",
-            "需要审查：启动人工监督试玩",
+            "长期游玩：创建本地团",
+            "已有存档：继续本地团",
+            "只想体验：启动全新 Demo",
         ),
-        "primary_group_title": "主要操作 / Primary Actions",
+        "campaign_group_title": "我的本地团 / Campaign",
+        "primary_group_title": "试玩 / Demo",
         "scenario_group_title": "案件模板 / Scenario",
         "tools_group_title": "工具 / Tools",
-        "primary_actions": audit.primary_actions,
+        "campaign_actions": audit.primary_actions[:2],
+        "primary_actions": audit.primary_actions[2:],
         "scenario_action_label": "启动雨夜档案馆试玩",
         "tool_action_labels": ("检查环境", "停止本地服务"),
         "status_cards": audit.status_cards,
@@ -1213,9 +1283,11 @@ def build_internal_launcher_layout_model() -> dict[str, object]:
         "advanced_default_collapsed": True,
         "raw_urls_default_collapsed": True,
         "safety_strip": (
-            "隔离 demo DB · 不触碰 production DB · 不自动调用 provider · AI 草稿需人工审查"
+            "本地团与 Demo 分库存放 · 不触碰 production DB · 不自动调用模型 · AI 草稿需主持人审查"
         ),
         "callback_map": {
+            "new_campaign": "start_campaign_new_session",
+            "continue_campaign": "start_campaign_continue",
             "continue_demo": "start_service_reuse_demo",
             "fresh_demo": "start_service_fresh_demo",
             "supervised_review_shell": "launch_electron_live_beta",
@@ -1248,15 +1320,18 @@ def build_internal_launcher_layout_model() -> dict[str, object]:
 def build_internal_launcher_human_layout_smoke_summary() -> dict[str, object]:
     layout = build_internal_launcher_layout_model()
     callbacks = layout["callback_map"]
+    campaign_actions = layout["campaign_actions"]
     primary_actions = layout["primary_actions"]
     success = all((
-        layout["title"] == "CoC Runner Local KP Console",
-        "本地 / internal" in str(layout["subtitle"]),
-        "AI 草稿仍需人工审核" in str(layout["subtitle"]),
-        "所有内容仍需人工审查" in str(layout["subtitle"]),
+        layout["title"] == "本地跑团启动器 · CoC Runner",
+        "创建或继续你自己的本地团" in str(layout["subtitle"]),
+        "AI 草稿仍需主持人审查" in str(layout["subtitle"]),
         layout["recommended_action_title"] == "推荐操作",
+        len(campaign_actions) == 2 if isinstance(campaign_actions, tuple) else False,
         len(primary_actions) == 3 if isinstance(primary_actions, tuple) else False,
         isinstance(callbacks, dict),
+        callbacks.get("new_campaign") == "start_campaign_new_session",
+        callbacks.get("continue_campaign") == "start_campaign_continue",
         callbacks.get("continue_demo") == "start_service_reuse_demo",
         callbacks.get("fresh_demo") == "start_service_fresh_demo",
         callbacks.get("supervised_review_shell") == "launch_electron_live_beta",
@@ -1285,6 +1360,9 @@ def build_internal_launcher_human_layout_smoke_summary() -> dict[str, object]:
         )),
     ))
     public_layout = dict(layout)
+    public_layout["campaign_actions"] = [
+        action.as_payload() for action in campaign_actions
+    ]
     public_layout["primary_actions"] = [
         action.as_payload() for action in primary_actions
     ]
@@ -1307,7 +1385,10 @@ def render_internal_launcher_human_layout_smoke_markdown(
         str(payload.get("subtitle")),
         "## 推荐操作",
         *(f"- {value}" for value in payload.get("recommended_action_lines", ())),
-        "## 主要操作 / Primary Actions",
+        f"## {payload.get('campaign_group_title')}",
+        "- 创建本地团 / New Campaign",
+        "- 继续本地团 / Continue Campaign",
+        f"## {payload.get('primary_group_title')}",
         "- 继续当前 Demo / Continue Demo",
         "- 启动全新 Demo / Start Fresh Demo",
         "- 启动人工监督试玩 / Start Supervised Demo",
@@ -1386,7 +1467,7 @@ def run_launcher_window(
     audit = build_internal_launcher_ux_audit()
     root = tk.Tk()
     root.title(str(layout["title"]))
-    root.geometry("920x780")
+    root.geometry("920x830")
     root.minsize(780, 640)
     root.configure(background="#171b1f")
 
@@ -1463,8 +1544,27 @@ def run_launcher_window(
     }
     advanced_visible = tk.BooleanVar(value=False)
 
-    frame = ttk.Frame(root, padding=20, style="Launcher.TFrame")
-    frame.pack(fill="both", expand=True)
+    content_canvas = tk.Canvas(root, background="#171b1f", highlightthickness=0)
+    content_scrollbar = ttk.Scrollbar(
+        root, orient="vertical", command=content_canvas.yview
+    )
+    content_canvas.configure(yscrollcommand=content_scrollbar.set)
+    content_scrollbar.pack(side="right", fill="y")
+    content_canvas.pack(side="left", fill="both", expand=True)
+    frame = ttk.Frame(content_canvas, padding=20, style="Launcher.TFrame")
+    frame_window = content_canvas.create_window((0, 0), window=frame, anchor="nw")
+    frame.bind(
+        "<Configure>",
+        lambda _event: content_canvas.configure(scrollregion=content_canvas.bbox("all")),
+    )
+    content_canvas.bind(
+        "<Configure>",
+        lambda event: content_canvas.itemconfigure(frame_window, width=event.width),
+    )
+    root.bind(
+        "<MouseWheel>",
+        lambda event: content_canvas.yview_scroll(-int(event.delta / 120), "units"),
+    )
 
     header = ttk.Frame(frame, style="Launcher.TFrame")
     header.pack(fill="x")
@@ -1495,6 +1595,37 @@ def run_launcher_window(
         wraplength=830,
     ).pack(anchor="w")
 
+    campaign_frame = ttk.LabelFrame(
+        frame,
+        text=str(layout["campaign_group_title"]),
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    campaign_frame.pack(fill="x", pady=(0, 14))
+    for column, (action, new_session) in enumerate(
+        zip(layout["campaign_actions"], (True, False), strict=True)
+    ):
+        campaign_frame.columnconfigure(column, weight=1, uniform="campaign")
+        action_frame = ttk.Frame(campaign_frame, style="Card.TFrame")
+        action_frame.grid(row=0, column=column, sticky="nsew", padx=5)
+        ttk.Button(
+            action_frame,
+            text=f"{action.label_zh} / {action.label_en}",
+            command=lambda fresh=new_session: _start_campaign(new_session=fresh),
+            style="Primary.TButton",
+        ).pack(fill="x")
+        ttk.Label(
+            action_frame,
+            text=action.safety_note,
+            style="CardBody.TLabel",
+            wraplength=360,
+        ).pack(anchor="w", pady=(5, 0))
+    ttk.Label(
+        campaign_frame,
+        text="团务存档保留在本机，关闭程序后仍可继续；试玩数据与本地团分开保存。",
+        style="CardBody.TLabel",
+    ).grid(row=1, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
+
     primary_frame = ttk.LabelFrame(
         frame,
         text=str(layout["primary_group_title"]),
@@ -1510,7 +1641,7 @@ def run_launcher_window(
         lambda: _launch_electron_live_beta(),
     )
     for column, (action, command) in enumerate(
-        zip(audit.primary_actions, primary_commands, strict=True)
+        zip(layout["primary_actions"], primary_commands, strict=True)
     ):
         action_frame = ttk.Frame(primary_frame, padding=(6, 2), style="Card.TFrame")
         action_frame.grid(row=0, column=column, sticky="nsew", padx=5)
@@ -1614,6 +1745,12 @@ def run_launcher_window(
     )
     url_frame = ttk.Frame(advanced_frame, style="Card.TFrame")
     url_frame.pack(fill="x")
+    ttk.Label(
+        url_frame,
+        text="本地团存档：local-data/campaigns.sqlite。Electron supervised review shell 仅供开发试玩。",
+        style="CardBody.TLabel",
+        wraplength=810,
+    ).pack(anchor="w", pady=(0, 6))
     for label, variable in (
         ("默认 Demo URL", reuse_url_var),
         ("全新 Demo URL", fresh_url_var),
@@ -1692,7 +1829,11 @@ def run_launcher_window(
         log_box.configure(state="disabled")
 
     def _apply_snapshot(snapshot: LauncherSnapshot) -> None:
-        status_var.set(snapshot.status_text)
+        mode_label = "本地团" if snapshot.storage_mode == "campaign" else "Demo"
+        status_var.set(
+            f"{snapshot.status_text} · {mode_label}"
+            if snapshot.storage_mode else snapshot.status_text
+        )
         reuse_url_var.set(snapshot.url)
         fresh_url_var.set(manager.play_loop_setup_url)
         live_beta_url_var.set(manager.experimental_live_beta_boot_url)
@@ -1722,6 +1863,15 @@ def run_launcher_window(
                 manager.open_play_loop_setup()
             else:
                 manager.open_play_workspace()
+        _apply_snapshot(manager.snapshot())
+
+    def _start_campaign(*, new_session: bool) -> None:
+        started = manager.start(storage_mode="campaign")
+        if started:
+            manager.wait_until_running(timeout_seconds=STARTUP_TIMEOUT_SECONDS)
+        snapshot = manager.poll()
+        if snapshot.status == "running" and snapshot.storage_mode == "campaign":
+            manager.open_campaign_workspace(new_session=new_session)
         _apply_snapshot(manager.snapshot())
 
     def _stop_service() -> None:

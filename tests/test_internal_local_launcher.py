@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+import httpx
 
 from coc_runner.internal_local_launcher import (
     DEFAULT_EXPERIMENTAL_DEMO_PATH,
@@ -31,6 +33,8 @@ from coc_runner.internal_local_launcher import (
     build_electron_runner_command_prefix,
     build_service_command,
     collect_environment_snapshot,
+    default_launcher_campaign_db_path,
+    default_launcher_campaign_db_url,
     default_launcher_demo_db_url,
     local_electron_runner,
     probe_healthz,
@@ -71,6 +75,8 @@ def test_internal_launcher_ux_audit_is_chinese_first_and_non_executing() -> None
     assert audit.current_ui_character == "internal_debug_tool"
     assert audit.target_ui_character == "local_kp_launcher"
     assert [action.action_id for action in audit.primary_actions] == [
+        "new_campaign",
+        "continue_campaign",
         "continue_demo",
         "fresh_demo",
         "supervised_review_shell",
@@ -87,11 +93,14 @@ def test_internal_launcher_ux_audit_is_chinese_first_and_non_executing() -> None
     assert audit.raw_urls_default_collapsed is True
     assert audit.advanced_diagnostics_default_collapsed is True
     assert audit.recommended_next_action
+    assert "创建本地团" in audit.recommended_next_action
     for value in (
         "auto_start_provider", "auto_execute_recovery", "auto_rebuild_exe",
     ):
         assert value in audit.forbidden_ui_changes
     assert smoke["success"] is True
+    assert "创建本地团 / New Campaign" in markdown
+    assert "继续本地团 / Continue Campaign" in markdown
     assert "继续当前 Demo / Continue Demo" in markdown
     assert "启动全新 Demo / Start Fresh Demo" in markdown
     for field in (
@@ -113,17 +122,22 @@ def test_internal_launcher_human_layout_model_preserves_existing_actions() -> No
     markdown = render_internal_launcher_human_layout_smoke_markdown(smoke)
     callbacks = layout["callback_map"]
 
-    assert layout["title"] == "CoC Runner Local KP Console"
-    assert "本地 / internal" in layout["subtitle"]
-    assert "AI 草稿仍需人工审核" in layout["subtitle"]
-    assert "所有内容仍需人工审查" in layout["subtitle"]
+    assert layout["title"] == "本地跑团启动器 · CoC Runner"
+    assert "创建或继续你自己的本地团" in layout["subtitle"]
+    assert "AI 草稿仍需主持人审查" in layout["subtitle"]
     assert layout["recommended_action_title"] == "推荐操作"
-    assert layout["primary_group_title"] == "主要操作 / Primary Actions"
+    assert layout["campaign_group_title"] == "我的本地团 / Campaign"
+    assert layout["primary_group_title"] == "试玩 / Demo"
+    assert [action.action_id for action in layout["campaign_actions"]] == [
+        "new_campaign", "continue_campaign"
+    ]
     assert layout["scenario_group_title"] == "案件模板 / Scenario"
     assert layout["tools_group_title"] == "工具 / Tools"
     assert len(layout["status_cards"]) == 6
     assert layout["raw_urls_default_collapsed"] is True
     assert layout["advanced_default_collapsed"] is True
+    assert callbacks["new_campaign"] == "start_campaign_new_session"
+    assert callbacks["continue_campaign"] == "start_campaign_continue"
     assert callbacks["continue_demo"] == "start_service_reuse_demo"
     assert callbacks["fresh_demo"] == "start_service_fresh_demo"
     assert callbacks["supervised_review_shell"] == "launch_electron_live_beta"
@@ -132,7 +146,8 @@ def test_internal_launcher_human_layout_model_preserves_existing_actions() -> No
     assert callbacks["recent_demo"] == "open_experimental_demo"
     assert layout["scenario_action_label"] == "启动雨夜档案馆试玩"
     assert smoke["success"] is True
-    assert "隔离 demo DB · 不触碰 production DB" in markdown
+    assert "本地团与 Demo 分库存放 · 不触碰 production DB" in markdown
+    assert "创建本地团 / New Campaign" in markdown
     assert "启动人工监督试玩 / Start Supervised Demo" in markdown
     assert "advanced_default_collapsed=true" in markdown
     assert "raw_urls_default_collapsed=true" in markdown
@@ -178,15 +193,16 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     ).read_text(encoding="utf-8")
 
     for text in (
-        "CoC Runner Local KP Console",
+        "本地跑团启动器 · CoC Runner",
         "推荐操作",
-        "主要操作 / Primary Actions",
+        "我的本地团 / Campaign",
+        "试玩 / Demo",
         "案件模板 / Scenario",
         "工具 / Tools",
         "环境状态 / Environment Status",
         "显示高级信息 / Show Advanced Info",
         "隐藏高级信息 / Hide Advanced Info",
-        "隔离 demo DB · 不触碰 production DB · 不自动调用 provider · AI 草稿需人工审查",
+        "本地团与 Demo 分库存放 · 不触碰 production DB · 不自动调用模型 · AI 草稿需主持人审查",
         'style="Primary.TButton"',
         'style="Card.TLabelframe"',
     ):
@@ -194,6 +210,8 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     assert "advanced_frame.pack(" not in source.split(
         "def _toggle_advanced()", maxsplit=1
     )[0].split("advanced_frame =", maxsplit=1)[1]
+    assert 'zip(layout["primary_actions"], primary_commands, strict=True)' in source
+    assert 'content_canvas.configure(yscrollcommand=content_scrollbar.set)' in source
     assert "manager.start()" not in source.split(
         "def run_launcher_window", maxsplit=1
     )[1].split("def _start_service", maxsplit=1)[0]
@@ -258,6 +276,39 @@ def test_launcher_subprocess_env_defaults_to_isolated_demo_database(
         "\\", "/"
     )
     assert "/data/coc_runner.db" not in env["COC_RUNNER_DB_URL"]
+
+
+def test_launcher_campaign_env_uses_separate_persistent_local_store(tmp_path: Path) -> None:
+    env = build_launcher_subprocess_env(
+        tmp_path, {"PATH": "test-path"}, storage_mode="campaign"
+    )
+
+    assert env["COC_RUNNER_DB_URL"] == default_launcher_campaign_db_url(tmp_path)
+    assert default_launcher_campaign_db_path(tmp_path).parent.is_dir()
+    assert not default_launcher_campaign_db_path(tmp_path).exists()
+    assert env["COC_RUNNER_DB_URL"].endswith("/local-data/campaigns.sqlite")
+    assert "/data/coc_runner.db" not in env["COC_RUNNER_DB_URL"]
+
+
+def test_launcher_campaign_env_rejects_custom_or_production_database(
+    tmp_path: Path,
+) -> None:
+    for db_url in (
+        f"sqlite:///{(tmp_path / 'custom.sqlite').as_posix()}",
+        "sqlite:///./data/coc_runner.db",
+    ):
+        with pytest.raises(ValueError):
+            build_launcher_subprocess_env(
+                tmp_path,
+                {"COC_RUNNER_DB_URL": db_url},
+                storage_mode="campaign",
+            )
+    assert not default_launcher_campaign_db_path(tmp_path).parent.exists()
+
+
+def test_launcher_env_rejects_unknown_storage_mode(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="存档模式"):
+        build_launcher_subprocess_env(tmp_path, storage_mode="unknown")
 
 
 def test_launcher_subprocess_env_preserves_explicit_dev_database(
@@ -583,7 +634,7 @@ def test_electron_wrapper_uses_supervised_review_wording_and_720p_minimum() -> N
     assert "minWidth: 1024" in electron_body
     assert "min-height: 600px" in react_css
     assert "Electron supervised review shell" in launcher_body
-    assert "AI 草稿仍需人工审核" in launcher_body
+    assert "AI 草稿仍需主持人审查" in launcher_body
     assert "打开 Desktop Beta" not in launcher_body
 
 
@@ -731,6 +782,85 @@ def test_local_service_manager_can_start_probe_and_stop_real_service() -> None:
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
+def test_campaign_survives_restart_and_never_enters_demo_store(tmp_path: Path) -> None:
+    campaign_db = tmp_path / "local-data" / "campaigns.sqlite"
+    demo_db = tmp_path / "demo" / "demo.sqlite"
+    opened_urls: list[str] = []
+    env = os.environ.copy()
+    env.pop("COC_RUNNER_DB_URL", None)
+    env["COC_RUNNER_LOCAL_LLM_ENABLED"] = "0"
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        port=_find_free_port(),
+        service_python=Path(sys.executable),
+        base_env=env,
+        browser_opener=lambda url: opened_urls.append(url) or True,
+    )
+    with (
+        patch(
+            "coc_runner.internal_local_launcher.default_launcher_campaign_db_path",
+            return_value=campaign_db,
+        ),
+        patch(
+            "coc_runner.internal_local_launcher.default_launcher_demo_db_path",
+            return_value=demo_db,
+        ),
+    ):
+        try:
+            assert manager.start(storage_mode="campaign")
+            assert manager.wait_until_running(timeout_seconds=15.0)
+            assert manager.open_campaign_workspace(new_session=True)
+            assert opened_urls[-1] == f"http://127.0.0.1:{manager.port}/app/setup"
+            with httpx.Client(base_url=f"http://127.0.0.1:{manager.port}") as client:
+                assert client.get("/app/setup").status_code == 200
+                created = client.post(
+                    "/app/setup",
+                    data={
+                        "start_request_id": "b" * 32,
+                        "keeper_name": "本地团主持人",
+                        "scenario_template": "fog_harbor_bells",
+                        "investigator_1_name": "调查员甲",
+                        "investigator_2_name": "调查员乙",
+                    },
+                    headers={"origin": f"http://127.0.0.1:{manager.port}"},
+                    follow_redirects=False,
+                )
+                assert created.status_code == 303, created.text
+                session_path = created.headers["location"]
+                assert client.get(session_path).status_code == 200
+                with httpx.Client(base_url=f"http://127.0.0.1:{manager.port}") as outsider:
+                    assert outsider.get(session_path).status_code == 403
+                    assert "本地团主持人" not in outsider.get("/app/sessions").text
+
+                assert not manager.open_experimental_demo()
+                assert not manager.launch_electron_live_beta()
+                assert manager.stop()
+                assert manager.start(storage_mode="campaign")
+                assert manager.wait_until_running(timeout_seconds=15.0)
+                assert manager.open_campaign_workspace()
+                assert opened_urls[-1] == manager.web_url
+                assert client.get("/app/sessions").status_code == 200
+                continued = client.get(session_path)
+                assert continued.status_code == 200
+                assert "本地团主持人" in continued.text
+
+                assert manager.start()
+                assert manager.wait_until_running(timeout_seconds=15.0)
+                demo_home = client.get("/app/sessions")
+                assert demo_home.status_code == 200
+                assert "本地团主持人" not in demo_home.text
+
+            with sqlite3.connect(campaign_db) as connection:
+                assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+                assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+            with sqlite3.connect(demo_db) as connection:
+                assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        finally:
+            if manager.snapshot().owns_process:
+                manager.stop()
+
+
 def test_run_headless_smoke_can_start_open_browser_and_stop_real_service() -> None:
     run_dir = _make_run_dir()
     port = _find_free_port()
@@ -798,6 +928,19 @@ def test_local_service_manager_open_browser_uses_target_url() -> None:
 
     assert manager.open_browser() is True
     assert opened_urls == [manager.web_url]
+
+
+def test_campaign_workspace_refuses_demo_or_unowned_service() -> None:
+    opened_urls: list[str] = []
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=lambda url: opened_urls.append(url) or True,
+    )
+    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+        assert not manager.open_campaign_workspace(new_session=True)
+    assert opened_urls == []
+    assert "未运行本地团服务" in manager.snapshot().last_error
 
 
 def test_local_service_manager_snapshot_stays_reuse_first_for_default_demo_entry() -> None:

@@ -93,6 +93,13 @@ The normal app now uses the isolated, Git-ignored
 connection. To continue a particular local run, keep its isolated DB file and
 use the same explicit `COC_RUNNER_DB_URL`; do not point the app at the historical DB.
 
+The internal desktop launcher now offers **创建本地团** and **继续本地团** above its
+existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
+is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
+Closing the launcher stops its service but leaves the local campaign save in
+place. Keep a backup of `local-data/` when moving or reinstalling the project;
+the launcher does not automatically import earlier Demo sessions into a campaign.
+
 ## Run The Dev Cyber-cricket GUI
 
 Start the local provider yourself, then run:
