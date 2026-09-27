@@ -16,7 +16,14 @@ import webbrowser
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, unquote
+
+from coc_runner.infrastructure.local_campaign_archive import (
+    CampaignArchiveError,
+    create_campaign_backup,
+    list_campaign_backups,
+    restore_campaign_backup,
+)
 
 
 DEFAULT_HOST = "127.0.0.1"
@@ -409,7 +416,7 @@ def local_electron_runner(project_root: Path) -> Path:
 
 
 def default_launcher_demo_db_path(project_root: Path) -> Path:
-    return (project_root / DEFAULT_LAUNCHER_DEMO_DB).resolve()
+    return _safe_default_launcher_db_path(project_root, DEFAULT_LAUNCHER_DEMO_DB)
 
 
 def default_launcher_demo_db_url(project_root: Path) -> str:
@@ -417,7 +424,7 @@ def default_launcher_demo_db_url(project_root: Path) -> str:
 
 
 def default_launcher_campaign_db_path(project_root: Path) -> Path:
-    return (project_root / DEFAULT_LAUNCHER_CAMPAIGN_DB).resolve()
+    return _safe_default_launcher_db_path(project_root, DEFAULT_LAUNCHER_CAMPAIGN_DB)
 
 
 def default_launcher_campaign_db_url(project_root: Path) -> str:
@@ -427,10 +434,32 @@ def default_launcher_campaign_db_url(project_root: Path) -> str:
 def _targets_production_database(db_url: str, project_root: Path) -> bool:
     normalized = db_url.strip().replace("\\", "/").casefold()
     production_path = (project_root / "data" / "coc_runner.db").resolve()
-    return (
+    if (
         "/data/coc_runner.db" in normalized
         or production_path.as_posix().casefold() in normalized
-    )
+    ):
+        return True
+    if not normalized.startswith("sqlite:///"):
+        return False
+    raw_path = unquote(db_url.strip()[len("sqlite:///"):].split("?", 1)[0])
+    if raw_path == ":memory:":
+        return False
+    if len(raw_path) >= 3 and raw_path[0] == "/" and raw_path[2] == ":":
+        raw_path = raw_path[1:]
+    target = Path(raw_path)
+    if not target.is_absolute():
+        target = project_root / target
+    return target.resolve() == production_path
+
+
+def _safe_default_launcher_db_path(project_root: Path, relative_path: Path) -> Path:
+    root = project_root.resolve()
+    candidate = root / relative_path
+    if candidate.is_symlink() or candidate.parent.resolve() != candidate.parent:
+        raise ValueError("本地存档路径包含符号链接，已拒绝连接。")
+    if candidate.resolve() == (root / "data" / "coc_runner.db").resolve():
+        raise ValueError("本地存档不能指向历史 production DB。")
+    return candidate
 
 
 def build_electron_runner_command_prefix(
@@ -1453,7 +1482,7 @@ def run_launcher_window(
 ) -> None:
     try:
         import tkinter as tk
-        from tkinter import scrolledtext, ttk
+        from tkinter import filedialog, messagebox, scrolledtext, ttk
     except ImportError as exc:  # pragma: no cover - depends on interpreter build
         raise RuntimeError("当前 Python 缺少 Tkinter，无法启动 internal local launcher。") from exc
 
@@ -1625,6 +1654,26 @@ def run_launcher_window(
         text="团务存档保留在本机，关闭程序后仍可继续；试玩数据与本地团分开保存。",
         style="CardBody.TLabel",
     ).grid(row=1, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
+    archive_tools = ttk.Frame(campaign_frame, style="Card.TFrame")
+    archive_tools.grid(row=2, column=0, columnspan=2, sticky="w", padx=5, pady=(10, 0))
+    ttk.Button(
+        archive_tools,
+        text="备份本地团",
+        command=lambda: _backup_campaign(),
+        style="Secondary.TButton",
+    ).pack(side="left")
+    ttk.Button(
+        archive_tools,
+        text="从备份恢复",
+        command=lambda: _restore_campaign(),
+        style="Secondary.TButton",
+    ).pack(side="left", padx=(8, 0))
+    ttk.Label(
+        campaign_frame,
+        text="备份包含主持人秘密和调查员私密资料；复制存档时请同时保留同名校验文件。",
+        style="CardBody.TLabel",
+        wraplength=800,
+    ).grid(row=3, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
 
     primary_frame = ttk.LabelFrame(
         frame,
@@ -1873,6 +1922,78 @@ def run_launcher_window(
         if snapshot.status == "running" and snapshot.storage_mode == "campaign":
             manager.open_campaign_workspace(new_session=new_session)
         _apply_snapshot(manager.snapshot())
+
+    archive_errors = {
+        "no_campaign": "还没有本地团存档。请先创建一局再备份。",
+        "unsafe_campaign_path": "本地团存档路径不安全，操作已取消。",
+        "unsafe_backup_path": "只能恢复本项目本地团备份目录中的文件。",
+        "invalid_database": "数据库完整性检查未通过，操作已取消。",
+        "invalid_manifest": "备份缺少有效的同名校验文件。",
+        "backup_verification_failed": "备份文件与校验信息不一致，操作已取消。",
+        "backup_changed_during_copy": "复制期间存档发生变化，请停止服务后重试。",
+        "campaign_changed_during_copy": "保存旧存档期间文件发生变化，恢复已取消。",
+        "pending_sqlite_journal": "发现未处理的 SQLite 日志文件，请勿强行恢复。",
+        "incompatible_schema": "备份与当前存档结构不兼容，恢复已取消。",
+        "backup_failed": "备份未完成，请检查本地磁盘与文件权限。",
+        "restore_failed": "恢复未完成；原存档未被主动删除。",
+        "restored_database_invalid": "恢复后的完整性检查未通过；旧存档副本仍在备份目录。",
+    }
+
+    def _show_archive_error(exc: CampaignArchiveError) -> None:
+        messagebox.showerror("本地团存档", archive_errors.get(str(exc), "存档操作失败。"))
+
+    def _backup_campaign() -> None:
+        try:
+            backup = create_campaign_backup(manager.project_root)
+        except CampaignArchiveError as exc:
+            _show_archive_error(exc)
+            return
+        messagebox.showinfo(
+            "本地团备份已创建",
+            f"已保存 {backup.session_count} 个会话。\n"
+            f"备份位置：{backup.path}\n"
+            "同名 .json 是校验文件；转移备份时请一起保存。",
+        )
+
+    def _restore_campaign() -> None:
+        if manager.poll().status != "not_running":
+            messagebox.showwarning("请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。")
+            return
+        try:
+            backups = list_campaign_backups(manager.project_root)
+        except CampaignArchiveError as exc:
+            _show_archive_error(exc)
+            return
+        if not backups:
+            messagebox.showinfo("没有可用备份", "当前没有通过校验的本地团备份。")
+            return
+        selected = filedialog.askopenfilename(
+            parent=root,
+            title="选择本地团备份",
+            initialdir=str(backups[0].path.parent),
+            filetypes=(("本地团 SQLite 备份", "*.sqlite"),),
+        )
+        if not selected:
+            return
+        if not messagebox.askyesno(
+            "确认恢复本地团",
+            "恢复会替换当前本地团存档；原存档会先保留在备份目录。\n"
+            f"选择的文件：{Path(selected).name}\n\n确定继续吗？",
+            parent=root,
+        ):
+            return
+        try:
+            restored = restore_campaign_backup(manager.project_root, Path(selected))
+        except CampaignArchiveError as exc:
+            _show_archive_error(exc)
+            return
+        previous = str(restored.previous_path) if restored.previous_path else "此前没有本地团存档"
+        messagebox.showinfo(
+            "本地团已恢复",
+            f"已恢复 {restored.session_count} 个会话。\n原存档副本：{previous}\n"
+            "现在可以点击“继续本地团”。",
+            parent=root,
+        )
 
     def _stop_service() -> None:
         manager.stop()

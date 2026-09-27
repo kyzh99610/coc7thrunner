@@ -14,6 +14,11 @@ from uuid import uuid4
 import pytest
 import httpx
 
+from coc_runner.infrastructure.local_campaign_archive import (
+    create_campaign_backup,
+    restore_campaign_backup,
+)
+
 from coc_runner.internal_local_launcher import (
     DEFAULT_EXPERIMENTAL_DEMO_PATH,
     DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY,
@@ -212,6 +217,11 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     )[0].split("advanced_frame =", maxsplit=1)[1]
     assert 'zip(layout["primary_actions"], primary_commands, strict=True)' in source
     assert 'content_canvas.configure(yscrollcommand=content_scrollbar.set)' in source
+    assert 'text="备份本地团"' in source
+    assert 'text="从备份恢复"' in source
+    assert 'command=lambda: _backup_campaign()' in source
+    assert 'command=lambda: _restore_campaign()' in source
+    assert 'if manager.poll().status != "not_running":' in source
     assert "manager.start()" not in source.split(
         "def run_launcher_window", maxsplit=1
     )[1].split("def _start_service", maxsplit=1)[0]
@@ -304,6 +314,35 @@ def test_launcher_campaign_env_rejects_custom_or_production_database(
                 storage_mode="campaign",
             )
     assert not default_launcher_campaign_db_path(tmp_path).parent.exists()
+
+
+def test_launcher_rejects_encoded_and_normalized_production_aliases(
+    tmp_path: Path,
+) -> None:
+    for db_url in (
+        "sqlite:///./data/../data/coc_runner.db",
+        "sqlite:///./data%2Fcoc_runner.db",
+    ):
+        with pytest.raises(ValueError, match="data/coc_runner.db"):
+            build_launcher_subprocess_env(
+                tmp_path,
+                {"COC_RUNNER_DB_URL": db_url},
+            )
+
+
+def test_launcher_rejects_symlinked_campaign_storage(tmp_path: Path) -> None:
+    actual_dir = tmp_path / "outside"
+    actual_dir.mkdir()
+    try:
+        (tmp_path / "local-data").symlink_to(actual_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this host")
+    with pytest.raises(ValueError, match="符号链接"):
+        build_launcher_subprocess_env(
+            tmp_path,
+            {"PATH": "test-path"},
+            storage_mode="campaign",
+        )
 
 
 def test_launcher_env_rejects_unknown_storage_mode(tmp_path: Path) -> None:
@@ -834,6 +873,8 @@ def test_campaign_survives_restart_and_never_enters_demo_store(tmp_path: Path) -
 
                 assert not manager.open_experimental_demo()
                 assert not manager.launch_electron_live_beta()
+                backup = create_campaign_backup(tmp_path)
+                assert backup.session_count == 1
                 assert manager.stop()
                 assert manager.start(storage_mode="campaign")
                 assert manager.wait_until_running(timeout_seconds=15.0)
@@ -844,11 +885,35 @@ def test_campaign_survives_restart_and_never_enters_demo_store(tmp_path: Path) -
                 assert continued.status_code == 200
                 assert "本地团主持人" in continued.text
 
+                assert client.get("/app/setup").status_code == 200
+                second = client.post(
+                    "/app/setup",
+                    data={
+                        "start_request_id": "c" * 32,
+                        "keeper_name": "第二局主持人",
+                        "scenario_template": "fog_harbor_bells",
+                        "investigator_1_name": "调查员丙",
+                    },
+                    headers={"origin": f"http://127.0.0.1:{manager.port}"},
+                    follow_redirects=False,
+                )
+                assert second.status_code == 303, second.text
+                second_path = second.headers["location"]
+                assert client.get(second_path).status_code == 200
+
                 assert manager.start()
                 assert manager.wait_until_running(timeout_seconds=15.0)
                 demo_home = client.get("/app/sessions")
                 assert demo_home.status_code == 200
                 assert "本地团主持人" not in demo_home.text
+                assert manager.stop()
+                restored = restore_campaign_backup(tmp_path, backup.path)
+                assert restored.session_count == 1
+                assert restored.previous_path is not None
+                assert manager.start(storage_mode="campaign")
+                assert manager.wait_until_running(timeout_seconds=15.0)
+                assert client.get(session_path).status_code == 200
+                assert client.get(second_path).status_code == 404
 
             with sqlite3.connect(campaign_db) as connection:
                 assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1

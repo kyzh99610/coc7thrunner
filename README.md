@@ -99,6 +99,12 @@ is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 Closing the launcher stops its service but leaves the local campaign save in
 place. Keep a backup of `local-data/` when moving or reinstalling the project;
 the launcher does not automatically import earlier Demo sessions into a campaign.
+The launcher also provides **备份本地团** and **从备份恢复**. Backups are consistent
+SQLite snapshots under `local-data/backups/`, paired with a same-named `.json`
+checksum file. Keep both files together and private: the database contains
+Keeper-only and investigator-private material. Stop the local service before
+restoring; the old campaign file is preserved as another local backup, and
+invalid or incompatible backups are refused instead of being applied.
 
 ## Run The Dev Cyber-cricket GUI
 
