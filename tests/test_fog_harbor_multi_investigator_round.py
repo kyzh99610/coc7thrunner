@@ -1147,19 +1147,38 @@ def test_seeded_one_to_four_investigator_self_play_completes_six_rounds(
 
         with TestClient(create_app(settings)) as resumed:
             assert _snapshot(resumed, session_id) == state
+            keeper_card = _turn_card(
+                resumed.get(f"/app/sessions/{session_id}/keeper").text
+            )
+            assert "调查员声明待裁定" in keeper_card
+            assert "#keeper-manual-narration" in keeper_card
+            assert "不必立即结案" in keeper_card
+            assert "全部核心线索已公开" not in keeper_card
+            assert "收束当前行动并准备待审草稿" not in keeper_card
             # An empty roller fails the test if the recovered receipt is rolled again.
             _use_fixed_rolls(resumed)
             duplicate = _submit_rule_check(resumed, session_id, actor_ids[0])
             assert "demo_error=rule-check-already-recorded" in duplicate.headers["location"]
             assert _snapshot(resumed, session_id) == state
-            resolved = resumed.post(f"/sessions/{session_id}/keeper/narration", json={
-                "operator_id": keeper_id, "expected_state_version": state["state_version"],
-                "narration_text": "获救者可以自行行走；调查员仍可以决定留下或撤离。",
-                "visibility_scope": "public", "source_player_action_ids": [source.action_id],
-                "narration_confirmed": True,
-            })
-            assert resolved.status_code == 201, resolved.text
+            resolved = resumed.post(
+                f"/app/sessions/{session_id}/keeper/narration",
+                data={
+                    "operator_id": keeper_id,
+                    "expected_state_version": state["state_version"],
+                    "narration_text": "获救者可以自行行走；调查员仍可以决定留下或撤离。",
+                    "visibility_scope": "public",
+                    f"resolve_player_action__{source.action_id}": "true",
+                    "narration_confirmed": "true",
+                },
+            )
+            assert resolved.status_code == 200, resolved.text
             assert _snapshot(resumed, session_id)["status"] == "active"
             assert 'name="action_text"' in resumed.get(
                 f"/app/sessions/{session_id}/investigator/{actor_ids[0]}"
             ).text
+            settled_card = _turn_card(
+                resumed.get(f"/app/sessions/{session_id}/keeper").text
+            )
+            assert "继续自由行动" in settled_card
+            assert "#keeper-manual-narration" in settled_card
+            assert "调查员声明待裁定" not in settled_card

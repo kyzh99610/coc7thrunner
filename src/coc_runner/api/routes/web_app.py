@@ -19107,11 +19107,29 @@ def _render_keeper_first_turn_human_surface(
                 '<a class="button-link secondary" href="#keeper-draft-review">审查当前草稿</a>'
             )
         elif not unresolved_demo_clues:
-            demo_turn_body = f"""
-              <p>全部核心调查线索均已通过 Keeper 审查公开；请在下方选择并确认本局结局。</p>
-              <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
-              <p class="helper">结局与下一幕由 Keeper 人工决定；系统不会自动结案、继续场景或调用 table-loop。</p>
-            """
+            if current_round_actions:
+                pending_names = "、".join(
+                    str(
+                        (participant_by_id.get(str(action.get("actor_id") or "")) or {}).get(
+                            "display_name"
+                        )
+                        or action.get("actor_id")
+                        or "调查员"
+                    )
+                    for action in current_round_actions
+                )
+                demo_turn_body = f"""
+                  <p>当前没有待生成的线索草稿，但仍有 {len(current_round_actions)} 条调查员声明待裁定：{escape(pending_names)}。</p>
+                  <p class="helper">线索草稿已结束；请在 Keeper 正式叙事中勾选待办声明并裁定结果。不必立即结案，仍可继续自由行动。</p>
+                  <a class="button-link secondary" href="#keeper-manual-narration">前往人工裁定</a>
+                """
+            else:
+                demo_turn_body = f"""
+                  <p>当前没有待生成的线索草稿。调查员仍可继续自由行动，也可由 Keeper 选择并确认本局结局。</p>
+                  <a class="button-link secondary" href="#keeper-manual-narration">记录后续叙事</a>
+                  <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+                  <p class="helper">结局与下一幕由 Keeper 人工决定；系统不会自动结案、继续场景或调用 table-loop。</p>
+                """
         elif not current_round_actions:
             demo_turn_body = (
                 f"<p>等待 Investigator 提交下一条行动声明；本轮 0/{round_participant_count} 人已提交。</p>"
