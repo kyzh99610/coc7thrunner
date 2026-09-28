@@ -25,6 +25,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalSceneGateSource,
     CanonicalSceneGateStatus,
     CanonicalSceneStatus,
+    CanonicalVisibilityScope,
     FightingManeuverEffectState,
     NpcFightingManeuverEffectState,
     NpcRuntimeState,
@@ -353,6 +354,8 @@ from coc_runner.domain.models import (
     KeeperNarrationRequest,
     KeeperLocationStateRequest,
     KeeperLocationStateResponse,
+    KeeperNpcCreateRequest,
+    KeeperNpcCreateResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
@@ -24955,6 +24958,139 @@ class SessionService:
             or memory.combat_status not in {None, NpcCombatStatus.READY}
         )
 
+    def create_keeper_npc(
+        self,
+        session_id: str,
+        request: KeeperNpcCreateRequest,
+    ) -> KeeperNpcCreateResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        language = self._resolve_language(
+            request.language_preference, session.language_preference
+        )
+        self._authorize_operator(
+            session, operator_id=request.operator_id, language=language
+        )
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只有进行中或已暂停的会话才能登记 NPC。")
+        if not request.registration_confirmed:
+            raise ValueError("请先确认由 Keeper 登记这个 NPC。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        normalized_name = " ".join(request.name.split()).casefold()
+        if any(
+            " ".join(npc.name.split()).casefold() == normalized_name
+            for npc in session.scenario.npcs
+        ):
+            raise ValueError("同名 NPC 已存在；请更新其状态或更换名称。")
+        scene = self._find_scenario_scene(
+            session.scenario.scenes,
+            scene_id=session.current_scene.scene_id,
+            scene_title=None,
+        )
+        if scene is None:
+            raise ValueError("当前场景未登记，不能为其添加 NPC。")
+        if request.introduce_now and len(investigators_at_scene(session)) != len(
+            session.participants
+        ):
+            raise ValueError("调查员分处不同场景时不能向全队公开新 NPC。")
+
+        current_time = datetime.now(timezone.utc)
+        npc = ScenarioNPC(
+            npc_id=f"npc.keeper-{uuid4().hex}",
+            name=request.name,
+            role=request.role,
+            initial_attitude=request.initial_attitude,
+            keeper_notes=[
+                f"动机：{request.keeper_motivation}",
+                *([f"顾虑：{request.keeper_fear}"] if request.keeper_fear else []),
+            ],
+        )
+        session.scenario.npcs.append(npc)
+        session.progress_state.npc_attitudes[npc.npc_id] = request.initial_attitude
+        self.canonical_state_service.synchronize_session_state(
+            session=session, current_time=current_time
+        )
+        runtime = session.canonical_state.npc_runtime[npc.npc_id]
+        runtime.present_in_scene = True
+        runtime.active_scene_id = scene.scene_id
+        runtime.known_to_investigators = request.introduce_now
+        runtime.visibility_scope = (
+            CanonicalVisibilityScope.PUBLIC
+            if request.introduce_now
+            else CanonicalVisibilityScope.KP_ONLY
+        )
+        message = (
+            "NPC 已登记并向调查员介绍。"
+            if request.introduce_now
+            else "NPC 已登记，仅 Keeper 可见。"
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=(
+                    VisibilityScope.PUBLIC
+                    if request.introduce_now
+                    else VisibilityScope.KP_ONLY
+                ),
+                text=(
+                    f"{npc.name}（{npc.role}）：{request.public_note}"
+                    if request.introduce_now
+                    else message
+                ),
+                structured_payload=(
+                    {
+                        "type": "keeper_npc_introduced",
+                        "npc_id": npc.npc_id,
+                        "npc_name": npc.name,
+                        "npc_role": npc.role,
+                        "stance": runtime.stance,
+                        "public_note": request.public_note,
+                    }
+                    if request.introduce_now
+                    else {
+                        "type": "keeper_npc_registered",
+                        "npc_id": npc.npc_id,
+                        "scene_id": scene.scene_id,
+                    }
+                ),
+                language_preference=language,
+                created_at=current_time,
+            )
+        )
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=npc.npc_id,
+            current_time=current_time,
+            details={
+                "control_type": "keeper_npc_registered",
+                "introduced_to_investigators": request.introduce_now,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_npc_registered",
+            language=language,
+        )
+        return KeeperNpcCreateResponse(
+            message=message,
+            session_id=session_id,
+            state_version=session.state_version,
+            npc_id=npc.npc_id,
+            scene_id=scene.scene_id,
+            name=npc.name,
+            introduced_to_investigators=request.introduce_now,
+            language_preference=language,
+        )
+
     def update_keeper_npc_state(
         self,
         session_id: str,
@@ -25049,6 +25185,13 @@ class SessionService:
                             name=npc.name,
                         )
                     )
+            if (
+                request.known_to_investigators
+                and not npc_runtime.known_to_investigators
+                and npc.npc_id.startswith("npc.keeper-")
+                and len(investigators_at_scene(session)) != len(session.participants)
+            ):
+                raise ValueError("调查员分处不同场景时不能向全队公开新 NPC。")
             if npc_runtime.known_to_investigators and not request.known_to_investigators:
                 raise ValueError(
                     self._message("keeper_npc_state_visibility_cannot_revoke", effective_language)
@@ -25144,8 +25287,18 @@ class SessionService:
             )
             updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
             if request.known_to_investigators:
-                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
-                authoritative_event.visible_to = []
+                audience = scene_event_audience(session)
+                public_scene_id = next(
+                    (
+                        scene.scene_id
+                        for scene in session.scenario.scenes
+                        if scene.scene_id == updated_runtime.active_scene_id
+                        and scene.visibility_scope == VisibilityScope.PUBLIC
+                    ),
+                    None,
+                )
+                authoritative_event.visibility_scope = audience["visibility_scope"]
+                authoritative_event.visible_to = audience["visible_to"]
                 authoritative_event.text = self._message(
                     "keeper_npc_state_public_event",
                     effective_language,
@@ -25160,7 +25313,7 @@ class SessionService:
                     "stance": updated_runtime.stance,
                     "known_to_investigators": True,
                     "present_in_current_scene": updated_runtime.present_in_scene,
-                    "active_scene_id": updated_runtime.active_scene_id,
+                    "active_scene_id": public_scene_id,
                     "public_note": request.public_note,
                     **(
                         {

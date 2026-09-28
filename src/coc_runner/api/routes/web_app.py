@@ -351,6 +351,7 @@ from coc_runner.domain.models import (
     KeeperOpposedCheckPromptRequest,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperLocationStateRequest,
+    KeeperNpcCreateRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAutomaticFireSweepDeclarationRequest,
@@ -14730,12 +14731,34 @@ def _render_keeper_npc_state_controls(
             """
         )
     cards_html = "".join(cards) or '<p class="empty">当前模组没有登记 NPC。</p>'
+    registration_controls = ""
+    if session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        registration_controls = f"""
+          <details id="keeper-create-npc" class="web-shell-advanced">
+            <summary>登记即兴 NPC</summary>
+            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+              <label>姓名<input name="name" maxlength="80" required /></label>
+              <label>对玩家可见的身份<input name="role" maxlength="120" required /></label>
+              <label>初始态度<input name="initial_attitude" maxlength="120" value="戒备" required /></label>
+              <label>Keeper-only 动机<textarea name="keeper_motivation" maxlength="300" rows="2" required></textarea></label>
+              <label>Keeper-only 顾虑（可选）<textarea name="keeper_fear" maxlength="300" rows="2"></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true" /> 登记时就向当前全队介绍此 NPC</label>
+              <label>若立即介绍，填写公开安全说明<textarea name="public_note" maxlength="300" rows="2" placeholder="只写玩家此刻能听见或看见的内容；不要写私密动机。"></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" /> 我另行确认向调查员公开姓名、身份、态度和上述说明</label>
+              <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> Keeper 确认在当前场景登记 NPC</label>
+              <button class="button-button secondary" type="submit">登记 NPC</button>
+            </form>
+          </details>
+        """
     return f"""
       <article id="keeper-npc-state-control" class="list-card">
         <div class="list-head"><h3>NPC 状态与在场</h3><span class="tag">Keeper 明确确认</span></div>
         <p>记录 NPC 当前态度、调查员是否已经认识该 NPC，以及其是否在当前场景。公开状态只输出姓名、角色、态度、在场状态和 Keeper 填写的公开安全说明。</p>
         <p class="helper">规则锚点：COC7th核心规则书v1.2.1.pdf 的社交技能与 Keeper 裁定；COC七版规则空白卡.xlsx 的技能字段；house_rules.md 10.1-10.3 的 NPC 动机与边界一致性。</p>
         <p class="meta-line">这个状态记录不会替代魅惑、话术、恐吓、说服、心理学检定或 Keeper 裁定，也不会调用 AI、推进时钟、公开线索或修改角色数值。已公开 NPC 如需撤回，必须回滚到公开前版本。</p>
+        {registration_controls}
         <div class="card-list">{cards_html}</div>
       </article>
     """
@@ -32484,6 +32507,56 @@ async def web_app_keeper_update_location_state(
                 "kind": "keeper_location_state",
                 "payload": response.model_dump(mode="json"),
             },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_create_npc(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.create_keeper_npc(
+            session_id,
+            KeeperNpcCreateRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                name=_normalize_form_text(form.get("name")) or "",
+                role=_normalize_form_text(form.get("role")) or "",
+                initial_attitude=_normalize_form_text(form.get("initial_attitude")) or "",
+                keeper_motivation=_normalize_form_text(form.get("keeper_motivation")) or "",
+                keeper_fear=_normalize_form_text(form.get("keeper_fear")) or None,
+                introduce_now=(
+                    _normalize_form_text(form.get("introduce_now")) == "true"
+                ),
+                introduction_confirmed=(
+                    _normalize_form_text(form.get("introduction_confirmed")) == "true"
+                ),
+                public_note=_normalize_form_text(form.get("public_note")) or None,
+                registration_confirmed=(
+                    _normalize_form_text(form.get("registration_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

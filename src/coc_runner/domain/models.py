@@ -7282,6 +7282,52 @@ class KeeperClueDiscoveryResolutionResponse(BaseModel):
     authoritative_event: SessionEvent
 
 
+class KeeperNpcCreateRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=80)
+    role: str = Field(min_length=1, max_length=120)
+    initial_attitude: str = Field(min_length=1, max_length=120)
+    keeper_motivation: str = Field(min_length=1, max_length=300)
+    keeper_fear: str | None = Field(default=None, max_length=300)
+    introduce_now: bool = False
+    introduction_confirmed: bool = False
+    public_note: str | None = Field(default=None, max_length=300)
+    registration_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator(
+        "name", "role", "initial_attitude", "keeper_motivation", "keeper_fear", "public_note"
+    )
+    @classmethod
+    def normalize_npc_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("NPC 信息不能留空。")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_introduction_boundary(self) -> "KeeperNpcCreateRequest":
+        if self.introduce_now != self.introduction_confirmed:
+            raise ValueError("公开介绍 NPC 需要单独确认。")
+        if self.introduce_now != (self.public_note is not None):
+            raise ValueError("公开介绍 NPC 时须填写公开安全说明；隐藏登记时不要填写。")
+        return self
+
+
+class KeeperNpcCreateResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    npc_id: str
+    scene_id: str
+    name: str
+    introduced_to_investigators: bool
+    language_preference: LanguagePreference
+
+
 class KeeperNpcStateRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     stance: str = Field(min_length=1, max_length=120)
