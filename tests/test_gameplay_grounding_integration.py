@@ -1226,11 +1226,13 @@ def test_scenario_clue_visibility_is_filtered_per_viewer(client: TestClient) -> 
                     {
                         "title": "公开线索",
                         "text": "所有调查员都知道旅店前台有访客登记簿。",
+                        "status": "discovered",
                         "visibility_scope": "public",
                     },
                     {
                         "title": "共享线索",
                         "text": "只有林舟被告知地下室入口在酒窖木架后。",
+                        "status": "discovered",
                         "visibility_scope": "shared_subset",
                         "visible_to": ["investigator-1"],
                     },
@@ -1532,7 +1534,7 @@ def test_approved_action_execution_updates_scene_clue_and_character_state(
     assert investigator_one_clues["地下室刻痕"]["discovered_by"] == ["investigator-1"]
     assert investigator_one_clues["地下室刻痕"]["owner_actor_ids"] == ["investigator-1"]
     assert investigator_one_clues["地下室刻痕"]["discovered_via"] == "spot_hidden_fail_forward"
-    assert investigator_one_clues["地下室刻痕"]["fail_forward_text"] is not None
+    assert investigator_one_clues["地下室刻痕"]["fail_forward_text"] is None
 
     investigator_two_clues = {clue["title"] for clue in investigator_two["scenario"]["clues"]}
     assert "地下室刻痕" not in investigator_two_clues

@@ -5,6 +5,7 @@ from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterSecrets,
     ChaseContext,
+    ClueProgressState,
     CombatContext,
     EventType,
     InvestigatorView,
@@ -17,6 +18,7 @@ from coc_runner.domain.models import (
     ParticipantAttendanceView,
     QueuedKPPrompt,
     RuleGroundingSummary,
+    ScenarioClue,
     SceneState,
     SessionCharacterState,
     SessionEvent,
@@ -32,6 +34,19 @@ from coc_runner.domain.scenario_resolution import (
 
 
 PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
+
+
+def _project_clue_for_investigator(clue: ScenarioClue) -> ScenarioClue:
+    return clue.model_copy(
+        deep=True,
+        update={
+            "core_clue_flag": False,
+            "alternate_paths": [],
+            "fail_forward_text": None,
+            "discovery_triggers": [],
+            "fail_forward_triggers": [],
+        },
+    )
 
 
 def _is_visible_to_viewer(
@@ -459,9 +474,10 @@ def filter_session_for_viewer(
             )
         ]
     visible_clues = [
-        clue
+        clue if viewer_role == ViewerRole.KEEPER else _project_clue_for_investigator(clue)
         for clue in session.scenario.clues
-        if _is_visible_to_viewer(
+        if (viewer_role == ViewerRole.KEEPER or clue.status != ClueProgressState.UNDISCOVERED)
+        and _is_visible_to_viewer(
             visibility_scope=clue.visibility_scope,
             visible_to=clue.visible_to,
             viewer_id=viewer_id,

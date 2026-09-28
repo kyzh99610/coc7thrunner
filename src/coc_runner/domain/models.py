@@ -6493,6 +6493,46 @@ class KeeperSceneCreateResponse(BaseModel):
     language_preference: LanguagePreference
 
 
+class KeeperClueCreateRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=600)
+    core_clue_flag: bool = False
+    alternate_paths: list[str] = Field(default_factory=list, max_length=4)
+    fail_forward_text: str | None = Field(default=None, max_length=400)
+    registration_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("title", "text", "fail_forward_text")
+    @classmethod
+    def normalize_clue_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("clue text must not be blank")
+        return normalized
+
+    @field_validator("alternate_paths")
+    @classmethod
+    def normalize_alternate_paths(cls, value: list[str]) -> list[str]:
+        normalized = [path.strip() for path in value]
+        if any(not path or len(path) > 160 for path in normalized):
+            raise ValueError("alternate paths must be 1-160 characters")
+        return normalized
+
+
+class KeeperClueCreateResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    clue_id: str
+    scene_id: str
+    title: str
+    language_preference: LanguagePreference
+
+
 class KeeperSceneTransitionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)

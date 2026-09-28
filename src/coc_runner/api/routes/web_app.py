@@ -371,6 +371,7 @@ from coc_runner.domain.models import (
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
     KeeperCampaignWorldTimeAdoptRequest,
+    KeeperClueCreateRequest,
     KeeperSceneCreateRequest,
     KeeperSceneTransitionRequest,
     KeeperInvestigatorSceneRequest,
@@ -13973,11 +13974,30 @@ def _render_keeper_clue_reveal_controls(
         if cards
         else '<p class="empty">当前没有待公开线索；已公开内容会出现在调查员的“你已知的信息”中。</p>'
     )
+    registration_controls = ""
+    if session_status != SessionStatus.COMPLETED.value:
+        registration_controls = f"""
+          <details id="keeper-create-clue" class="web-shell-advanced">
+            <summary>在当前场景登记即兴线索</summary>
+            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/clues">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+              <label>线索标题<input name="title" maxlength="120" required /></label>
+              <label>调查员发现后可阅读的正文<textarea name="text" maxlength="600" rows="3" required></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="core_clue_flag" value="true" /> 这是核心线索（须填写替代路径或失败保底）</label>
+              <label>替代发现路径（每行一条，最多四条）<textarea name="alternate_paths" rows="3"></textarea></label>
+              <label>失败后的保底信息（可选）<textarea name="fail_forward_text" maxlength="400" rows="2"></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> 我确认将线索仅登记给 Keeper；公开给调查员需再次确认</label>
+              <button class="button-button secondary" type="submit">登记线索</button>
+            </form>
+          </details>
+        """
     return f"""
       <article id="keeper-clue-reveal-control" class="list-card">
         <div class="list-head"><h3>线索裁定与公开</h3><span class="tag">Keeper 明确确认</span></div>
         <p>检查当前场景相关线索，并在调查员确实获得信息后明确公开。核心线索提供 fail-forward 提示，不会因一次失败永久消失。</p>
         <p class="meta-line">公开会更新 authoritative clue state，并可能按模组规则完成 beat、解锁场景或加入 Keeper prompt；不会自动裁定玩家声明，也不会推进时钟、调用 AI 或修改未声明的角色数值。</p>
+        {registration_controls}
         <div class="card-list">{cards_html}</div>
       </article>
     """
@@ -31858,6 +31878,56 @@ async def web_app_keeper_world_time_advance(
                 "kind": "world_time_advanced",
                 "payload": response.model_dump(mode="json"),
             },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/clues",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_create_clue(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    alternate_paths = _normalize_form_text(form.get("alternate_paths")) or ""
+    try:
+        response = service.create_keeper_clue(
+            session_id,
+            KeeperClueCreateRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                title=_normalize_form_text(form.get("title")) or "",
+                text=_normalize_form_text(form.get("text")) or "",
+                core_clue_flag=(
+                    _normalize_form_text(form.get("core_clue_flag")) == "true"
+                ),
+                alternate_paths=[
+                    path for path in alternate_paths.splitlines() if path.strip()
+                ],
+                fail_forward_text=(
+                    _normalize_form_text(form.get("fail_forward_text")) or None
+                ),
+                registration_confirmed=(
+                    _normalize_form_text(form.get("registration_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

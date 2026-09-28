@@ -103,8 +103,8 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     assert "当前可见场景" in html
     assert "潮湿前厅里摆着旧登记簿" in html
     assert "你已知的信息" in html
-    assert "潮湿纸条" in html
-    assert "纸条提到档案室里还留着只应给找到者阅读的旧日记。" in html
+    assert "潮湿纸条" not in html
+    assert "纸条提到档案室里还留着只应给找到者阅读的旧日记。" not in html
     assert "下一步行动" in html
     assert "声明下一步行动" in html
     assert "描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。" in html

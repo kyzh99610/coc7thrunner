@@ -6,7 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.config import Settings
-from coc_runner.domain.scenario_examples import whispering_guesthouse_payload
+from coc_runner.domain.scenario_examples import (
+    fog_harbor_bells_payload,
+    whispering_guesthouse_payload,
+)
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
@@ -134,6 +137,82 @@ def test_default_keeper_workspace_prioritizes_current_scene_clues_without_player
         assert LOBBY_CLUE_TEXT not in investigator_page.text
         assert "线索裁定与公开" not in investigator_page.text
         assert "/keeper/reveal/clues/" not in investigator_page.text
+
+
+def test_revealed_clue_does_not_expose_keeper_discovery_guidance(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(
+        client, participant_count=2, scenario=fog_harbor_bells_payload()
+    )
+    clue_id = "clue.fog_harbor_footprints"
+    before = _get_snapshot(client, session_id)
+    keeper_clue = _clue(before, clue_id)
+    assert keeper_clue["core_clue_flag"] is True
+    assert keeper_clue["alternate_paths"]
+    assert keeper_clue["fail_forward_text"]
+
+    revealed = _reveal(
+        client,
+        session_id,
+        clue_id,
+        expected_state_version=before["state_version"],
+    )
+    assert revealed.status_code == 200, revealed.text
+    player_clue = _clue(_investigator_state(client, session_id, "investigator-1"), clue_id)
+    assert player_clue["title"] == keeper_clue["title"]
+    assert player_clue["text"] == keeper_clue["text"]
+    assert player_clue["alternate_paths"] == []
+    assert player_clue["fail_forward_text"] is None
+    assert player_clue["core_clue_flag"] is False
+    assert player_clue["discovery_triggers"] == []
+    assert player_clue["fail_forward_triggers"] == []
+    assert _clue(_keeper_state(client, session_id), clue_id)["alternate_paths"] == keeper_clue["alternate_paths"]
+
+
+def test_undiscovered_clue_with_default_public_scope_stays_hidden(
+    client: TestClient,
+) -> None:
+    scenario = make_scenario(
+        scenes=[
+            {
+                "scene_id": "scene-opening",
+                "title": "码头值班室",
+                "summary": "值班室的灯还亮着。",
+                "phase": "investigation",
+                "revealed": True,
+                "linked_clue_ids": ["clue-unseen"],
+            }
+        ],
+        clues=[
+            {
+                "clue_id": "clue-unseen",
+                "title": "未发现的值班记录",
+                "text": "记录里藏着夜间来访者的姓名。",
+            }
+        ],
+    )
+    session_id = _start_session(client, participant_count=2, scenario=scenario)
+    before = _get_snapshot(client, session_id)
+    assert _clue(before, "clue-unseen")["visibility_scope"] == "public"
+    assert _clue(before, "clue-unseen")["status"] == "undiscovered"
+    for actor_id in ("investigator-1", "investigator-2"):
+        state = _investigator_state(client, session_id, actor_id)
+        assert "clue-unseen" not in {
+            clue["clue_id"] for clue in state["scenario"]["clues"]
+        }
+        assert "clue-unseen" not in state["scenario"]["scenes"][0]["linked_clue_ids"]
+
+    revealed = _reveal(
+        client,
+        session_id,
+        "clue-unseen",
+        expected_state_version=before["state_version"],
+    )
+    assert revealed.status_code == 200, revealed.text
+    for actor_id in ("investigator-1", "investigator-2"):
+        state = _investigator_state(client, session_id, actor_id)
+        assert _clue(state, "clue-unseen")["text"] == "记录里藏着夜间来访者的姓名。"
 
 
 @pytest.mark.parametrize("participant_count", [1, 2, 3, 4])

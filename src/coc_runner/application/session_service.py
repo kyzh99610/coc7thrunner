@@ -384,6 +384,8 @@ from coc_runner.domain.models import (
     KeeperNpcSocialResolutionResponse,
     KeeperSceneCreateRequest,
     KeeperSceneCreateResponse,
+    KeeperClueCreateRequest,
+    KeeperClueCreateResponse,
     KeeperSceneTransitionRequest,
     KeeperInvestigatorSceneRequest,
     KeeperSceneFocusRequest,
@@ -19178,6 +19180,108 @@ class SessionService:
             state_version=session.state_version,
             scene_id=scene.scene_id,
             title=scene.title,
+            language_preference=language,
+        )
+
+    def create_keeper_clue(
+        self,
+        session_id: str,
+        request: KeeperClueCreateRequest,
+    ) -> KeeperClueCreateResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        language = self._resolve_language(
+            request.language_preference, session.language_preference
+        )
+        self._authorize_operator(
+            session, operator_id=request.operator_id, language=language
+        )
+        if session.status == SessionStatus.COMPLETED:
+            raise ValueError("已结束的会话不能登记新线索。")
+        if not request.registration_confirmed:
+            raise ValueError("请先确认由 Keeper 登记这条线索。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        if any(
+            clue.title.casefold() == request.title.casefold()
+            for clue in session.scenario.clues
+        ):
+            raise ValueError("同名线索已存在；请使用已有线索或更换名称。")
+        if request.core_clue_flag and not (
+            request.alternate_paths or request.fail_forward_text
+        ):
+            raise ValueError("核心线索必须提供替代发现路径或失败后的保底信息。")
+        scene = self._find_scenario_scene(
+            session.scenario.scenes,
+            scene_id=session.current_scene.scene_id,
+            scene_title=None,
+        )
+        if scene is None:
+            raise ValueError("当前场景未登记，不能为其添加线索。")
+
+        current_time = datetime.now(timezone.utc)
+        clue = ScenarioClue(
+            clue_id=f"clue.keeper-{uuid4().hex}",
+            title=request.title,
+            text=request.text,
+            status=ClueProgressState.UNDISCOVERED,
+            visibility_scope=VisibilityScope.KP_ONLY,
+            core_clue_flag=request.core_clue_flag,
+            alternate_paths=list(request.alternate_paths),
+            fail_forward_text=request.fail_forward_text,
+            last_updated_at=current_time,
+            language_preference=language,
+        )
+        session.scenario.clues.append(clue)
+        scene.linked_clue_ids.append(clue.clue_id)
+        self.canonical_state_service.synchronize_session_state(
+            session=session, current_time=current_time
+        )
+        message = (
+            "线索已登记，尚未向调查员公开。"
+            if language == LanguagePreference.ZH_CN
+            else "The clue is registered but not revealed to investigators."
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                text=message,
+                structured_payload={
+                    "type": "keeper_clue_created",
+                    "clue_id": clue.clue_id,
+                    "scene_id": scene.scene_id,
+                },
+                language_preference=language,
+                created_at=current_time,
+            )
+        )
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=clue.clue_id,
+            current_time=current_time,
+            details={"control_type": "keeper_clue_created"},
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_clue_created",
+            language=language,
+        )
+        return KeeperClueCreateResponse(
+            message=message,
+            session_id=session_id,
+            state_version=session.state_version,
+            clue_id=clue.clue_id,
+            scene_id=scene.scene_id,
+            title=clue.title,
             language_preference=language,
         )
 
