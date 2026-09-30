@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from coc_runner.domain.investigator_location import (
-    investigator_scene, investigators_at_scene, plan_investigator_locations,
+    investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     scene_event_audience,
 )
+from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
@@ -24991,10 +24992,13 @@ class SessionService:
         )
         if scene is None:
             raise ValueError("当前场景未登记，不能为其添加 NPC。")
-        if request.introduce_now and len(investigators_at_scene(session)) != len(
-            session.participants
-        ):
-            raise ValueError("调查员分处不同场景时不能向全队公开新 NPC。")
+        event_audience = (
+            scene_event_audience(session)
+            if request.introduce_now
+            else {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+        )
+        if request.introduce_now and event_audience["visibility_scope"] == VisibilityScope.KP_ONLY:
+            raise ValueError("当前场景没有调查员，不能介绍 NPC。")
 
         current_time = datetime.now(timezone.utc)
         npc = ScenarioNPC(
@@ -25017,10 +25021,11 @@ class SessionService:
         runtime.active_scene_id = scene.scene_id
         runtime.known_to_investigators = request.introduce_now
         runtime.visibility_scope = (
-            CanonicalVisibilityScope.PUBLIC
+            CanonicalVisibilityScope(event_audience["visibility_scope"].value)
             if request.introduce_now
             else CanonicalVisibilityScope.KP_ONLY
         )
+        runtime.visible_to = list(event_audience["visible_to"])
         message = (
             "NPC 已登记并向调查员介绍。"
             if request.introduce_now
@@ -25031,11 +25036,8 @@ class SessionService:
                 event_type=EventType.MANUAL_ACTION,
                 actor_id=request.operator_id,
                 actor_type=ActorType.KEEPER,
-                visibility_scope=(
-                    VisibilityScope.PUBLIC
-                    if request.introduce_now
-                    else VisibilityScope.KP_ONLY
-                ),
+                visibility_scope=event_audience["visibility_scope"],
+                visible_to=list(event_audience["visible_to"]),
                 text=(
                     f"{npc.name}（{npc.role}）：{request.public_note}"
                     if request.introduce_now
@@ -25185,22 +25187,52 @@ class SessionService:
                             name=npc.name,
                         )
                     )
-            if (
-                request.known_to_investigators
-                and not npc_runtime.known_to_investigators
-                and npc.npc_id.startswith("npc.keeper-")
-                and len(investigators_at_scene(session)) != len(session.participants)
-            ):
-                raise ValueError("调查员分处不同场景时不能向全队公开新 NPC。")
             if npc_runtime.known_to_investigators and not request.known_to_investigators:
                 raise ValueError(
                     self._message("keeper_npc_state_visibility_cannot_revoke", effective_language)
                 )
+            known_actor_ids: list[str] | None = None
+            scoped_npc = (
+                npc.npc_id.startswith("npc.keeper-")
+                or npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+            )
+            if scoped_npc and request.known_to_investigators:
+                participant_ids = [participant.actor_id for participant in session.participants]
+                previously_known: set[str] = set()
+                if npc_runtime.known_to_investigators:
+                    previously_known = (
+                        set(npc_runtime.visible_to)
+                        if npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+                        else set(participant_ids)
+                    )
+                if request.present_in_current_scene:
+                    previously_known.update(investigators_at_scene(session))
+                known_actor_ids = [
+                    actor_id for actor_id in participant_ids if actor_id in previously_known
+                ]
+                if not known_actor_ids:
+                    raise ValueError("当前场景没有调查员，不能介绍 NPC。")
+            visibility_changed = bool(
+                known_actor_ids is not None
+                and (
+                    npc_runtime.visibility_scope
+                    != (
+                        CanonicalVisibilityScope.PUBLIC
+                        if len(known_actor_ids) == len(session.participants)
+                        else CanonicalVisibilityScope.SHARED_SUBSET
+                    )
+                    or (
+                        npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+                        and set(npc_runtime.visible_to) != set(known_actor_ids)
+                    )
+                )
+            )
             unchanged = (
                 npc_runtime.stance == request.stance
                 and npc_runtime.known_to_investigators
                 == request.known_to_investigators
                 and npc_runtime.present_in_scene == request.present_in_current_scene
+                and not visibility_changed
                 and (
                     not request.present_in_current_scene
                     or npc_runtime.active_scene_id == session.current_scene.scene_id
@@ -25261,6 +25293,7 @@ class SessionService:
                             stance=request.stance,
                             known_to_investigators=request.known_to_investigators,
                             present_in_current_scene=request.present_in_current_scene,
+                            known_to_actor_ids=known_actor_ids,
                         )
                     ]
                 ),
@@ -25288,6 +25321,20 @@ class SessionService:
             updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
             if request.known_to_investigators:
                 audience = scene_event_audience(session)
+                if known_actor_ids is not None:
+                    local_known = [
+                        actor_id for actor_id in investigators_at_scene(session)
+                        if actor_id in known_actor_ids
+                    ]
+                    if not local_known:
+                        audience = {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+                    elif len(local_known) == len(session.participants):
+                        audience = {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
+                    else:
+                        audience = {
+                            "visibility_scope": VisibilityScope.SHARED_SUBSET,
+                            "visible_to": local_known,
+                        }
                 public_scene_id = next(
                     (
                         scene.scene_id
@@ -25552,7 +25599,7 @@ class SessionService:
                 raise LookupError(
                     self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
                 )
-            if not npc_runtime.known_to_investigators:
+            if not is_npc_known_to_investigator(npc_runtime, source_action.actor_id):
                 raise ValueError(
                     self._message("keeper_npc_social_npc_hidden", effective_language)
                 )
@@ -25679,8 +25726,9 @@ class SessionService:
                 current_time=current_time,
             )
             updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
-            authoritative_event.visibility_scope = source_action.visibility_scope
-            authoritative_event.visible_to = list(source_action.visible_to)
+            audience = npc_interaction_audience(session, source_action, updated_runtime)
+            authoritative_event.visibility_scope = audience["visibility_scope"]
+            authoritative_event.visible_to = audience["visible_to"]
             authoritative_event.text = event_text
             authoritative_event.structured_payload = {
                 "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,

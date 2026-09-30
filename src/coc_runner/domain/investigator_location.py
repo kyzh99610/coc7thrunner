@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
-from coc_runner.domain.models import SceneState, SessionState, VisibilityScope
+from coc_runner.domain.canonical_state import (
+    CanonicalSceneGateStatus,
+    CanonicalVisibilityScope,
+    NpcRuntimeState,
+)
+from coc_runner.domain.models import AuthoritativeAction, SceneState, SessionState, VisibilityScope
 
 
 def investigator_scene(session: SessionState, actor_id: str) -> SceneState:
@@ -44,6 +48,29 @@ def scene_event_audience(session: SessionState) -> SceneEventAudience:
     if len(witnesses) == len(session.participants):
         return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
     return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": witnesses}
+
+
+def npc_interaction_audience(
+    session: SessionState,
+    source_action: AuthoritativeAction,
+    npc_runtime: NpcRuntimeState,
+) -> SceneEventAudience:
+    if not npc_runtime.known_to_investigators:
+        return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+    if npc_runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET:
+        return {
+            "visibility_scope": source_action.visibility_scope,
+            "visible_to": list(source_action.visible_to),
+        }
+    original_audience = (
+        source_action.visible_to
+        if source_action.visibility_scope == VisibilityScope.SHARED_SUBSET
+        else [participant.actor_id for participant in session.participants]
+    )
+    known_witnesses = [actor_id for actor_id in original_audience if actor_id in npc_runtime.visible_to]
+    if not known_witnesses:
+        return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+    return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": known_witnesses}
 
 
 def plan_investigator_locations(

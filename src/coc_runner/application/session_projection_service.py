@@ -59,6 +59,7 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
+from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 from coc_runner.domain.secrets import (
     filter_session_for_viewer,
     is_visible_to_viewer,
@@ -2482,7 +2483,7 @@ class SessionProjectionService:
             npc = npc_by_id.get(npc_id)
             if npc is None:
                 continue
-            if viewer_role != ViewerRole.KEEPER and not runtime.known_to_investigators:
+            if viewer_role != ViewerRole.KEEPER and not is_npc_known_to_investigator(runtime, viewer_id):
                 continue
             remote_npc = bool(session.investigator_scenes) and viewer_role != ViewerRole.KEEPER and (
                 not runtime.present_in_scene

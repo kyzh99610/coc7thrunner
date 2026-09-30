@@ -637,6 +637,9 @@ class NpcStateEffect(BaseModel):
     stance: str = Field(min_length=1, max_length=120)
     known_to_investigators: bool
     present_in_current_scene: bool
+    known_to_actor_ids: list[str] | None = Field(
+        default=None, max_length=8, exclude_if=lambda value: value is None
+    )
 
     @field_validator("npc_id", "stance")
     @classmethod
@@ -645,6 +648,17 @@ class NpcStateEffect(BaseModel):
         if not normalized:
             raise ValueError("NPC state text must not be blank")
         return normalized
+
+    @field_validator("known_to_actor_ids")
+    @classmethod
+    def validate_known_to_actor_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if not value or any(not actor_id.strip() for actor_id in value):
+            raise ValueError("NPC 已知调查员列表不能为空。")
+        if len(value) != len(set(value)):
+            raise ValueError("NPC 已知调查员不能重复。")
+        return value
 
 
 class ActionEffects(BaseModel):

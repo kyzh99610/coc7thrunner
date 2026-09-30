@@ -45,6 +45,7 @@ from coc_runner.domain.scenario_runtime import (
     build_threat_clock_state,
     collect_scene_ids_for_beat,
     derive_reveal_source,
+    resolve_npc_knowledge_scope,
     resolve_action_level_unresolved_residual_attribution,
     resolve_scene_gate_owned_residual_attribution,
     resolve_beat_owned_fallback_attribution,
@@ -574,6 +575,8 @@ class EffectResolutionService:
             )
 
         npc_updates: list[NpcRuntimeUpdate] = []
+        participant_ids = [participant.actor_id for participant in session.participants]
+        npc_runtime = session.canonical_state.npc_runtime if session.canonical_state is not None else {}
         seen_npc_ids: set[str] = set()
         for npc_id, attitude in session.progress_state.npc_attitudes.items():
             if npc_id in seen_npc_ids:
@@ -589,6 +592,12 @@ class EffectResolutionService:
             if applied_effect.effect_type != "beat_consequence.npc_attitude":
                 continue
             npc_id = applied_effect.target_ref
+            visibility_scope, visible_to = resolve_npc_knowledge_scope(
+                runtime=npc_runtime.get(npc_id),
+                known_to_investigators=True,
+                known_to_actor_ids=None,
+                participant_ids=participant_ids,
+            )
             if npc_id in seen_npc_ids:
                 npc_updates.append(
                     NpcRuntimeUpdate(
@@ -597,7 +606,8 @@ class EffectResolutionService:
                         known_to_investigators=True,
                         present_in_scene=True,
                         active_scene_id=current_scene_id,
-                        visibility_scope=CanonicalVisibilityScope.PUBLIC,
+                        visibility_scope=visibility_scope,
+                        visible_to=visible_to if visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else None,
                         add_state_tags=["attitude_shift", "beat_progression"],
                     )
                 )
@@ -610,11 +620,18 @@ class EffectResolutionService:
                     known_to_investigators=True,
                     present_in_scene=True,
                     active_scene_id=current_scene_id,
-                    visibility_scope=CanonicalVisibilityScope.PUBLIC,
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to if visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else None,
                     add_state_tags=["attitude_shift", "beat_progression"],
                 )
             )
         for effect in authoritative_action.effects.npc_state_effects:
+            visibility_scope, visible_to = resolve_npc_knowledge_scope(
+                runtime=npc_runtime.get(effect.npc_id),
+                known_to_investigators=effect.known_to_investigators,
+                known_to_actor_ids=effect.known_to_actor_ids,
+                participant_ids=participant_ids,
+            )
             npc_updates.append(
                 NpcRuntimeUpdate(
                     npc_id=effect.npc_id,
@@ -628,12 +645,8 @@ class EffectResolutionService:
                         current_scene_id if effect.present_in_current_scene else None
                     ),
                     clear_active_scene_id=not effect.present_in_current_scene,
-                    visibility_scope=(
-                        CanonicalVisibilityScope.PUBLIC
-                        if effect.known_to_investigators
-                        else CanonicalVisibilityScope.KP_ONLY
-                    ),
-                    visible_to=[],
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to,
                 )
             )
 

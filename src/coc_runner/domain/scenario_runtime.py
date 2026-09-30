@@ -1629,6 +1629,42 @@ def build_clue_runtime_state(
     )
 
 
+def is_npc_known_to_investigator(runtime: NpcRuntimeState, actor_id: str | None) -> bool:
+    return runtime.known_to_investigators and (
+        runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET
+        or actor_id in runtime.visible_to
+    )
+
+
+def resolve_npc_knowledge_scope(
+    *,
+    runtime: NpcRuntimeState | None,
+    known_to_investigators: bool,
+    known_to_actor_ids: list[str] | None,
+    participant_ids: list[str],
+) -> tuple[CanonicalVisibilityScope, list[str]]:
+    if known_to_actor_ids is not None and (
+        not known_to_investigators
+        or not known_to_actor_ids
+        or not set(known_to_actor_ids).issubset(participant_ids)
+    ):
+        raise ValueError("NPC 已知调查员必须属于当前会话。")
+    if not known_to_investigators:
+        return CanonicalVisibilityScope.KP_ONLY, []
+    if known_to_actor_ids is not None:
+        if set(known_to_actor_ids) == set(participant_ids):
+            return CanonicalVisibilityScope.PUBLIC, []
+        return CanonicalVisibilityScope.SHARED_SUBSET, list(known_to_actor_ids)
+    # Ordinary stance changes cannot widen an earlier explicit introduction.
+    if (
+        runtime is not None
+        and runtime.known_to_investigators
+        and runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+    ):
+        return CanonicalVisibilityScope.SHARED_SUBSET, list(runtime.visible_to)
+    return CanonicalVisibilityScope.PUBLIC, []
+
+
 def build_npc_runtime_state(
     *,
     npc: ScenarioNPC,

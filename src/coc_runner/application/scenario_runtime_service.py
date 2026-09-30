@@ -491,11 +491,12 @@ class ScenarioRuntimeService:
             ):
                 runtime.present_in_scene = False
                 runtime.active_scene_id = None
-            runtime.visibility_scope = (
-                CanonicalVisibilityScope.PUBLIC
-                if runtime.known_to_investigators
-                else CanonicalVisibilityScope.KP_ONLY
-            )
+            if not runtime.known_to_investigators:
+                runtime.visibility_scope = CanonicalVisibilityScope.KP_ONLY
+                runtime.visible_to = []
+            elif runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET:
+                runtime.visibility_scope = CanonicalVisibilityScope.PUBLIC
+                runtime.visible_to = []
             canonical_state.npc_runtime[npc.npc_id] = runtime
 
         canonical_state.objective_runtime = build_objective_runtime_map(

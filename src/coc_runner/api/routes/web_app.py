@@ -14653,6 +14653,13 @@ def _render_keeper_npc_state_controls(
     current_scene_id = str(current_scene.get("scene_id") or "")
     canonical = snapshot.get("canonical_state") or {}
     runtime_by_id = canonical.get("npc_runtime") or {}
+    participant_names = {
+        str(participant.get("actor_id") or ""): str(
+            participant.get("display_name") or participant.get("actor_id") or ""
+        )
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    }
     cards: list[str] = []
     for npc in scenario.get("npcs") or []:
         if not isinstance(npc, dict):
@@ -14669,15 +14676,24 @@ def _render_keeper_npc_state_controls(
             or "neutral"
         )
         known = bool(runtime.get("known_to_investigators"))
+        locally_known = known and runtime.get("visibility_scope") == "shared_subset"
+        known_to = (
+            [
+                participant_names.get(str(actor_id), str(actor_id))
+                for actor_id in runtime.get("visible_to") or []
+            ]
+            if locally_known else []
+        )
         present = bool(runtime.get("present_in_scene")) and (
             not runtime.get("active_scene_id")
             or str(runtime.get("active_scene_id")) == current_scene_id
         )
-        visibility_badge = (
-            '<span class="tag success">调查员已知</span>'
-            if known
-            else '<span class="tag warn">仅 Keeper 可见</span>'
-        )
+        if locally_known:
+            visibility_badge = f'<span class="tag warn">仅 {len(known_to)} 名调查员已知</span>'
+        elif known:
+            visibility_badge = '<span class="tag success">调查员已知</span>'
+        else:
+            visibility_badge = '<span class="tag warn">仅 Keeper 可见</span>'
         presence_badge = (
             '<span class="tag success">当前场景在场</span>'
             if present
@@ -14725,6 +14741,7 @@ def _render_keeper_npc_state_controls(
             <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
               <div class="list-head"><h4>{escape(name)}</h4><span>{visibility_badge}{presence_badge}</span></div>
               <p>{escape(role)} · 当前态度：<strong>{escape(stance)}</strong></p>
+              {f'<p class="meta-line">已知调查员：{escape("、".join(known_to))}。其他调查员尚不知道此 NPC。</p>' if locally_known else ''}
               <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
               {controls}
             </article>
@@ -14744,7 +14761,7 @@ def _render_keeper_npc_state_controls(
               <label>初始态度<input name="initial_attitude" maxlength="120" value="戒备" required /></label>
               <label>Keeper-only 动机<textarea name="keeper_motivation" maxlength="300" rows="2" required></textarea></label>
               <label>Keeper-only 顾虑（可选）<textarea name="keeper_fear" maxlength="300" rows="2"></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true" /> 登记时就向当前全队介绍此 NPC</label>
+              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true" /> 登记时向当前场景的调查员介绍此 NPC</label>
               <label>若立即介绍，填写公开安全说明<textarea name="public_note" maxlength="300" rows="2" placeholder="只写玩家此刻能听见或看见的内容；不要写私密动机。"></textarea></label>
               <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" /> 我另行确认向调查员公开姓名、身份、态度和上述说明</label>
               <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> Keeper 确认在当前场景登记 NPC</label>
