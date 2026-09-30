@@ -76,6 +76,48 @@ class NpcConversationFollowUp(BaseModel):
     _normalize_note = field_validator("note")(conversation_text)
 
 
+class VisibleNpcConversation(BaseModel):
+    record_id: str
+    npc_id: str
+    npc_name: str
+    kind: NpcConversationKind
+    text: str
+    source_session_id: str
+    status: NpcConversationStatus
+    follow_up_notes: list[str] = Field(default_factory=list)
+    created_at: datetime
+    relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class NpcConversationShare(BaseModel):
+    share_id: str = Field(min_length=1, max_length=80)
+    session_id: str = Field(min_length=1, max_length=80)
+    source_actor_id: str = Field(min_length=1, max_length=80)
+    source_actor_name: str = Field(min_length=1, max_length=80)
+    target_actor_ids: list[str] = Field(min_length=1, max_length=8)
+    snapshot: VisibleNpcConversation
+    knowledge_time: datetime
+    created_at: datetime
+    decision: str = Field(default="pending", pattern="^(pending|approved|rejected)$")
+    decided_at: datetime | None = None
+    operator_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_share(self) -> "NpcConversationShare":
+        if (len(set(self.target_actor_ids)) != len(self.target_actor_ids)
+                or self.source_actor_id in self.target_actor_ids
+                or any(not actor.strip() for actor in self.target_actor_ids)):
+            raise ValueError("转述对象必须是其他唯一的调查员。")
+        if (self.decision == "pending") != (self.decided_at is None and self.operator_id is None):
+            raise ValueError("转述决定必须由 Keeper 留下完整确认记录。")
+        if self.decision != "pending" and (self.decided_at is None or not self.operator_id):
+            raise ValueError("转述决定缺少 Keeper 或确认时间。")
+        times = [self.knowledge_time, self.created_at, *([self.decided_at] if self.decided_at else [])]
+        if any(time.tzinfo is None or time.utcoffset() is None for time in times) or times != sorted(times):
+            raise ValueError("转述时间必须含时区，且不能早于已知记录。")
+        return self
+
+
 class NpcConversationRecord(BaseModel):
     record_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
@@ -88,6 +130,9 @@ class NpcConversationRecord(BaseModel):
     heard_by_actor_ids: list[str] = Field(default_factory=list, max_length=8)
     status: NpcConversationStatus = NpcConversationStatus.OPEN
     follow_ups: list[NpcConversationFollowUp] = Field(default_factory=list, max_length=128)
+    shares: list[NpcConversationShare] = Field(
+        default_factory=list, max_length=128, exclude_if=lambda value: not value
+    )
     created_at: datetime
 
     _normalize_text = field_validator("text", "npc_name")(conversation_text)
@@ -107,34 +152,116 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("对话时间必须包含时区。")
         if times != sorted(times):
             raise ValueError("对话跟进记录必须按时间排列。")
+        if len({item.share_id for item in self.shares}) != len(self.shares):
+            raise ValueError("转述请求 ID 不能重复。")
+        for share_index, share in enumerate(self.shares):
+            snapshot = share.snapshot
+            if (snapshot.record_id, snapshot.npc_id, snapshot.npc_name, snapshot.kind, snapshot.text,
+                    snapshot.source_session_id, snapshot.created_at) != (
+                    self.record_id, self.npc_id, self.npc_name, self.kind, self.text,
+                    self.source_session_id, self.created_at):
+                raise ValueError("转述副本必须对应原始 NPC 对话。")
+            if snapshot.status not in allowed_conversation_statuses(self.kind):
+                raise ValueError("转述状态不能改变证言或约定类型。")
+            if len(snapshot.follow_up_notes) > 1:
+                raise ValueError("转述只包含当时获知的最新跟进，不传递完整历史。")
+            known_status = NpcConversationStatus.OPEN
+            known_notes: list[str] = []
+            known_time = self.created_at
+            if share.source_actor_id in self.heard_by_actor_ids:
+                history = [item for item in self.follow_ups if item.created_at <= share.knowledge_time]
+                if history:
+                    known_status, known_notes, known_time = history[-1].status, [history[-1].note], history[-1].created_at
+            else:
+                prior = [item for item in self.shares[:share_index] if item.decision == "approved"
+                         and item.decided_at is not None and item.decided_at <= share.created_at
+                         and item.knowledge_time <= share.knowledge_time
+                         and share.source_actor_id in item.target_actor_ids and item.share_id != share.share_id]
+                if not prior:
+                    raise ValueError("转述者必须先获知此记录，不能代传 Keeper 秘密。")
+                source = max(prior, key=lambda item: item.knowledge_time)
+                known_status, known_notes, known_time = source.snapshot.status, source.snapshot.follow_up_notes, source.knowledge_time
+            if (share.knowledge_time != known_time or snapshot.status != known_status
+                    or snapshot.follow_up_notes != known_notes):
+                raise ValueError("转述副本只能包含转述者当时已获知的记录。")
         return self
 
 
-class VisibleNpcConversation(BaseModel):
-    record_id: str
-    npc_id: str
-    npc_name: str
-    kind: NpcConversationKind
-    text: str
-    source_session_id: str
-    status: NpcConversationStatus
-    follow_up_notes: list[str] = Field(default_factory=list)
-    created_at: datetime
+def _known_conversation(
+    record: NpcConversationRecord, actor_id: str
+) -> tuple[VisibleNpcConversation, datetime] | None:
+    if actor_id in record.heard_by_actor_ids:
+        return VisibleNpcConversation(
+            record_id=record.record_id, npc_id=record.npc_id, npc_name=record.npc_name,
+            kind=record.kind, text=record.text, source_session_id=record.source_session_id,
+            status=record.status, follow_up_notes=[item.note for item in record.follow_ups],
+            created_at=record.created_at,
+        ), record.follow_ups[-1].created_at if record.follow_ups else record.created_at
+    shares = [share for share in record.shares
+              if share.decision == "approved" and actor_id in share.target_actor_ids]
+    if not shares:
+        return None
+    latest = max(shares, key=lambda share: (share.knowledge_time, share.decided_at))
+    return latest.snapshot.model_copy(update={"relayed_by": latest.source_actor_name}, deep=True), latest.knowledge_time
 
 
 def project_npc_conversations(
     records: list[NpcConversationRecord], *, keeper: bool, viewer_id: str | None
 ) -> list[VisibleNpcConversation]:
-    return [
-        VisibleNpcConversation(
-            record_id=record.record_id, npc_id=record.npc_id, npc_name=record.npc_name,
-            kind=record.kind, text=record.text, source_session_id=record.source_session_id,
-            status=record.status, follow_up_notes=[item.note for item in record.follow_ups],
-            created_at=record.created_at,
-        )
-        for record in records
-        if keeper or viewer_id is not None and viewer_id in record.heard_by_actor_ids
-    ]
+    projected: list[VisibleNpcConversation] = []
+    for record in records:
+        if keeper:
+            projected.append(VisibleNpcConversation(
+                record_id=record.record_id, npc_id=record.npc_id, npc_name=record.npc_name,
+                kind=record.kind, text=record.text, source_session_id=record.source_session_id,
+                status=record.status, follow_up_notes=[item.note for item in record.follow_ups],
+                created_at=record.created_at,
+            ))
+        elif viewer_id is not None and (known := _known_conversation(record, viewer_id)):
+            projected.append(known[0])
+    return projected
+
+
+def prepare_npc_conversation_share(
+    record: NpcConversationRecord, *, actor_id: str, target_actor_ids: list[str],
+    colocated_actor_ids: list[str],
+) -> tuple[VisibleNpcConversation, datetime]:
+    known = _known_conversation(record, actor_id)
+    if known is None:
+        raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+    if actor_id not in colocated_actor_ids or any(target not in colocated_actor_ids for target in target_actor_ids):
+        raise ValueError("面对面转述需要所有对象在同一地点；请会合后再申请。")
+    if any((target_known := _known_conversation(record, target)) and target_known[1] >= known[1]
+           for target in target_actor_ids):
+        raise ValueError("所选对象已获知这段记录或更新的跟进；无需重复转述。")
+    if any(share.decision == "pending" and set(share.target_actor_ids) & set(target_actor_ids)
+           for share in record.shares):
+        raise ValueError("这些对象已有待 Keeper 决定的转述请求；请先处理旧请求。")
+    return known[0].model_copy(update={"follow_up_notes": known[0].follow_up_notes[-1:]}, deep=True), known[1]
+
+
+def decide_npc_conversation_share(
+    record: NpcConversationRecord, *, share_id: str, approved: bool,
+    operator_id: str, decided_at: datetime, colocated_actor_ids: list[str],
+) -> NpcConversationRecord:
+    share = next((item for item in record.shares if item.share_id == share_id), None)
+    if share is None or share.decision != "pending":
+        raise ValueError("转述请求不存在或已处理；请刷新页面。")
+    if approved:
+        # Validate recipients again, but never replace the submitted snapshot with newer private notes.
+        remaining = record.model_copy(update={"shares": [item for item in record.shares if item.share_id != share_id]})
+        prepare_npc_conversation_share(remaining, actor_id=share.source_actor_id,
+            target_actor_ids=share.target_actor_ids, colocated_actor_ids=colocated_actor_ids)
+        if any((known := _known_conversation(record, target)) and known[1] >= share.knowledge_time
+               for target in share.target_actor_ids):
+            raise ValueError("对象已获知此记录；不能以旧副本覆盖新记录。")
+    updated = share.model_copy(update={
+        "decision": "approved" if approved else "rejected", "operator_id": operator_id,
+        "decided_at": decided_at,
+    })
+    return NpcConversationRecord.model_validate({**record.model_dump(), "shares": [
+        updated if item.share_id == share_id else item for item in record.shares
+    ]})
 
 
 def npc_conversation_action_reference(
@@ -142,13 +269,15 @@ def npc_conversation_action_reference(
     candidate_witness_ids: list[str],
 ) -> tuple[VisibleNpcConversation, list[str]]:
     record = next((item for item in records if item.record_id == record_id), None)
-    if record is None or actor_id not in record.heard_by_actor_ids:
+    known = _known_conversation(record, actor_id) if record is not None else None
+    if record is None or known is None:
         raise ValueError("无法引用未获知的 NPC 对话；请刷新并选择自己的已知记录。")
     audience = list(dict.fromkeys([
         actor_id,
-        *(witness for witness in candidate_witness_ids if witness in record.heard_by_actor_ids),
+        *(witness for witness in candidate_witness_ids
+          if (other := _known_conversation(record, witness)) and other[1] >= known[1]),
     ]))
-    reference = project_npc_conversations([record], keeper=False, viewer_id=actor_id)[0]
+    reference = known[0]
     # The full history remains in the record; an action carries only the latest follow-up.
     return reference.model_copy(update={"follow_up_notes": reference.follow_up_notes[-1:]}), audience
 
@@ -184,6 +313,7 @@ def npc_conversation_context_lines(records: list[VisibleNpcConversation], limit:
     return [
         f"NPC {KIND_LABELS[record.kind]}（记录其说法，不等同事实）：{record.npc_name} · "
         f"{STATUS_LABELS[record.status]} · {record.text[:240]}"
+        + (f" · 队友 {record.relayed_by} 转述，非亲耳证言" if record.relayed_by else "")
         + (f" · 最新跟进：{record.follow_up_notes[-1][:160]}" if record.follow_up_notes else "")
         for record in prioritized[:limit]
     ]

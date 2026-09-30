@@ -266,6 +266,7 @@ class AuditActionType(StrEnum):
     KEEPER_PROMPT_UPDATED = "keeper_prompt_updated"
     HOOK_MATERIAL_UPDATED = "hook_material_updated"
     KEEPER_LIVE_CONTROL = "keeper_live_control"
+    NPC_CONVERSATION_SHARE_REQUEST = "npc_conversation_share_request"
     IMPORT = "import"
     ROLLBACK = "rollback"
 
@@ -4237,6 +4238,9 @@ class InvestigatorView(BaseModel):
     visible_npc_conversations: list[VisibleNpcConversation] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    npc_conversation_share_targets: list[str] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     visible_draft_actions: list[DraftAction]
     visible_reviewed_actions: list[ReviewedAction]
     visible_authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
@@ -7465,6 +7469,21 @@ class KeeperNpcConversationFollowUpRequest(KeeperLiveControlRequest):
     follow_up_confirmed: bool
 
     _normalize_note = field_validator("note")(conversation_text)
+
+
+class InvestigatorNpcConversationShareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    actor_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    target_actor_ids: list[str] = Field(min_length=1, max_length=8)
+    share_confirmed: bool
+
+
+class KeeperNpcConversationShareDecisionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1)
+    approved: bool
+    decision_confirmed: bool
 
 
 class KeeperLocationStateRequest(KeeperLiveControlRequest):

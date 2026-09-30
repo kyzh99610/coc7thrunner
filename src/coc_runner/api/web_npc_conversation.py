@@ -24,6 +24,8 @@ def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -
         f'<p><strong>{escape(record.npc_name)} · {KIND_LABELS[record.kind]}</strong>'
         f' <span class="tag">{STATUS_LABELS[record.status]}</span></p>'
         f'<blockquote>{escape(record.text)}</blockquote>'
+        + (f'<p class="meta-line">队友 {escape(record.relayed_by)} 转述，非亲耳证言；仅保留转述时的记录，不自动同步后续跟进。</p>'
+           if isinstance(record, VisibleNpcConversation) and record.relayed_by else "")
         + (f'<details><summary>追问与核验记录（{len(notes)}）</summary><ol>{follow_ups}</ol></details>' if notes else "")
     )
 
@@ -79,10 +81,29 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
               </details>
             """
         provenance = "前案记录" if record.source_session_id != session_id else "本场记录"
+        share_cards: list[str] = []
+        for share in reversed(record.shares):
+            targets = "、".join(names.get(actor_id, actor_id) for actor_id in share.target_actor_ids)
+            decision_label = {"pending": "等待 Keeper 确认", "approved": "已批准转述", "rejected": "未批准"}[share.decision]
+            decision_form = ""
+            if active and share.decision == "pending":
+                decision_form = f"""
+                  <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations/{escape(record.record_id)}/shares/{escape(share.share_id)}/decision">
+                    {identity_fields}
+                    <label class="checkbox-row"><input type="checkbox" name="decision_confirmed" value="true" required /> 我已检查对象与转述副本，不分享未来跟进或 NPC 秘密</label>
+                    <div class="actions"><button class="button-button secondary" type="submit" name="decision" value="approve">批准转述</button>
+                    <button class="button-button ghost" type="submit" name="decision" value="reject">不批准转述</button></div>
+                  </form>
+                """
+            share_cards.append(
+                f'<article class="list-card npc-conversation-share" data-share-id="{escape(share.share_id, quote=True)}">'
+                f'<h4>{escape(share.source_actor_name)} → {escape(targets)}</h4><p>{decision_label}</p>'
+                f'{_conversation_body(share.snapshot)}<p class="helper">这是申请时的副本，不会升级成当前完整记录。</p>{decision_form}</article>'
+            )
         cards.append(
             f'<article class="list-card" data-conversation-id="{escape(record.record_id, quote=True)}">'
             f'{_conversation_body(record)}<p class="meta-line">{provenance} · {escape(audience)}</p>'
-            f'{follow_up_form}</article>'
+            f'{follow_up_form}{"".join(share_cards)}</article>'
         )
     return f"""
       <article id="keeper-npc-conversations" class="list-card">
@@ -95,17 +116,38 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     """
 
 
-def render_visible_npc_conversations(records: list[dict[str, Any]]) -> str:
+def render_visible_npc_conversations(
+    records: list[dict[str, Any]], *, view: dict[str, Any] | None = None,
+) -> str:
     if not records:
         return ""
-    cards = "".join(
-        f'<article class="list-card">{_conversation_body(VisibleNpcConversation.model_validate(record))}</article>'
-        for record in reversed(records)
+    view = view or {}
+    targets = set(view.get("npc_conversation_share_targets") or [])
+    target_options = "".join(
+        f'<label class="checkbox-row"><input type="checkbox" name="share_target__{escape(str(actor["actor_id"]), quote=True)}" value="true" /> {escape(str(actor["display_name"]))}</label>'
+        for actor in view.get("participants") or [] if actor["actor_id"] in targets
     )
+    cards: list[str] = []
+    for item in reversed(records):
+        record = VisibleNpcConversation.model_validate(item)
+        share_form = ""
+        if view.get("session_status") == "active" and target_options:
+            share_form = f"""
+              <details><summary>向队友转述这段对话</summary>
+                <form class="form-stack" method="post" action="/app/sessions/{escape(str(view['session_id']))}/investigator/{escape(str(view['viewer_id']))}/npc-conversations/{escape(record.record_id)}/share">
+                  <input type="hidden" name="expected_state_version" value="{int(view['state_version'])}" />
+                  <fieldset><legend>选择同地点的对象</legend>{target_options}</fieldset>
+                  <label class="checkbox-row"><input type="checkbox" name="share_confirmed" value="true" required /> 我申请转述自己已知的原话及最新跟进，等待 Keeper 确认</label>
+                  <button class="button-button secondary" type="submit">申请转述</button>
+                </form>
+              </details>
+            """
+        cards.append(f'<article class="list-card">{_conversation_body(record)}{share_form}</article>')
     return (
         '<section class="investigator-npc-conversations"><h4>你记得的 NPC 证言与约定</h4>'
         '<p class="helper">这里只记录你已知的人物说法，不等同已经核实的事实。</p>'
-        f'<div class="card-list">{cards}</div></section>'
+        '<p class="helper">面对面转述需先会合；提交申请不立即分享。Keeper 批准后，只有指定对象收到副本。</p>'
+        f'<div class="card-list">{"".join(cards)}</div></section>'
     )
 
 
@@ -123,7 +165,7 @@ def render_npc_conversation_action_selector(records: list[dict[str, Any]]) -> st
         '<option value="">不引用，直接描述行动</option>' + options + '</select></label>'
         '<p class="helper">选择后，提交时的原话与核验状态会交给 Keeper。'
         '仍需自己描述调查或追问方式，不会自动让 NPC 回答。'
-        '这条声明仅向原听众中的同地点成员与 Keeper 展示，不转述给未听过原话的人。</p>'
+        '这条声明仅向已经获知该记录的同地点成员与 Keeper 展示，不分享给未知情的人。</p>'
     )
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
+    present_investigators_at_scene,
     scene_event_audience,
 )
 from coc_runner.domain.scenario_runtime import (
@@ -13,10 +14,16 @@ from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
     NpcConversationRecord,
+    NpcConversationShare,
+    decide_npc_conversation_share,
     follow_up_npc_conversation,
     npc_conversation_action_reference,
     npc_conversation_context_lines,
     npc_conversation_witnesses,
+    prepare_npc_conversation_share,
+)
+from coc_runner.domain.models import (
+    InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
 )
 
 from coc_runner.application.check_prompt_workflow import (
@@ -25172,6 +25179,90 @@ class SessionService:
         return event
 
     @staticmethod
+    def _npc_conversation_share_audience(session: SessionState, actor_id: str) -> list[str]:
+        return present_investigators_at_scene(session, investigator_scene(session, actor_id).scene_id)
+
+    def request_npc_conversation_share(
+        self, session_id: str, record_id: str, request: InvestigatorNpcConversationShareRequest,
+    ) -> SessionEvent:
+        session = self._load_session(session_id, language=self._resolve_language(None))
+        language = session.language_preference
+        participant = self._get_participant(session, request.actor_id, language=language)
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("只有真人调查员能主动申请转述；AI 不能替玩家决定。")
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("请在进行中的会话里申请转述。")
+        self._require_no_active_development_phase(session, language)
+        if not request.share_confirmed:
+            raise ValueError("请确认转述对象，并等待 Keeper 审阅。")
+        expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        index = next((index for index, record in enumerate(session.npc_conversations)
+                      if record.record_id == record_id), None)
+        if index is None:
+            raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+        record = session.npc_conversations[index]
+        snapshot, knowledge_time = prepare_npc_conversation_share(
+            record, actor_id=request.actor_id, target_actor_ids=request.target_actor_ids,
+            colocated_actor_ids=self._npc_conversation_share_audience(session, request.actor_id),
+        )
+        if len(record.shares) >= 128:
+            raise ValueError("此对话转述记录已达上限；不会丢弃旧记录。")
+        now = datetime.now(timezone.utc)
+        share = NpcConversationShare(
+            share_id=f"npc-share-{uuid4().hex}", session_id=session_id,
+            source_actor_id=request.actor_id, source_actor_name=participant.display_name,
+            target_actor_ids=request.target_actor_ids, snapshot=snapshot,
+            knowledge_time=knowledge_time, created_at=now,
+        )
+        session.npc_conversations[index] = NpcConversationRecord.model_validate({
+            **record.model_dump(), "shares": [*record.shares, share],
+        })
+        event = SessionEvent(
+            event_type=EventType.PLAYER_ACTION, actor_id=request.actor_id, actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
+            text=f"已申请转述 {record.npc_name} 的{KIND_LABELS[record.kind]}，等待 Keeper 决定；尚未分享。",
+            structured_payload={"control_type": "request_npc_conversation_share", "share_id": share.share_id,
+                                "record_id": record_id}, language_preference=language, created_at=now,
+        )
+        self._save_keeper_npc_conversation(session, event, record_id, expected_version, language,
+            audit_action=AuditActionType.NPC_CONVERSATION_SHARE_REQUEST)
+        return event
+
+    def decide_npc_conversation_share(
+        self, session_id: str, record_id: str, share_id: str,
+        request: KeeperNpcConversationShareDecisionRequest,
+    ) -> SessionEvent:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请在进行中或暂停的会话里决定转述请求。")
+        if not request.decision_confirmed:
+            raise ValueError("请由 Keeper 明确确认转述决定与对象范围。")
+        expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        index = next((index for index, record in enumerate(session.npc_conversations)
+                      if record.record_id == record_id), None)
+        if index is None:
+            raise ValueError("转述请求不存在或已处理；请刷新页面。")
+        record = session.npc_conversations[index]
+        share = next((item for item in record.shares if item.share_id == share_id), None)
+        if share is None:
+            raise ValueError("转述请求不存在或已处理；请刷新页面。")
+        now = datetime.now(timezone.utc)
+        updated = decide_npc_conversation_share(
+            record, share_id=share_id, approved=request.approved, operator_id=request.operator_id,
+            decided_at=now, colocated_actor_ids=self._npc_conversation_share_audience(session, share.source_actor_id),
+        )
+        session.npc_conversations[index] = updated
+        audience = [share.source_actor_id, *(share.target_actor_ids if request.approved else [])]
+        text = (f"{share.source_actor_name} 转述 {share.snapshot.npc_name} 的{KIND_LABELS[share.snapshot.kind]}："
+                f"{share.snapshot.text}（队友转述，非亲耳证言；不自动核实为事实）"
+                if request.approved else "Keeper 未批准这次转述；对象没有获得该记录。")
+        event = self._keeper_npc_conversation_event(request.operator_id, audience, text=text,
+            payload={"control_type": "decide_npc_conversation_share", "share_id": share_id,
+                     "record_id": record_id, "approved": request.approved}, language=language, current_time=now)
+        self._save_keeper_npc_conversation(session, event, record_id, expected_version, language)
+        return event
+
+    @staticmethod
     def _keeper_npc_conversation_event(
         operator_id: str, heard_by: list[str], *, text: str, payload: dict[str, Any],
         language: LanguagePreference, current_time: datetime,
@@ -25187,10 +25278,11 @@ class SessionService:
     def _save_keeper_npc_conversation(
         self, session: SessionState, event: SessionEvent, record_id: str,
         expected_version: int, language: LanguagePreference,
+        *, audit_action: AuditActionType = AuditActionType.KEEPER_LIVE_CONTROL,
     ) -> None:
         session.timeline.append(event)
         self._append_audit_log(
-            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=event.actor_id,
+            session, action=audit_action, actor_id=event.actor_id,
             subject_id=record_id, current_time=event.created_at,
             details={"control_type": event.structured_payload["control_type"], "record_id": record_id},
         )

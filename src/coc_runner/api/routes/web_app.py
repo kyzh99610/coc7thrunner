@@ -9,6 +9,9 @@ from coc_runner.api.web_npc_conversation import (
     render_npc_conversation_action_reference,
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
+from coc_runner.domain.models import (
+    InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
+)
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -15855,6 +15858,7 @@ _SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS = {
     "pending_opposed_check": "仍有待执行的对抗检定",
     "open_push_check": "仍有孤注一掷流程未关闭",
     "pending_clue_share_request": "仍有线索分享请求待决定",
+    "pending_npc_conversation_share": "仍有 NPC 对话转述请求待决定",
     "active_keeper_prompt": "仍有 Keeper prompt 待处理",
 }
 
@@ -15871,6 +15875,7 @@ _FOLLOW_UP_SESSION_BLOCKER_LABELS = {
     "pending_opposed_check": "仍有待执行的对抗检定",
     "open_push_check": "仍有孤注一掷流程未关闭",
     "pending_clue_share_request": "仍有线索分享请求待决定",
+    "pending_npc_conversation_share": "仍有 NPC 对话转述请求待决定",
     "active_keeper_prompt": "仍有 Keeper prompt 待处理",
     "active_san_aftermath": "仍有已确认但未结束的理智后续",
     "human_investigator_count_invalid": "连续团必须携带 1–4 名人类调查员",
@@ -23798,7 +23803,7 @@ def _render_investigator_free_action_form(
         </label>
         {render_npc_conversation_action_selector(npc_conversations or [])}
         <button class="button-button" type="submit">提交行动给 Keeper</button>
-        <p class="helper">未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方原听众范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
+        <p class="helper">未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
 
@@ -24286,7 +24291,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
         )
     return (
         ("".join(cards) or '<p class="empty">你还没有认识新的 NPC。</p>')
-        + render_visible_npc_conversations(view.get("visible_npc_conversations") or [])
+        + render_visible_npc_conversations(view.get("visible_npc_conversations") or [], view=view)
     )
 
 
@@ -26927,7 +26932,7 @@ def _render_app_investigator_from_service(
                 "keeper_review_in_progress": round_batch.pending_draft,
                 "round_token": build_fog_harbor_demo_round_token(session),
             }
-    except LookupError as exc:
+    except (LookupError, ValueError, PermissionError) as exc:
         body = _detail_block(extract_error_detail(exc)) + _page_head(
             eyebrow="Investigator Workspace",
             title="调查员工作区不可用",
@@ -26938,7 +26943,7 @@ def _render_app_investigator_from_service(
             title=f"Session {session_id} Investigator Missing",
             sidebar_html=_render_sidebar(active_section="investigator"),
             body_html=body,
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=_exception_status_code(exc),
         )
     response = _render_investigator_workspace_page(
         session_id=session_id,
@@ -32774,6 +32779,47 @@ async def web_app_keeper_follow_up_npc_conversation(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/npc-conversations/{record_id}/share", response_class=HTMLResponse)
+async def web_app_investigator_npc_conversation_share(
+    session_id: str, viewer_id: str, record_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.request_npc_conversation_share(session_id, record_id, InvestigatorNpcConversationShareRequest(
+            actor_id=viewer_id, expected_state_version=int(form.get("expected_state_version") or 0),
+            target_actor_ids=[key.removeprefix("share_target__") for key, value in form.items()
+                              if key.startswith("share_target__") and value == "true"],
+            share_confirmed=form.get("share_confirmed") == "true",
+        ))
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            notice="转述申请已保存，等待 Keeper 确认；对象尚未收到记录。")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/npc-conversations/{record_id}/shares/{share_id}/decision", response_class=HTMLResponse)
+async def web_app_keeper_npc_conversation_share_decision(
+    session_id: str, record_id: str, share_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        if form.get("decision") not in {"approve", "reject"}:
+            raise ValueError("请选择批准或不批准转述。")
+        service.decide_npc_conversation_share(session_id, record_id, share_id, KeeperNpcConversationShareDecisionRequest(
+            operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
+            approved=form.get("decision") == "approve", decision_confirmed=form.get("decision_confirmed") == "true",
+        ))
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="转述决定已保存；原听众不变，之后的跟进不会自动传给转述对象。")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post(

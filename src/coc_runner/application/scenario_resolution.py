@@ -63,6 +63,8 @@ def collect_scenario_resolution_runtime_blockers(
         blockers.append("open_push_check")
     if pending_clue_share_requests(session.authoritative_actions):
         blockers.append("pending_clue_share_request")
+    if any(share.decision == "pending" for record in session.npc_conversations for share in record.shares):
+        blockers.append("pending_npc_conversation_share")
     continuation_prompt_ids = {
         continuation.prompt_id for continuation in session.campaign_thread_continuations
     }

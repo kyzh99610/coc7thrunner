@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from coc_runner.domain.investigator_location import investigators_at_scene
+from coc_runner.domain.investigator_location import (
+    investigator_scene, investigators_at_scene, present_investigators_at_scene,
+)
 from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterSecrets,
@@ -700,6 +702,15 @@ def filter_session_for_viewer(
         visible_npc_conversations=project_npc_conversations(
             session.npc_conversations, keeper=viewer_role == ViewerRole.KEEPER,
             viewer_id=viewer_id,
+        ),
+        npc_conversation_share_targets=(
+            [actor for actor in present_investigators_at_scene(session, investigator_scene(session, viewer_id).scene_id)
+             if actor != viewer_id]
+            if viewer_role == ViewerRole.INVESTIGATOR and viewer_id is not None
+            and project_npc_conversations(session.npc_conversations, keeper=False, viewer_id=viewer_id)
+            and (viewer_id not in session.participant_attendance
+                 or session.participant_attendance[viewer_id].status == ParticipantAttendanceStatus.PRESENT)
+            else []
         ),
         visible_draft_actions=visible_draft_actions,
         visible_reviewed_actions=visible_reviewed_actions,

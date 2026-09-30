@@ -7,7 +7,9 @@ from coc_runner.domain.canonical_state import (
     CanonicalVisibilityScope,
     NpcRuntimeState,
 )
-from coc_runner.domain.models import AuthoritativeAction, SceneState, SessionState, VisibilityScope
+from coc_runner.domain.models import (
+    AuthoritativeAction, ParticipantAttendanceStatus, SceneState, SessionState, VisibilityScope,
+)
 
 
 def investigator_scene(session: SessionState, actor_id: str) -> SceneState:
@@ -22,6 +24,12 @@ def investigators_at_scene(session: SessionState, scene_id: str | None = None) -
         participant.actor_id for participant in session.participants
         if investigator_scene(session, participant.actor_id).scene_id == target
     )
+
+
+def present_investigators_at_scene(session: SessionState, scene_id: str) -> list[str]:
+    return [actor for actor in investigators_at_scene(session, scene_id)
+            if actor not in session.participant_attendance
+            or session.participant_attendance[actor].status == ParticipantAttendanceStatus.PRESENT]
 
 
 class SceneEventAudience(TypedDict):
