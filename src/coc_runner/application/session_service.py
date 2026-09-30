@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
+from coc_runner.domain.player_declaration import (
+    PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, withdrawn_player_action_ids,
+)
+
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     present_investigators_at_scene,
@@ -710,6 +715,7 @@ from knowledge.terminology import extract_term_matches, normalize_chinese_text
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
 _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
     {
+        PLAYER_DECLARATION_WITHDRAWAL,
         DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -4050,6 +4056,52 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def withdraw_player_declaration(
+        self, session_id: str, request: PlayerDeclarationWithdrawalRequest,
+    ) -> AuthoritativeAction:
+        session = self._load_session(session_id, language=LanguagePreference.ZH_CN)
+        language = session.language_preference
+        participant = self._get_participant(session, request.actor_id, language=language)
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("只有人类调查员本人可以撤回自己的自由行动声明。")
+        expected = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        source = next((action for action in session.authoritative_actions
+                       if action.action_id == request.source_player_action_id
+                       and action.actor_id == request.actor_id), None)
+        if source is None:
+            raise PermissionError("没有可由你撤回的这条声明。")
+        blocked = withdrawal_block_reason(session, source)
+        if blocked:
+            raise ConflictError(blocked)
+        now = datetime.now(timezone.utc)
+        text = (f"{participant.display_name} 撤回了未裁定的行动声明：「{request.reason}」；原文保留，尚未产生行动结果。"
+                if language == LanguagePreference.ZH_CN else
+                f'{participant.display_name} withdrew an unresolved declaration: "{request.reason}". '
+                "The original remains in history; no action outcome was applied.")
+        withdrawal = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+            actor_id=request.actor_id, actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=source.visibility_scope, visible_to=list(source.visible_to),
+            text=text, structured_action={
+                "type": PLAYER_DECLARATION_WITHDRAWAL,
+                "source_player_action_id": source.action_id,
+                "reason": request.reason,
+            }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        # Record a change of intent, not a world effect or a rewrite of the original.
+        self._append_authoritative_fact(session=session, authoritative_action=withdrawal,
+                                        event_type=EventType.PLAYER_ACTION, current_time=now)
+        session.state_version += 1
+        session.updated_at = now
+        self._append_audit_log(session, action=AuditActionType.PLAYER_DECLARATION_WITHDRAWN,
+                               actor_id=request.actor_id, subject_id=source.action_id,
+                               current_time=now, details={"withdrawal_action_id": withdrawal.action_id})
+        self._save_session(session, expected_version=expected, reason="player_declaration_withdrawn", language=language)
+        return withdrawal
 
     def request_investigator_check(
         self, session_id: str, request: KeeperCheckPromptRequest,
@@ -29089,6 +29141,12 @@ class SessionService:
             )
             review_status = ReviewStatus.EDITED
 
+        if withdrawn_player_action_ids(session).intersection(
+            (*extract_source_player_action_ids(draft_action.structured_action),
+             *extract_source_player_action_ids(final_structured_action))
+        ):
+            raise ConflictError("原行动声明已由玩家撤回，不能再批准关联结果；请退回草稿并依据新声明裁定。")
+
         draft_action.review_status = review_status
         decision = ReviewDecision(
             decision=request.decision,
@@ -29230,6 +29288,8 @@ class SessionService:
         )
         if source_action is None:
             raise ValueError("rule_check_receipt_source_not_found")
+        if source_player_action_id in withdrawn_player_action_ids(session):
+            raise ConflictError("行动声明已撤回，不能再为旧声明掷骰；请刷新后使用新的声明。")
         if (
             source_action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
             or source_action.actor_id != actor_id

@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
+from coc_runner.domain.player_declaration import (
+    PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest,
+)
+from coc_runner.api.web_player_declaration import render_declaration_withdrawal
+
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
@@ -899,6 +905,10 @@ def _player_turn_status_payload(
         "pending_draft_source_ids": list(pending_draft_source_ids),
         "own_pending_action_id": own_actions[-1].action_id if own_actions else None,
         "own_pending_action_count": len(own_actions),
+        "withdrawal_options": {
+            action.action_id: {"block_reason": withdrawal_block_reason(session, action)}
+            for action in own_actions
+        },
     }
 
 
@@ -23934,6 +23944,19 @@ def _render_investigator_turn_status(
         )
         or ""
     )
+    if own_current_action is None and latest_player_action_id and any(
+        event.get("actor_id") == viewer_id
+        and (event.get("structured_payload") or {}).get("type") == PLAYER_DECLARATION_WITHDRAWAL
+        and (event.get("structured_payload") or {}).get("source_player_action_id") == latest_player_action_id
+        for event in events
+    ):
+        return """
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">行动改口已记录</p><h3>声明已撤回，可以重新选择行动</h3>
+            <p>原声明和撤回原因仍保留在原可见范围；没有产生新的行动结果，也没有撤回队友的声明。</p>
+            <a class="button-link secondary" href="#investigator-free-action">重新声明行动</a>
+          </article>
+        """
     latest_manual_resolution = next(
         (
             event
@@ -24552,6 +24575,7 @@ def _render_investigator_workspace_page(
     detail: dict[str, Any] | str | None = None,
     action_result: dict[str, Any] | None = None,
     notebook_draft: dict[str, str] | None = None,
+    withdrawal_draft_reason: str | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -24693,6 +24717,7 @@ def _render_investigator_workspace_page(
             view=view,
         )
         + _render_investigator_location_states(view)
+        + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
         + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft)
         + f"""
         <section class="content-grid">
@@ -26922,6 +26947,7 @@ def _render_app_investigator_from_service(
     action_result: dict[str, Any] | None = None,
     status_code: int = status.HTTP_200_OK,
     notebook_draft: dict[str, str] | None = None,
+    withdrawal_draft_reason: str | None = None,
 ) -> HTMLResponse:
     try:
         view = service.get_session_view(
@@ -26966,6 +26992,7 @@ def _render_app_investigator_from_service(
         detail=detail,
         action_result=action_result,
         notebook_draft=notebook_draft,
+        withdrawal_draft_reason=withdrawal_draft_reason,
     )
     response.status_code = status_code
     return response
@@ -29574,6 +29601,33 @@ async def web_app_investigator_action(
             viewer_id=viewer_id,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/action/withdraw", response_class=HTMLResponse)
+async def web_app_investigator_withdraw_action(
+    session_id: str, viewer_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        access = request.app.state.session_role_access
+        role = session_role_from_request(request, access, session_id)
+        if access.is_protected(session_id) and role is not None and role != viewer_id:
+            raise PermissionError("只能由这名人类调查员本人撤回声明；Keeper 不代替玩家改变主意。")
+        service.withdraw_player_declaration(session_id, PlayerDeclarationWithdrawalRequest(
+            actor_id=viewer_id,
+            source_player_action_id=form.get("source_player_action_id") or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            reason=form.get("reason") or "",
+            withdrawal_confirmed=form.get("withdrawal_confirmed") == "true",
+        ))
+        return RedirectResponse(f"/app/sessions/{session_id}/investigator/{viewer_id}#investigator-turn-status", status_code=303)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            withdrawal_draft_reason=form.get("reason") or "",
         )
 
 

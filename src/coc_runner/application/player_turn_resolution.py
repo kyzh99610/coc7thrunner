@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Collection, Mapping, Sequence
 
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.models import (
     AuthoritativeAction,
@@ -133,7 +134,7 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         and event.structured_payload.get("resolves_player_actions") is True
         for source_id in extract_source_player_action_ids(event.structured_payload)
     )
-    return frozenset(resolved)
+    return frozenset(resolved) | withdrawn_player_action_ids(session)
 
 
 def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:

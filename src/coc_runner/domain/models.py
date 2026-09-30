@@ -269,6 +269,7 @@ class AuditActionType(StrEnum):
     KEEPER_LIVE_CONTROL = "keeper_live_control"
     NPC_CONVERSATION_SHARE_REQUEST = "npc_conversation_share_request"
     INVESTIGATOR_NOTE_SAVED = "investigator_note_saved"
+    PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
 
