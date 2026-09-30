@@ -28,6 +28,7 @@ from coc_runner.domain.models import (
     VisibilityScope,
 )
 from coc_runner.domain.location_state import project_visible_location_state
+from coc_runner.domain.npc_conversation import project_npc_conversations
 from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
 )
@@ -696,6 +697,10 @@ def filter_session_for_viewer(
         participants=participant_summaries,
         participant_attendance=participant_attendance,
         visible_events=visible_events,
+        visible_npc_conversations=project_npc_conversations(
+            session.npc_conversations, keeper=viewer_role == ViewerRole.KEEPER,
+            viewer_id=viewer_id,
+        ),
         visible_draft_actions=visible_draft_actions,
         visible_reviewed_actions=visible_reviewed_actions,
         visible_authoritative_actions=visible_authoritative_actions,

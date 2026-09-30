@@ -9,6 +9,14 @@ from coc_runner.domain.scenario_runtime import (
     is_npc_known_to_investigator,
     resolve_npc_knowledge_scope,
 )
+from coc_runner.domain.npc_conversation import (
+    KIND_LABELS,
+    NpcConversationFollowUp,
+    NpcConversationRecord,
+    follow_up_npc_conversation,
+    npc_conversation_context_lines,
+    npc_conversation_witnesses,
+)
 
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
@@ -361,6 +369,8 @@ from coc_runner.domain.models import (
     KeeperLocationStateResponse,
     KeeperNpcCreateRequest,
     KeeperCampaignNpcRecallRequest,
+    KeeperNpcConversationRequest,
+    KeeperNpcConversationFollowUpRequest,
     KeeperNpcCreateResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
@@ -1292,6 +1302,7 @@ class SessionService:
                     for phase in source.development_phase_history
                 ],
                 continuity=continuity,
+                npc_conversations=[record.model_copy(deep=True) for record in source.npc_conversations],
                 campaign_world_memory_history=[
                     *(
                         memory.model_copy(deep=True)
@@ -1957,6 +1968,10 @@ class SessionService:
             recent_keeper_notes=recent_keeper_notes,
             knowledge_highlights=knowledge_highlights,
             open_threads=open_threads,
+            npc_conversation_lines=npc_conversation_context_lines([
+                record for record in keeper_view.visible_npc_conversations
+                if include_campaign_world_memory or record.source_session_id == session.session_id
+            ]),
             narrative_work_note=normalized_narrative_note,
         )
 
@@ -25048,6 +25063,107 @@ class SessionService:
             language_preference=language, npc_id=npc_id, npc_name=npc.name,
             npc_state=runtime, authoritative_event=event,
         )
+
+    def record_keeper_npc_conversation(
+        self, session_id: str, npc_id: str, request: KeeperNpcConversationRequest
+    ) -> SessionEvent:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请先开始或恢复会话，再登记 NPC 对话。")
+        if not request.record_confirmed:
+            raise ValueError("NPC 证言与约定需要 Keeper 明确确认。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
+        if npc is None or session.canonical_state is None:
+            raise ValueError("当前案件没有这个 NPC；前案人物需先由 Keeper 带回。")
+        runtime = session.canonical_state.npc_runtime.get(npc_id)
+        if runtime is None:
+            raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
+        heard_by = (
+            npc_conversation_witnesses(
+                runtime, current_scene_id=session.current_scene.scene_id,
+                scene_witness_ids=list(investigators_at_scene(session)),
+            ) if request.publish_to_witnesses else []
+        )
+        if len(session.npc_conversations) >= 512:
+            raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
+        current_time = datetime.now(timezone.utc)
+        event = self._keeper_npc_conversation_event(
+            request.operator_id, heard_by,
+            text=f"{npc.name} · {KIND_LABELS[request.kind]}：{request.text}",
+            payload={"control_type": "record_npc_conversation", "npc_id": npc_id},
+            language=language, current_time=current_time,
+        )
+        record = NpcConversationRecord(
+            record_id=f"npc-conversation-{uuid4().hex}", npc_id=npc_id, npc_name=npc.name,
+            kind=request.kind, text=request.text, source_session_id=session_id,
+            source_scene_id=session.current_scene.scene_id, source_event_id=event.event_id,
+            heard_by_actor_ids=heard_by, created_at=current_time,
+        )
+        event.structured_payload["record_id"] = record.record_id
+        session.npc_conversations.append(record)
+        self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
+        return event
+
+    def follow_up_keeper_npc_conversation(
+        self, session_id: str, record_id: str, request: KeeperNpcConversationFollowUpRequest
+    ) -> SessionEvent:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请先开始或恢复会话，再跟进 NPC 对话。")
+        if not request.follow_up_confirmed:
+            raise ValueError("跟进结果与原听众范围需要 Keeper 明确确认。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        index = next((index for index, item in enumerate(session.npc_conversations) if item.record_id == record_id), None)
+        if index is None:
+            raise ValueError("找不到这个 NPC 对话记录。")
+        original = session.npc_conversations[index]
+        current_time = datetime.now(timezone.utc)
+        record = follow_up_npc_conversation(original, NpcConversationFollowUp(
+            session_id=session_id, operator_id=request.operator_id, status=request.status,
+            note=request.note, created_at=current_time,
+        ))
+        participant_ids = {participant.actor_id for participant in session.participants}
+        heard_by = [actor_id for actor_id in original.heard_by_actor_ids if actor_id in participant_ids]
+        event = self._keeper_npc_conversation_event(
+            request.operator_id, heard_by, text=f"{record.npc_name} · 对话跟进：{request.note}",
+            payload={"control_type": "follow_up_npc_conversation", "record_id": record_id, "status": request.status.value},
+            language=language, current_time=current_time,
+        )
+        session.npc_conversations[index] = record
+        self._save_keeper_npc_conversation(session, event, record_id, expected_version, language)
+        return event
+
+    @staticmethod
+    def _keeper_npc_conversation_event(
+        operator_id: str, heard_by: list[str], *, text: str, payload: dict[str, Any],
+        language: LanguagePreference, current_time: datetime,
+    ) -> SessionEvent:
+        # Freeze even an all-party audience; future arrivals did not hear this conversation.
+        return SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.SHARED_SUBSET if heard_by else VisibilityScope.KP_ONLY,
+            visible_to=heard_by, text=text, structured_payload=payload,
+            language_preference=language, created_at=current_time,
+        )
+
+    def _save_keeper_npc_conversation(
+        self, session: SessionState, event: SessionEvent, record_id: str,
+        expected_version: int, language: LanguagePreference,
+    ) -> None:
+        session.timeline.append(event)
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=event.actor_id,
+            subject_id=record_id, current_time=event.created_at,
+            details={"control_type": event.structured_payload["control_type"], "record_id": record_id},
+        )
+        session.state_version += 1
+        session.updated_at = event.created_at
+        self._save_session(session, expected_version=expected_version, reason="keeper_npc_conversation", language=language)
 
     def create_keeper_npc(
         self,

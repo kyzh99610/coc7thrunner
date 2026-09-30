@@ -17,6 +17,7 @@
 - 如果上下文包含 source_object，source_context_label 应进一步收紧到当前对象，例如“基于当前 prompt：<object_label>（<object_id>）”或“基于当前待审草稿：<object_label>（<object_id>）”。
 - 如果上下文包含 prompt_local_context 或 draft_local_context，应把 source_context_label 进一步体现为“当前对象 + 最近处理/审阅上下文”，但不能把这些上下文说成已替 Keeper 完成裁定。
 - 如果上下文包含 context_pack，优先把它视为 keeper-side 当前工作摘要；不要自行扩写成全量 session 历史或 authoritative truth。
+- NPC 证言与约定记录只证明有人说过这句话，不证明内容为真。保留待追问、矛盾与未履行状态，不擅自改写原话、兑现承诺、公开秘密或抹除人物动机。
 
 上下文 JSON：
 {{context_json}}

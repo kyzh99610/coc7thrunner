@@ -11,6 +11,7 @@ from coc_runner.application.ai_provider_contracts import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.models import ViewerRole
+from coc_runner.domain.npc_conversation import VisibleNpcConversation, npc_conversation_context_lines
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ class AiTurnContextBuilder:
             "pending_review_summary": pending_review_summary,
             "operator_snapshot_digest": _keeper_snapshot_digest(keeper_snapshot),
         }
+        _include_npc_conversations(context_payload, view_payload)
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.KEEPER.value,
@@ -155,6 +157,7 @@ class AiTurnContextBuilder:
             "own_character_state": role_scoped_projection_payload["own_character_state"],
             "recent_visible_timeline": recent_visible_timeline,
         }
+        _include_npc_conversations(context_payload, view_payload)
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.PLAYER.value,
@@ -175,6 +178,12 @@ class AiTurnContextBuilder:
             context_payload=context_payload,
             fingerprint=fingerprint,
         )
+
+
+def _include_npc_conversations(context: JsonObject, view: JsonObject) -> None:
+    records = [VisibleNpcConversation.model_validate(item) for item in view.get("visible_npc_conversations") or []]
+    if records:
+        context["npc_conversation_lines"] = npc_conversation_context_lines(records)
 
 
 def _scene_payload(view_payload: JsonObject) -> JsonObject:

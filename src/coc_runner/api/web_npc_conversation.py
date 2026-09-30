@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+
+from coc_runner.domain.npc_conversation import (
+    KIND_LABELS,
+    STATUS_LABELS,
+    NpcConversationKind,
+    NpcConversationRecord,
+    VisibleNpcConversation,
+    allowed_conversation_statuses,
+)
+
+
+def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -> str:
+    notes = (
+        [item.note for item in record.follow_ups]
+        if isinstance(record, NpcConversationRecord) else record.follow_up_notes
+    )
+    follow_ups = "".join(f"<li>{escape(note)}</li>" for note in notes)
+    return (
+        f'<p><strong>{escape(record.npc_name)} · {KIND_LABELS[record.kind]}</strong>'
+        f' <span class="tag">{STATUS_LABELS[record.status]}</span></p>'
+        f'<blockquote>{escape(record.text)}</blockquote>'
+        + (f'<details><summary>追问与核验记录（{len(notes)}）</summary><ol>{follow_ups}</ol></details>' if notes else "")
+    )
+
+
+def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -> str:
+    records = [NpcConversationRecord.model_validate(item) for item in snapshot.get("npc_conversations") or []]
+    active = snapshot.get("status") in {"active", "paused"}
+    version = int(snapshot.get("state_version") or 0)
+    operator_id = str(snapshot.get("keeper_id") or "")
+    identity_fields = (
+        f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
+        f'<input type="hidden" name="expected_state_version" value="{version}" />'
+    )
+    npc_options = "".join(
+        f'<option value="{escape(str(npc["npc_id"]), quote=True)}">{escape(str(npc["name"]))}</option>'
+        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+    )
+    creation_form = ""
+    if active and npc_options:
+        creation_form = f"""
+          <details id="keeper-record-npc-conversation"><summary>登记证言或约定</summary>
+            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations">
+              {identity_fields}
+              <label>人物<select name="npc_id" aria-label="人物" required>{npc_options}</select></label>
+              <label>类型<select name="kind" aria-label="类型"><option value="statement">证言（内容仍需核验）</option><option value="promise">约定（后续追问是否履行）</option></select></label>
+              <label>人物原话 / 约定内容<textarea name="text" maxlength="600" rows="3" required></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="publish_to_witnesses" value="true" /> 记录给当前场景中已认识此 NPC 的调查员；不勾选则仅 Keeper 可见</label>
+              <label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required /> 我确认这是人物说法，不自动核实为事实；已检查听众与秘密边界</label>
+              <button class="button-button secondary" type="submit">确认记录对话</button>
+            </form>
+          </details>
+        """
+    names = {str(actor["actor_id"]): str(actor["display_name"]) for actor in snapshot.get("participants") or []}
+    cards: list[str] = []
+    for record in reversed(records):
+        witnesses = "、".join(names[actor_id] for actor_id in record.heard_by_actor_ids if actor_id in names)
+        audience = f"原听众：{witnesses}" if witnesses else "仅 Keeper 可见（当前无原听众）"
+        follow_up_form = ""
+        if active:
+            status_options = "".join(
+                f'<option value="{status.value}" {"selected" if status == record.status else ""}>{STATUS_LABELS[status]}</option>'
+                for status in allowed_conversation_statuses(record.kind)
+            )
+            follow_up_form = f"""
+              <details><summary>追问 / 更新核验结果</summary>
+                <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations/{escape(record.record_id)}/follow-up">
+                  {identity_fields}
+                  <label>跟进状态<select name="status" aria-label="跟进状态">{status_options}</select></label>
+                  <label>证据或处理说明<textarea name="note" maxlength="600" rows="2" required></textarea></label>
+                  <label class="checkbox-row"><input type="checkbox" name="follow_up_confirmed" value="true" required /> 确认本次跟进；原话不改写，结果只通知原听众，私密记录仍仅 Keeper 可见</label>
+                  <button class="button-button secondary" type="submit">确认对话跟进</button>
+                </form>
+              </details>
+            """
+        provenance = "前案记录" if record.source_session_id != session_id else "本场记录"
+        cards.append(
+            f'<article class="list-card" data-conversation-id="{escape(record.record_id, quote=True)}">'
+            f'{_conversation_body(record)}<p class="meta-line">{provenance} · {escape(audience)}</p>'
+            f'{follow_up_form}</article>'
+        )
+    return f"""
+      <article id="keeper-npc-conversations" class="list-card">
+        <h3>NPC 证言与约定</h3>
+        <p>记住谁说过什么、有哪些待兑现的约定。核验与矛盾由 Keeper 根据证据登记；不自动揭示线索、改变人物态度或抹除动机。</p>
+        <p class="helper">原听众固定保存，晚到或另处行动的调查员不会自动获得旧对话。跨场次继续时保留记录与跟进历史。</p>
+        {creation_form}
+        <div class="card-list">{''.join(cards) or '<p class="empty">尚无登记的 NPC 对话。</p>'}</div>
+      </article>
+    """
+
+
+def render_visible_npc_conversations(records: list[dict[str, Any]]) -> str:
+    if not records:
+        return ""
+    cards = "".join(
+        f'<article class="list-card">{_conversation_body(VisibleNpcConversation.model_validate(record))}</article>'
+        for record in reversed(records)
+    )
+    return (
+        '<section class="investigator-npc-conversations"><h4>你记得的 NPC 证言与约定</h4>'
+        '<p class="helper">这里只记录你已知的人物说法，不等同已经核实的事实。</p>'
+        f'<div class="card-list">{cards}</div></section>'
+    )

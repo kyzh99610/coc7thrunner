@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
+from coc_runner.api.web_npc_conversation import (
+    render_keeper_npc_conversations,
+    render_visible_npc_conversations,
+)
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -354,6 +358,8 @@ from coc_runner.domain.models import (
     KeeperLocationStateRequest,
     KeeperNpcCreateRequest,
     KeeperCampaignNpcRecallRequest,
+    KeeperNpcConversationRequest,
+    KeeperNpcConversationFollowUpRequest,
     CampaignNpcMemory,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
@@ -20603,6 +20609,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
+            {render_keeper_npc_conversations(session_id, snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -24270,7 +24277,10 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
             </article>
             """
         )
-    return "".join(cards) or '<p class="empty">你还没有认识新的 NPC。</p>'
+    return (
+        ("".join(cards) or '<p class="empty">你还没有认识新的 NPC。</p>')
+        + render_visible_npc_conversations(view.get("visible_npc_conversations") or [])
+    )
 
 
 def _render_investigator_first_turn_human_surface(
@@ -32691,6 +32701,63 @@ async def web_app_keeper_recall_campaign_npc(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id,
             local_llm_service=local_llm_service, notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/npc-conversations", response_class=HTMLResponse)
+async def web_app_keeper_record_npc_conversation(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.record_keeper_npc_conversation(
+            session_id, _normalize_form_text(form.get("npc_id")) or "",
+            KeeperNpcConversationRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                kind=form.get("kind") or "", text=form.get("text") or "",
+                publish_to_witnesses=form.get("publish_to_witnesses") == "true",
+                record_confirmed=form.get("record_confirmed") == "true",
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="已登记 NPC 对话；原听众已固定，内容仍需核验。",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/npc-conversations/{record_id}/follow-up", response_class=HTMLResponse)
+async def web_app_keeper_follow_up_npc_conversation(
+    session_id: str, record_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.follow_up_keeper_npc_conversation(
+            session_id, record_id,
+            KeeperNpcConversationFollowUpRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                status=form.get("status") or "", note=form.get("note") or "",
+                follow_up_confirmed=form.get("follow_up_confirmed") == "true",
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="已记录对话跟进；原话与知情范围保持不变。",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

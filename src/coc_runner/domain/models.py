@@ -90,6 +90,13 @@ from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
 )
+from coc_runner.domain.npc_conversation import (
+    NpcConversationKind,
+    NpcConversationRecord,
+    NpcConversationStatus,
+    VisibleNpcConversation,
+    conversation_text,
+)
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
 
 
@@ -1292,6 +1299,9 @@ class KeeperContextPack(BaseModel):
     recent_keeper_notes: list[str] = Field(default_factory=list)
     knowledge_highlights: list[str] = Field(default_factory=list)
     open_threads: list[str] = Field(default_factory=list)
+    npc_conversation_lines: list[str] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     narrative_work_note: str | None = None
     disclaimer: str = Field(
         default="这是 keeper-side 当前工作摘要 / context pack，只用于查看与 AI copilot 输入，不是 authoritative truth。"
@@ -4016,6 +4026,9 @@ class SessionState(BaseModel):
         max_length=4,
     )
     timeline: list[SessionEvent] = Field(default_factory=list)
+    npc_conversations: list[NpcConversationRecord] = Field(
+        default_factory=list, max_length=512, exclude_if=lambda value: not value
+    )
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
@@ -4066,6 +4079,15 @@ class SessionState(BaseModel):
             return None
         normalized = value.strip()
         return normalized or None
+
+    @field_validator("npc_conversations")
+    @classmethod
+    def validate_npc_conversation_ids(
+        cls, records: list[NpcConversationRecord]
+    ) -> list[NpcConversationRecord]:
+        if len({record.record_id for record in records}) != len(records):
+            raise ValueError("NPC 对话记录 ID 不可重复。")
+        return records
 
     @field_validator("campaign_world_memory_history")
     @classmethod
@@ -4212,6 +4234,9 @@ class InvestigatorView(BaseModel):
         default_factory=dict
     )
     visible_events: list[SessionEvent]
+    visible_npc_conversations: list[VisibleNpcConversation] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     visible_draft_actions: list[DraftAction]
     visible_reviewed_actions: list[ReviewedAction]
     visible_authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
@@ -7416,6 +7441,27 @@ class KeeperCampaignNpcRecallRequest(KeeperLiveControlRequest):
         min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$"
     )
     recall_confirmed: bool
+
+
+class KeeperNpcConversationRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1)
+    kind: NpcConversationKind
+    text: str = Field(min_length=1, max_length=600)
+    publish_to_witnesses: bool = False
+    record_confirmed: bool
+
+    _normalize_text = field_validator("text")(conversation_text)
+
+
+class KeeperNpcConversationFollowUpRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1)
+    status: NpcConversationStatus
+    note: str = Field(min_length=1, max_length=600)
+    follow_up_confirmed: bool
+
+    _normalize_note = field_validator("note")(conversation_text)
 
 
 class KeeperLocationStateRequest(KeeperLiveControlRequest):
