@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Collection, Mapping, Sequence
 
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.models import (
     AuthoritativeAction,
     AuthoritativeActionSource,
@@ -102,6 +103,7 @@ def action_resolved_player_action_ids(action: AuthoritativeAction) -> tuple[str,
             KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
             KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
             KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+            KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
         }
         and action.structured_action.get("resolves_player_actions") is True
     ):

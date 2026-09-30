@@ -24,6 +24,10 @@ from coc_runner.domain.npc_conversation import (
 )
 from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
+    KeeperNpcDialogueResolutionRequest,
+)
+from coc_runner.domain.npc_dialogue import (
+    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, npc_dialogue_witnesses,
 )
 
 from coc_runner.application.check_prompt_workflow import (
@@ -21600,6 +21604,7 @@ class SessionService:
                     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
                     KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
                     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
                     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
                 }
                 and not _validated_player_resolution
@@ -25145,6 +25150,73 @@ class SessionService:
         event.structured_payload["record_id"] = record.record_id
         session.npc_conversations.append(record)
         self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
+        return event
+
+    def resolve_keeper_npc_dialogue(
+        self, session_id: str, npc_id: str, request: KeeperNpcDialogueResolutionRequest,
+    ) -> SessionEvent:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请先开始或恢复会话，再回应 NPC 提问。")
+        self._require_no_active_development_phase(session, language)
+        if not request.dialogue_confirmed:
+            raise ValueError("请由 Keeper 确认人物原话、提问和听众范围。")
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        batch = inspect_player_turn(session)
+        source = next((action for action in batch.source_actions
+                       if action.action_id == request.source_player_action_id), None)
+        if source is None:
+            raise ValueError("所选调查员声明不存在或已裁定；请刷新页面。")
+        if source.action_id in batch.pending_draft_source_ids:
+            raise ConflictError("这条提问已有待审 AI 草稿；请先审阅或退回，不能绕过审查。")
+        if (any(prompt.structured_action.get("source_player_action_id") == source.action_id
+                for prompt in pending_check_prompts(session))
+                or pending_combined_skill_check_prompts(session.authoritative_actions, target_actor_id=source.actor_id)
+                or pending_opposed_check_prompts(session.authoritative_actions, target_actor_id=source.actor_id)):
+            raise ConflictError("仍有待执行的检定请求；请先执行或由 Keeper 取消。")
+        receipts = [receipt for receipt in batch.rule_check_receipts
+                    if receipt.structured_action.get("source_player_action_id") == source.action_id]
+        for receipt in receipts:
+            if self._rule_check_receipt_has_open_push_workflow(session, base_receipt_action_id=str(
+                receipt.structured_action.get("rule_check_receipt_action_id") or receipt.action_id,
+            )):
+                raise ConflictError("孤注一掷尚未结束；不能先用对话关闭检定。")
+        heard_by = npc_dialogue_witnesses(session, source, npc_id)
+        if len(session.npc_conversations) >= 512:
+            raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
+        npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
+        now = datetime.now(timezone.utc)
+        record_id = f"npc-conversation-{uuid4().hex}"
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=heard_by,
+            text=f"{npc.name} 回应 · {KIND_LABELS[request.kind]}：{request.text}",
+            structured_action={
+                "type": KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
+                "control_type": "resolve_npc_dialogue", "resolves_player_actions": True,
+                "source_player_action_ids": [source.action_id], "source_actor_id": source.actor_id,
+                "npc_id": npc_id, "npc_conversation_record_id": record_id,
+                "rule_check_receipt_action_ids": [receipt.action_id for receipt in receipts],
+                "keeper_decided": True,
+            }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        # Recording speech closes only this declaration; it cannot trigger scene/clue effects.
+        event = self._append_authoritative_fact(session=session, authoritative_action=action,
+                                                event_type=EventType.MANUAL_ACTION, current_time=now)
+        session.npc_conversations.append(NpcConversationRecord(
+            record_id=record_id, npc_id=npc_id, npc_name=npc.name, kind=request.kind, text=request.text,
+            source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
+            source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
+        ))
+        self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=record_id, current_time=now,
+            details={"control_type": "resolve_npc_dialogue", "record_id": record_id,
+                     "source_player_action_id": source.action_id})
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_npc_dialogue_resolved", language=language)
         return event
 
     def follow_up_keeper_npc_conversation(

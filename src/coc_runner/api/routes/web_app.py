@@ -9,8 +9,10 @@ from coc_runner.api.web_npc_conversation import (
     render_npc_conversation_action_reference,
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
+from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
+    KeeperNpcDialogueResolutionRequest,
 )
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
@@ -23937,6 +23939,7 @@ def _render_investigator_turn_status(
                 KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
                 KEEPER_NARRATION_ACTION_TYPE,
                 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
                 KEEPER_SCENE_TRANSITION_ACTION_TYPE,
             }
             and (event.get("structured_payload") or {}).get(
@@ -32751,6 +32754,26 @@ async def web_app_keeper_record_npc_conversation(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/npc-dialogue-resolution", response_class=HTMLResponse)
+async def web_app_keeper_resolve_npc_dialogue(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
+            operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
+            source_player_action_id=form.get("source_player_action_id") or "",
+            kind=form.get("kind") or "", text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
+        ))
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice="NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/npc-conversations/{record_id}/follow-up", response_class=HTMLResponse)

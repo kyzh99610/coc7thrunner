@@ -3,6 +3,9 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.models import SessionState
+from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     STATUS_LABELS,
@@ -110,10 +113,60 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         <h3>NPC 证言与约定</h3>
         <p>记住谁说过什么、有哪些待兑现的约定。核验与矛盾由 Keeper 根据证据登记；不自动揭示线索、改变人物态度或抹除动机。</p>
         <p class="helper">原听众固定保存，晚到或另处行动的调查员不会自动获得旧对话。跨场次继续时保留记录与跟进历史。</p>
+        {render_keeper_npc_dialogue(session_id, snapshot)}
         {creation_form}
         <div class="card-list">{''.join(cards) or '<p class="empty">尚无登记的 NPC 对话。</p>'}</div>
       </article>
     """
+
+
+def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str:
+    if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("authoritative_actions"):
+        return ""
+    session = SessionState.model_validate(snapshot)
+    batch = inspect_player_turn(session)
+    names = {actor.actor_id: actor.display_name for actor in session.participants}
+    cards: list[str] = []
+    for source in batch.source_actions:
+        options: list[str] = []
+        referenced_npc = (source.structured_action.get("npc_conversation_reference") or {}).get("npc_id")
+        for npc in session.scenario.npcs:
+            try:
+                witnesses = npc_dialogue_witnesses(session, source, npc.npc_id)
+            except ValueError:
+                continue
+            label = f'{npc.name}（听众：{"、".join(names[actor] for actor in witnesses)}）'
+            options.append(f'<option value="{escape(npc.npc_id, quote=True)}" {"selected" if npc.npc_id == referenced_npc else ""}>{escape(label)}</option>')
+        if not options:
+            continue
+        if source.action_id in batch.pending_draft_source_ids:
+            response_form = '<p class="helper">这条声明已有待审 AI 草稿；请先审阅或退回草稿。</p>'
+        else:
+            response_form = f"""
+              <form class="form-stack npc-dialogue-response-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-dialogue-resolution">
+                <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{session.state_version}" />
+                <input type="hidden" name="source_player_action_id" value="{escape(source.action_id, quote=True)}" />
+                <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
+                <label>回答类型<select name="kind" aria-label="回答类型"><option value="statement">证言（原话仍需核验）</option><option value="promise">约定（等待后续履行）</option></select></label>
+                <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
+                <label class="checkbox-row"><input type="checkbox" name="dialogue_confirmed" value="true" required /> 我已核对提问、规则结果与听众；记录原话并结束这条声明，不改变人物动机或公开其他秘密</label>
+                <button class="button-button secondary" type="submit">确认回答并结束提问</button>
+              </form>
+            """
+        cards.append(
+            f'<article class="list-card npc-dialogue-question" data-source-action-id="{escape(source.action_id, quote=True)}">'
+            f'<h4>{escape(names[source.actor_id])} 的待裁定声明</h4><blockquote>{escape(source.text)}</blockquote>'
+            f'{render_npc_conversation_action_reference(source.structured_action)}{response_form}</article>'
+        )
+    if not cards:
+        return ""
+    return (
+        '<section id="keeper-npc-dialogue"><h4>回应待裁定的 NPC 提问</h4>'
+        '<p class="helper">只在这条声明确实是在与 NPC 交谈时使用。回答与新证言一次保存，玩家可继续追问；不自动揭示线索或改变态度。'
+        '听众取提问原范围与当前在场知情者的交集。已有检定结果不改写，未完成的检定须先处理。</p>'
+        f'<div class="card-list">{"".join(cards)}</div></section>'
+    )
 
 
 def render_visible_npc_conversations(

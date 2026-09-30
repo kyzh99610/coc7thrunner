@@ -7471,6 +7471,17 @@ class KeeperNpcConversationFollowUpRequest(KeeperLiveControlRequest):
     _normalize_note = field_validator("note")(conversation_text)
 
 
+class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1)
+    source_player_action_id: str = Field(min_length=1, max_length=80)
+    kind: NpcConversationKind
+    text: str = Field(min_length=1, max_length=600)
+    dialogue_confirmed: bool
+
+    _normalize_text = field_validator("text")(conversation_text)
+
+
 class InvestigatorNpcConversationShareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     actor_id: str = Field(min_length=1, max_length=80)
