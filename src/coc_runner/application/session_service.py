@@ -1659,6 +1659,19 @@ class SessionService:
             viewer_role=viewer_role,
         )
 
+    def get_investigator_workspace(
+        self, session_id: str, *, viewer_id: str,
+    ) -> tuple[SessionState, InvestigatorView]:
+        """Read workflow and visible content from the same immutable repository load."""
+        session = self._load_session(session_id, language=self.default_language)
+        self._validate_viewer(
+            session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR,
+            language=session.language_preference,
+        )
+        return session, self._build_session_view(
+            session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR,
+        )
+
     def export_session(
         self,
         session_id: str,

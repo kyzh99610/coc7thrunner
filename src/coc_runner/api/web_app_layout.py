@@ -7865,6 +7865,7 @@ def render_scenario_scaffold_manual_review_milestone_closure_markdown(
 
 
 WEB_APP_SHELL_STYLES = """
+[hidden] { display: none !important; }
 :root {
   color-scheme: light;
   --bg: #f3ece0;
@@ -9906,6 +9907,7 @@ def render_web_app_shell(
     sidebar_html: str,
     body_html: str,
     status_code: int = 200,
+    page_script: str = "",
 ) -> HTMLResponse:
     html = f"""
     <!doctype html>
@@ -9921,7 +9923,7 @@ def render_web_app_shell(
           <aside class="sidebar">{sidebar_html}</aside>
           <main class="content">{body_html}</main>
         </div>
-        <script>{WEB_APP_SHELL_SCRIPT}</script>
+        <script>{WEB_APP_SHELL_SCRIPT}\n{page_script}</script>
       </body>
     </html>
     """

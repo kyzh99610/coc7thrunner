@@ -1,0 +1,190 @@
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const { script, scenario } = JSON.parse(fs.readFileSync(0, "utf8"));
+
+// A small DOM double exercises the shipped script, without a browser or HTTP server.
+class Node {
+  constructor(id = "") {
+    Object.assign(this, { id, dataset: {}, attributes: [], children: [], listeners: {},
+      textContent: "", hidden: false, disabled: false, readOnly: false, labels: [], type: "text" });
+  }
+  get childNodes() { return this.children; }
+  append(...nodes) { for (const node of nodes) node.parent = this; this.children.push(...nodes); }
+  replaceChildren(...nodes) { for (const node of nodes) node.parent = this; this.children = nodes; }
+  addEventListener(type, callback) { (this.listeners[type] ||= []).push(callback); }
+  async fire(type, event = {}) {
+    for (const callback of this.listeners[type] || []) await callback(event);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  }
+  setAttribute(name, value) { this[name] = value; }
+  getAttribute(name) { return this[name] || null; }
+  querySelectorAll(selector) {
+    const flat = this.children.flatMap(node => [node, ...node.querySelectorAll("*")]);
+    if (selector === "*") return flat;
+    if (selector === "form input, form textarea, form select") return flat.filter(node => node.form);
+    if (selector === "[data-live-draft-action]") return flat.filter(node => node.dataset.liveDraftAction);
+    if (selector === "details[open][id]") return [];
+    if (selector === "form") return flat.filter(node => node instanceof Form);
+    return [];
+  }
+  querySelector(selector) {
+    if (selector.startsWith("#")) return this.querySelectorAll("*").find(node => node.id === selector.slice(1)) || null;
+    return this.querySelectorAll(selector)[0] || null;
+  }
+  contains(node) { return this.querySelectorAll("*").includes(node); }
+  cloneNode() { const node = new Node(this.id); node.textContent = this.textContent; return node; }
+  replaceWith(node) { this.parent.children[this.parent.children.indexOf(this)] = node; node.parent = this.parent; }
+  scrollIntoView() {}
+  dispatchEvent() {}
+}
+class Form extends Node {}
+class Textarea extends Node {}
+class Details extends Node {}
+const origin = "http://127.0.0.1:8876";
+const path = "/app/sessions/session-1/investigator/player-1";
+
+function build(version, { draft = "", retain = false, form = true, confirmation = false } = {}) {
+  const root = new Node("investigator-live-workspace");
+  root.dataset = { session: "session-1", viewer: "player-1", version: String(version), preserveDraft: "false" };
+  for (const id of ["investigator-live-reading", "investigator-live-character"]) {
+    const node = new Node(id); node.textContent = "visible revision " + version; node.parent = root; root.append(node);
+  }
+  if (form) {
+    const action = new Form(); action.action = origin + path + "/action";
+    const text = new Textarea("action-text");
+    Object.assign(text, { name: "action_text", value: draft, selectionStart: 4, form: action });
+    text.dataset.liveRetain = String(retain);
+    const checkbox = new Node(); Object.assign(checkbox, { name: "confirmed", type: "checkbox", checked: confirmation, form: action });
+    action.append(text, checkbox); root.append(action);
+  }
+  return root;
+}
+
+function setup({ actionUrl = false, recovered = false } = {}) {
+  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered });
+  const document = new Node(); document.hidden = false; document.activeElement = null;
+  const window = new Node(); const controls = new Node("investigator-live-controls");
+  controls.dataset.liveUrl = path + "/live";
+  const fixed = new Map([workspace, controls, ...["status", "check", "apply", "pause", "drafts", "retained"]
+    .map(name => new Node("investigator-live-" + name))].map(node => [node.id, node]));
+  document.getElementById = id => fixed.get(id) || workspace.querySelector("#" + id);
+  let nextRoot = build(2), response = null, calls = 0, requests = [];
+  let release = null, deferred = false;
+  const jobs = new Map(); let nextId = 0;
+  document.createElement = tag => {
+    if (tag !== "template") { const node = tag === "textarea" ? new Textarea() : new Node(); node.focus = () => { document.activeElement = node; }; return node; }
+    return { set innerHTML(_) {}, content: {
+      querySelector: selector => selector === "#investigator-live-workspace" ? nextRoot : null,
+      querySelectorAll: () => [],
+    } };
+  };
+  workspace.querySelectorAll("*").forEach(node => { node.focus = () => { document.activeElement = node; }; });
+  nextRoot.querySelectorAll("*").forEach(node => { node.focus = () => { document.activeElement = node; }; });
+  const context = { document, window, location: { origin, href: origin + path + (actionUrl ? "/action" : "") },
+    URL, AbortController, HTMLTextAreaElement: Textarea, HTMLFormElement: Form, HTMLDetailsElement: Details,
+    Event: class {},
+    setTimeout: (callback, delay) => { const id = ++nextId; jobs.set(id, { callback, delay }); return id; },
+    clearTimeout: id => jobs.delete(id),
+    fetch: async (url, options) => {
+      calls++; requests.push({ url: String(url), options });
+      if (deferred) await new Promise(resolve => { release = resolve; });
+      return response || { status: 200, ok: true, headers: { get: () => "application/json" },
+        json: async () => ({ session_id: "session-1", viewer_id: "player-1", state_version: Number(nextRoot.dataset.version),
+          changed: true, read_only: true, html: "scoped workspace" }) };
+    },
+  };
+  vm.runInNewContext(script, context, { timeout: 1000 });
+  return { workspace, document, jobs, requests, window,
+    node: name => fixed.get("investigator-live-" + name),
+    text: () => workspace.querySelector("#action-text"),
+    setRoot: root => { nextRoot = root; root.querySelectorAll("*").forEach(node => { node.focus = () => { document.activeElement = node; }; }); },
+    setResponse: value => { response = value; }, setDeferred: value => { deferred = value; }, release: () => release(),
+    calls: () => calls,
+    tick: async delay => { const job = [...jobs].find(([, value]) => value.delay === delay); assert.ok(job, "scheduled timer"); jobs.delete(job[0]); await job[1].callback(); },
+    submit: async () => { const event = { target: workspace.children.find(node => node instanceof Form), prevented: false,
+      preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} }; await document.fire("submit", event); return event; },
+  };
+}
+
+const cases = {
+  async dirty() {
+    const env = setup(); const text = env.text(); text.value = "unsent investigation";
+    env.document.activeElement = text;
+    await env.tick(5000);
+    assert.equal(env.text(), text); assert.equal(text.value, "unsent investigation");
+    assert.equal(text.selectionStart, 4); assert.equal(env.document.activeElement, text);
+    assert.equal(env.workspace.dataset.version, "1");
+    assert.equal(env.workspace.querySelector("#investigator-live-reading").textContent, "visible revision 2");
+    assert.equal(env.workspace.querySelector("#investigator-live-character").textContent, "visible revision 2");
+    assert.equal((await env.submit()).prevented, true);
+    await env.node("apply").fire("click");
+    assert.equal(env.workspace.dataset.version, "2"); assert.equal(env.text().value, "");
+    const card = env.node("drafts").children[0];
+    assert.equal(card.children[0].children[0].value, "unsent investigation");
+    await card.children[1].fire("click"); assert.equal(env.text().value, "unsent investigation");
+    assert.equal(env.calls(), 1); assert.equal(env.requests[0].options.method, "GET");
+    await card.children[2].fire("click"); assert.equal(env.node("retained").hidden, true);
+  },
+  async focus_and_clean() {
+    const clean = setup(); await clean.tick(5000); assert.equal(clean.workspace.dataset.version, "2");
+    const focused = setup(); focused.document.activeElement = focused.text();
+    await focused.tick(5000); assert.equal(focused.workspace.dataset.version, "1");
+    assert.equal(focused.node("apply").hidden, false);
+  },
+  async recovered_post() {
+    const env = setup({ actionUrl: true, recovered: true }); await env.tick(5000);
+    assert.equal(env.calls(), 1); assert.equal(env.workspace.dataset.version, "1");
+    await env.node("apply").fire("click");
+    assert.equal(env.node("drafts").children[0].children[0].children[0].value, "recovered draft");
+    const readonly = setup({ actionUrl: true });
+    const draft = new Textarea(); draft.value = "unsent error-page text"; draft.readOnly = true;
+    draft.dataset = { liveDraftAction: path + "/action", liveDraftName: "action_text" };
+    readonly.workspace.append(draft); readonly.workspace.dataset.preserveDraft = "true";
+    await readonly.tick(5000); await readonly.node("apply").fire("click");
+    assert.equal(readonly.node("drafts").children[0].children[0].children[0].value, "unsent error-page text");
+  },
+  async parameters_and_pause() {
+    const env = setup(); env.text().value = "waiting draft";
+    env.workspace.children.find(node => node instanceof Form).children[1].checked = true;
+    env.setRoot(build(2, { form: false })); await env.tick(5000); await env.node("apply").fire("click");
+    assert.equal(env.text(), null); assert.equal(env.node("drafts").children.length, 2);
+    env.setRoot(build(3)); await env.node("check").fire("click"); await env.node("apply").fire("click");
+    assert.equal(env.workspace.children.find(node => node instanceof Form).children[1].checked, false);
+    await env.node("drafts").children[0].children[1].fire("click"); assert.equal(env.text().value, "waiting draft");
+  },
+  async authorization_and_invalid_scope() {
+    const env = setup(); env.text().value = "private draft";
+    env.setResponse({ status: 403 }); await env.tick(5000);
+    assert.equal(env.node("check").disabled, true); assert.equal((await env.submit()).prevented, true);
+    assert.equal(env.text().value, "private draft"); assert.equal(env.jobs.size, 0);
+    const invalid = setup(); invalid.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "other-session", viewer_id: "player-1", read_only: true, changed: true }) });
+    await invalid.tick(5000); assert.equal(invalid.workspace.dataset.version, "1");
+    for (let i = 0; i < 3; i++) await invalid.node("check").fire("click");
+    assert.equal(invalid.jobs.size, 0); assert.equal(invalid.node("pause").textContent, "继续同步");
+  },
+  async foreground_single_flight() {
+    const env = setup(); env.setDeferred(true);
+    const flight = env.node("check").fire("click");
+    await env.node("check").fire("click"); assert.equal(env.calls(), 1);
+    env.document.hidden = true; await env.document.fire("visibilitychange");
+    assert.equal(env.requests[0].options.signal.aborted, true);
+    env.release(); await flight; await env.document.fire("settled");
+    assert.equal(env.workspace.dataset.version, "1"); assert.equal(env.jobs.size, 0);
+    env.setDeferred(false); env.document.hidden = false; await env.document.fire("visibilitychange");
+    assert.equal(env.calls(), 2); assert.equal(env.workspace.dataset.version, "2");
+    await env.window.fire("pagehide"); assert.equal(env.jobs.size, 0);
+  },
+  async bounded() {
+    const env = setup();
+    env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true, state_version: 1, changed: false }) });
+    for (let i = 0; i < 720; i++) await env.tick(5000);
+    assert.equal(env.calls(), 720); assert.equal(env.jobs.size, 0);
+    assert.equal(env.node("pause").textContent, "继续同步");
+    await env.node("check").fire("click"); assert.equal(env.calls(), 721);
+  },
+};
+if (!cases[scenario]) throw new Error("Unknown script scenario");
+cases[scenario]().then(() => console.log(scenario + " passed")).catch(error => { console.error(error); process.exitCode = 1; });

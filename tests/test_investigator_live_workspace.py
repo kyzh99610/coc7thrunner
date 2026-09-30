@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+from copy import copy
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import shutil
+import subprocess
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.api.local_web_trust import session_role_cookie_name
+from coc_runner.domain.models import (
+    PlayerActionRequest, ManualActionRequest, VisibilityScope,
+    UpdateSessionLifecycleRequest, SessionStatus, RollbackRequest,
+)
+from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest
+from tests.test_keeper_supervised_campaign_world_memory import _start_source, SOURCE_ID, KEEPER_ID
+from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+
+
+@pytest.mark.parametrize("scenario", [
+    "dirty", "focus_and_clean", "recovered_post", "parameters_and_pause",
+    "authorization_and_invalid_scope", "foreground_single_flight", "bounded",
+])
+def test_shipped_live_script_behavior(scenario: str) -> None:
+    from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Optional Node runtime unavailable for isolated JavaScript behavior tests")
+    result = subprocess.run(
+        [node, str(Path(__file__).parent / "js" / "investigator_live.test.cjs")],
+        input=json.dumps({"script": INVESTIGATOR_LIVE_SCRIPT, "scenario": scenario}),
+        capture_output=True, text=True, encoding="utf-8", timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _url(actor: str = "investigator-1") -> str:
+    return f"/app/sessions/{SOURCE_ID}/investigator/{actor}/live"
+
+
+@contextmanager
+def _role(client: TestClient, role: str):
+    key = session_role_cookie_name(SOURCE_ID)
+    old = [copy(cookie) for cookie in client.cookies.jar if cookie.name == key]
+    if old:
+        del client.cookies[key]
+    access = client.app.state.session_role_access
+    client.cookies.set(key, f"{role}.{access.code_for(SOURCE_ID, role)}", domain="testserver.local")
+    try:
+        yield
+    finally:
+        if any(cookie.name == key for cookie in client.cookies.jar):
+            del client.cookies[key]
+        for cookie in old:
+            client.cookies.jar.set_cookie(cookie)
+
+
+def _get(client: TestClient, actor: str = "investigator-1", **kwargs):
+    with _role(client, actor):
+        return client.get(_url(actor), **kwargs)
+
+
+@pytest.mark.parametrize("players", [1, 2, 3, 4])
+def test_live_poll_is_scoped_readonly_and_does_not_write(client: TestClient, players: int) -> None:
+    _start_source(client, participant_count=players)
+    service = client.app.state.session_service
+    before = service.snapshot_session(SOURCE_ID)
+    response = _get(client)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["read_only"] is True and data["changed"] is True
+    assert data["viewer_id"] == "investigator-1" and data["session_id"] == SOURCE_ID
+    assert data["state_version"] == before["state_version"]
+    assert 'id="investigator-live-reading"' in data["html"]
+    assert 'id="investigator-first-turn-surface"' in data["html"]
+    assert 'id="investigator-live-workspace"' in data["html"]
+    assert "<script" not in data["html"] and "http://" not in data["html"]
+    assert response.headers["cache-control"] == "no-store" and response.headers["vary"] == "Cookie"
+    repeat = _get(client, params={"since": data["state_version"]})
+    assert repeat.json() == {key: value for key, value in data.items() if key != "html"} | {"changed": False}
+    assert service.snapshot_session(SOURCE_ID) == before
+
+
+def test_update_after_review_contains_new_result_but_not_pending_draft(client: TestClient) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    old = _get(client).json()
+    source = service.submit_player_action(SOURCE_ID, PlayerActionRequest(
+        actor_id="investigator-1", action_text="我询问目击者。", expected_state_version=old["state_version"],
+    )).authoritative_action
+    from coc_runner.domain.models import KPDraftRequest, ReviewDraftRequest
+    draft = service.submit_kp_draft(SOURCE_ID, KPDraftRequest(
+        prompt="尚未公开的候选结果，不可视作已经裁定。",
+        draft_text="已批准的回答：船员听见两次钟声。",
+        structured_action={"type": "keeper_narration", "source_player_action_ids": [source.action_id], "resolves_player_actions": True},
+        visibility_scope=VisibilityScope.PUBLIC,
+    )).draft_action
+    pending = _get(client).json()
+    assert "已批准的回答：船员听见两次钟声。" not in pending["html"]
+    service.review_draft_action(SOURCE_ID, draft.draft_id, ReviewDraftRequest(
+        reviewer_id=KEEPER_ID, decision="approve", expected_state_version=pending["state_version"],
+    ))
+    approved = _get(client, params={"since": pending["state_version"]}).json()
+    assert approved["changed"] is True
+    assert "已批准的回答：船员听见两次钟声。" in approved["html"]
+    assert "尚未公开的候选结果" not in approved["html"]
+
+
+def test_private_messages_and_notebooks_never_cross_live_role_views(client: TestClient) -> None:
+    _start_source(client, participant_count=4)
+    service = client.app.state.session_service
+    for actor in ["investigator-1", "investigator-2"]:
+        service.save_investigator_notebook(SOURCE_ID, InvestigatorNotebookRequest(
+            actor_id=actor, expected_state_version=service.snapshot_session(SOURCE_ID)["state_version"],
+            title=f"{actor} 的秘密猜想", text=f"PRIVATE-{actor}-NOTE",
+        ))
+    for scope, visible, text in [(VisibilityScope.KP_ONLY, [], "KEEPER-ONLY-SECRET"),
+                                 (VisibilityScope.SHARED_SUBSET, ["investigator-1"], "PRIVATE-WITNESS-ANSWER")]:
+        service.submit_manual_action(SOURCE_ID, ManualActionRequest(
+            operator_id=KEEPER_ID, action_text=text, visibility_scope=scope, visible_to=visible,
+            expected_state_version=service.snapshot_session(SOURCE_ID)["state_version"],
+        ))
+    for actor in ["investigator-1", "investigator-2", "investigator-3", "investigator-4"]:
+        html = _get(client, actor).json()["html"]
+        assert "KEEPER-ONLY-SECRET" not in html
+        assert ("PRIVATE-WITNESS-ANSWER" in html) is (actor == "investigator-1")
+        for owner in ["investigator-1", "investigator-2"]:
+            assert (f"PRIVATE-{owner}-NOTE" in html) is (actor == owner)
+
+
+@pytest.mark.parametrize("since", ["0", "-1", "NaN", "9007199254740992"])
+def test_bad_revision_rejected_without_mutation(client: TestClient, since: str) -> None:
+    _start_source(client)
+    before = client.app.state.session_service.snapshot_session(SOURCE_ID)
+    assert _get(client, params={"since": since}).status_code == 422
+    assert client.app.state.session_service.snapshot_session(SOURCE_ID) == before
+
+
+def test_identity_and_cross_site_fail_closed(client: TestClient) -> None:
+    _start_source(client)
+    with _role(client, "investigator-2"):
+        assert client.get(_url()).status_code == 403
+    with _role(client, "investigator-1"):
+        assert client.get(_url(), headers={"sec-fetch-site": "cross-site"}).status_code == 403
+        assert client.get(_url("outsider")).status_code == 403
+    assert client.get(_url("outsider")).status_code == 404  # Keeper still gets only a player projection.
+    assert client.get("/app/sessions/session-unknown/investigator/investigator-1/live").status_code == 404
+
+
+def test_network_roles_require_actual_invite_and_query_cannot_elevate_view(client: TestClient) -> None:
+    _start_source(client)
+    app = client.app
+    access = app.state.session_role_access
+    with _network_client(app) as player, _network_client(app) as stranger:
+        assert stranger.get(_url()).status_code == 403
+        player.get(f"/app/sessions/{SOURCE_ID}/join")
+        joined = player.post(f"/app/sessions/{SOURCE_ID}/join", data={"code": access.code_for(SOURCE_ID, "investigator-1")},
+                             headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert joined.status_code == 303
+        assert player.get(_url(), params={"viewer_role": "keeper", "viewer_id": "investigator-2"}).status_code == 200
+        assert player.get(_url("investigator-2")).status_code == 403
+        assert player.get(_url(), headers={"host": "external.example"}).status_code == 403
+
+
+def test_poll_uses_one_repository_snapshot(client: TestClient, monkeypatch) -> None:
+    _start_source(client)
+    repository = client.app.state.session_service.repository
+    original = repository.get
+    loads = []
+    def get(session_id: str):
+        loads.append(session_id)
+        return original(session_id)
+    monkeypatch.setattr(repository, "get", get)
+    assert _get(client).status_code == 200
+    assert loads == [SOURCE_ID]
+
+
+def test_lifecycle_and_rollback_refresh_without_resurrecting_old_state(client: TestClient) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    initial = _get(client).json()
+    service.update_keeper_session_lifecycle(SOURCE_ID, UpdateSessionLifecycleRequest(
+        operator_id=KEEPER_ID, target_status=SessionStatus.PAUSED, expected_state_version=initial["state_version"],
+    ))
+    paused = _get(client, params={"since": initial["state_version"]}).json()
+    assert paused["changed"] and "本局已暂停" in paused["html"]
+    service.rollback_session(SOURCE_ID, RollbackRequest(target_version=initial["state_version"]))
+    restored = _get(client, params={"since": paused["state_version"]}).json()
+    assert restored["changed"] and "本局已暂停" not in restored["html"]
+
+
+def test_xss_is_escaped_in_live_html_and_page_has_no_external_assets(client: TestClient) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    payload = '</textarea><script>alert(1)</script><img src=x onerror="alert(2)">'
+    service.submit_player_action(SOURCE_ID, PlayerActionRequest(actor_id="investigator-1", action_text=payload))
+    data = _get(client).json()
+    assert "&lt;script&gt;" in data["html"]
+    assert "<script" not in data["html"] and "<img" not in data["html"]
+    page = client.get(_url().removesuffix("/live")).text
+    assert 'id="investigator-live-controls"' in page
+    assert 'method: "GET"' in page and "checksRemaining = 720" in page
+    assert "localStorage" not in page and "sessionStorage" not in page
+    assert "<script src=" not in page and "<img" not in page
+    assert "<noscript>" in page
+
+
+def test_action_submission_race_keeps_unsent_text_without_retry_or_storage(client: TestClient) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    old = service.snapshot_session(SOURCE_ID)
+    service.update_keeper_session_lifecycle(SOURCE_ID, UpdateSessionLifecycleRequest(
+        operator_id=KEEPER_ID, target_status=SessionStatus.PAUSED, expected_state_version=old["state_version"],
+    ))
+    before = service.snapshot_session(SOURCE_ID)
+    text = '</textarea><script>alert("never")</script>我仍想核对脚印。'
+    with _role(client, "investigator-1"):
+        response = client.post(_url().removesuffix("/live") + "/action", data={
+            "action_text": text, "expected_state_version": str(old["state_version"]), "keep_action_draft": "true",
+        }, follow_redirects=False)
+    assert response.status_code == 409
+    assert "这次行动没有提交" in response.text and 'aria-label="未提交的行动文字"' in response.text
+    assert "原行动文字已保留，请核对最新情况后重新决定" in response.text
+    assert "&lt;script&gt;" in response.text and '<script>alert("never")</script>' not in response.text
+    assert 'data-preserve-draft="true"' in response.text
+    assert 'location.pathname + "/live"' not in response.text
+    assert 'encodeURIComponent(identity.session)' in response.text
+    assert service.snapshot_session(SOURCE_ID) == before
+
+
+def test_locked_withdrawal_reason_remains_available_to_explicit_update() -> None:
+    from coc_runner.api.web_player_declaration import render_declaration_withdrawal
+
+    html = render_declaration_withdrawal(SOURCE_ID, "investigator-1", {"player_turn_status": {}}, draft_reason="还未核对目击证词。")
+    assert 'data-live-draft-name="reason"' in html and 'readonly' in html
+    assert 'data-live-draft-action="/app/sessions/' in html
+    assert '<form' not in html
+
+
+def test_single_snapshot_load_keeps_web_render_race_free(client: TestClient, monkeypatch) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Player web reads must not reload a separate Keeper snapshot")
+    monkeypatch.setattr(service, "get_keeper_workspace", forbidden)
+    assert client.get(_url().removesuffix("/live")).status_code == 200
+    assert _get(client).status_code == 200

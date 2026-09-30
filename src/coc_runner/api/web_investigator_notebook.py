@@ -39,9 +39,9 @@ def _form(
     return f"""
       <form class="form-stack investigator-notebook-form" method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(actor_id, quote=True)}/notebook{suffix}">
         <input type="hidden" name="expected_state_version" value="{version}" />
-        <label>笔记标题<input name="title" aria-label="笔记标题" maxlength="80" required value="{escape(title, quote=True)}" /></label>
-        <label>笔记内容<textarea name="text" aria-label="笔记内容" maxlength="1200" rows="4" required>{escape(text)}</textarea></label>
-        <label>个人跟进状态<select name="status" aria-label="个人跟进状态">{options}</select></label>
+        <label>笔记标题<input name="title" aria-label="笔记标题" {('data-live-retain="true"' if draft is not None else '')} maxlength="80" required value="{escape(title, quote=True)}" /></label>
+        <label>笔记内容<textarea name="text" aria-label="笔记内容" {('data-live-retain="true"' if draft is not None else '')} maxlength="1200" rows="4" required>{escape(text)}</textarea></label>
+        <label>个人跟进状态<select name="status" aria-label="个人跟进状态" {('data-live-retain="true"' if draft is not None else '')}>{options}</select></label>
         <button class="button-button secondary" type="submit">{'保存修订（保留旧版本）' if entry else '保存笔记（不提交行动）'}</button>
       </form>
     """

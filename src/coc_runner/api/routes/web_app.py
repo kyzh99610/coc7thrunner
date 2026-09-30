@@ -5,6 +5,9 @@ from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest,
 )
 from coc_runner.api.web_player_declaration import render_declaration_withdrawal
+from coc_runner.api.web_investigator_live import (
+    INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
+)
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
@@ -40,7 +43,7 @@ from typing import Any, Callable, Mapping, TypedDict
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -23804,6 +23807,7 @@ def _render_investigator_free_action_form(
         return f'<p class="empty">{escape(block_reason)}</p>'
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack">
+        <input type="hidden" name="keep_action_draft" value="true" />
         <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
         {
             f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
@@ -23818,7 +23822,7 @@ def _render_investigator_free_action_form(
         <label>
           <strong>你这一轮要做什么？</strong>
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
-          <textarea name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
+          <textarea id="investigator-action-text" name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
         {render_npc_conversation_action_selector(npc_conversations or [])}
         <button class="button-button" type="submit">提交行动给 Keeper</button>
@@ -24576,6 +24580,8 @@ def _render_investigator_workspace_page(
     action_result: dict[str, Any] | None = None,
     notebook_draft: dict[str, str] | None = None,
     withdrawal_draft_reason: str | None = None,
+    action_draft_text: str | None = None,
+    fragment_only: bool = False,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -24705,6 +24711,7 @@ def _render_investigator_workspace_page(
             "提交行动不会自动调用 provider"
             "</div>"
         )
+        + '<div id="investigator-live-reading">'
         + completed_notice
         + _render_investigator_attendance_status(viewer_id=viewer_id, view=view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"))
@@ -24717,6 +24724,8 @@ def _render_investigator_workspace_page(
             view=view,
         )
         + _render_investigator_location_states(view)
+        + '</div>'
+        + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text)
         + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
         + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft)
         + f"""
@@ -24729,7 +24738,7 @@ def _render_investigator_workspace_page(
                   <p>HP / SAN / MP / 伤势状态必须常驻，而不是埋在长表单后面。</p>
                 </div>
               </div>
-              {_character_snapshot(participant, own_character_state)}
+              <div id="investigator-live-character">{_character_snapshot(participant, own_character_state)}</div>
               {_render_investigator_check_reference(attributes=attribute_options, skills=skill_options)}
               <ul class="meta-list">
                 <li>当前场景：{escape(str(current_scene.get('title') or '未知场景'))}</li>
@@ -24968,6 +24977,13 @@ def _render_investigator_workspace_page(
         </section>
         """
     )
+    body = (
+        f'<div id="investigator-live-workspace" data-session="{escape(session_id, quote=True)}" '
+        f'data-viewer="{escape(viewer_id, quote=True)}" data-version="{int(view["state_version"])}" '
+        f'data-preserve-draft="{str(detail is not None or notebook_draft is not None or withdrawal_draft_reason is not None or action_draft_text is not None).lower()}">{body}</div>'
+    )
+    if fragment_only:
+        return HTMLResponse(body)
     return render_web_app_shell(
         title=f"{viewer_name} - 调查员工作区",
         sidebar_html=_render_sidebar(
@@ -24975,7 +24991,8 @@ def _render_investigator_workspace_page(
             session_snapshot=sidebar_snapshot,
             active_viewer_id=viewer_id,
         ),
-        body_html=body,
+        body_html=render_investigator_live_controls(session_id, viewer_id) + body,
+        page_script=INVESTIGATOR_LIVE_SCRIPT,
     )
 
 
@@ -26937,6 +26954,23 @@ def _render_experimental_ai_demo_live_playthrough_from_service(
     )
 
 
+def _load_investigator_web_view(service: SessionService, session_id: str, viewer_id: str) -> dict[str, Any]:
+    session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
+    view = scoped_view.model_dump(mode="json")
+    view["player_turn_status"] = _player_turn_status_payload(session, viewer_id=viewer_id)
+    if (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
+        round_batch = inspect_fog_harbor_demo_round(session)
+        view["demo_round_status"] = {
+            "round_number": round_batch.round_number,
+            "submitted_count": len(round_batch.submitted_actor_ids),
+            "participant_count": len(round_batch.submitted_actor_ids) + len(round_batch.waiting_actor_ids),
+            "own_submitted": viewer_id in round_batch.submitted_actor_ids,
+            "keeper_review_in_progress": round_batch.pending_draft,
+            "round_token": build_fog_harbor_demo_round_token(session),
+        }
+    return view
+
+
 def _render_app_investigator_from_service(
     *,
     service: SessionService,
@@ -26948,29 +26982,10 @@ def _render_app_investigator_from_service(
     status_code: int = status.HTTP_200_OK,
     notebook_draft: dict[str, str] | None = None,
     withdrawal_draft_reason: str | None = None,
+    action_draft_text: str | None = None,
 ) -> HTMLResponse:
     try:
-        view = service.get_session_view(
-            session_id,
-            viewer_id=viewer_id,
-            viewer_role=ViewerRole.INVESTIGATOR,
-        ).model_dump(mode="json")
-        session, _, _, _ = service.get_keeper_workspace(session_id)
-        view["player_turn_status"] = _player_turn_status_payload(
-            session,
-            viewer_id=viewer_id,
-        )
-        if (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
-            round_batch = inspect_fog_harbor_demo_round(session)
-            view["demo_round_status"] = {
-                "round_number": round_batch.round_number,
-                "submitted_count": len(round_batch.submitted_actor_ids),
-                "participant_count": len(round_batch.submitted_actor_ids)
-                + len(round_batch.waiting_actor_ids),
-                "own_submitted": viewer_id in round_batch.submitted_actor_ids,
-                "keeper_review_in_progress": round_batch.pending_draft,
-                "round_token": build_fog_harbor_demo_round_token(session),
-            }
+        view = _load_investigator_web_view(service, session_id, viewer_id)
     except (LookupError, ValueError, PermissionError) as exc:
         body = _detail_block(extract_error_detail(exc)) + _page_head(
             eyebrow="Investigator Workspace",
@@ -26993,6 +27008,7 @@ def _render_app_investigator_from_service(
         action_result=action_result,
         notebook_draft=notebook_draft,
         withdrawal_draft_reason=withdrawal_draft_reason,
+        action_draft_text=action_draft_text,
     )
     response.status_code = status_code
     return response
@@ -27848,6 +27864,33 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
     )
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/live", response_class=JSONResponse)
+def web_app_investigator_live(
+    session_id: str, viewer_id: str, request: Request,
+    since: int | None = Query(default=None, ge=1, le=9007199254740991),
+    service: SessionService = Depends(get_session_service),
+) -> JSONResponse:
+    headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
+    access = request.app.state.session_role_access
+    role = session_role_from_request(request, access, session_id)
+    if (request.headers.get("sec-fetch-site") == "cross-site"
+            or (access.is_protected(session_id) and role not in {"keeper", viewer_id})):
+        return JSONResponse({"message": "请使用此调查员的角色加入码访问。"}, status_code=403, headers=headers)
+    try:
+        view = _load_investigator_web_view(service, session_id, viewer_id)
+    except (LookupError, ValueError, PermissionError):
+        return JSONResponse({"message": "此调查员会话不可用，请重新加入正确角色。"}, status_code=404, headers=headers)
+    payload: dict[str, Any] = {
+        "session_id": session_id, "viewer_id": viewer_id,
+        "state_version": view["state_version"], "changed": since != view["state_version"], "read_only": True,
+    }
+    if payload["changed"]:
+        payload["html"] = _render_investigator_workspace_page(
+            session_id=session_id, viewer_id=viewer_id, view=view, fragment_only=True,
+        ).body.decode("utf-8")
+    return JSONResponse(payload, headers=headers)
 
 
 @router.post(
@@ -29589,18 +29632,26 @@ async def web_app_investigator_action(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and conversation_record_id is None:
+        if demo_session and conversation_record_id is None and form.get("keep_action_draft") != "true":
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
                 fragment="investigator-free-action",
             )
+        detail = extract_error_detail(exc)
+        if demo_session and conversation_record_id is None:
+            code = _demo_loop_error_code(exc)
+            _, friendly_detail = _demo_loop_feedback(None, code)
+            detail = friendly_detail or detail
+            if code == "stale-state":
+                detail = "这个页面已经过期，操作未执行。原行动文字已保留，请核对最新情况后重新决定。"
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
             viewer_id=viewer_id,
-            detail=extract_error_detail(exc),
+            detail=detail,
             status_code=_exception_status_code(exc),
+            action_draft_text=action_text,
         )
 
 
