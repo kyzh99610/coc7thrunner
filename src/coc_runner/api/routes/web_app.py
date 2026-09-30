@@ -10,6 +10,8 @@ from coc_runner.api.web_npc_conversation import (
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
+from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
+from coc_runner.api.web_investigator_notebook import render_investigator_notebook, render_keeper_notebooks
 from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
     KeeperNpcDialogueResolutionRequest,
@@ -51,6 +53,7 @@ from coc_runner.api.dependencies import (
 )
 from coc_runner.api.json_file_upload import read_json_file_upload
 from coc_runner.api.local_web_trust import (
+    session_role_from_request,
     has_local_keeper_access,
     set_session_role_cookie,
 )
@@ -12940,6 +12943,7 @@ def _render_draft_cards(
             "</div>"
         )
     cards: list[str] = []
+    notebook_session = SessionState.model_validate(snapshot) if snapshot.get("investigator_notebooks") else None
     for draft in drafts[:4]:
         draft_id = str(draft.get("draft_id") or "draft")
         note_target_id = f"draft-review-note-{draft_id}"
@@ -12960,12 +12964,14 @@ def _render_draft_cards(
                 for actor_id in draft.get("visible_to", [])
             ) if draft.get("visible_to") else "仅 Keeper 可见"
         )
-        ai_provenance_html = render_ai_provenance_compact(
-            structured_action.get("ai_provenance")
-            if isinstance(structured_action, dict)
-            else None,
-            current_state_version=current_state_version,
-        )
+        provenance = structured_action.get("ai_provenance") if isinstance(structured_action, dict) else None
+        context_version = current_state_version
+        if notebook_session is not None and isinstance(provenance, dict):
+            provenance_version = provenance.get("state_version_after")
+            if isinstance(provenance_version, int) and not isinstance(provenance_version, bool):
+                # Display the same context-neutral notebook exception used by the review gate.
+                context_version = provenance_version + draft_context_version_drift(notebook_session, provenance_version)
+        ai_provenance_html = render_ai_provenance_compact(provenance, current_state_version=context_version)
         cards.append(
             f"""
             <article class="list-card ai-draft-review-card">
@@ -20622,6 +20628,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
             {render_keeper_npc_conversations(session_id, snapshot)}
+            {render_keeper_notebooks(session_id, snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -24544,6 +24551,7 @@ def _render_investigator_workspace_page(
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
     action_result: dict[str, Any] | None = None,
+    notebook_draft: dict[str, str] | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -24685,6 +24693,7 @@ def _render_investigator_workspace_page(
             view=view,
         )
         + _render_investigator_location_states(view)
+        + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft)
         + f"""
         <section class="content-grid">
           <div class="card-list">
@@ -26912,6 +26921,7 @@ def _render_app_investigator_from_service(
     detail: dict[str, Any] | str | None = None,
     action_result: dict[str, Any] | None = None,
     status_code: int = status.HTTP_200_OK,
+    notebook_draft: dict[str, str] | None = None,
 ) -> HTMLResponse:
     try:
         view = service.get_session_view(
@@ -26955,6 +26965,7 @@ def _render_app_investigator_from_service(
         notice=notice,
         detail=detail,
         action_result=action_result,
+        notebook_draft=notebook_draft,
     )
     response.status_code = status_code
     return response
@@ -32774,6 +32785,30 @@ async def web_app_keeper_resolve_npc_dialogue(
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook/{note_id}", response_class=HTMLResponse)
+async def web_app_investigator_save_notebook(
+    session_id: str, viewer_id: str, request: Request, note_id: str | None = None,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        access = request.app.state.session_role_access
+        role = session_role_from_request(request, access, session_id)
+        if access.is_protected(session_id) and role is not None and role != viewer_id:
+            raise PermissionError("只能保存你自己角色的私人笔记；Keeper 可阅读，但不替玩家改写猜想。")
+        service.save_investigator_notebook(session_id, InvestigatorNotebookRequest(
+            actor_id=viewer_id, expected_state_version=int(form.get("expected_state_version") or 0),
+            title=form.get("title") or "", text=form.get("text") or "", status=form.get("status") or "question",
+        ), note_id=note_id)
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            notice="私人调查笔记已保存；没有提交行动、核实事实、分享给队友或调用 AI。")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            notebook_draft={"note_id": note_id or "", **{key: form.get(key) or "" for key in ("title", "text", "status")}})
 
 
 @router.post("/sessions/{session_id}/keeper/npc-conversations/{record_id}/follow-up", response_class=HTMLResponse)

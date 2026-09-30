@@ -29,6 +29,9 @@ from coc_runner.domain.models import (
 from coc_runner.domain.npc_dialogue import (
     KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, npc_dialogue_witnesses,
 )
+from coc_runner.domain.investigator_notebook import (
+    InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook, draft_context_version_drift,
+)
 
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
@@ -1315,6 +1318,10 @@ class SessionService:
                 ],
                 continuity=continuity,
                 npc_conversations=[record.model_copy(deep=True) for record in source.npc_conversations],
+                investigator_notebooks={
+                    actor: [entry.model_copy(deep=True) for entry in entries]
+                    for actor, entries in source.investigator_notebooks.items()
+                },
                 campaign_world_memory_history=[
                     *(
                         memory.model_copy(deep=True)
@@ -25254,6 +25261,33 @@ class SessionService:
     def _npc_conversation_share_audience(session: SessionState, actor_id: str) -> list[str]:
         return present_investigators_at_scene(session, investigator_scene(session, actor_id).scene_id)
 
+    def save_investigator_notebook(
+        self, session_id: str, request: InvestigatorNotebookRequest, *, note_id: str | None = None,
+    ) -> InvestigatorNotebookEntry:
+        session = self._load_session(session_id, language=self._resolve_language(None))
+        language = session.language_preference
+        participant = self._get_participant(session, request.actor_id, language=language)
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("只有真人调查员能保存自己的私人调查笔记。")
+        if session.status not in {SessionStatus.PLANNED, SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("本场已结束，笔记只读；请在下一场继续修订。")
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        now = datetime.now(timezone.utc)
+        entries, entry = revise_notebook(
+            session.investigator_notebooks.get(request.actor_id, []), request,
+            note_id=note_id, session_id=session_id, scenario_title=session.scenario.title,
+            language_preference=language.value, now=now,
+        )
+        session.investigator_notebooks[request.actor_id] = entries
+        self._append_audit_log(session, action=AuditActionType.INVESTIGATOR_NOTE_SAVED,
+            actor_id=request.actor_id, subject_id=entry.note_id, current_time=now,
+            details={"revision_count": len(entry.revisions)})
+        # A scratchpad save must not count as a turn, a fact, a review, or behavior conditioning.
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="investigator_note_saved", language=language)
+        return entry
+
     def request_npc_conversation_share(
         self, session_id: str, record_id: str, request: InvestigatorNpcConversationShareRequest,
     ) -> SessionEvent:
@@ -28619,7 +28653,10 @@ class SessionService:
             ReviewDecisionType.MANUAL_OVERRIDE,
         }:
             return
-        if session.state_version - draft_action.created_at_version > self.MAX_REVIEW_VERSION_DRIFT:
+        if (
+            draft_context_version_drift(session, draft_action.created_at_version)
+            > self.MAX_REVIEW_VERSION_DRIFT
+        ):
             raise ConflictError(
                 self._message(
                     "draft_stale",
@@ -28644,7 +28681,7 @@ class SessionService:
         self,
         draft_action: DraftAction,
         *,
-        current_state_version: int,
+        session: SessionState,
     ) -> tuple[str, int | None]:
         provenance = draft_action.structured_action.get("ai_provenance")
         if provenance is None:
@@ -28659,9 +28696,9 @@ class SessionService:
         )
         if provenance_version is None:
             return "unknown", None
-        if provenance_version == current_state_version:
+        if draft_context_version_drift(session, provenance_version) == 0:
             return "current", provenance_version
-        if provenance_version < current_state_version:
+        if provenance_version < session.state_version:
             return "stale", provenance_version
         return "future", provenance_version
 
@@ -28674,7 +28711,7 @@ class SessionService:
     ) -> dict[str, Any] | None:
         version_consistency, provenance_version = self._evaluate_ai_provenance_version_consistency(
             draft_action,
-            current_state_version=session.state_version,
+            session=session,
         )
         if version_consistency in {"missing", "current"}:
             return None

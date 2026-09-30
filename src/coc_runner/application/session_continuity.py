@@ -66,6 +66,7 @@ FOLLOW_UP_CARRIED_FIELDS = (
     "character_state.case_memory_history",
     "session.campaign_world_memory_history",
     "session.development_phase_history",
+    "session.investigator_notebooks",
 )
 FOLLOW_UP_RESET_FIELDS = (
     "scenario_progress_and_clue_ownership",

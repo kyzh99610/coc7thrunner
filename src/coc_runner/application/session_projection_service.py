@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.investigator_notebook import draft_context_version_drift
+
 from coc_runner.domain.canonical_state import (
     CanonicalBeatStatus,
     CanonicalBeatOwnedFallbackProjection,
@@ -284,7 +286,7 @@ class SessionProjectionService:
         )
         stale_draft_count = sum(
             draft.review_status == ReviewStatus.PENDING
-            and session.state_version - draft.created_at_version > 2
+            and draft_context_version_drift(session, draft.created_at_version) > 2
             for draft in session.draft_actions
         )
         latest_pending_draft_ids = [

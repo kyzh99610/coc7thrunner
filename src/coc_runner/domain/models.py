@@ -80,6 +80,7 @@ from coc_runner.domain.location_state import (
     VisibleLocationState,
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
+from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
     GroupSkillCheckSkillMode,
@@ -267,6 +268,7 @@ class AuditActionType(StrEnum):
     HOOK_MATERIAL_UPDATED = "hook_material_updated"
     KEEPER_LIVE_CONTROL = "keeper_live_control"
     NPC_CONVERSATION_SHARE_REQUEST = "npc_conversation_share_request"
+    INVESTIGATOR_NOTE_SAVED = "investigator_note_saved"
     IMPORT = "import"
     ROLLBACK = "rollback"
 
@@ -4030,6 +4032,9 @@ class SessionState(BaseModel):
     npc_conversations: list[NpcConversationRecord] = Field(
         default_factory=list, max_length=512, exclude_if=lambda value: not value
     )
+    investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value
+    )
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
@@ -4172,6 +4177,13 @@ class SessionState(BaseModel):
         }
         if len(actor_ids) != len(set(actor_ids)):
             raise ValueError("participant actor_ids must be unique")
+        if any(actor not in human_actor_ids or len(entries) > 128
+               or any(entry.actor_id != actor for entry in entries)
+               for actor, entries in self.investigator_notebooks.items()):
+            raise ValueError("私人调查笔记只能属于本团真人调查员，每人最多 128 条。")
+        note_ids = [entry.note_id for entries in self.investigator_notebooks.values() for entry in entries]
+        if len(note_ids) != len(set(note_ids)):
+            raise ValueError("私人调查笔记 ID 不可重复。")
         human_count = sum(participant.kind == ParticipantKind.HUMAN for participant in self.participants)
         ai_count = sum(participant.kind == ParticipantKind.AI for participant in self.participants)
         if human_count < 1 or human_count > 4:
@@ -4237,6 +4249,9 @@ class InvestigatorView(BaseModel):
     visible_events: list[SessionEvent]
     visible_npc_conversations: list[VisibleNpcConversation] = Field(
         default_factory=list, exclude_if=lambda value: not value
+    )
+    visible_investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
     )
     npc_conversation_share_targets: list[str] = Field(
         default_factory=list, exclude_if=lambda value: not value

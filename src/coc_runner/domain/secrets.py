@@ -703,6 +703,11 @@ def filter_session_for_viewer(
             session.npc_conversations, keeper=viewer_role == ViewerRole.KEEPER,
             viewer_id=viewer_id,
         ),
+        visible_investigator_notebooks={
+            actor: [entry.model_copy(deep=True) for entry in entries]
+            for actor, entries in session.investigator_notebooks.items()
+            if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and viewer_id == actor)
+        },
         npc_conversation_share_targets=(
             [actor for actor in present_investigators_at_scene(session, investigator_scene(session, viewer_id).scene_id)
              if actor != viewer_id]
