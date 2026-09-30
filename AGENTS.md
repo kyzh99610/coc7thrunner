@@ -3,6 +3,13 @@
 ## Project purpose
 Build a local-first Call of Cthulhu 7th edition semi-automated tabletop assistant.
 
+## Local rules sources
+- Read `house_rules.md` before changing rules, character creation, investigation, NPC behavior, or AI adjudication. This file is at the repository root, not `house/_rules.md`.
+- Core reference: `coc7th rules and templates/COC7th核心规则书v1.2.1.pdf`.
+- Character fields and template formulas: `coc7th rules and templates/COC七版规则空白卡.xlsx`.
+- Conflict priority: explicit campaign human ruling, house rules, campaign module rules, core rulebook, other supplements, then AI inference.
+- Use original concise explanations and tested deterministic logic; do not copy long rulebook passages or silently turn pending house-rule questions into implemented rules.
+
 ## Primary goals
 - 1-4 remote human investigators
 - 0-4 AI investigators for testing
