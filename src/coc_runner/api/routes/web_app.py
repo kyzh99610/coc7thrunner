@@ -27449,7 +27449,7 @@ def _render_session_join_page(
         status_code=status.HTTP_403_FORBIDDEN if invalid_code else status.HTTP_200_OK,
     )
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
     return response
 
 

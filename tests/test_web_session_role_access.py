@@ -258,7 +258,9 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
         assert investigator_code not in app.state.session_service.snapshot_session(session_id).__repr__()
         assert investigator_code not in created.headers["location"]
 
-        assert player.get(f"/app/sessions/{session_id}/join").status_code == 200
+        join_page = player.get(f"/app/sessions/{session_id}/join")
+        assert join_page.status_code == 200
+        assert join_page.headers["referrer-policy"] == "same-origin"
         wrong_code = player.post(
             f"/app/sessions/{session_id}/join",
             data={"code": "0" * 64},
