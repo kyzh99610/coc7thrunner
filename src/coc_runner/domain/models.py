@@ -1546,6 +1546,12 @@ class CampaignNpcMemory(BaseModel):
     role: str | None = Field(default=None, min_length=1, max_length=160)
     final_stance: str = Field(min_length=1, max_length=120)
     known_to_investigators: bool = False
+    known_to_actor_ids: list[str] | None = Field(
+        default=None, max_length=8, exclude_if=lambda value: value is None
+    )
+    keeper_npc_definition: ScenarioNPC | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     present_in_scene: bool = False
     final_scene_title: str | None = Field(default=None, min_length=1, max_length=120)
     state_tags: list[str] = Field(default_factory=list, max_length=16)
@@ -1577,6 +1583,19 @@ class CampaignNpcMemory(BaseModel):
 
     @model_validator(mode="after")
     def validate_hit_points(self) -> "CampaignNpcMemory":
+        if self.known_to_actor_ids is not None:
+            actor_ids = self.known_to_actor_ids
+            if (
+                bool(actor_ids) != self.known_to_investigators
+                or len(actor_ids) != len(set(actor_ids))
+                or any(not actor_id.strip() for actor_id in actor_ids)
+            ):
+                raise ValueError("campaign NPC knowledge audience is inconsistent")
+        if self.keeper_npc_definition is not None and (
+            self.keeper_npc_definition.npc_id != self.source_npc_id
+            or _normalize_campaign_memory_text(self.keeper_npc_definition.name) != self.name
+        ):
+            raise ValueError("campaign NPC definition must match archived identity")
         if (
             self.current_hit_points is not None
             and self.max_hit_points is not None
@@ -7389,6 +7408,14 @@ class KeeperNpcStateResponse(BaseModel):
     npc_name: str
     npc_state: NpcRuntimeState
     authoritative_event: SessionEvent
+
+
+class KeeperCampaignNpcRecallRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    source_session_id: str = Field(
+        min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$"
+    )
+    recall_confirmed: bool
 
 
 class KeeperLocationStateRequest(KeeperLiveControlRequest):

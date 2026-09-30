@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
+from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -352,6 +353,8 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperLocationStateRequest,
     KeeperNpcCreateRequest,
+    KeeperCampaignNpcRecallRequest,
+    CampaignNpcMemory,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAutomaticFireSweepDeclarationRequest,
@@ -19667,7 +19670,7 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
         for npc in (snapshot.get("scenario") or {}).get("npcs") or []
         if isinstance(npc, dict) and str(npc.get("npc_id") or "")
     }
-    if not history or not scenario_npcs:
+    if not history:
         return ""
 
     latest_memories: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
@@ -19676,8 +19679,13 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
             if not isinstance(npc_memory, dict):
                 continue
             npc_id = str(npc_memory.get("source_npc_id") or "")
-            if npc_id in scenario_npcs and npc_id not in latest_memories:
+            if npc_id and npc_id not in latest_memories:
                 latest_memories[npc_id] = (campaign_memory, npc_memory)
+    latest_memories = {
+        npc_id: archived
+        for npc_id, archived in latest_memories.items()
+        if npc_id in scenario_npcs or _archived_npc_can_be_recalled(archived[1])
+    }
     if not latest_memories:
         return ""
 
@@ -19690,13 +19698,25 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
     cards: list[str] = []
 
     for npc_id, (campaign_memory, archived_npc) in latest_memories.items():
-        current_npc = scenario_npcs[npc_id]
+        current_npc = scenario_npcs.get(npc_id)
+        if current_npc is None:
+            cards.append(_render_keeper_campaign_npc_recall(snapshot, campaign_memory, archived_npc))
+            continue
         runtime = runtime_by_id.get(npc_id) or {}
         archived_name = str(archived_npc.get("name") or "未命名 NPC")
         current_name = str(current_npc.get("name") or "未命名 NPC")
         source_session_id = str(campaign_memory.get("source_session_id") or "")
         archived_stance = str(archived_npc.get("final_stance") or "neutral")
-        archived_known = bool(archived_npc.get("known_to_investigators"))
+        known_ids = campaign_npc_known_actor_ids(
+            CampaignNpcMemory.model_validate(archived_npc),
+            [str(participant["actor_id"]) for participant in snapshot.get("participants") or []],
+        )
+        archived_known = bool(known_ids)
+        knowledge_label = (
+            f"仅 {len(known_ids)} 名调查员已知"
+            if archived_known and len(known_ids) < len(snapshot.get("participants") or [])
+            else "已公开" if archived_known else "Keeper-only"
+        )
         current_hp = archived_npc.get("current_hit_points")
         max_hp = archived_npc.get("max_hit_points")
         combat_status = str(archived_npc.get("combat_status") or "")
@@ -19720,6 +19740,14 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
         already_aligned = bool(
             str(runtime.get("stance") or "neutral") == archived_stance
             and bool(runtime.get("known_to_investigators")) == archived_known
+            and (
+                not archived_known
+                or set(known_ids).issubset(
+                    set(runtime.get("visible_to") or [])
+                    if runtime.get("visibility_scope") == "shared_subset"
+                    else {str(participant["actor_id"]) for participant in snapshot.get("participants") or []}
+                )
+            )
             and not already_present
         )
 
@@ -19806,7 +19834,7 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
               </div>
               <ul class="meta-list">
                 <li>最新前案态度：{escape(archived_stance)}</li>
-                <li>调查员可见性：{'已公开' if archived_known else 'Keeper-only'}</li>
+                <li>调查员可见性：{escape(knowledge_label)}</li>
                 <li>来源场次：<code>{escape(source_session_id)}</code></li>
               </ul>
               {action_html}
@@ -19820,13 +19848,66 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
           <div>
             <p class="eyebrow">Keeper-supervised returning characters</p>
             <h2>前案 NPC 回归</h2>
-            <p>仅对当前模组中同 ID、同姓名的 NPC 提供最新前案基线；是否采用以及何时登场始终由 Keeper 决定。</p>
+            <p>可带回前案即兴人物，或采用同 ID、同姓名 NPC 的最新前案基线；是否采用以及何时登场始终由 Keeper 决定。</p>
           </div>
           <span class="tag warn">不会自动进入当前场景</span>
         </div>
         <div class="card-list">{''.join(cards)}</div>
         <p class="helper">规则参考：核心规则书第 10 章由 Keeper 维护连续世界与角色裁定；人物卡长期状态与世界人物交接保持分离。</p>
       </section>
+    """
+
+
+def _archived_npc_can_be_recalled(memory: dict[str, Any]) -> bool:
+    return bool(
+        str(memory.get("source_npc_id") or "").startswith("npc.keeper-")
+        and memory.get("keeper_npc_definition")
+        and memory.get("known_to_actor_ids") is not None
+    )
+
+
+def _render_keeper_campaign_npc_recall(
+    snapshot: dict[str, Any], campaign_memory: dict[str, Any], archived_npc: dict[str, Any]
+) -> str:
+    memory = CampaignNpcMemory.model_validate(archived_npc)
+    known_ids = campaign_npc_known_actor_ids(
+        memory, [str(participant["actor_id"]) for participant in snapshot.get("participants") or []]
+    )
+    known_names = "、".join(
+        str(participant.get("display_name") or participant["actor_id"])
+        for participant in snapshot.get("participants") or []
+        if participant["actor_id"] in known_ids
+    ) or "尚无调查员认识此人"
+    action_html = '<p class="helper">请先开始或恢复会话，再带回前案人物。</p>'
+    duplicate_name = any(
+        " ".join(str(npc.get("name") or "").split()).casefold() == memory.name.casefold()
+        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+    )
+    if SessionService._campaign_npc_memory_requires_manual_combat_review(memory):
+        action_html = '<p class="helper">前案有战斗遗留，需人工复核；不会自动复活或清除伤势。</p>'
+    elif duplicate_name:
+        action_html = '<p class="helper">当前案件存在同名人物，请先核对身份，不能直接带回。</p>'
+    elif snapshot.get("status") in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        action_html = f"""
+          <form class="stack-form" method="post" action="/app/sessions/{escape(str(snapshot['session_id']))}/keeper/npcs/{escape(memory.source_npc_id)}/recall">
+            <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{int(snapshot.get('state_version') or 0)}" />
+            <input type="hidden" name="source_session_id" value="{escape(str(campaign_memory['source_session_id']), quote=True)}" />
+            <label class="checkline"><input type="checkbox" name="recall_confirmed" value="true" required />
+              我确认采用前案人物设定与原知情范围；不自动登场，不向其他调查员介绍。</label>
+            <button class="button-button" type="submit">带回前案人物</button>
+          </form>
+        """
+    return f"""
+      <article class="list-card keeper-campaign-npc-recall">
+        <div class="list-head"><div><p class="eyebrow">前案即兴人物</p><h3>{escape(memory.name)}</h3></div>
+          <span class="tag warn">尚未带回本案</span></div>
+        <ul class="meta-list"><li>身份：{escape(memory.role or '未注明')}</li>
+          <li>前案态度：{escape(memory.final_stance)}</li>
+          <li>原知情调查员：{escape(known_names)}</li></ul>
+        <p class="helper">动机与顾虑仅在 Keeper 侧延续。带回后尚未登场，仍需单独确认介绍或出场。</p>
+        {action_html}
+      </article>
     """
 
 
@@ -32582,6 +32663,39 @@ async def web_app_keeper_create_npc(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/recall",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_recall_campaign_npc(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.recall_keeper_campaign_npc(
+            session_id, npc_id,
+            KeeperCampaignNpcRecallRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                source_session_id=_normalize_form_text(form.get("source_session_id")) or "",
+                recall_confirmed=_normalize_form_text(form.get("recall_confirmed")) == "true",
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id,
+            local_llm_service=local_llm_service, notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

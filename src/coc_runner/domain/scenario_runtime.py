@@ -47,6 +47,7 @@ from coc_runner.domain.models import (
     BeatConsequence,
     BeatCondition,
     ClueProgressState,
+    CampaignNpcMemory,
     CompletedObjectiveRecord,
     MarkSceneObjectiveCompleteConsequence,
     ObjectiveOrigin,
@@ -1634,6 +1635,18 @@ def is_npc_known_to_investigator(runtime: NpcRuntimeState, actor_id: str | None)
         runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET
         or actor_id in runtime.visible_to
     )
+
+
+def campaign_npc_known_actor_ids(
+    memory: CampaignNpcMemory, participant_ids: list[str]
+) -> list[str]:
+    if not memory.known_to_investigators:
+        return []
+    # Old archives have only a boolean; explicit adoption retains their old policy.
+    archived_ids = memory.known_to_actor_ids
+    if archived_ids is None:
+        return list(participant_ids)
+    return [actor_id for actor_id in participant_ids if actor_id in archived_ids]
 
 
 def resolve_npc_knowledge_scope(

@@ -4,7 +4,11 @@ from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     scene_event_audience,
 )
-from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
+from coc_runner.domain.scenario_runtime import (
+    campaign_npc_known_actor_ids,
+    is_npc_known_to_investigator,
+    resolve_npc_knowledge_scope,
+)
 
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
@@ -356,6 +360,7 @@ from coc_runner.domain.models import (
     KeeperLocationStateRequest,
     KeeperLocationStateResponse,
     KeeperNpcCreateRequest,
+    KeeperCampaignNpcRecallRequest,
     KeeperNpcCreateResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
@@ -24959,6 +24964,91 @@ class SessionService:
             or memory.combat_status not in {None, NpcCombatStatus.READY}
         )
 
+    def recall_keeper_campaign_npc(
+        self,
+        session_id: str,
+        npc_id: str,
+        request: KeeperCampaignNpcRecallRequest,
+    ) -> KeeperNpcStateResponse:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请先开始或恢复会话，再带回前案人物。")
+        if not request.recall_confirmed:
+            raise ValueError("带回前案人物需要 Keeper 明确确认。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language
+        )
+        memory = self._require_latest_campaign_npc_memory(
+            session=session, source_session_id=request.source_session_id,
+            npc_id=npc_id, language=language,
+        )
+        definition = memory.keeper_npc_definition
+        if not npc_id.startswith("npc.keeper-") or definition is None:
+            raise ValueError("前案缺少完整的即兴人物设定，不能自动重建。")
+        if memory.known_to_actor_ids is None:
+            raise ValueError("前案缺少原知情范围，不能猜测哪些调查员认识此人。")
+        if self._campaign_npc_memory_requires_manual_combat_review(memory):
+            raise ValueError("前案人物有战斗遗留，必须先人工复核，不能自动清除伤势。")
+        if any(
+            npc.npc_id == npc_id
+            or " ".join(npc.name.split()).casefold() == " ".join(memory.name.split()).casefold()
+            for npc in session.scenario.npcs
+        ):
+            raise ValueError("当前案件已有同 ID 或同名 NPC，请使用现有人物状态控件。")
+        current_time = datetime.now(timezone.utc)
+        npc = definition.model_copy(deep=True, update={"initial_attitude": memory.final_stance})
+        session.scenario.npcs.append(npc)
+        session.progress_state.npc_attitudes[npc_id] = memory.final_stance
+        self.canonical_state_service.synchronize_session_state(
+            session=session, current_time=current_time
+        )
+        known_ids = campaign_npc_known_actor_ids(
+            memory, [participant.actor_id for participant in session.participants]
+        )
+        runtime = session.canonical_state.npc_runtime[npc_id]
+        runtime.known_to_investigators = bool(known_ids)
+        runtime.visibility_scope, runtime.visible_to = resolve_npc_knowledge_scope(
+            runtime=None, known_to_investigators=bool(known_ids),
+            known_to_actor_ids=known_ids or None,
+            participant_ids=[participant.actor_id for participant in session.participants],
+        )
+        runtime.present_in_scene = False
+        runtime.active_scene_id = None
+        runtime.state_tags = list(memory.state_tags)
+        message = "已带回前案人物设定与原知情范围；NPC 尚未登场。"
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION,
+            actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.KP_ONLY, visible_to=[],
+            text=message,
+            structured_payload={
+                "control_type": "recall_campaign_npc", "npc_id": npc_id,
+                "source_session_id": request.source_session_id,
+            },
+            language_preference=language, created_at=current_time,
+        )
+        session.timeline.append(event)
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=npc_id, current_time=current_time,
+            details={
+                "control_type": "recall_campaign_npc",
+                "source_session_id": request.source_session_id,
+                "known_to_actor_ids": known_ids,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session, expected_version=expected_version,
+            reason="keeper_campaign_npc_recalled", language=language,
+        )
+        return KeeperNpcStateResponse(
+            message=message, session_id=session_id, state_version=session.state_version,
+            language_preference=language, npc_id=npc_id, npc_name=npc.name,
+            npc_state=runtime, authoritative_event=event,
+        )
+
     def create_keeper_npc(
         self,
         session_id: str,
@@ -25177,7 +25267,9 @@ class SessionService:
                 if (
                     request.stance != campaign_memory.final_stance
                     or request.known_to_investigators
-                    != campaign_memory.known_to_investigators
+                    != bool(campaign_npc_known_actor_ids(
+                        campaign_memory, [participant.actor_id for participant in session.participants]
+                    ))
                     or request.present_in_current_scene
                 ):
                     raise ValueError(
@@ -25195,6 +25287,7 @@ class SessionService:
             scoped_npc = (
                 npc.npc_id.startswith("npc.keeper-")
                 or npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+                or campaign_memory is not None
             )
             if scoped_npc and request.known_to_investigators:
                 participant_ids = [participant.actor_id for participant in session.participants]
@@ -25207,6 +25300,8 @@ class SessionService:
                     )
                 if request.present_in_current_scene:
                     previously_known.update(investigators_at_scene(session))
+                if campaign_memory is not None:
+                    previously_known.update(campaign_npc_known_actor_ids(campaign_memory, participant_ids))
                 known_actor_ids = [
                     actor_id for actor_id in participant_ids if actor_id in previously_known
                 ]

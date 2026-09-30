@@ -317,6 +317,7 @@ def build_campaign_world_memory(
         )
         meaningful = bool(
             known_to_investigators
+            or npc.npc_id.startswith("npc.keeper-")
             or runtime is not None
             and (
                 runtime.present_in_scene
@@ -346,6 +347,18 @@ def build_campaign_world_memory(
                 ),
                 final_stance=_campaign_memory_excerpt(final_stance, limit=120),
                 known_to_investigators=known_to_investigators,
+                known_to_actor_ids=(
+                    [
+                        participant.actor_id for participant in source_session.participants
+                        if runtime is None
+                        or runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET
+                        or participant.actor_id in runtime.visible_to
+                    ]
+                    if known_to_investigators else []
+                ),
+                keeper_npc_definition=(
+                    npc.model_copy(deep=True) if npc.npc_id.startswith("npc.keeper-") else None
+                ),
                 present_in_scene=bool(runtime.present_in_scene if runtime else False),
                 final_scene_title=final_scene.title if final_scene is not None else None,
                 state_tags=_campaign_memory_texts(
