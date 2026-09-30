@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, Mapping
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -134,6 +135,33 @@ def project_npc_conversations(
         for record in records
         if keeper or viewer_id is not None and viewer_id in record.heard_by_actor_ids
     ]
+
+
+def npc_conversation_action_reference(
+    records: list[NpcConversationRecord], *, record_id: str, actor_id: str,
+    candidate_witness_ids: list[str],
+) -> tuple[VisibleNpcConversation, list[str]]:
+    record = next((item for item in records if item.record_id == record_id), None)
+    if record is None or actor_id not in record.heard_by_actor_ids:
+        raise ValueError("无法引用未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+    audience = list(dict.fromkeys([
+        actor_id,
+        *(witness for witness in candidate_witness_ids if witness in record.heard_by_actor_ids),
+    ]))
+    reference = project_npc_conversations([record], keeper=False, viewer_id=actor_id)[0]
+    # The full history remains in the record; an action carries only the latest follow-up.
+    return reference.model_copy(update={"follow_up_notes": reference.follow_up_notes[-1:]}), audience
+
+
+def npc_conversation_reference_payload(structured_action: Mapping[str, Any]) -> dict[str, Any]:
+    reference = structured_action.get("npc_conversation_reference")
+    if not isinstance(reference, dict):
+        return {}
+    # Re-project imported metadata rather than forwarding arbitrary nested fields.
+    projected = VisibleNpcConversation.model_validate(reference)
+    return {"npc_conversation_reference": projected.model_copy(
+        update={"follow_up_notes": projected.follow_up_notes[-1:]}
+    ).model_dump(mode="json")}
 
 
 def follow_up_npc_conversation(

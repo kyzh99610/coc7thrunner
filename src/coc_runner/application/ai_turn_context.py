@@ -11,7 +11,9 @@ from coc_runner.application.ai_provider_contracts import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.models import ViewerRole
-from coc_runner.domain.npc_conversation import VisibleNpcConversation, npc_conversation_context_lines
+from coc_runner.domain.npc_conversation import (
+    VisibleNpcConversation, npc_conversation_context_lines, npc_conversation_reference_payload,
+)
 
 
 @dataclass(frozen=True)
@@ -226,6 +228,7 @@ def _recent_visible_timeline(view_payload: JsonObject, *, limit: int = 5) -> lis
             "visibility_scope": event.get("visibility_scope"),
             "text": event.get("text"),
             "is_authoritative": event.get("is_authoritative"),
+            **npc_conversation_reference_payload(event.get("structured_payload") or {}),
         }
         for event in recent_events
     ]

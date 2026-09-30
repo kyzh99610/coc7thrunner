@@ -10,6 +10,7 @@ from coc_runner.domain.npc_conversation import (
     NpcConversationRecord,
     VisibleNpcConversation,
     allowed_conversation_statuses,
+    npc_conversation_reference_payload,
 )
 
 
@@ -105,4 +106,33 @@ def render_visible_npc_conversations(records: list[dict[str, Any]]) -> str:
         '<section class="investigator-npc-conversations"><h4>你记得的 NPC 证言与约定</h4>'
         '<p class="helper">这里只记录你已知的人物说法，不等同已经核实的事实。</p>'
         f'<div class="card-list">{cards}</div></section>'
+    )
+
+
+def render_npc_conversation_action_selector(records: list[dict[str, Any]]) -> str:
+    if not records:
+        return ""
+    options = "".join(
+        f'<option value="{escape(record.record_id, quote=True)}">'
+        f'{escape(record.npc_name)} · {KIND_LABELS[record.kind]} · {escape(record.text[:80])}</option>'
+        for record in (VisibleNpcConversation.model_validate(item) for item in reversed(records))
+    )
+    return (
+        '<label>这条行动要追问哪段 NPC 对话？（可选）'
+        '<select name="npc_conversation_record_id" aria-label="引用已知 NPC 对话">'
+        '<option value="">不引用，直接描述行动</option>' + options + '</select></label>'
+        '<p class="helper">选择后，提交时的原话与核验状态会交给 Keeper。'
+        '仍需自己描述调查或追问方式，不会自动让 NPC 回答。'
+        '这条声明仅向原听众中的同地点成员与 Keeper 展示，不转述给未听过原话的人。</p>'
+    )
+
+
+def render_npc_conversation_action_reference(structured_action: dict[str, Any]) -> str:
+    payload = npc_conversation_reference_payload(structured_action)
+    if not payload:
+        return ""
+    record = VisibleNpcConversation.model_validate(payload["npc_conversation_reference"])
+    return (
+        '<div class="npc-conversation-action-reference"><p class="helper">引用的 NPC 原话（提交时记录；不等同事实）</p>'
+        + _conversation_body(record) + '</div>'
     )

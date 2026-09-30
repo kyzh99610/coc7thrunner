@@ -14,6 +14,7 @@ from coc_runner.domain.npc_conversation import (
     NpcConversationFollowUp,
     NpcConversationRecord,
     follow_up_npc_conversation,
+    npc_conversation_action_reference,
     npc_conversation_context_lines,
     npc_conversation_witnesses,
 )
@@ -3836,6 +3837,8 @@ class SessionService:
         )
         try:
             action_type = str(request.structured_action.get("type") or "").strip()
+            if "npc_conversation_reference" in request.structured_action:
+                raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -3854,6 +3857,36 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            if request.npc_conversation_record_id is not None:
+                if session.status != SessionStatus.ACTIVE or not request.action_text.strip():
+                    raise ValueError("请在进行中的会话里描述实际调查或追问行动。")
+                if request.structured_action != {"type": "free_text_action"} or request.effects is not None:
+                    raise ValueError("NPC 对话引用只支持自由行动声明，不能附带状态修改。")
+                if request.visibility_scope not in {
+                    VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET,
+                    VisibilityScope.INVESTIGATOR_PRIVATE,
+                }:
+                    raise ValueError("NPC 对话引用必须使用调查员声明的可见范围。")
+                local_witnesses = list(investigators_at_scene(
+                    session, investigator_scene(session, request.actor_id).scene_id
+                ))
+                candidates = []
+                if request.visibility_scope == VisibilityScope.PUBLIC:
+                    candidates = local_witnesses
+                elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
+                    candidates = [witness for witness in local_witnesses if witness in visible_to]
+                reference, visible_to = npc_conversation_action_reference(
+                    session.npc_conversations, record_id=request.npc_conversation_record_id,
+                    actor_id=request.actor_id, candidate_witness_ids=candidates,
+                )
+                request = request.model_copy(update={
+                    "visibility_scope": VisibilityScope.SHARED_SUBSET,
+                    "visible_to": visible_to,
+                    "structured_action": {
+                        "type": "free_text_action",
+                        "npc_conversation_reference": reference.model_dump(mode="json"),
+                    },
+                })
             rules_grounding = self._ground_rules_for_action(
                 actor_id=request.actor_id,
                 actor_type=ActorType.INVESTIGATOR,

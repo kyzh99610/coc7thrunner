@@ -5,7 +5,10 @@ from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
+    render_npc_conversation_action_selector,
+    render_npc_conversation_action_reference,
 )
+from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
@@ -869,6 +872,7 @@ def _player_turn_status_payload(
                 "actor_id": action.actor_id,
                 "text": action.text,
                 "visibility_scope": action.visibility_scope.value,
+                **npc_conversation_reference_payload(action.structured_action),
             }
             for action in visible_actions
         ],
@@ -13798,7 +13802,8 @@ def _render_keeper_narration_controls(
             f"""
             <label class="checkbox-row keeper-pending-declaration">
               <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
-              <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=220))}{receipt_copy}{draft_copy}</span>
+              <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=220))}{receipt_copy}{draft_copy}
+              {render_npc_conversation_action_reference(action)}</span>
             </label>
             """
         )
@@ -23760,6 +23765,7 @@ def _render_investigator_free_action_form(
     demo_round_token: str | None,
     player_turn_token: str | None,
     block_reason: str | None,
+    npc_conversations: list[dict[str, Any]] | None = None,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
         return (
@@ -23790,8 +23796,9 @@ def _render_investigator_free_action_form(
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
           <textarea name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
+        {render_npc_conversation_action_selector(npc_conversations or [])}
         <button class="button-button" type="submit">提交行动给 Keeper</button>
-        <p class="helper">未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
+        <p class="helper">未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方原听众范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
 
@@ -24738,6 +24745,7 @@ def _render_investigator_workspace_page(
                         view,
                         viewer_id=viewer_id,
                     ),
+                    npc_conversations=view.get("visible_npc_conversations") or [],
                 )}
               </article>
               <div class="surface-grid">
@@ -29494,6 +29502,7 @@ async def web_app_investigator_action(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
+    conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id"))
     demo_session = False
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -29513,10 +29522,11 @@ async def web_app_investigator_action(
                 action_text=action_text,
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
+                npc_conversation_record_id=conversation_record_id,
                 **player_declaration_audience(session, viewer_id),
             ),
         )
-        if demo_session:
+        if demo_session and conversation_record_id is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 result="action-submitted",
@@ -29533,7 +29543,7 @@ async def web_app_investigator_action(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session:
+        if demo_session and conversation_record_id is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
