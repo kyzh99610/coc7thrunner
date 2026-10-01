@@ -82,6 +82,7 @@ from coc_runner.domain.location_state import (
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.sanity_loss import SanityLossPeriod
+from coc_runner.domain.san_int import SanIntOpportunity
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
     GroupSkillCheckSkillMode,
@@ -4273,6 +4274,9 @@ class InvestigatorView(BaseModel):
     )
     own_private_state: CharacterSecrets | None = None
     own_character_state: SessionCharacterState | None = None
+    own_san_int_opportunities: list[SanIntOpportunity] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     visible_private_state_by_actor: dict[str, CharacterSecrets] = Field(default_factory=dict)
     visible_character_states_by_actor: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
@@ -7084,6 +7088,14 @@ class UpdateKeeperPromptRequest(BaseModel):
         if self.assigned_to is not None and not self.assigned_to.strip():
             raise ValueError("keeper prompt assignment must not be blank")
         return self
+
+
+class SanIntCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
 
 
 class ClearSanAftermathRequest(BaseModel):

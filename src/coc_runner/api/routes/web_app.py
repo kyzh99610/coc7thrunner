@@ -13,6 +13,8 @@ from coc_runner.api.web_keeper_review_copy import (
 )
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityPeriodRequest
+from coc_runner.domain.models import SanIntCheckRequest
+from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
@@ -494,6 +496,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
     "sanity-period-started": "已开始新的理智统计周期；没有恢复 SAN、结束已有状态或取消待裁定提醒。",
+    "san-int-recorded": "已记录本次 INT 检定，刷新或重复提交不会重掷；表现和后续仍由 Keeper 裁定。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
@@ -20234,6 +20237,8 @@ def _render_keeper_san_aftermath_workspace(
               <p><strong>来源：</strong>{escape(source_label)}</p>
               <p><strong>实际损失：</strong>{escape(str(loss_applied if loss_applied is not None else '—'))}</p>
               {render_sanity_loss_summary(prompt.get('san_loss_period'))}
+              {render_keeper_san_int(session_id=session_id, prompt=prompt, operator_id=operator_id,
+                  state_version=state_version, session_status=session_status, actions=authoritative_actions)}
               <p class="helper">下方持续回合只记录本次发作表现，不代表不定性疯狂已康复；长期状态仍需 Keeper 单独裁定。</p>
               <p class="helper">系统不会随机决定疯狂表现。以下内容只是基于角色与场景的本地建议，必须由 Keeper 明确选择或改写。</p>
               <div class="toolbar">{''.join(suggestion_forms)}</div>
@@ -24913,6 +24918,7 @@ def _render_investigator_workspace_page(
                 <article class="list-card">
                   <h3>理智检定</h3>
                   {render_sanity_loss_summary(own_character_state.get('sanity_loss_period'))}
+                  {render_investigator_san_int(session_id=session_id, actor_id=viewer_id, view=view)}
                   {_render_investigator_san_form(
                       session_id=session_id,
                       viewer_id=viewer_id,
@@ -30597,6 +30603,48 @@ async def web_app_keeper_sanity_period(
                 if isinstance(exc, ValidationError) else extract_error_detail(exc)
             ),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/san-aftermath/{prompt_id}/int-check", response_class=HTMLResponse)
+async def web_app_keeper_san_int_check(
+    session_id: str, prompt_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        if form.get("operator_id") != session.keeper_id:
+            raise PermissionError("请使用本局 Keeper 身份执行。")
+        service.perform_san_int_check(session_id, prompt_id, SanIntCheckRequest(
+            actor_id=session.keeper_id, expected_state_version=form.get("expected_state_version"),
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="san-int-recorded", fragment="keeper-san-aftermath")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/san-aftermath/{prompt_id}/int-check", response_class=HTMLResponse)
+async def web_app_investigator_san_int_check(
+    session_id: str, viewer_id: str, prompt_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        service.perform_san_int_check(session_id, prompt_id, SanIntCheckRequest(
+            actor_id=viewer_id, expected_state_version=form.get("expected_state_version"),
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/investigator/{viewer_id}", result="san-int-recorded", fragment="investigator-san-int")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

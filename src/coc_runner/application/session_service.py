@@ -603,6 +603,10 @@ from coc_runner.application.san_aftermath_workflow import (
 )
 from coc_runner.domain.sanity_loss import SanityLossPeriod, record_sanity_loss
 from coc_runner.domain.models import KeeperSanityPeriodRequest
+from coc_runner.domain.models import SanIntCheckRequest
+from coc_runner.domain.san_int import (
+    SAN_INT_RECEIPT_TYPE, require_san_int_source, resolve_san_int, san_int_receipt,
+)
 from coc_runner.application.luck_spend_workflow import (
     require_luck_spend_opportunity,
 )
@@ -722,6 +726,7 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+        SAN_INT_RECEIPT_TYPE,
         DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
@@ -21157,6 +21162,7 @@ class SessionService:
         previous_sanity: int,
         current_sanity: int,
         loss_applied: int,
+        source_action_id: str,
         current_time: datetime,
         language: LanguagePreference,
     ) -> None:
@@ -21169,7 +21175,7 @@ class SessionService:
                     source_label=source_label,
                 ),
                 scene_id=session.current_scene.scene_id,
-                source_action_id=None,
+                source_action_id=source_action_id,
                 category="san_aftermath",
                 priority=(
                     KeeperPromptPriority.HIGH
@@ -21412,6 +21418,7 @@ class SessionService:
                     previous_sanity=previous_sanity,
                     current_sanity=current_sanity,
                     loss_applied=applied_sanity_loss,
+                    source_action_id=authoritative_action.action_id,
                     current_time=current_time,
                     language=effective_language,
                 )
@@ -21700,6 +21707,8 @@ class SessionService:
                 raise ValueError(
                     self._message("manual_action_reserved_resolution", effective_language)
                 )
+            if request.structured_action.get("type") == SAN_INT_RECEIPT_TYPE:
+                raise ValueError("INT 规则回执只能由关联的 SAN 专用检定生成。")
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=actor_id,
@@ -22320,6 +22329,78 @@ class SessionService:
             authoritative_event=authoritative_event,
             authoritative_action=authoritative_action,
         )
+
+    def perform_san_int_check(
+        self, session_id: str, prompt_id: str, request: SanIntCheckRequest,
+    ) -> AuthoritativeAction:
+        session = self._load_session(session_id, language=self.default_language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        prompt = self._get_keeper_prompt(session, prompt_id, language=language)
+        if not prompt.san_actor_id or request.actor_id not in {session.keeper_id, prompt.san_actor_id}:
+            raise PermissionError("这次 INT 检定只能由该调查员本人或 Keeper 执行。")
+        source = require_san_int_source(session, prompt)
+        existing = san_int_receipt(session, prompt_id)
+        if existing is not None:
+            if (existing.structured_action.get("source_san_receipt_action_id") != source.action_id
+                    or existing.structured_action.get("target_actor_id") != prompt.san_actor_id
+                    or existing.visible_to != [prompt.san_actor_id]):
+                raise ValueError("已有 INT 回执与原始 SAN 记录不一致，请由 Keeper 核对；系统不会重掷。")
+            return existing
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("请先继续会话，才能执行这次智力检定。")
+        if prompt.status not in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}:
+            raise ConflictError("Keeper 已处理这条后续，请核对裁定，不能追加或重掷 INT。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        participant = self._get_participant(session, prompt.san_actor_id, language=language)
+        intelligence = participant.character.attributes.intelligence
+        dice = self._execute_dice_check(
+            session_id=session_id, actor_id=participant.actor_id,
+            check_kind=DiceCheckKind.ATTRIBUTE, label="理智冲击后的智力 INT",
+            target_value=intelligence, language=language,
+        )
+        if (dice.roll.target != intelligence or dice.roll.bonus_dice or dice.roll.penalty_dice
+                or dice.pushed or dice.opposed_roll is not None):
+            raise ValueError("骰点返回的参数与这次智力检定不符，结果未保存。")
+        resolution = resolve_san_int(
+            loss_applied=int(prompt.san_loss_applied or 0),
+            intelligence=intelligence, roll_total=dice.roll.total,
+        )
+        current_time = datetime.now(timezone.utc)
+        verdict = (
+            "成功理解冲击：临时疯狂待 Keeper 裁定表现与持续时间。"
+            if resolution.int_success else
+            "智力检定失败：此次未触发临时疯狂；仍需处理累计损失与其他后续。"
+        )
+        action = self._build_authoritative_action(
+            source_type=(AuthoritativeActionSource.MANUAL_OPERATOR
+                         if request.actor_id == session.keeper_id else AuthoritativeActionSource.HUMAN_PLAYER),
+            actor_id=request.actor_id,
+            actor_type=(ActorType.KEEPER if request.actor_id == session.keeper_id else ActorType.INVESTIGATOR),
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[participant.actor_id],
+            text=f"{participant.display_name} 的 SAN 后续 INT 检定 {dice.roll.total}/{intelligence}。{verdict}没有自动赋予状态或恢复 SAN。",
+            structured_action={
+                "type": SAN_INT_RECEIPT_TYPE, "receipt_version": 1,
+                "san_aftermath_prompt_id": prompt_id, "source_san_receipt_action_id": source.action_id,
+                "target_actor_id": participant.actor_id, "source_label": prompt.san_source_label,
+                **resolution.model_dump(mode="json"),
+                "roll": dice.roll.model_copy(update={"outcome": resolution.outcome}).model_dump(mode="json"),
+                "dice_backend": dice.backend_name, "deterministic_rule_receipt": True,
+                "narrative_consequence_applied": False, "randomized_manifestation": False,
+            },
+            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=current_time,
+        )
+        self._apply_authoritative_action(
+            session=session, authoritative_action=action,
+            event_type=EventType.MANUAL_ACTION if request.actor_id == session.keeper_id else EventType.PLAYER_ACTION,
+            language=language, current_time=current_time,
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(session, expected_version=expected_version, reason="san_int_check", language=language)
+        return action
 
     def _apply_keeper_san_aftermath_resolution(
         self,
