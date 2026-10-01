@@ -41,6 +41,7 @@ def render_san_int_form(
 def render_keeper_san_int(
     *, session_id: str, prompt: dict[str, Any], operator_id: str,
     state_version: int, session_status: str, actions: list[dict[str, Any]],
+    condition: dict[str, Any] | None = None,
 ) -> str:
     if int(prompt.get("san_loss_applied") or 0) < 5:
         return '<p class="helper">单次损失少于 5 点，无需临时疯狂 INT 检定；累计阈值仍独立审查。</p>'
@@ -49,6 +50,8 @@ def render_keeper_san_int(
                     and a["structured_action"].get("san_aftermath_prompt_id") == prompt["prompt_id"]), None)
     if receipt:
         return render_san_int_result(receipt)
+    if condition and condition.get("phase") != "recovered":
+        return '<p class="helper">已有未康复的疯狂状态，请在“疯狂状态与康复”核对复发，不做新的临时疯狂 INT 检定。</p>'
     if int(prompt.get("san_current_sanity") or 0) <= 0:
         return '<p class="helper">本次 SAN 已归零，请由 Keeper 处理角色状态；不再进行临时疯狂 INT 检定。</p>'
     if not prompt.get("source_action_id"):

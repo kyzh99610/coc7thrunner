@@ -602,7 +602,14 @@ from coc_runner.application.san_aftermath_workflow import (
     require_active_san_aftermath_resolution,
 )
 from coc_runner.domain.sanity_loss import SanityLossPeriod, record_sanity_loss
-from coc_runner.domain.models import KeeperSanityPeriodRequest
+from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
+from coc_runner.domain.sanity_condition import (
+    KIND_LABELS as SANITY_KIND_LABELS,
+    PHASE_LABELS as SANITY_PHASE_LABELS,
+    SANITY_CONDITION_RECEIPT, confirm_sanity_condition,
+    eligible_insanity_kinds, finish_sanity_bout, recover_sanity_condition,
+    require_sanity_condition_source, san_loss_is_blocked,
+)
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.domain.san_int import (
     SAN_INT_RECEIPT_TYPE, require_san_int_source, resolve_san_int, san_int_receipt,
@@ -727,6 +734,7 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
         SAN_INT_RECEIPT_TYPE,
+        SANITY_CONDITION_RECEIPT,
         DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
@@ -20843,6 +20851,9 @@ class SessionService:
                 request.target_actor_id,
                 language=effective_language,
             )
+            state = session.character_states.get(request.target_actor_id)
+            if state and san_loss_is_blocked(state.sanity_condition):
+                raise ValueError("调查员正处于 Keeper 已确认的疯狂发作期，不再进行 SAN 检定或扣 SAN；请先裁定结束发作。")
             if pending_san_check_prompts(
                 session.authoritative_actions,
                 target_actor_id=request.target_actor_id,
@@ -21314,6 +21325,8 @@ class SessionService:
                 language=effective_language,
             )
             previous_sanity = int(character_state.current_sanity)
+            if san_loss_is_blocked(character_state.sanity_condition):
+                raise ValueError("疯狂发作期间不再扣 SAN；请等待 Keeper 明确结束发作。")
             if previous_sanity <= 0:
                 raise ValueError(self._message("san_check_no_sanity_remaining", effective_language))
 
@@ -21709,6 +21722,8 @@ class SessionService:
                 )
             if request.structured_action.get("type") == SAN_INT_RECEIPT_TYPE:
                 raise ValueError("INT 规则回执只能由关联的 SAN 专用检定生成。")
+            if request.structured_action.get("type") == SANITY_CONDITION_RECEIPT:
+                raise ValueError("疯狂状态回执只能由 Keeper 专用确认流程生成。")
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=actor_id,
@@ -22346,6 +22361,9 @@ class SessionService:
                     or existing.visible_to != [prompt.san_actor_id]):
                 raise ValueError("已有 INT 回执与原始 SAN 记录不一致，请由 Keeper 核对；系统不会重掷。")
             return existing
+        state = session.character_states.get(str(prompt.san_actor_id))
+        if state and state.sanity_condition and state.sanity_condition.phase != "recovered":
+            raise ValueError("已有未康复的疯狂状态，请由 Keeper 裁定复发或康复，不再做新的临时疯狂 INT 检定。")
         if session.status != SessionStatus.ACTIVE:
             raise ValueError("请先继续会话，才能执行这次智力检定。")
         if prompt.status not in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}:
@@ -23879,6 +23897,88 @@ class SessionService:
             parts.append(f"{temporary_label} -{plan.remove_temporary_condition}")
         separator = "；" if language == LanguagePreference.ZH_CN else "; "
         return separator.join(parts)
+
+    def transition_keeper_sanity_condition(
+        self, session_id: str, target_actor_id: str, request: KeeperSanityConditionRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只能在进行中或暂停的会话里确认疯狂状态与康复。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if not request.condition_confirmed:
+            raise ValueError("请由 Keeper 明确确认此项裁定，不会自动应用 AI 表现建议。")
+        participant = self._get_participant(session, target_actor_id, language=language)
+        current_time = datetime.now(timezone.utc)
+        state = self._ensure_character_state(
+            session, actor_id=target_actor_id, current_time=current_time, language=language,
+        )
+        previous = state.sanity_condition
+        if request.expected_condition_id != (previous.condition_id if previous else None):
+            raise ConflictError("疯狂状态已经变化，请刷新后重新核对。")
+        if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
+            raise ValueError("还有待执行的 SAN 检定，请先完成或取消，不能越过该结算。")
+        source = None
+        if request.operation == "confirm":
+            prompt = self._get_keeper_prompt(session, request.source_prompt_id or "", language=language)
+            if prompt.san_actor_id != target_actor_id:
+                raise PermissionError("该 SAN 后续不属于所选调查员。")
+            source = require_sanity_condition_source(session, prompt)
+            if request.kind not in eligible_insanity_kinds(session, prompt):
+                raise ConflictError("该回执不支持所选疯狂类别，或已经处理；请核对 INT、累计阈值与当前状态。")
+            if not request.manifestation:
+                raise ValueError("请确认具体表现；系统不会随机决定角色人格或创伤。")
+            condition = confirm_sanity_condition(
+                previous=previous, kind=request.kind, actor_id=target_actor_id,
+                condition_id=str(uuid4()), session_id=session_id, prompt_id=prompt.prompt_id,
+                source_action_id=source.action_id, operator_id=request.operator_id,
+                current_time=current_time, manifestation=request.manifestation, reason=request.reason,
+                temporary_hours=request.temporary_hours, game_day_confirmed=request.game_day_confirmed,
+            )
+        else:
+            if previous is None:
+                raise ValueError("尚未确认疯狂状态，不能结束发作或宣布康复。")
+            if request.operation == "finish_bout":
+                condition = finish_sanity_bout(previous, reason=request.reason, current_time=current_time)
+            else:
+                if state.current_sanity <= 0 or not request.recovery_basis:
+                    raise ValueError("请先核对 SAN 与康复依据；SAN 归零不能走普通康复流程。")
+                condition = recover_sanity_condition(
+                    previous, basis=request.recovery_basis, reason=request.reason, current_time=current_time,
+                    elapsed_hours=request.elapsed_hours, safe_rest_confirmed=request.safe_rest_confirmed,
+                )
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[target_actor_id],
+            text=(f"Keeper 确认 {participant.display_name}：{SANITY_KIND_LABELS[condition.kind]}，"
+                  f"{SANITY_PHASE_LABELS[condition.phase] if condition.kind != 'permanent' else '待人工退场／交接'}。表现：{condition.manifestation}。原因：{request.reason}。"
+                  "本裁定不恢复 SAN、不重置累计损失、不改写人物背景或代替玩家行动。"),
+            structured_action={
+                "type": SANITY_CONDITION_RECEIPT, "receipt_version": 1,
+                "operation": request.operation, "target_actor_id": target_actor_id,
+                "source_san_receipt_action_id": source.action_id if source else None,
+                "previous_condition": previous.model_dump(mode="json") if previous else None,
+                "condition": condition.model_dump(mode="json"), "keeper_confirmed": True,
+                "game_day_confirmed": request.game_day_confirmed,
+                "recovery_basis": request.recovery_basis, "elapsed_hours": request.elapsed_hours,
+                "safe_rest_confirmed": request.safe_rest_confirmed,
+                "randomized_manifestation": False, "automatic_retirement": False,
+            },
+            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=current_time,
+        )
+        self._append_authoritative_fact(
+            session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+            current_time=current_time,
+        )
+        state.sanity_condition = condition
+        state.last_updated_at = current_time
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(session, expected_version=expected_version,
+                           reason="keeper_sanity_condition_transition", language=language)
 
     def begin_keeper_sanity_period(
         self,

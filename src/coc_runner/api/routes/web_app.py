@@ -12,7 +12,8 @@ from coc_runner.api.web_keeper_review_copy import (
     KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
 )
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
-from coc_runner.domain.models import KeeperSanityPeriodRequest
+from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
+from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
@@ -496,6 +497,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
     "sanity-period-started": "已开始新的理智统计周期；没有恢复 SAN、结束已有状态或取消待裁定提醒。",
+    "sanity-condition-recorded": "已保存 Keeper 确认的疯狂状态裁定；没有恢复 SAN 或改写人物背景。",
     "san-int-recorded": "已记录本次 INT 检定，刷新或重复提交不会重掷；表现和后续仍由 Keeper 裁定。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
@@ -20176,6 +20178,7 @@ def _render_keeper_san_aftermath_workspace(
     progress_state: dict[str, Any],
     authoritative_actions: list[dict[str, Any]],
     suggestions_by_prompt_id: dict[str, list[dict[str, Any]]],
+    character_states: dict[str, Any] | None = None,
 ) -> str:
     pending_prompts = [
         prompt
@@ -20238,7 +20241,8 @@ def _render_keeper_san_aftermath_workspace(
               <p><strong>实际损失：</strong>{escape(str(loss_applied if loss_applied is not None else '—'))}</p>
               {render_sanity_loss_summary(prompt.get('san_loss_period'))}
               {render_keeper_san_int(session_id=session_id, prompt=prompt, operator_id=operator_id,
-                  state_version=state_version, session_status=session_status, actions=authoritative_actions)}
+                  state_version=state_version, session_status=session_status, actions=authoritative_actions,
+                  condition=((character_states or {}).get(str(prompt.get('san_actor_id'))) or {}).get('sanity_condition'))}
               <p class="helper">下方持续回合只记录本次发作表现，不代表不定性疯狂已康复；长期状态仍需 Keeper 单独裁定。</p>
               <p class="helper">系统不会随机决定疯狂表现。以下内容只是基于角色与场景的本地建议，必须由 Keeper 明确选择或改写。</p>
               <div class="toolbar">{''.join(suggestion_forms)}</div>
@@ -20893,8 +20897,10 @@ def _render_keeper_workspace_page(
                     if isinstance(action, dict)
                 ],
                 suggestions_by_prompt_id=san_aftermath_suggestions,
+                character_states=snapshot.get('character_states') or {},
             )}
             {render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot)}
+            {render_keeper_sanity_conditions(snapshot=snapshot)}
             <section class="surface">
               <div class="surface-header">
                 <div>
@@ -24917,6 +24923,7 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>理智检定</h3>
+                  {render_sanity_condition(own_character_state.get('sanity_condition'))}
                   {render_sanity_loss_summary(own_character_state.get('sanity_loss_period'))}
                   {render_investigator_san_int(session_id=session_id, actor_id=viewer_id, view=view)}
                   {_render_investigator_san_form(
@@ -24925,7 +24932,7 @@ def _render_investigator_workspace_page(
                       session_status=session_status,
                       state_version=int(view.get('state_version') or 0),
                       pending_prompt=pending_san_check_prompt,
-                  )}
+                  ) if (own_character_state.get('sanity_condition') or {}).get('phase') != 'bout' else '<p class="helper">发作期间不再扣 SAN，请等待 Keeper 明确结束发作。</p>'}
                 </article>
               </div>
               {_render_investigator_luck_spend_controls(
@@ -30602,6 +30609,39 @@ async def web_app_keeper_sanity_period(
                 "未开始新统计周期：请填写原因、确认边界，并刷新过期页面后重试。"
                 if isinstance(exc, ValidationError) else extract_error_detail(exc)
             ),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-condition", response_class=HTMLResponse)
+async def web_app_keeper_sanity_condition(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        service.transition_keeper_sanity_condition(session_id, actor_id, KeeperSanityConditionRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=form.get("expected_state_version"),
+            operation=form.get("operation"), reason=_normalize_form_text(form.get("reason")) or "",
+            condition_confirmed=form.get("condition_confirmed") == "true",
+            expected_condition_id=_normalize_form_text(form.get("expected_condition_id")) or None,
+            source_prompt_id=_normalize_form_text(form.get("source_prompt_id")) or None,
+            kind=_normalize_form_text(form.get("kind")) or None,
+            manifestation=_normalize_form_text(form.get("manifestation")) or None,
+            temporary_hours=_normalize_form_text(form.get("temporary_hours")) or None,
+            game_day_confirmed=form.get("game_day_confirmed") == "true",
+            recovery_basis=_normalize_form_text(form.get("recovery_basis")) or None,
+            elapsed_hours=form.get("elapsed_hours") or 0,
+            safe_rest_confirmed=form.get("safe_rest_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="sanity-condition-recorded", fragment="keeper-sanity-conditions")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id,
+            detail="请填写裁定依据、状态与确认项。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
 

@@ -72,6 +72,9 @@ def require_san_int_source(session: SessionState, prompt: QueuedKPPrompt) -> Aut
 
 
 def san_int_opportunities(session: SessionState, actor_id: str) -> list[SanIntOpportunity]:
+    state = session.character_states.get(actor_id)
+    if state and state.sanity_condition and state.sanity_condition.phase != "recovered":
+        return []
     opportunities: list[SanIntOpportunity] = []
     for prompt in session.progress_state.queued_kp_prompts:
         if (prompt.san_actor_id != actor_id or prompt.category != "san_aftermath"

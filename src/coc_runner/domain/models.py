@@ -83,6 +83,7 @@ from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.sanity_loss import SanityLossPeriod
 from coc_runner.domain.san_int import SanIntOpportunity
+from coc_runner.domain.sanity_condition import InsanityKind, RecoveryBasis, SanityCondition
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
     GroupSkillCheckSkillMode,
@@ -1835,6 +1836,9 @@ class SessionCharacterState(BaseModel):
     current_magic_points: int = Field(ge=0)
     current_sanity: int = Field(ge=0, le=99)
     sanity_loss_period: SanityLossPeriod | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    sanity_condition: SanityCondition | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
     current_luck: int = Field(default=50, ge=0, le=99)
@@ -7197,6 +7201,24 @@ class KeeperSanityPeriodRequest(KeeperLiveControlRequest):
         if len(value) < 5:
             raise ValueError("sanity period reason must contain at least five characters")
         return value
+
+
+class KeeperSanityConditionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    operation: Literal["confirm", "finish_bout", "recover"]
+    reason: str = Field(min_length=5, max_length=300)
+    condition_confirmed: bool
+    source_prompt_id: str | None = None
+    expected_condition_id: str | None = None
+    kind: InsanityKind | None = None
+    manifestation: str | None = Field(default=None, min_length=1, max_length=300)
+    temporary_hours: int | None = Field(default=None, ge=1, le=10)
+    game_day_confirmed: bool = False
+    recovery_basis: RecoveryBasis | None = None
+    elapsed_hours: float = Field(default=0, ge=0, le=8760, allow_inf_nan=False)
+    safe_rest_confirmed: bool = False
 
 
 class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):
