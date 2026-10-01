@@ -8,6 +8,9 @@ from coc_runner.api.web_player_declaration import render_declaration_withdrawal
 from coc_runner.api.web_investigator_live import (
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
 )
+from coc_runner.api.web_keeper_review_copy import (
+    KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
+)
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
@@ -13001,8 +13004,9 @@ def _render_draft_cards(
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
               <p class="draft-result-audience"><strong>批准后的正文可见范围：</strong>{escape(result_audience)}</p>
               {render_kp_review_workflow_boundary_copy_html()}
-              <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
+              <form class="keeper-review-form" data-draft-id="{escape(draft_id, quote=True)}" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
+                <input type="hidden" name="keep_review_draft" value="true" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(current_state_version if current_state_version is not None else ''))}" />
                 <label>
                   <strong>{escape(result_text_label)}</strong>
@@ -13039,11 +13043,16 @@ def _render_draft_cards(
                     )
                     else ""
                 }
+                <label class="helper"><input type="checkbox" name="review_context_confirmed" value="true" required />
+                  我已核对当前桌面、原草稿和批准后的可见范围。
+                </label>
+                <p class="helper" data-review-status role="status" aria-live="polite"></p>
                 <div class="review-decision-grid">
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有仅保存待确认文本的独立状态。">采纳为待确认文本 · 稍后实现</button>
                   <button class="button-button" type="submit" name="decision" value="edit">采用修改后文本</button>
                   <button class="button-button secondary" type="submit" name="decision" value="approve">原样批准</button>
                   <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
+                  <button class="button-button ghost" type="button" data-review-reset>放弃本页编辑，回到原草稿</button>
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
                 </div>
               </form>
@@ -20421,6 +20430,8 @@ def _render_keeper_workspace_page(
     assistant_result: LocalLLMAssistantResult | None = None,
     assistant_scope: dict[str, str] | None = None,
     selected_assistant_task: str | None = None,
+    review_working_copy: KeeperReviewWorkingCopy | None = None,
+    review_submission_failed: bool = False,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -20527,7 +20538,11 @@ def _render_keeper_workspace_page(
             "</div>"
         )
         + _notice_block(notice)
-        + _detail_block(detail)
+        + _detail_block(detail, heading="审稿未执行" if review_submission_failed else "加载失败")
+        + render_keeper_review_working_copy(
+            review_working_copy,
+            pending_draft_ids={str(draft.get("draft_id")) for draft in pending_drafts[:4]},
+        )
         + _render_keeper_operation_result(action_result)
         + _render_review_decision_feedback_panel(
             session_id=session_id,
@@ -20937,6 +20952,7 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
+        page_script=KEEPER_REVIEW_COPY_SCRIPT,
     )
 
 
@@ -26146,6 +26162,8 @@ def _render_app_keeper_from_service(
     assistant_scope: dict[str, str] | None = None,
     selected_assistant_task: str | None = None,
     status_code: int = status.HTTP_200_OK,
+    review_working_copy: KeeperReviewWorkingCopy | None = None,
+    review_submission_failed: bool = False,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -26211,6 +26229,8 @@ def _render_app_keeper_from_service(
         assistant_result=assistant_result,
         assistant_scope=assistant_scope,
         selected_assistant_task=selected_assistant_task,
+        review_working_copy=review_working_copy,
+        review_submission_failed=review_submission_failed,
     )
     response.status_code = status_code
     return response
@@ -29496,6 +29516,19 @@ async def web_app_keeper_draft_review(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    access = request.app.state.session_role_access
+    role = session_role_from_request(request, access, session_id)
+    if access.is_protected(session_id) and role is not None and role != "keeper":
+        return HTMLResponse("只能由主持人审查草稿。", status_code=403, headers={"Cache-Control": "no-store"})
+    keep_copy = form.get("keep_review_draft") == "true"
+    # Echo bounded plain text only; never retain submitted decisions or authority tokens.
+    review_copy = None
+    if keep_copy and len(form.get("final_text") or "") <= 16384 and len(form.get("editor_notes") or "") <= 4096:
+        review_copy = KeeperReviewWorkingCopy(
+            draft_id=draft_id,
+            final_text=form.get("final_text") or "",
+            editor_notes=form.get("editor_notes") or "",
+        )
     final_text = _normalize_form_text(form.get("final_text")) or None
     editor_notes = _normalize_form_text(form.get("editor_notes")) or None
     demo_session = False
@@ -29507,6 +29540,16 @@ async def web_app_keeper_draft_review(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
+        if keep_copy:
+            if _parse_optional_state_version(form.get("expected_state_version")) is None:
+                raise ValueError("审稿页面缺少版本，操作未执行。请核对最新工作区后再提交。")
+            if form.get("review_context_confirmed") != "true":
+                raise ValueError("请先确认已核对当前桌面、原草稿和批准后的可见范围；审稿未执行。")
+            if form.get("decision") == "edit" and final_text is None:
+                raise ValueError("修改后的正文不能为空，审稿未执行；原草稿没有被批准。")
+            draft = next((item for item in session.draft_actions if item.draft_id == draft_id), None)
+            if draft is not None and form.get("decision") == "approve" and (final_text or "") != draft.draft_text.strip():
+                raise ValueError("正文已修改。原样批准不会采用改动；请使用采用修改后文本。审稿未执行。")
         response = service.review_draft_action(
             session_id,
             draft_id,
@@ -29546,19 +29589,34 @@ async def web_app_keeper_draft_review(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session:
+        if demo_session and not keep_copy:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/keeper",
                 error=_demo_loop_error_code(exc),
                 fragment="keeper-draft-review",
             )
-        return _render_app_keeper_from_service(
+        detail = extract_error_detail(exc)
+        if keep_copy and _demo_loop_error_code(exc) == "stale-state":
+            detail = "桌面状态已更新，审稿未执行。请核对下方最新工作区；不会自动再次提交。"
+        if keep_copy and review_copy is None:
+            retention_warning = "输入超出副本保留上限，未在页面回显；请返回原页面检查。"
+            if isinstance(detail, dict):
+                detail = {**detail, "message": f"{detail.get('message') or '审稿未执行'} {retention_warning}"}
+            else:
+                detail = f"{detail} {retention_warning}"
+        response = _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=detail,
             status_code=_exception_status_code(exc),
+            review_working_copy=review_copy,
+            review_submission_failed=keep_copy,
         )
+        response.headers["Cache-Control"] = "no-store"
+        # Keep same-origin form submissions usable; no-referrer makes Chrome send Origin: null.
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
 
 @router.get("/sessions/{session_id}/investigator/{viewer_id}", response_class=HTMLResponse)
