@@ -11,6 +11,8 @@ from coc_runner.api.web_investigator_live import (
 from coc_runner.api.web_keeper_review_copy import (
     KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
 )
+from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
+from coc_runner.domain.models import KeeperSanityPeriodRequest
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
@@ -491,6 +493,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "luck-spent": "幸运已按所需阈值的差值精确扣除；检定已达到要求，刷新不会重复扣点。",
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
+    "sanity-period-started": "已开始新的理智统计周期；没有恢复 SAN、结束已有状态或取消待裁定提醒。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
@@ -20230,6 +20233,8 @@ def _render_keeper_san_aftermath_workspace(
               </div>
               <p><strong>来源：</strong>{escape(source_label)}</p>
               <p><strong>实际损失：</strong>{escape(str(loss_applied if loss_applied is not None else '—'))}</p>
+              {render_sanity_loss_summary(prompt.get('san_loss_period'))}
+              <p class="helper">下方持续回合只记录本次发作表现，不代表不定性疯狂已康复；长期状态仍需 Keeper 单独裁定。</p>
               <p class="helper">系统不会随机决定疯狂表现。以下内容只是基于角色与场景的本地建议，必须由 Keeper 明确选择或改写。</p>
               <div class="toolbar">{''.join(suggestion_forms)}</div>
               {custom_form}
@@ -20884,6 +20889,7 @@ def _render_keeper_workspace_page(
                 ],
                 suggestions_by_prompt_id=san_aftermath_suggestions,
             )}
+            {render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot)}
             <section class="surface">
               <div class="surface-header">
                 <div>
@@ -24906,6 +24912,7 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>理智检定</h3>
+                  {render_sanity_loss_summary(own_character_state.get('sanity_loss_period'))}
                   {_render_investigator_san_form(
                       session_id=session_id,
                       viewer_id=viewer_id,
@@ -30549,6 +30556,47 @@ async def web_app_keeper_san_check_prompt_cancel(
             f"/app/sessions/{session_id}/keeper",
             error=_demo_loop_error_code(exc),
             fragment="keeper-san-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-period",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_sanity_period(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request, session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.begin_keeper_sanity_period(
+            session_id, actor_id,
+            KeeperSanityPeriodRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=_parse_optional_state_version(form.get("expected_state_version")),
+                reason=_normalize_form_text(form.get("reason")) or "",
+                period_confirmed=form.get("period_confirmed") == "true",
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="sanity-period-started", fragment="keeper-sanity-periods",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id,
+            detail=(
+                "未开始新统计周期：请填写原因、确认边界，并刷新过期页面后重试。"
+                if isinstance(exc, ValidationError) else extract_error_detail(exc)
+            ),
+            status_code=_exception_status_code(exc),
         )
 
 

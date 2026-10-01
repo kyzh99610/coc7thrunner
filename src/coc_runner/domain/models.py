@@ -81,6 +81,7 @@ from coc_runner.domain.location_state import (
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
+from coc_runner.domain.sanity_loss import SanityLossPeriod
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
     GroupSkillCheckSkillMode,
@@ -1235,6 +1236,9 @@ class QueuedKPPrompt(BaseModel):
     san_previous_sanity: int | None = Field(default=None, ge=0, le=99)
     san_current_sanity: int | None = Field(default=None, ge=0, le=99)
     san_loss_applied: int | None = Field(default=None, ge=0)
+    san_loss_period: SanityLossPeriod | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     combat_actor_id: str | None = Field(default=None, max_length=80)
     combat_actor_name: str | None = Field(default=None, max_length=80)
     notes: list[str] = Field(default_factory=list)
@@ -1829,6 +1833,9 @@ class SessionCharacterState(BaseModel):
     current_hit_points: int = Field(ge=0)
     current_magic_points: int = Field(ge=0)
     current_sanity: int = Field(ge=0, le=99)
+    sanity_loss_period: SanityLossPeriod | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     current_luck: int = Field(default=50, ge=0, le=99)
     financial_state: SessionInvestigatorFinancialState | None = Field(
         default=None,
@@ -7164,6 +7171,20 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperSanityPeriodRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=300)
+    period_confirmed: bool
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_period_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("sanity period reason must contain at least five characters")
+        return value
 
 
 class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):

@@ -601,6 +601,8 @@ from coc_runner.application.san_aftermath_workflow import (
     build_san_aftermath_condition,
     require_active_san_aftermath_resolution,
 )
+from coc_runner.domain.sanity_loss import SanityLossPeriod, record_sanity_loss
+from coc_runner.domain.models import KeeperSanityPeriodRequest
 from coc_runner.application.luck_spend_workflow import (
     require_luck_spend_opportunity,
 )
@@ -21169,7 +21171,12 @@ class SessionService:
                 scene_id=session.current_scene.scene_id,
                 source_action_id=None,
                 category="san_aftermath",
-                priority=KeeperPromptPriority.MEDIUM,
+                priority=(
+                    KeeperPromptPriority.HIGH
+                    if session.character_states[participant.actor_id].sanity_loss_period
+                    and session.character_states[participant.actor_id].sanity_loss_period.indefinite_review_suggested
+                    else KeeperPromptPriority.MEDIUM
+                ),
                 assigned_to=session.keeper_id,
                 beat_id=session.progress_state.current_beat,
                 notes=[],
@@ -21180,6 +21187,7 @@ class SessionService:
                 san_previous_sanity=previous_sanity,
                 san_current_sanity=current_sanity,
                 san_loss_applied=loss_applied,
+                san_loss_period=session.character_states[participant.actor_id].sanity_loss_period,
                 trigger_reason=self._message(
                     "san_aftermath_prompt_reason",
                     language,
@@ -21388,6 +21396,14 @@ class SessionService:
                 language=effective_language,
                 current_time=current_time,
             )
+            # Cumulative losses can include private checks: never attach them to a
+            # public receipt. State and the Keeper-only prompt share one saved version.
+            if applied_sanity_loss == 0:
+                state = session.character_states[request.actor_id]
+                state.sanity_loss_period = record_sanity_loss(
+                    state.sanity_loss_period, previous_sanity=previous_sanity,
+                    applied_loss=0, new_period_id=str(uuid4()),
+                )
             if applied_sanity_loss > 0:
                 self._queue_san_aftermath_prompt(
                     session=session,
@@ -23782,6 +23798,75 @@ class SessionService:
             parts.append(f"{temporary_label} -{plan.remove_temporary_condition}")
         separator = "；" if language == LanguagePreference.ZH_CN else "; "
         return separator.join(parts)
+
+    def begin_keeper_sanity_period(
+        self,
+        session_id: str,
+        target_actor_id: str,
+        request: KeeperSanityPeriodRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只能在进行中或暂停的会话里确认新的理智统计周期。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if not request.period_confirmed:
+            raise ValueError("请确认调查员已得到充分休息，或明确裁定新的游戏日边界。")
+        participant = self._get_participant(session, target_actor_id, language=language)
+        if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
+            raise ValueError("该调查员还有待执行的 SAN 检定，请先完成或取消。")
+        current_time = datetime.now(timezone.utc)
+        state = self._ensure_character_state(
+            session, actor_id=target_actor_id, current_time=current_time, language=language,
+        )
+        if state.current_sanity <= 0:
+            raise ValueError("SAN 已归零，请先由 Keeper 处理角色状态，不能开始新统计周期。")
+        period = SanityLossPeriod(
+            period_id=str(uuid4()), baseline_sanity=state.current_sanity,
+            baseline_source="keeper_confirmed",
+        )
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[target_actor_id],
+            text=(
+                f"Keeper 为 {participant.display_name} 开始新的理智统计周期，"
+                f"基准 SAN {state.current_sanity}。原因：{request.reason}。"
+                "只重置累计统计，不恢复 SAN、不结束已有状态或待裁定提醒。"
+                if language == LanguagePreference.ZH_CN else
+                f"The Keeper started a new SAN tracking period for {participant.display_name}, "
+                f"baseline {state.current_sanity}. Reason: {request.reason}. "
+                "This does not restore SAN or end conditions or pending reviews."
+            ),
+            structured_action={
+                "type": "keeper_sanity_period_started",
+                "target_actor_id": target_actor_id,
+                "previous_period": (
+                    state.sanity_loss_period.model_dump(mode="json")
+                    if state.sanity_loss_period else None
+                ),
+                "new_period": period.model_dump(mode="json"),
+                "reason": request.reason,
+                "keeper_confirmed": True,
+            },
+            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=current_time,
+        )
+        self._apply_authoritative_action(
+            session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+            language=language, current_time=current_time,
+        )
+        state.sanity_loss_period = period
+        state.last_updated_at = current_time
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session, expected_version=expected_version,
+            reason="keeper_sanity_period_started", language=language,
+        )
 
     def adjust_keeper_character_state(
         self,
@@ -31718,6 +31803,7 @@ class SessionService:
                 session=session,
                 character_state=character_state,
             )
+        sanity_before = character_state.current_sanity
         character_state.current_sanity = self._resolve_bounded_value(
             current_value=character_state.current_sanity,
             absolute_value=effect.current_sanity,
@@ -31725,6 +31811,13 @@ class SessionService:
             lower_bound=0,
             upper_bound=99,
         )
+        if character_state.current_sanity < sanity_before:
+            character_state.sanity_loss_period = record_sanity_loss(
+                character_state.sanity_loss_period,
+                previous_sanity=sanity_before,
+                applied_loss=sanity_before - character_state.current_sanity,
+                new_period_id=str(uuid4()),
+            )
         character_state.current_luck = self._resolve_bounded_value(
             current_value=character_state.current_luck,
             absolute_value=effect.current_luck,
