@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 
 from coc_runner.domain.dice import RollOutcome, evaluate_d100_roll
+from coc_runner.domain.sanity_treatment import TREATMENT_RECEIPT, SanityTreatmentRecord, resolve_sanity_treatment
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import AuthoritativeAction, QueuedKPPrompt, SessionState
@@ -54,18 +55,45 @@ def san_int_receipt(session: SessionState, prompt_id: str) -> AuthoritativeActio
                  and action.visibility_scope == "investigator_private"), None)
 
 
+def require_san_loss_source(session: SessionState, prompt: QueuedKPPrompt) -> AuthoritativeAction:
+    sources = [a for a in session.authoritative_actions if a.action_id == prompt.source_action_id]
+    source = sources[0] if len(sources) == 1 else None
+    valid_source = bool(source and source.structured_action.get("type") == "deterministic_san_check_receipt"
+                        and source.source_type == "human_player" and source.actor_type == "investigator"
+                        and source.actor_id == prompt.san_actor_id)
+    if source and source.structured_action.get("type") == TREATMENT_RECEIPT:
+        try:
+            record = SanityTreatmentRecord.model_validate(source.structured_action.get("record"))
+            result = record.resolution
+            recomputed = resolve_sanity_treatment(
+                method=result.method, roll_total=result.roll_total, sanity_before=result.sanity_before,
+                mythos=result.mythos, therapist_skill=result.therapist_skill, difficulty=result.difficulty,
+                effect_roll=result.effect_roll, recovery_roll=result.recovery_roll,
+                clinical_check_allowed=result.recovery_check_allowed,
+            )
+            valid_source = (source.source_type == "manual_operator" and source.actor_type == "keeper"
+                            and source.actor_id == session.keeper_id and record.actor_id == prompt.san_actor_id
+                            and record.session_id == session.session_id and record.receipt_action_id == source.action_id
+                            and recomputed == result and result.delta < 0
+                            and result.sanity_before == prompt.san_previous_sanity
+                            and result.sanity_after == prompt.san_current_sanity
+                            and -result.delta == prompt.san_loss_applied)
+        except (ValueError, TypeError):
+            valid_source = False
+    if (prompt.category != "san_aftermath" or source is None or not valid_source
+            or source.visibility_scope != "investigator_private" or source.visible_to != [prompt.san_actor_id]
+            or source.structured_action.get("applied_sanity_loss") != prompt.san_loss_applied
+            or source.structured_action.get("current_sanity") != prompt.san_current_sanity
+            or source.structured_action.get("previous_sanity") != prompt.san_previous_sanity
+            or source.structured_action.get("source_label") != prompt.san_source_label):
+        raise ValueError("未找到可靠关联的原始 SAN 回执；请由 Keeper 人工核对，系统不会猜测补链。")
+    return source
+
+
 def require_san_int_source(session: SessionState, prompt: QueuedKPPrompt) -> AuthoritativeAction:
     if prompt.category != "san_aftermath" or (prompt.san_loss_applied or 0) < 5:
         raise ValueError("这条后续记录没有达到单次损失 5 点的 INT 检定条件。")
-    sources = [a for a in session.authoritative_actions if a.action_id == prompt.source_action_id]
-    source = sources[0] if len(sources) == 1 else None
-    if (source is None or source.structured_action.get("type") != "deterministic_san_check_receipt"
-            or source.source_type != "human_player" or source.actor_type != "investigator"
-            or source.actor_id != prompt.san_actor_id
-            or source.structured_action.get("applied_sanity_loss") != prompt.san_loss_applied
-            or source.structured_action.get("current_sanity") != prompt.san_current_sanity
-            or source.structured_action.get("source_label") != prompt.san_source_label):
-        raise ValueError("未找到可靠关联的原始 SAN 回执；请由 Keeper 人工核对，系统不会猜测补链。")
+    source = require_san_loss_source(session, prompt)
     if int(source.structured_action.get("current_sanity") or 0) <= 0:
         raise ValueError("这次 SAN 已归零，请由 Keeper 处理角色状态，而不是再做临时疯狂 INT 检定。")
     return source

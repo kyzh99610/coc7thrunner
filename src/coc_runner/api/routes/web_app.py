@@ -14,6 +14,8 @@ from coc_runner.api.web_keeper_review_copy import (
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
+from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
+from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
@@ -20901,6 +20903,7 @@ def _render_keeper_workspace_page(
             )}
             {render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot)}
             {render_keeper_sanity_conditions(snapshot=snapshot)}
+            {render_keeper_sanity_treatments(snapshot=snapshot)}
             <section class="surface">
               <div class="surface-header">
                 <div>
@@ -24924,6 +24927,7 @@ def _render_investigator_workspace_page(
                 <article class="list-card">
                   <h3>理智检定</h3>
                   {render_sanity_condition(own_character_state.get('sanity_condition'))}
+                  {render_sanity_treatment(own_character_state.get('sanity_treatment'))}
                   {render_sanity_loss_summary(own_character_state.get('sanity_loss_period'))}
                   {render_investigator_san_int(session_id=session_id, actor_id=viewer_id, view=view)}
                   {_render_investigator_san_form(
@@ -30636,12 +30640,65 @@ async def web_app_keeper_sanity_condition(
             recovery_basis=_normalize_form_text(form.get("recovery_basis")) or None,
             elapsed_hours=form.get("elapsed_hours") or 0,
             safe_rest_confirmed=form.get("safe_rest_confirmed") == "true",
+            treatment_record_id=_normalize_form_text(form.get("treatment_record_id")) or None,
         ))
         return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="sanity-condition-recorded", fragment="keeper-sanity-conditions")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service, session_id=session_id,
             detail="请填写裁定依据、状态与确认项。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-treatment", response_class=HTMLResponse)
+async def web_app_keeper_sanity_treatment(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        service.record_keeper_sanity_treatment(session_id, actor_id, KeeperSanityTreatmentRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=form.get("expected_state_version"), method=form.get("method"),
+            month=_normalize_form_text(form.get("month")) or "", reason=_normalize_form_text(form.get("reason")) or "",
+            month_confirmed=form.get("month_confirmed") == "true", treatment_confirmed=form.get("treatment_confirmed") == "true",
+            therapist_id=_normalize_form_text(form.get("therapist_id")) or None,
+            therapist_skill=_normalize_form_text(form.get("therapist_skill")) or None,
+            difficulty=form.get("difficulty") or "regular", dice_source=form.get("dice_source") or "server",
+            roll_total=_normalize_form_text(form.get("roll_total")) or None,
+            effect_roll=_normalize_form_text(form.get("effect_roll")) or None,
+            recovery_roll=_normalize_form_text(form.get("recovery_roll")) or None,
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="sanity-treatment-recorded", fragment="keeper-sanity-treatments")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id,
+            detail="请核对游戏年月、治疗者、骰点与确认项。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-treatment-ruling", response_class=HTMLResponse)
+async def web_app_keeper_sanity_treatment_ruling(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        service.override_keeper_sanity_treatment_suspension(session_id, actor_id, KeeperSanityTreatmentRulingRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=form.get("expected_state_version"), reason=_normalize_form_text(form.get("reason")) or "",
+            ruling_confirmed=form.get("ruling_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="sanity-treatment-ruling-recorded", fragment="keeper-sanity-treatments")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, detail="请明确确认人工例外裁定。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
 

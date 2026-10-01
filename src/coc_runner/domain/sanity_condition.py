@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from coc_runner.domain.san_int import require_san_int_source, resolve_san_int, san_int_receipt
+from coc_runner.domain.san_int import require_san_int_source, require_san_loss_source, resolve_san_int, san_int_receipt
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import AuthoritativeAction, QueuedKPPrompt, SessionState
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 InsanityKind = Literal["temporary", "indefinite", "permanent"]
 InsanityPhase = Literal["bout", "underlying", "recovered"]
-RecoveryBasis = Literal["elapsed_duration", "safe_night_rest", "keeper_ruling"]
+RecoveryBasis = Literal["elapsed_duration", "safe_night_rest", "keeper_ruling", "monthly_care"]
 SANITY_CONDITION_RECEIPT = "keeper_sanity_condition_transition"
 KIND_LABELS = {"temporary": "临时疯狂", "indefinite": "不定性疯狂", "permanent": "永久性疯狂"}
 PHASE_LABELS = {"bout": "发作中", "underlying": "潜在疯狂（未康复）", "recovered": "已确认康复"}
@@ -60,17 +60,8 @@ def san_loss_is_blocked(condition: SanityCondition | None) -> bool:
 def require_sanity_condition_source(
     session: SessionState, prompt: QueuedKPPrompt,
 ) -> AuthoritativeAction:
-    sources = [a for a in session.authoritative_actions if a.action_id == prompt.source_action_id]
-    source = sources[0] if len(sources) == 1 else None
-    if (prompt.category != "san_aftermath" or (prompt.san_loss_applied or 0) <= 0
-            or source is None or source.structured_action.get("type") != "deterministic_san_check_receipt"
-            or source.source_type != "human_player" or source.actor_type != "investigator"
-            or source.actor_id != prompt.san_actor_id
-            or source.visibility_scope != "investigator_private" or source.visible_to != [prompt.san_actor_id]
-            or source.structured_action.get("applied_sanity_loss") != prompt.san_loss_applied
-            or source.structured_action.get("current_sanity") != prompt.san_current_sanity
-            or source.structured_action.get("previous_sanity") != prompt.san_previous_sanity
-            or source.structured_action.get("source_label") != prompt.san_source_label):
+    source = require_san_loss_source(session, prompt)
+    if (prompt.san_loss_applied or 0) <= 0:
         raise ValueError("没有可靠关联的原始 SAN 回执；请由 Keeper 核对，系统不会猜测诊断来源。")
     if prompt.status == "dismissed":
         raise ValueError("该后续已被撤销，不能用于确认疯狂状态。")
@@ -159,7 +150,7 @@ def finish_sanity_bout(condition: SanityCondition, *, reason: str, current_time:
 
 def recover_sanity_condition(
     condition: SanityCondition, *, basis: RecoveryBasis, reason: str, current_time: datetime,
-    elapsed_hours: float, safe_rest_confirmed: bool,
+    elapsed_hours: float, safe_rest_confirmed: bool, monthly_care_verified: bool = False,
 ) -> SanityCondition:
     if condition.kind == "permanent" or condition.phase != "underlying":
         raise ValueError("请先结束发作；永久性疯狂不能通过普通康复流程解除。")
@@ -168,7 +159,7 @@ def recover_sanity_condition(
                  or (basis == "safe_night_rest" and safe_rest_confirmed))
         if not valid:
             raise ValueError("临时疯狂须已满原记录时长，或由 Keeper 确认安全地点的一夜充分休息。")
-    elif basis != "keeper_ruling":
+    elif basis != "keeper_ruling" and not (basis == "monthly_care" and monthly_care_verified):
         raise ValueError("不定性疯狂不因休息自动康复；须由 Keeper 明确裁定康复依据。")
     return SanityCondition.model_validate({**condition.model_dump(), "phase": "recovered",
         "recovery_basis": basis, "reason": reason, "updated_at": current_time})

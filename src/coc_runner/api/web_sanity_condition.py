@@ -5,6 +5,7 @@ from typing import Any
 
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.sanity_condition import KIND_LABELS, PHASE_LABELS, SanityCondition, eligible_insanity_kinds
+from coc_runner.domain.sanity_treatment import require_monthly_recovery_record
 
 
 def render_sanity_condition(payload: dict[str, Any] | None) -> str:
@@ -84,8 +85,23 @@ def render_keeper_sanity_conditions(*, snapshot: dict[str, Any]) -> str:
                 if condition.kind == "temporary":
                     fields = '<label>康复依据<select name="recovery_basis"><option value="elapsed_duration">已满原记录时长</option><option value="safe_night_rest">安全地点的一夜充分休息</option></select></label><label>从最初发生起已过小时<input type="number" name="elapsed_hours" min="0" max="8760" step="0.1" value="0" /></label><label class="check-line"><input type="checkbox" name="safe_rest_confirmed" value="true" />确认一夜充分休息且没有持续威胁</label>'
                 else:
-                    fields = '<input type="hidden" name="recovery_basis" value="keeper_ruling" /><p>不定性疯狂须明确人工裁定康复，如模组结束或下一调查阶段。此处不模拟每月护理骰、不增加 SAN。</p>'
+                    fields = '<input type="hidden" name="recovery_basis" value="keeper_ruling" /><p>不定性疯狂须明确人工裁定康复，如模组结束或下一调查阶段；月度治疗在下方单独结算。</p>'
                 forms.append(_form(session=session, actor_id=participant.actor_id, operation="recover", fields=fields, label="确认康复（不恢复 SAN）"))
+                if condition.kind == "indefinite" and state.sanity_treatment and state.sanity_treatment.history:
+                    try:
+                        record = require_monthly_recovery_record(
+                            state.sanity_treatment, record_id=state.sanity_treatment.history[-1].record_id,
+                            condition_id=condition.condition_id, condition_updated_at=condition.updated_at,
+                            current_sanity=state.current_sanity,
+                        )
+                    except ValueError:
+                        record = None
+                    if record:
+                        fields = ('<input type="hidden" name="recovery_basis" value="monthly_care" />'
+                                  f'<input type="hidden" name="treatment_record_id" value="{escape(record.record_id, quote=True)}" />'
+                                  f'<p>{escape(record.month)} 护理成功，康复 SAN 骰 {record.resolution.recovery_roll}。不重复增加 SAN。</p>')
+                        forms.append(_form(session=session, actor_id=participant.actor_id, operation="recover",
+                                           fields=fields, label="根据护理回执确认康复"))
         cards.append(f'<article class="list-card"><h4>{escape(participant.display_name)}</h4>'
                      + render_sanity_condition(condition.model_dump(mode="json") if condition else None)
                      + ''.join(forms) + '</article>')

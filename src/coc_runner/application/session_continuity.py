@@ -63,6 +63,7 @@ FOLLOW_UP_CARRIED_FIELDS = (
     "character_state.inventory_and_weapon_ammo",
     "character_state.persistent_status_and_wounds",
     "character_state.sanity_condition_and_loss_period",
+    "character_state.sanity_treatment",
     "character_state.private_notes_and_import_provenance",
     "character_state.case_memory_history",
     "session.campaign_world_memory_history",

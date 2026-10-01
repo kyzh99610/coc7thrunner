@@ -84,6 +84,7 @@ from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.sanity_loss import SanityLossPeriod
 from coc_runner.domain.san_int import SanIntOpportunity
 from coc_runner.domain.sanity_condition import InsanityKind, RecoveryBasis, SanityCondition
+from coc_runner.domain.sanity_treatment import SanityTreatmentState, TreatmentMethod, treatment_month_index
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
     GroupSkillCheckSkillMode,
@@ -1839,6 +1840,9 @@ class SessionCharacterState(BaseModel):
         default=None, exclude_if=lambda value: value is None,
     )
     sanity_condition: SanityCondition | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    sanity_treatment: SanityTreatmentState | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
     current_luck: int = Field(default=50, ge=0, le=99)
@@ -7219,6 +7223,47 @@ class KeeperSanityConditionRequest(KeeperLiveControlRequest):
     recovery_basis: RecoveryBasis | None = None
     elapsed_hours: float = Field(default=0, ge=0, le=8760, allow_inf_nan=False)
     safe_rest_confirmed: bool = False
+    treatment_record_id: str | None = None
+
+
+class KeeperSanityTreatmentRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    method: TreatmentMethod
+    month: str
+    month_confirmed: bool
+    treatment_confirmed: bool
+    reason: str = Field(min_length=5, max_length=300)
+    therapist_id: str | None = Field(default=None, min_length=1, max_length=80)
+    therapist_skill: int | None = Field(default=None, ge=1, le=99)
+    difficulty: Literal["regular", "hard"] = "regular"
+    dice_source: Literal["server", "table"] = "server"
+    roll_total: int | None = Field(default=None, ge=1, le=100)
+    effect_roll: int | None = Field(default=None, ge=1, le=6)
+    recovery_roll: int | None = Field(default=None, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_treatment_input(self) -> "KeeperSanityTreatmentRequest":
+        treatment_month_index(self.month)
+        if (self.dice_source == "table") != (self.roll_total is not None):
+            raise ValueError("桌面骰须输入出目；系统骰不能附带伪造结果。")
+        if self.dice_source == "server" and (self.effect_roll is not None or self.recovery_roll is not None):
+            raise ValueError("系统骰不能附带疗效骰或康复骰。")
+        if self.method == "psychoanalysis":
+            if not self.therapist_id or self.therapist_skill is None:
+                raise ValueError("精神分析须提供稳定治疗者标识与技能值。")
+        elif self.therapist_id is not None or self.therapist_skill is not None or self.difficulty != "regular":
+            raise ValueError("护理表不使用精神分析技能或治疗者标识。")
+        return self
+
+
+class KeeperSanityTreatmentRulingRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=300)
+    ruling_confirmed: bool
 
 
 class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):

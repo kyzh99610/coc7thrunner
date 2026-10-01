@@ -45,7 +45,7 @@ from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_targe
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from html import escape as html_escape
 from random import randint
@@ -602,7 +602,15 @@ from coc_runner.application.san_aftermath_workflow import (
     require_active_san_aftermath_resolution,
 )
 from coc_runner.domain.sanity_loss import SanityLossPeriod, record_sanity_loss
-from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
+from coc_runner.domain.models import (
+    KeeperSanityConditionRequest, KeeperSanityPeriodRequest,
+    KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest,
+)
+from coc_runner.domain.sanity_treatment import (
+    METHOD_LABELS as TREATMENT_METHOD_LABELS, TREATMENT_RECEIPT, TREATMENT_RULE_REFERENCE,
+    SanityTreatmentRecord, SanityTreatmentState, append_sanity_treatment,
+    require_monthly_recovery_record, require_treatment_period, resolve_sanity_treatment, treatment_effect,
+)
 from coc_runner.domain.sanity_condition import (
     KIND_LABELS as SANITY_KIND_LABELS,
     PHASE_LABELS as SANITY_PHASE_LABELS,
@@ -20577,6 +20585,8 @@ class SessionService:
             cthulhu_mythos=cthulhu_mythos_skill_value(all_skills),
             sanity_die_results=mastery_sanity_die_results,
         )
+        if character_state.sanity_treatment and character_state.sanity_treatment.recovery_suspended:
+            sanity_resolution = replace(sanity_resolution, sanity_after=character_state.current_sanity, sanity_recovered=0)
         character_state.skill_baseline[mark.skill_name] = resolution.skill_after
         character_state.current_sanity = sanity_resolution.sanity_after
         character_state.skill_development_marks = [
@@ -22410,10 +22420,10 @@ class SessionService:
             effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=current_time,
         )
-        self._apply_authoritative_action(
+        self._append_authoritative_fact(
             session=session, authoritative_action=action,
             event_type=EventType.MANUAL_ACTION if request.actor_id == session.keeper_id else EventType.PLAYER_ACTION,
-            language=language, current_time=current_time,
+            current_time=current_time,
         )
         session.state_version += 1
         session.updated_at = current_time
@@ -23944,9 +23954,19 @@ class SessionService:
             else:
                 if state.current_sanity <= 0 or not request.recovery_basis:
                     raise ValueError("请先核对 SAN 与康复依据；SAN 归零不能走普通康复流程。")
+                care_record = None
+                if request.recovery_basis == "monthly_care":
+                    care_record = require_monthly_recovery_record(
+                        state.sanity_treatment, record_id=request.treatment_record_id or "",
+                        condition_id=previous.condition_id, condition_updated_at=previous.updated_at,
+                        current_sanity=state.current_sanity,
+                    )
+                    if care_record.actor_id != target_actor_id:
+                        raise PermissionError("康复护理回执不属于所选调查员。")
                 condition = recover_sanity_condition(
                     previous, basis=request.recovery_basis, reason=request.reason, current_time=current_time,
                     elapsed_hours=request.elapsed_hours, safe_rest_confirmed=request.safe_rest_confirmed,
+                    monthly_care_verified=care_record is not None,
                 )
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
@@ -23964,6 +23984,7 @@ class SessionService:
                 "game_day_confirmed": request.game_day_confirmed,
                 "recovery_basis": request.recovery_basis, "elapsed_hours": request.elapsed_hours,
                 "safe_rest_confirmed": request.safe_rest_confirmed,
+                "treatment_record_id": request.treatment_record_id,
                 "randomized_manifestation": False, "automatic_retirement": False,
             },
             effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
@@ -23979,6 +24000,127 @@ class SessionService:
         session.updated_at = current_time
         self._save_session(session, expected_version=expected_version,
                            reason="keeper_sanity_condition_transition", language=language)
+
+    def record_keeper_sanity_treatment(
+        self, session_id: str, target_actor_id: str, request: KeeperSanityTreatmentRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只能在进行中或暂停的会话里结算治疗。")
+        version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if not request.month_confirmed or not request.treatment_confirmed:
+            raise ValueError("须由 Keeper 确认游戏月、完整疗程与结算；不会根据现实时间自动治疗。")
+        participant = self._get_participant(session, target_actor_id, language=language)
+        state = session.character_states[target_actor_id]
+        condition = state.sanity_condition
+        if state.current_sanity <= 0 or state.death_confirmed or state.is_dying or san_loss_is_blocked(condition):
+            raise ValueError("当前生命、SAN 或疯狂发作状态不支持月度治疗，请先处理紧急情况。")
+        if condition and condition.kind == "permanent":
+            raise ValueError("永久性疯狂须人工退场／交接，不能使用普通治疗。")
+        if (session.combat_context and session.combat_context.status == CombatStatus.ACTIVE
+                or session.chase_context and session.chase_context.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION}
+                or pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id)):
+            raise ValueError("请先结束战斗、追逐或待执行的 SAN 检定，不能在危险中跳过一个月。")
+        treatment = state.sanity_treatment or SanityTreatmentState()
+        index = require_treatment_period(treatment, month=request.month, method=request.method,
+                                         therapist_id=request.therapist_id)
+        if request.method != "psychoanalysis" and (not condition or condition.kind != "indefinite" or condition.phase != "underlying"):
+            raise ValueError("月度护理表用于已确认的不定性疯狂；单纯补充 SAN 请使用精神分析。")
+        if request.method == "psychoanalysis":
+            if request.therapist_id == target_actor_id:
+                raise ValueError("精神分析须由其他治疗者进行，不能对自己重复治疗。")
+            therapist = next((p for p in session.participants if p.actor_id == request.therapist_id), None)
+            if therapist:
+                scores = self._current_skill_scores(therapist, session.character_states[therapist.actor_id])
+                actual = next((value for name, value in scores.items() if name.strip().lower().replace(" ", "") in {"精神分析", "psychoanalysis"}), 1)
+                if actual != request.therapist_skill:
+                    raise ValueError("治疗者是本局调查员，须使用其当前精神分析技能，不能提交另一个值。")
+        clinical_allowed = index >= treatment.care_recovery_not_before_month
+        roll = request.roll_total if request.dice_source == "table" else self._roll_development_die(100)
+        effect = treatment_effect(request.method, int(roll), request.therapist_skill, request.difficulty)
+        effect_roll, recovery_roll = request.effect_roll, request.recovery_roll
+        if request.dice_source == "server":
+            if effect == "adverse":
+                effect_roll = self._roll_development_die(6)
+            elif effect == "beneficial" and request.method != "private_care":
+                effect_roll = self._roll_development_die(3)
+            if effect == "beneficial" and request.method != "psychoanalysis" and clinical_allowed:
+                recovery_roll = self._roll_development_die(100)
+        result = resolve_sanity_treatment(
+            method=request.method, roll_total=int(roll), sanity_before=state.current_sanity,
+            mythos=cthulhu_mythos_skill_value(self._current_skill_scores(participant, state)),
+            therapist_skill=request.therapist_skill, difficulty=request.difficulty,
+            effect_roll=effect_roll, recovery_roll=recovery_roll, clinical_check_allowed=clinical_allowed,
+        )
+        now = datetime.now(timezone.utc)
+        source_label = f"{request.month} {TREATMENT_METHOD_LABELS[request.method]}"
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[target_actor_id],
+            text=f"{participant.display_name}：{source_label}，疗效骰 {roll}，SAN {result.sanity_before} → {result.sanity_after}。"
+                 f"{'康复检定成功，仍须 Keeper 单独确认。' if result.clinical_recovery_suggested else '未解除疯狂状态。'}依据：{request.reason}",
+            structured_action={}, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        record = SanityTreatmentRecord(
+            record_id=str(uuid4()), session_id=session_id, receipt_action_id=action.action_id,
+            actor_id=target_actor_id, month=request.month, therapist_id=request.therapist_id,
+            condition_id=condition.condition_id if condition else None, resolution=result,
+            operator_id=request.operator_id, reason=request.reason, created_at=now, dice_source=request.dice_source,
+        )
+        action.structured_action = {
+            "type": TREATMENT_RECEIPT, "receipt_version": 1, "record": record.model_dump(mode="json"),
+            "rules_reference": TREATMENT_RULE_REFERENCE, "source_label": source_label,
+            "previous_sanity": result.sanity_before, "current_sanity": result.sanity_after,
+            "applied_sanity_loss": max(0, -result.delta), "keeper_confirmed": True,
+            "clinical_recovery_applied": False,
+        }
+        state.sanity_treatment = append_sanity_treatment(treatment, record)
+        state.current_sanity = result.sanity_after
+        state.last_updated_at = now
+        self._append_authoritative_fact(session=session, authoritative_action=action,
+                                        event_type=EventType.MANUAL_ACTION, current_time=now)
+        if result.delta < 0:
+            state.sanity_loss_period = record_sanity_loss(
+                state.sanity_loss_period, previous_sanity=result.sanity_before, applied_loss=-result.delta,
+                new_period_id=str(uuid4()),
+            )
+            self._queue_san_aftermath_prompt(
+                session=session, participant=participant, source_label=source_label,
+                previous_sanity=result.sanity_before, current_sanity=result.sanity_after,
+                loss_applied=-result.delta, source_action_id=action.action_id, current_time=now, language=language,
+            )
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=version, reason="keeper_sanity_treatment", language=language)
+
+    def override_keeper_sanity_treatment_suspension(
+        self, session_id: str, actor_id: str, request: KeeperSanityTreatmentRulingRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        state = session.character_states.get(actor_id)
+        if (session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.ruling_confirmed
+                or not state or not state.sanity_treatment or not state.sanity_treatment.recovery_suspended):
+            raise ValueError("须明确确认现有恢复暂停的人工例外，不能替代疗效骰或清空记录。")
+        now = datetime.now(timezone.utc)
+        action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
+            text=f"Keeper 明确另行裁定允许后续 SAN 恢复：{request.reason}。本裁定不增加 SAN、不解除疯狂、不重置治疗月份。",
+            structured_action={"type": "keeper_sanity_treatment_override", "target_actor_id": actor_id,
+                               "reason": request.reason, "keeper_confirmed": True},
+            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None, language_preference=language, created_at=now,
+        )
+        state.sanity_treatment = state.sanity_treatment.model_copy(update={"recovery_suspended": False})
+        state.last_updated_at = now
+        self._append_authoritative_fact(session=session, authoritative_action=action,
+                                        event_type=EventType.MANUAL_ACTION, current_time=now)
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=version, reason="keeper_sanity_treatment_override", language=language)
 
     def begin_keeper_sanity_period(
         self,
