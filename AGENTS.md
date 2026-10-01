@@ -4,7 +4,7 @@
 Build a local-first Call of Cthulhu 7th edition semi-automated tabletop assistant.
 
 ## Local rules sources
-- Read `house_rules.md` before changing rules, character creation, investigation, NPC behavior, or AI adjudication. This file is at the repository root, not `house/_rules.md`.
+- Read `house_rules.md` at the repository root before changing rules, character creation, investigation, NPC behavior, or AI adjudication.
 - Core reference: `coc7th rules and templates/COC7th核心规则书v1.2.1.pdf`.
 - Character fields and template formulas: `coc7th rules and templates/COC七版规则空白卡.xlsx`.
 - Conflict priority: explicit campaign human ruling, house rules, campaign module rules, core rulebook, other supplements, then AI inference.
