@@ -103,7 +103,9 @@ def continuity_sequence_number(source_session: SessionState) -> int:
     return 2
 
 
-def collect_follow_up_session_blockers(session: SessionState) -> tuple[str, ...]:
+def collect_follow_up_session_blockers(
+    session: SessionState, *, retired_actor_ids: set[str] | None = None,
+) -> tuple[str, ...]:
     blockers: list[str] = []
     if session.status != SessionStatus.COMPLETED:
         blockers.append("source_session_not_completed")
@@ -129,13 +131,20 @@ def collect_follow_up_session_blockers(session: SessionState) -> tuple[str, ...]
     ]
     if not 1 <= len(human_participants) <= 4:
         blockers.append("human_investigator_count_invalid")
+    retired = retired_actor_ids or set()
     for participant in human_participants:
+        if participant.actor_id in retired:
+            continue
         state = session.character_states.get(participant.actor_id)
         if state is None:
             blockers.append(f"character_state_missing:{participant.actor_id}")
             continue
         if state.death_confirmed:
             blockers.append(f"investigator_death_confirmed:{participant.actor_id}")
+        if state.current_sanity <= 0:
+            blockers.append(f"investigator_san_zero:{participant.actor_id}")
+        if state.sanity_condition and state.sanity_condition.kind == "permanent":
+            blockers.append(f"investigator_permanent_insanity:{participant.actor_id}")
         if state.is_unconscious or state.is_dying or state.rescue_window_open:
             blockers.append(f"unresolved_wound_state:{participant.actor_id}")
         if state.pending_damage_context is not None:
@@ -154,10 +163,13 @@ def collect_follow_up_session_blockers(session: SessionState) -> tuple[str, ...]
 
 def build_follow_up_participants(
     source_session: SessionState,
+    *, carried_actor_ids: set[str] | None = None,
 ) -> list[SessionParticipant]:
     participants: list[SessionParticipant] = []
     for participant in source_session.participants:
         if participant.kind != ParticipantKind.HUMAN:
+            continue
+        if carried_actor_ids is not None and participant.actor_id not in carried_actor_ids:
             continue
         source_state = source_session.character_states.get(participant.actor_id)
         if source_state is None:
@@ -583,10 +595,13 @@ def build_follow_up_character_states(
     source_session: SessionState,
     *,
     current_time: datetime,
+    carried_actor_ids: set[str] | None = None,
 ) -> dict[str, SessionCharacterState]:
     carried: dict[str, SessionCharacterState] = {}
     for participant in source_session.participants:
         if participant.kind != ParticipantKind.HUMAN:
+            continue
+        if carried_actor_ids is not None and participant.actor_id not in carried_actor_ids:
             continue
         source_state = source_session.character_states.get(participant.actor_id)
         if source_state is None:
@@ -632,6 +647,8 @@ def build_continuity_record(
     operator_id: str,
     carried_actor_ids: list[str],
     current_time: datetime,
+    retired_actor_ids: list[str] | None = None,
+    new_actor_ids: list[str] | None = None,
 ) -> SessionContinuityRecord:
     resolution = source_session.scenario_resolution
     if resolution is None:
@@ -649,6 +666,8 @@ def build_continuity_record(
         previous_public_epilogue=resolution.public_epilogue,
         previous_public_follow_up_hook=resolution.public_follow_up_hook,
         carried_actor_ids=carried_actor_ids,
+        retired_actor_ids=retired_actor_ids or [],
+        new_actor_ids=new_actor_ids or [],
         carryover_policy=FOLLOW_UP_CARRYOVER_POLICY,
         carried_fields=list(FOLLOW_UP_CARRIED_FIELDS),
         reset_fields=list(FOLLOW_UP_RESET_FIELDS),

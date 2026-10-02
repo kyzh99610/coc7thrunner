@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -74,6 +75,8 @@ class SqlAlchemySessionRepository:
     def create(self, session: SessionState, *, reason: str) -> None:
         try:
             with self.session_factory.begin() as db:
+                if reason == "keeper_follow_up_session_started":
+                    self._require_unchanged_follow_up_source(db, session)
                 serialized = self._serialize_session(session)
                 now = datetime.now(timezone.utc)
                 db.add(
@@ -99,6 +102,28 @@ class SqlAlchemySessionRepository:
         except OperationalError as exc:
             self._raise_if_sqlite_busy(exc)
             raise
+
+    @staticmethod
+    def _require_unchanged_follow_up_source(db: Session, session: SessionState) -> None:
+        continuity = session.continuity
+        if continuity is None:
+            raise ValueError("连续团创建缺少来源记录。")
+        if db.get_bind().dialect.name == "sqlite":
+            # Lock before reading; SQLite ignores SELECT FOR UPDATE.
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        parent = db.execute(
+            select(SessionRecord)
+            .where(SessionRecord.session_id == continuity.previous_session_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if (parent is None or parent.current_version != continuity.previous_session_version
+                or parent.status != "completed"):
+            raise ConflictError("来源场次已变化或缺失；请刷新并重新核对人物状态与队伍，没有创建下一场。")
+        rows = db.execute(select(SessionRecord.session_json)).scalars()
+        for serialized in rows:
+            previous = (json.loads(serialized).get("continuity") or {}).get("previous_session_id")
+            if previous == continuity.previous_session_id:
+                raise ConflictError("follow_up_session_already_exists")
 
     def get(self, session_id: str) -> SessionState | None:
         with self.session_factory() as db:

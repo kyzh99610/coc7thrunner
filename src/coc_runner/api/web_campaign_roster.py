@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+from uuid import NAMESPACE_URL, uuid5
+
+from coc_runner.api.routes.playtest_setup import _build_playtest_setup_request, _playtest_investigator_profiles
+from coc_runner.domain.models import InvestigatorRetirementDecision, ParticipantKind, SessionParticipant, SessionState
+
+
+def render_follow_up_roster(session: SessionState, *, imported_cards: list[dict[str, Any]]) -> str:
+    existing: list[str] = []
+    for participant in session.participants:
+        if participant.kind != ParticipantKind.HUMAN:
+            continue
+        actor = escape(participant.actor_id, quote=True)
+        state = session.character_states[participant.actor_id]
+        existing.append(f'''<article class="list-card">
+          <h4>{escape(participant.display_name)} · HP {state.current_hit_points} · SAN {state.current_sanity}</h4>
+          <label>下一场安排<select name="roster_{actor}"><option value="continue">继续携带人物状态</option>
+          <option value="retire">确认退场，旧档案保留</option></select></label>
+          <label>退场依据（仅 Keeper 可见，选择退场时必填）<input name="retirement_reason_{actor}" maxlength="300" /></label>
+        </article>''')
+    profiles = ''.join(f'<option value="{escape(profile["profile_id"], quote=True)}">{escape(profile["label"])}</option>'
+                       for profile in _playtest_investigator_profiles())
+    cards = ''.join(f'<option value="{escape(card["source_id"], quote=True)}">{escape(card["investigator_name"])} · '
+                    f'{escape(card["occupation"])}{" · 待人工复核" if card["manual_review_required"] else ""}</option>'
+                    for card in imported_cards)
+    new_slots = ''.join(f'''<details class="list-card"><summary>新调查员 {slot}（可留空）</summary>
+      <label>姓名<input name="replacement_{slot}_name" maxlength="80" /></label>
+      <label>快速人物卡<select name="replacement_{slot}_profile">{profiles}</select></label>
+      <label>已导入人物卡（优先；可留空姓名）<select name="replacement_{slot}_source_id"><option value="">不使用导入卡</option>{cards}</select></label>
+      <label>快速人物卡初始幸运<input type="number" name="replacement_{slot}_luck" min="0" max="99" value="50" /></label>
+    </details>''' for slot in range(1, 5))
+    return ('<section id="follow-up-roster"><h4>下一场队伍与替补</h4>'
+            '<p>默认保留全部角色。死亡、SAN 归零或永久疯狂的角色不能直接继续，须明确选择退场；'
+            '这不会复活、治愈、删除旧记录或公开退场原因。替补使用新身份，不继承旧角色秘密、笔记、线索或资源。</p>'
+            + ''.join(existing) + '<h4>加入新调查员</h4>'
+            '<p>下一场合计 1–4 人。可使用快速人物卡，或先<a href="/app/investigators/new" target="_blank" rel="noopener">创建独立人物卡</a>，保存后刷新此页选择。</p>'
+            + new_slots + '<label class="checkbox-row"><input type="checkbox" name="roster_change_confirmed" value="true" />'
+            '仅在退场或加入新人时勾选：我已核对名单与人物卡，并明确确认本次队伍变更。</label></section>')
+
+
+def parse_follow_up_roster(
+    form: dict[str, str], source: SessionState,
+) -> tuple[list[InvestigatorRetirementDecision], list[SessionParticipant]]:
+    retirements: list[InvestigatorRetirementDecision] = []
+    for participant in source.participants:
+        if participant.kind != ParticipantKind.HUMAN:
+            continue
+        choice = form.get(f"roster_{participant.actor_id}", "continue")
+        if choice not in {"continue", "retire"}:
+            raise ValueError("未知的下一场安排，请刷新并核对队伍。")
+        if choice == "retire":
+            retirements.append(InvestigatorRetirementDecision(
+                actor_id=participant.actor_id, keeper_reason=form.get(f"retirement_reason_{participant.actor_id}", ""),
+            ))
+    names = [form.get(f"replacement_{slot}_name", "").strip() for slot in range(1, 5)]
+    source_ids = [form.get(f"replacement_{slot}_source_id", "").strip() for slot in range(1, 5)]
+    if not any(names + source_ids):
+        return retirements, []
+    setup = _build_playtest_setup_request({
+        "keeper_name": source.keeper_name, "scenario_template": form.get("scenario_template"),
+        "investigator_names": names, "investigator_source_ids": source_ids,
+        "investigator_profiles": [form.get(f"replacement_{slot}_profile", "field_investigator") for slot in range(1, 5)],
+        "investigator_luck": [form.get(f"replacement_{slot}_luck", "50") for slot in range(1, 5)],
+    })
+    newcomers: list[SessionParticipant] = []
+    for slot, participant in enumerate(setup.participants, start=1):
+        token = uuid5(NAMESPACE_URL, f"coc7thrunner:new-roster:{source.session_id}:{source.state_version}:{slot}")
+        newcomers.append(participant.model_copy(update={"actor_id": f"investigator-new-{token.hex}"}, deep=True))
+    return retirements, newcomers

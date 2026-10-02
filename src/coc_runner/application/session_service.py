@@ -602,6 +602,7 @@ from coc_runner.application.san_aftermath_workflow import (
     require_active_san_aftermath_resolution,
 )
 from coc_runner.domain.sanity_loss import SanityLossPeriod, record_sanity_loss
+from coc_runner.domain.campaign_roster import roster_request_digest, validate_follow_up_roster
 from coc_runner.domain.models import (
     KeeperSanityConditionRequest, KeeperSanityPeriodRequest,
     KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest,
@@ -1230,7 +1231,22 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
-            blockers = collect_follow_up_session_blockers(source)
+            historical_actor_ids = {p.actor_id for p in source.participants}
+            if request.new_participants:
+                ancestor = source
+                visited = {source.session_id}
+                while ancestor.continuity is not None:
+                    previous_id = ancestor.continuity.previous_session_id
+                    if previous_id in visited or len(visited) >= 1000:
+                        raise ConflictError("连续团来源链存在循环或超出核对上限；没有创建替补。")
+                    visited.add(previous_id)
+                    ancestor = self.repository.get(previous_id)
+                    if ancestor is None:
+                        raise ConflictError("历史场次缺失，无法核对旧身份；请先恢复连续团来源存档。")
+                    historical_actor_ids.update(p.actor_id for p in ancestor.participants)
+            retained_ids = validate_follow_up_roster(source, request, historical_actor_ids=historical_actor_ids)
+            retired_ids = {item.actor_id for item in request.retirements}
+            blockers = collect_follow_up_session_blockers(source, retired_actor_ids=retired_ids)
             if blockers:
                 raise ConflictError(
                     "follow-up session is blocked by unresolved source state: "
@@ -1285,17 +1301,22 @@ class SessionService:
                 )
 
             current_time = datetime.now(timezone.utc)
-            participants = build_follow_up_participants(source)
+            participants = build_follow_up_participants(source, carried_actor_ids=retained_ids)
             carried_actor_ids = [participant.actor_id for participant in participants]
+            participants.extend(p.model_copy(deep=True) for p in request.new_participants)
             character_states = build_follow_up_character_states(
                 source,
                 current_time=current_time,
+                carried_actor_ids=retained_ids,
             )
+            character_states.update(self._build_initial_character_states(request.new_participants, current_time=current_time))
             continuity = build_continuity_record(
                 source,
                 operator_id=request.operator_id,
                 carried_actor_ids=carried_actor_ids,
                 current_time=current_time,
+                retired_actor_ids=[item.actor_id for item in request.retirements],
+                new_actor_ids=[item.actor_id for item in request.new_participants],
             )
             campaign_world_memory = build_campaign_world_memory(
                 source,
@@ -1350,6 +1371,7 @@ class SessionService:
                 investigator_notebooks={
                     actor: [entry.model_copy(deep=True) for entry in entries]
                     for actor, entries in source.investigator_notebooks.items()
+                    if actor in retained_ids
                 },
                 campaign_world_memory_history=[
                     *(
@@ -1377,6 +1399,8 @@ class SessionService:
                             "previous_resolution_id": resolution.resolution_id,
                             "scenario_id": scenario.scenario_id,
                             "carried_actor_ids": carried_actor_ids,
+                            "retired_actor_ids": [item.actor_id for item in request.retirements],
+                            "new_actor_ids": [item.actor_id for item in request.new_participants],
                             "carryover_policy": continuity.carryover_policy,
                             "archived_world_memory_counts": {
                                 "npcs": len(campaign_world_memory.npc_memories),
@@ -1400,6 +1424,8 @@ class SessionService:
                         session_version=1,
                         details={
                             "control_type": "follow_up_session_started",
+                            "roster_change_request_digest": roster_request_digest(request),
+                            "retirements": [item.model_dump() for item in request.retirements],
                             "campaign_id": continuity.campaign_id,
                             "sequence_number": continuity.sequence_number,
                             "previous_session_id": source.session_id,
@@ -1427,6 +1453,10 @@ class SessionService:
                 session,
                 current_time=current_time,
                 language=effective_language,
+            )
+            self._initialize_imported_characters(
+                session, current_time=current_time, language=effective_language,
+                actor_ids={p.actor_id for p in request.new_participants},
             )
             self._sync_beat_statuses(session)
             self.canonical_state_service.initialize_for_session(
@@ -1514,12 +1544,18 @@ class SessionService:
         existing: SessionState,
     ) -> bool:
         continuity = existing.continuity
+        roster_digest = next(
+            (entry.details.get("roster_change_request_digest") for entry in existing.audit_log
+             if entry.details.get("control_type") == "follow_up_session_started"),
+            None,
+        )
         return (
             continuity is not None
             and existing.keeper_id == source.keeper_id
             and continuity.previous_session_id == source.session_id
             and continuity.previous_session_version == request.expected_state_version
             and continuity.confirmed_by_operator_id == request.operator_id
+            and roster_digest == roster_request_digest(request)
             and self._session_start_scenario_fingerprint(existing.scenario)
             == self._session_start_scenario_fingerprint(scenario)
         )
@@ -32404,8 +32440,11 @@ class SessionService:
         *,
         current_time: datetime,
         language: LanguagePreference,
+        actor_ids: set[str] | None = None,
     ) -> None:
         for participant in session.participants:
+            if actor_ids is not None and participant.actor_id not in actor_ids:
+                continue
             if participant.imported_character_source_id is None:
                 continue
             error_context = {

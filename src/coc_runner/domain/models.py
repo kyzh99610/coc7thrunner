@@ -4007,7 +4007,9 @@ class SessionContinuityRecord(BaseModel):
         min_length=1,
         max_length=600,
     )
-    carried_actor_ids: list[str] = Field(min_length=1, max_length=4)
+    carried_actor_ids: list[str] = Field(max_length=4)
+    retired_actor_ids: list[str] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
+    new_actor_ids: list[str] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
     carryover_policy: str = Field(min_length=1, max_length=120)
     carried_fields: list[str] = Field(min_length=1, max_length=32)
     reset_fields: list[str] = Field(min_length=1, max_length=32)
@@ -4018,8 +4020,11 @@ class SessionContinuityRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_continuity_actor_ids(self) -> "SessionContinuityRecord":
-        if len(self.carried_actor_ids) != len(set(self.carried_actor_ids)):
-            raise ValueError("continuity carried_actor_ids must be unique")
+        actor_ids = self.carried_actor_ids + self.retired_actor_ids + self.new_actor_ids
+        if len(actor_ids) != len(set(actor_ids)):
+            raise ValueError("continuity actor_ids must be unique and disjoint")
+        if not 1 <= len(self.carried_actor_ids) + len(self.new_actor_ids) <= 4:
+            raise ValueError("continuity requires 1-4 continuing or new investigators")
         return self
 
 
@@ -4348,12 +4353,32 @@ class SessionStartResponse(BaseModel):
     keeper_view: InvestigatorView
 
 
+class InvestigatorRetirementDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor_id: str = Field(min_length=1, max_length=80)
+    keeper_reason: str = Field(min_length=5, max_length=300)
+
+
 class KeeperFollowUpSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
     expected_state_version: int = Field(ge=1)
     scenario: ScenarioScaffold
     carryover_confirmed: bool
+    retirements: list[InvestigatorRetirementDecision] = Field(default_factory=list, max_length=4)
+    new_participants: list[SessionParticipant] = Field(default_factory=list, max_length=4)
+    roster_change_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_roster_confirmation(self) -> "KeeperFollowUpSessionRequest":
+        if bool(self.retirements or self.new_participants) != self.roster_change_confirmed:
+            raise ValueError("队伍变更须单独确认；没有变更时不要附带确认。")
+        actor_ids = [item.actor_id for item in self.retirements] + [item.actor_id for item in self.new_participants]
+        if len(actor_ids) != len(set(actor_ids)):
+            raise ValueError("退场与新加入身份必须唯一且互不重叠。")
+        return self
 
 
 class KeeperFollowUpSessionResponse(BaseModel):

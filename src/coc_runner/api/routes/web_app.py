@@ -14,6 +14,7 @@ from coc_runner.api.web_keeper_review_copy import (
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
+from coc_runner.api.web_campaign_roster import parse_follow_up_roster, render_follow_up_roster
 from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
@@ -15926,6 +15927,8 @@ _FOLLOW_UP_SESSION_BLOCKER_LABELS = {
     "character_import_review_pending": "人物卡导入仍待人工审阅",
     "unresolved_skill_development": "调查员仍有未处理的技能成长标记",
     "active_san_aftermath_condition": "调查员仍有未结束的理智后续状态",
+    "investigator_san_zero": "调查员 SAN 已归零，请核对并确认退场或先处理状态",
+    "investigator_permanent_insanity": "调查员已确认永久性疯狂，请明确安排退场",
 }
 
 
@@ -16154,13 +16157,16 @@ def _render_keeper_follow_up_session_controls(
     )
     continuity = snapshot.get("continuity") or {}
     next_sequence = int(continuity.get("sequence_number") or 1) + 1
-    disabled = " disabled" if blockers else ""
+    global_blockers = collect_follow_up_session_blockers(
+        session, retired_actor_ids={participant.actor_id for participant in session.participants if participant.kind == ParticipantKind.HUMAN},
+    )
+    disabled = " disabled" if global_blockers else ""
     readiness_html = (
         f"""
           <div class="callout warn">
             <strong>暂不能创建下一场</strong>
             <ul class="meta-list">{blocker_html}</ul>
-            <p>请先在当前已完成场次中处理这些项目；系统不会猜测性丢弃状态。</p>
+            <p>全局待办必须先处理；个人状态可先处理，或在下方明确选择该角色退场。系统不会自动删除或复活角色。</p>
           </div>
         """
         if blockers
@@ -16188,6 +16194,7 @@ def _render_keeper_follow_up_session_controls(
           <label>下一场剧本
             <select name="scenario_template" required>{options_html}</select>
           </label>
+          {render_follow_up_roster(session, imported_cards=snapshot.get('follow_up_character_options') or [])}
           <label class="checkbox-row"><input type="checkbox" name="carryover_confirmed" value="true" required /> 我已核对人物当前 HP / MP / SAN / Luck、成长、财务、物品、武器与持续伤势，并确认创建下一场。</label>
           <button class="button-button" type="submit"{disabled}>创建连续团子场次</button>
         </form>
@@ -26232,6 +26239,10 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    if session.status == SessionStatus.COMPLETED and service.knowledge_repository is not None:
+        snapshot["follow_up_character_options"] = _list_playtest_imported_character_options(
+            KnowledgeService(service.knowledge_repository),
+        )
     response = _render_keeper_workspace_page(
         session_id=session_id,
         snapshot=snapshot,
@@ -27894,6 +27905,7 @@ def web_app_keeper_workspace(
     demo_result: str | None = None,
     demo_error: str | None = None,
     save_result: str | None = None,
+    follow_up_created: bool = False,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
@@ -27901,6 +27913,10 @@ def web_app_keeper_workspace(
     checkpoint_notice = KEEPER_CHECKPOINT_NOTICE_COPY.get(save_result or "")
     if checkpoint_notice:
         notice = " ".join(value for value in (notice, checkpoint_notice) if value)
+    if follow_up_created:
+        session = service.repository.get(session_id)
+        if session is not None and session.continuity is not None and session.status == SessionStatus.PLANNED:
+            notice = f"连续团第 {session.continuity.sequence_number} 场已创建；请由 Keeper 明确开始新场次。"
     return _render_app_keeper_from_service(
         service=service,
         session_id=session_id,
@@ -29953,6 +29969,7 @@ async def web_app_keeper_follow_up_session(
         source_session = service.repository.get(session_id)
         if source_session is None:
             raise LookupError(session_id)
+        retirements, newcomers = parse_follow_up_roster(form, source_session)
         access = request.app.state.session_role_access
         access.reserve(deterministic_follow_up_session_id(source_session))
         response = service.start_follow_up_session(
@@ -29964,20 +29981,16 @@ async def web_app_keeper_follow_up_session(
                 carryover_confirmed=(
                     _normalize_form_text(form.get("carryover_confirmed")) == "true"
                 ),
+                retirements=retirements, new_participants=newcomers,
+                roster_change_confirmed=form.get("roster_change_confirmed") == "true",
             ),
         )
         if not access.is_protected(response.session_id):
             access.reserve(response.session_id)
         return set_session_role_cookie(
-            _render_app_keeper_from_service(
-                service=service,
-                session_id=response.session_id,
-                local_llm_service=local_llm_service,
-                notice=response.message,
-                action_result={
-                    "kind": "follow_up_session_started",
-                    "payload": response.model_dump(mode="json"),
-                },
+            RedirectResponse(
+                f"/app/sessions/{quote(response.session_id, safe='')}/keeper?follow_up_created=true",
+                status_code=status.HTTP_303_SEE_OTHER,
             ),
             access=access,
             session_id=response.session_id,
