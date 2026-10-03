@@ -736,6 +736,39 @@ def _saved_scene_transition_receipt(
     return {"kind": "saved_scene_transition", "payload": {"message": event.get("text")}}
 
 
+def _saved_attack_declaration_receipt(
+    events: list[dict[str, Any]], *, event_id: str, actor_id: str,
+) -> dict[str, Any] | None:
+    # Use the original scoped event, never today's NPC profile or pending attack.
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != "investigator" or event.get("actor_id") != actor_id
+            or not event.get("is_authoritative")):
+        return None
+    saved = event.get("structured_payload") or {}
+    kind = {
+        "investigator_npc_melee_attack_declaration": "npc_melee_attack_declaration",
+        "investigator_npc_fighting_maneuver_declaration": "npc_fighting_maneuver_declaration",
+        "investigator_chase_npc_melee_attack_declaration": "chase_npc_melee_attack_declaration",
+        "investigator_chase_npc_firearm_attack_declaration": "chase_npc_firearm_attack_declaration",
+    }.get(saved.get("control_type"))
+    if kind is None:
+        return None
+    pending = {key: saved.get(key) for key in {
+        "target_npc_display_name", "weapon_name", "attack_label", "attack_target_value",
+        "effect_label", "subject_label", "actor_build", "penalty_dice",
+        "skill_name", "skill_value", "firing_mode",
+    }}
+    pending["shot_count"] = saved.get("shots_requested")
+    return {"kind": kind, "payload": {
+        "message": f"当时声明：{event.get('text') or ''}", "historical_receipt": True,
+        "pending_maneuver" if kind == "npc_fighting_maneuver_declaration" else "pending_attack": pending,
+        "round_number": saved.get("round_number", saved.get("chase_round")),
+        "movement_actions_spent": saved.get("movement_actions_spent"),
+        "movement_actions_remaining": saved.get("movement_actions_remaining"),
+    }}
+
+
 def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
     event = next((item for item in events if item.get("event_id") == event_id), None)
     if (event is None or event.get("event_type") != "manual_action"
@@ -21714,6 +21747,16 @@ def _luck_spend_workflow_payloads(
     return opportunities
 
 
+def _attack_declaration_history_lines(payload: dict[str, Any]) -> list[str]:
+    if not payload.get("historical_receipt"):
+        return []
+    return [
+        "这是已保存的行动声明回执，不表示当前仍待处理。",
+        f"声明时第 {payload.get('round_number') or '—'} 轮。",
+        "回看不会重新掷骰、耗弹或扣除行动点；当前处理以战斗/追逐状态为准。",
+    ]
+
+
 def _render_investigator_operation_result(action_result: dict[str, Any] | None) -> str:
     if not action_result:
         return ""
@@ -21925,11 +21968,13 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="近战攻击已声明",
             lines=[
+                *_attack_declaration_history_lines(payload),
                 str(payload.get("message") or ""),
                 f"目标：{pending.get('target_npc_display_name') or '—'}",
                 f"武器：{pending.get('weapon_name') or '徒手'}",
                 f"人物卡攻击值：{pending.get('attack_label') or '格斗（斗殴）'} {pending.get('attack_target_value') or '—'}",
-                "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
+                "声明时尚未掷骰或结算伤害；当前进度以战斗状态为准。" if payload.get("historical_receipt")
+                else "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
                 "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
             ],
         )
@@ -21938,12 +21983,14 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="追逐近战攻击已声明",
             lines=[
+                *_attack_declaration_history_lines(payload),
                 str(payload.get("message") or ""),
                 f"目标：{pending.get('target_npc_display_name') or '—'}",
                 f"武器：{pending.get('weapon_name') or '徒手'}",
                 f"人物卡攻击值：{pending.get('attack_label') or '格斗（斗殴）'} {pending.get('attack_target_value') or '—'}",
                 f"追逐 AP：已消耗 {payload.get('movement_actions_spent') or 1} / 剩余 {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
-                "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
+                "声明时尚未掷骰或结算伤害；当前进度以追逐状态为准。" if payload.get("historical_receipt")
+                else "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
                 "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
             ],
         )
@@ -21952,13 +21999,15 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="追逐火器攻击已声明",
             lines=[
+                *_attack_declaration_history_lines(payload),
                 str(payload.get("message") or ""),
                 f"目标：{pending.get('target_npc_display_name') or '—'}",
                 f"武器：{pending.get('weapon_name') or '—'}",
                 f"人物卡攻击值：{pending.get('skill_name') or '射击'} {pending.get('skill_value') or '—'}",
                 f"射击方式：{pending.get('firing_mode') or '—'} · 计划 {pending.get('shot_count') or 1} 发",
                 f"追逐 AP：已消耗 {payload.get('movement_actions_spent') or 0} / 剩余 {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
-                "尚未掷骰、耗弹或结算伤害；等待 Keeper 明确判断英尺距离。",
+                "声明时尚未掷骰、耗弹或结算伤害；当前进度以追逐状态为准。" if payload.get("historical_receipt")
+                else "尚未掷骰、耗弹或结算伤害；等待 Keeper 明确判断英尺距离。",
                 "NPC 的精确 HP、护甲与 Keeper-only 资料不在调查员视图公开。",
             ],
         )
@@ -21972,13 +22021,15 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="战技已声明",
             lines=[
+                *_attack_declaration_history_lines(payload),
                 str(payload.get("message") or ""),
                 f"目标：{pending.get('target_npc_display_name') or '—'}",
                 f"公开意图：{pending.get('effect_label') or '—'}",
                 subject_line,
                 f"你的人物卡体格：{pending.get('actor_build')}",
                 f"体格差惩罚骰：{pending.get('penalty_dice') or 0}",
-                "尚未掷骰或应用效果；等待 Keeper 为 NPC 选择闪避或反击。",
+                "声明时尚未掷骰或应用效果；当前进度以战斗状态为准。" if payload.get("historical_receipt")
+                else "尚未掷骰或应用效果；等待 Keeper 为 NPC 选择闪避或反击。",
                 "NPC 的精确 STR、SIZ、体格、防御技能与 HP 不在调查员视图公开。",
             ],
         )
@@ -27323,6 +27374,7 @@ def _render_app_investigator_from_service(
     action_draft_text: str | None = None,
     receipt_action_id: str | None = None,
     receipt_kind: str = "player_action",
+    receipt_event_id: str | None = None,
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -27348,6 +27400,14 @@ def _render_app_investigator_from_service(
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
         elif action_result["payload"].get("historical_receipt"):
             notice = "已显示这次已保存的操作回执；当前处理进度以本轮状态卡为准。"
+    elif receipt_event_id is not None:
+        action_result = _saved_attack_declaration_receipt(
+            view.get("visible_events") or [], event_id=receipt_event_id, actor_id=viewer_id,
+        )
+        notice = (
+            "已显示当时的行动声明；当前处理进度以战斗/追逐状态为准。" if action_result is not None else
+            "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
+        )
     response = _render_investigator_workspace_page(
         session_id=session_id,
         viewer_id=viewer_id,
@@ -28231,6 +28291,7 @@ def web_app_investigator_live(
     since: int | None = Query(default=None, ge=1, le=9007199254740991),
     demo_result: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
+    receipt_event_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
 ) -> JSONResponse:
     headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
@@ -28255,6 +28316,12 @@ def web_app_investigator_live(
             action_result = _saved_gameplay_receipt(
                 view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
                 kind=receipt_kind, state_version=view["state_version"], actor_id=viewer_id,
+            )
+            if action_result is None:
+                notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
+        elif receipt_event_id is not None and demo_result == "attack-declared":
+            action_result = _saved_attack_declaration_receipt(
+                view.get("visible_events") or [], event_id=receipt_event_id, actor_id=viewer_id,
             )
             if action_result is None:
                 notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
@@ -29978,6 +30045,7 @@ def web_app_investigator_workspace(
     demo_result: str | None = None,
     demo_error: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
+    receipt_event_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
@@ -29989,6 +30057,7 @@ def web_app_investigator_workspace(
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result in _INVESTIGATOR_RECEIPT_KINDS else None,
         receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "", "player_action"),
+        receipt_event_id=receipt_event_id if demo_result == "attack-declared" else None,
     )
 
 
@@ -33748,7 +33817,7 @@ async def web_app_investigator_chase_firearm_attack(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -33772,15 +33841,10 @@ async def web_app_investigator_chase_firearm_attack(
                 ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "chase_npc_firearm_attack_declaration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="attack-declared", fragment="investigator-action-tools",
+            receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
@@ -33801,7 +33865,7 @@ async def web_app_investigator_chase_melee_attack(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -33820,15 +33884,10 @@ async def web_app_investigator_chase_melee_attack(
                 ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "chase_npc_melee_attack_declaration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="attack-declared", fragment="investigator-action-tools",
+            receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
@@ -34481,7 +34540,7 @@ async def web_app_investigator_npc_melee_attack(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -34504,15 +34563,10 @@ async def web_app_investigator_npc_melee_attack(
                 or 0,
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "npc_melee_attack_declaration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="attack-declared", fragment="investigator-action-tools",
+            receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
@@ -34533,7 +34587,7 @@ async def web_app_investigator_npc_fighting_maneuver(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -34561,15 +34615,10 @@ async def web_app_investigator_npc_fighting_maneuver(
                 or 0,
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "npc_fighting_maneuver_declaration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="attack-declared", fragment="investigator-action-tools",
+            receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(

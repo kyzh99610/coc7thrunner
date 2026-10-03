@@ -10062,6 +10062,7 @@ class SessionService:
             "chase_id": chase.chase_id,
             "chase_round": chase.round_number,
             "target_npc_id": npc.npc_id,
+            "target_npc_display_name": npc.name,
             "weapon_id": weapon.weapon_id,
             "weapon_name": weapon.name,
             "skill_name": weapon.skill_name,
@@ -10094,6 +10095,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        receipt_event_id = session.timeline[-1].event_id
         session.audit_log.append(
             AuditLogEntry(
                 action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -10125,6 +10127,7 @@ class SessionService:
             movement_actions_remaining=pursuer.movement_actions_remaining,
             pending_attack=pending,
             chase_context=chase,
+            receipt_event_id=receipt_event_id,
         )
 
     def resolve_keeper_chase_npc_firearm_attack(
@@ -10580,6 +10583,7 @@ class SessionService:
             "same_location": True,
             "position": chase.quarry_position,
             "target_npc_id": npc.npc_id,
+            "target_npc_display_name": npc.name,
             "weapon_id": pending.weapon_id,
             "weapon_name": pending.weapon_name,
             "attack_label": pending.attack_label,
@@ -10608,6 +10612,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        receipt_event_id = session.timeline[-1].event_id
         session.audit_log.append(
             AuditLogEntry(
                 action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -10639,6 +10644,7 @@ class SessionService:
             movement_actions_remaining=pursuer.movement_actions_remaining,
             pending_attack=pending,
             chase_context=chase,
+            receipt_event_id=receipt_event_id,
         )
 
     def resolve_keeper_chase_npc_melee_defense(
@@ -10968,6 +10974,7 @@ class SessionService:
                 structured_payload={
                     "control_type": "investigator_npc_melee_attack_declaration",
                     "target_npc_id": npc.npc_id,
+                    "target_npc_display_name": npc.name,
                     "weapon_id": pending.weapon_id,
                     "weapon_name": pending.weapon_name,
                     "attack_label": pending.attack_label,
@@ -10985,6 +10992,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        receipt_event_id = session.timeline[-1].event_id
         session.audit_log.append(
             AuditLogEntry(
                 action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -11021,6 +11029,7 @@ class SessionService:
             language_preference=effective_language,
             pending_attack=pending,
             combat_context=combat,
+            receipt_event_id=receipt_event_id,
         )
 
     def declare_investigator_npc_fighting_maneuver(
@@ -11140,6 +11149,7 @@ class SessionService:
         safe_payload = {
             "control_type": "investigator_npc_fighting_maneuver_declaration",
             "target_npc_id": npc.npc_id,
+            "target_npc_display_name": npc.name,
             "effect": request.effect.value,
             "effect_label": effect_label,
             "subject_label": request.subject_label,
@@ -11166,6 +11176,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        receipt_event_id = session.timeline[-1].event_id
         session.audit_log.append(
             AuditLogEntry(
                 action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -11196,6 +11207,7 @@ class SessionService:
             language_preference=effective_language,
             pending_maneuver=pending,
             combat_context=combat,
+            receipt_event_id=receipt_event_id,
         )
 
     def resolve_keeper_npc_fighting_maneuver_defense(

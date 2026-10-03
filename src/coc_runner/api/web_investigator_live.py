@@ -60,6 +60,12 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     endpoint.searchParams.set("demo_result", receiptResult);
     endpoint.searchParams.set("receipt_action_id", receiptId);
   }
+  const receiptEventId = pageUrl.searchParams.get("receipt_event_id");
+  if (pageUrl.pathname === scopedPath.slice(0, -5) && receiptResult === "attack-declared" &&
+      receiptEventId && receiptEventId.length <= 96) {
+    endpoint.searchParams.set("demo_result", receiptResult);
+    endpoint.searchParams.set("receipt_event_id", receiptEventId);
+  }
   const status = document.getElementById("investigator-live-status");
   const check = document.getElementById("investigator-live-check");
   const apply = document.getElementById("investigator-live-apply");

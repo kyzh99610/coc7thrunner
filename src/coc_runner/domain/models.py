@@ -5249,6 +5249,7 @@ class InvestigatorNpcMeleeAttackDeclarationResponse(BaseModel):
     language_preference: LanguagePreference
     pending_attack: PendingInvestigatorNpcMeleeAttack
     combat_context: CombatContext
+    receipt_event_id: str | None = None
 
 
 class InvestigatorNpcFightingManeuverRequest(BaseModel):
@@ -5282,6 +5283,7 @@ class InvestigatorNpcFightingManeuverDeclarationResponse(BaseModel):
     language_preference: LanguagePreference
     pending_maneuver: PendingInvestigatorNpcFightingManeuver
     combat_context: CombatContext
+    receipt_event_id: str | None = None
 
 
 class KeeperNpcFightingManeuverDefenseRequest(BaseModel):
@@ -6318,6 +6320,7 @@ class InvestigatorChaseNpcMeleeAttackDeclarationResponse(BaseModel):
     movement_actions_remaining: int = Field(ge=0, le=11)
     pending_attack: PendingInvestigatorNpcMeleeAttack
     chase_context: ChaseContext
+    receipt_event_id: str | None = None
 
 
 class InvestigatorChaseNpcFirearmAttackRequest(BaseModel):
@@ -6339,6 +6342,7 @@ class InvestigatorChaseNpcFirearmAttackDeclarationResponse(BaseModel):
     movement_actions_remaining: int = Field(ge=0, le=12)
     pending_attack: PendingInvestigatorChaseNpcFirearmAttack
     chase_context: ChaseContext
+    receipt_event_id: str | None = None
 
 
 class KeeperChaseNpcFirearmResolutionRequest(BaseModel):
