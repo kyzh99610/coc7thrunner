@@ -27,7 +27,7 @@ from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
     whispering_guesthouse_payload,
 )
-from coc_runner.domain.models import SessionStartRequest
+from coc_runner.domain.models import ScenarioScaffold, SessionStartRequest
 from coc_runner.error_details import build_structured_error_detail
 from knowledge.schemas import KnowledgeSourceKind
 
@@ -386,7 +386,9 @@ def _build_playtest_setup_character(
     }
 
 
-def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRequest:
+def _build_playtest_setup_request(
+    form_values: dict[str, Any], *, scenario: ScenarioScaffold | None = None,
+) -> SessionStartRequest:
     scenario_template = str(form_values.get("scenario_template") or "whispering_guesthouse")
     template = _get_playtest_scenario_template(scenario_template)
     if template is None:
@@ -510,7 +512,7 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
             "playtest_group": _normalize_form_text(
                 str(form_values.get("playtest_group") or "")
             ),
-            "scenario": template["builder"](),
+            "scenario": scenario if scenario is not None else template["builder"](),
             "participants": participants,
         }
     )

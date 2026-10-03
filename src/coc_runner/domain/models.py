@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
@@ -3154,6 +3155,9 @@ class ScenarioScaffold(BaseModel):
         exclude_if=lambda value: not value,
     )
     language_preference: LanguagePreference | None = None
+    authoring_source: ScenarioAuthoringDraft | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     @model_validator(mode="after")
     def validate_beats(self) -> "ScenarioScaffold":

@@ -6802,9 +6802,9 @@ def _render_sidebar(
         ),
         _app_link(
             label="主持手册",
-            href="/app/scenario-scaffold",
+            href=(f"/app/sessions/{session_id}/keeper/module" if session_id else "/app/scenario-scaffold"),
             active=active_section == "scenario_scaffold",
-            meta="雾港钟声",
+            meta="本团私有手册" if session_id else "雾港钟声",
         ),
         _app_link(
             label="三回合草稿审查",
@@ -8760,6 +8760,7 @@ def _render_setup_page(
     group_name = _normalize_form_text(str(values.get("playtest_group") or ""))
     actions: list[tuple[str, str, str]] = [
         ("返回会话列表", "/app/sessions", "ghost"),
+        ("编写 / 导入原创剧本", "/app/scenarios/new", "secondary"),
         ("创建调查员人物卡", "/app/investigators/new", ""),
         ("查看案件资料", "/app/knowledge", "secondary"),
     ]
@@ -20541,6 +20542,7 @@ def _render_keeper_workspace_page(
     )
     keeper_head_actions = [
         ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+        ("本团主持手册", f"/app/sessions/{session_id}/keeper/module", "secondary"),
         ("角色加入码", f"/app/sessions/{session_id}/access", "ghost"),
         ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
         ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),

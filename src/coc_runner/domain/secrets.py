@@ -664,6 +664,7 @@ def filter_session_for_viewer(
         language_preference=session.language_preference,
         scenario=session.scenario.model_copy(
             update={
+                "authoring_source": session.scenario.authoring_source if viewer_role == ViewerRole.KEEPER else None,
                 "clues": visible_clues,
                 "beats": session.scenario.beats if viewer_role == ViewerRole.KEEPER else [],
                 "scenes": (

@@ -28,6 +28,7 @@ _INVESTIGATOR_PATH = re.compile(
 )
 _JOIN_PATH = re.compile(r"^/app/sessions/[^/?#]+/join$")
 _KEEPER_GLOBAL_PREFIXES = (
+    "/app/scenarios/",
     "/app/knowledge",
     "/playtest/knowledge",
     "/knowledge/",

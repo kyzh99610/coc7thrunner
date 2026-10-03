@@ -14,6 +14,7 @@ from coc_runner.api.routes.ai_sandbox_internal_shell import (
 from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.playtest import router as playtest_router
 from coc_runner.api.routes.web_app import router as web_app_router
+from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
 from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.sessions import router as sessions_router
 from coc_runner.application.dice_execution import (
@@ -93,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(playtest_router)
     app.include_router(ai_sandbox_internal_shell_router)
     app.include_router(web_app_router)
+    app.include_router(scenario_authoring_router)
     app.include_router(knowledge_router)
     app.include_router(rules_router)
     return app
