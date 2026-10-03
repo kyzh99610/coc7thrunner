@@ -161,4 +161,8 @@ def test_new_session_without_draft_does_not_show_false_pending_review(
     assert "等待 Keeper 审查" not in html
     assert "当前没有待审 AI 草稿" in html
     assert "当前跑团状态" in html
-    assert "开始一轮人工监督草稿" in html
+    assert "本局尚未开始" in html
+    assert 'href="#keeper-live-controls"' in html
+    next_action = html.split('<article id="keeper-demo-turn"', 1)[1].split("</article>", 1)[0]
+    assert "前往开始本局" in next_action
+    assert "开始一轮人工监督草稿" not in next_action

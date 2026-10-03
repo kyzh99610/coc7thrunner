@@ -105,10 +105,12 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     assert "你已知的信息" in html
     assert "潮湿纸条" not in html
     assert "纸条提到档案室里还留着只应给找到者阅读的旧日记。" not in html
-    assert "下一步行动" in html
-    assert "声明下一步行动" in html
-    assert "描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。" in html
-    assert 'href="#investigator-action-tools"' in html
+    assert "等待 Keeper 开始本局" in html
+    next_card = html.split('<article id="investigator-next-action"', 1)[1].split("</article>", 1)[0]
+    assert "声明下一步行动" not in next_card
+    assert "#investigator-action-tools" not in next_card
+    assert f'/app/sessions/{session_id}/recap' in next_card
+    assert 'href="#investigator-action-tools"' not in html
     assert "最近可见事件" in html
     assert "session_started" in html
     assert (
@@ -185,7 +187,8 @@ def test_investigator_first_turn_has_honest_empty_fallbacks() -> None:
     assert "暂无新的公开场景描述；等待 Keeper 推进或公开信息。" in html
     assert "你还没有新的公开线索。" in html
     assert "当前没有新的可见事件。" in html
-    assert "声明下一步行动" in html
+    assert "等待 Keeper 开始本局" in html
+    assert "声明下一步行动" not in html
     assert '<details class="web-shell-advanced">' in html
     assert '<details class="web-shell-advanced" open>' not in html
     assert "调查员工作区" not in html

@@ -591,6 +591,7 @@ def _demo_loop_redirect(
     error: str | None = None,
     fragment: str | None = None,
     receipt_action_id: str | None = None,
+    receipt_event_id: str | None = None,
 ) -> RedirectResponse:
     query = urlencode(
         {
@@ -598,6 +599,7 @@ def _demo_loop_redirect(
             for key, value in (
                 ("demo_result", result), ("demo_error", error),
                 ("receipt_action_id", receipt_action_id),
+                ("receipt_event_id", receipt_event_id),
             )
             if value
         }
@@ -622,6 +624,20 @@ def _saved_gameplay_receipt(
                 or structured.get("type") != "free_text_action"):
             return None
         message = "行动声明已记录。"
+    elif kind == "rule_check":
+        check_kind = structured.get("check_kind")
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") != DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+                or check_kind not in {"skill", "attribute"}):
+            return None
+        return {"kind": f"{check_kind}_check", "payload": {
+            "message": f"已完成{'技能' if check_kind == 'skill' else '属性'}检定。{action.get('text') or ''}",
+            "historical_receipt": True,
+            "state_version": state_version,
+            f"{check_kind}_name": structured.get("check_label"),
+            f"{check_kind}_value": structured.get("target_value"),
+            "roll": structured.get("roll"), "success": structured.get("success"),
+        }}
     elif kind == "keeper_narration":
         if (action.get("source_type") != "manual_operator" or action.get("actor_type") != "keeper"
                 or structured.get("type") != "keeper_narration"):
@@ -636,6 +652,17 @@ def _saved_gameplay_receipt(
     return {"kind": kind, "payload": {
         "authoritative_action": action, "message": message, "state_version": state_version,
     }}
+
+
+def _saved_scene_transition_receipt(
+    events: list[dict[str, Any]], *, event_id: str,
+) -> dict[str, Any] | None:
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != "keeper" or not event.get("is_authoritative")
+            or (event.get("structured_payload") or {}).get("type") != KEEPER_SCENE_TRANSITION_ACTION_TYPE):
+        return None
+    return {"kind": "saved_scene_transition", "payload": {"message": event.get("text")}}
 
 
 def _demo_loop_error_code(exc: BaseException) -> str:
@@ -15382,6 +15409,12 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         return ""
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
+    if kind == "saved_scene_transition":
+        return _render_feedback_panel(
+            title="已保存的场景切换回执",
+            lines=[str(payload.get("message") or ""),
+                   "这是当时已确认的记录；当前场景以工作区最新状态为准，刷新不会再次移动队伍。"],
+        )
     if kind == "demo_turn_draft":
         draft = payload.get("draft_action") or {}
         return _render_feedback_panel(
@@ -19323,13 +19356,35 @@ def _render_keeper_first_turn_human_surface(
             for item in (snapshot.get("participant_attendance") or {}).values()
         ) else ""
     )
-    if is_fog_harbor:
-        if session_status != SessionStatus.ACTIVE.value:
-            demo_turn_body = (
-                "<p>先在下方 Lifecycle 区点击“开始本局”，再让 Investigator 提交行动。</p>"
-                '<a class="button-link ghost" href="#keeper-live-controls">查看 Lifecycle</a>'
-            )
-        elif visible_drafts:
+    if session_status != SessionStatus.ACTIVE.value:
+        heading, guidance, target, label = {
+            SessionStatus.PLANNED.value: (
+                "本局尚未开始", "先确认队伍与场景，再在会话控制中开始本局。",
+                "#keeper-live-controls", "前往开始本局",
+            ),
+            SessionStatus.PAUSED.value: (
+                "本局已暂停", "历史与待办已保存。需要继续游玩时，由 Keeper 在会话控制中恢复本局。",
+                "#keeper-live-controls", "前往恢复本局",
+            ),
+            SessionStatus.COMPLETED.value: (
+                "本局已结束", "查看已确认的结局与本局回顾；调查员成长和下一场由 Keeper 另行确认。",
+                "#keeper-development-phase", "查看幕间成长",
+            ),
+        }.get(session_status, (
+            "当前不能推进回合", "请先在会话控制中核对本局状态。",
+            "#keeper-live-controls", "查看会话控制",
+        ))
+        demo_turn_control = f"""
+          <article id="keeper-demo-turn" class="keeper-next-action-card">
+            <div><p class="eyebrow">下一步建议</p>
+              <h3>{escape(heading)}</h3><p>{escape(guidance)}</p>
+            </div>
+            <a class="button-link secondary" href="{escape(target)}">{escape(label)}</a>
+            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+          </article>
+        """
+    elif is_fog_harbor:
+        if visible_drafts:
             demo_turn_body = (
                 "<p>当前已有待审草稿。先完成编辑、批准或退回，不会重复生成。</p>"
                 '<a class="button-link secondary" href="#keeper-draft-review">审查当前草稿</a>'
@@ -21572,6 +21627,10 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
     roll = payload.get("roll") or {}
+    history_lines = (
+        ["已保存的历史检定回执：以下是当时的检定记录；当前处理进度以本轮状态卡为准，刷新不会再次掷骰。"]
+        if payload.get("historical_receipt") else []
+    )
     if kind == "player_action":
         action = payload.get("authoritative_action") or {}
         return _render_feedback_panel(
@@ -21579,7 +21638,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
             lines=[
                 str(payload.get("message") or "行动声明已记录。"),
                 f"你的声明：{action.get('text') or '—'}",
-                "下一步：等待 Keeper 准备并审查结果草稿。",
+                "下一步：以本轮状态卡为准；未裁定时等待 Keeper 审查，已裁定时可继续声明。",
                 "当前没有自动调用 provider，也没有自动裁定线索或场景结果。",
             ],
         )
@@ -21587,6 +21646,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="最近一次技能检定",
             lines=[
+                *history_lines,
                 str(payload.get("message") or ""),
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
@@ -21643,6 +21703,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="最近一次属性检定",
             lines=[
+                *history_lines,
                 str(payload.get("message") or ""),
                 f"属性：{payload.get('attribute_name') or '—'} / {payload.get('attribute_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
@@ -23915,6 +23976,26 @@ def _render_investigator_turn_status(
     *,
     viewer_id: str,
 ) -> str:
+    session_status = str(view.get("session_status") or view.get("status") or SessionStatus.PLANNED.value)
+    if session_status != SessionStatus.ACTIVE.value:
+        heading, guidance = {
+            SessionStatus.PLANNED.value: (
+                "等待 Keeper 开始本局", "可以先熟悉自己的角色与公开场景；本局开始后再声明行动。",
+            ),
+            SessionStatus.PAUSED.value: (
+                "本局已暂停", "你的已保存记录仍可查看；等待 Keeper 恢复本局后再继续行动。",
+            ),
+            SessionStatus.COMPLETED.value: (
+                "本局已结束", "可以查看已确认的结局与本局回顾；成长和下一场安排由 Keeper 另行确认。",
+            ),
+        }.get(session_status, ("当前不能提交行动", "请等待 Keeper 确认本局状态。"))
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本局状态</p><h3>{escape(heading)}</h3>
+            <p>{escape(guidance)}</p>
+            <a class="button-link secondary" href="/app/sessions/{escape(str(view.get('session_id') or ''))}/recap">查看本局回顾</a>
+          </article>
+        """
     events = [
         event
         for event in view.get("visible_events") or []
@@ -24488,6 +24569,22 @@ def _render_investigator_first_turn_human_surface(
             <p class="helper">成长检定与幸运恢复仍由 Keeper 明确开启，并按规则书和人物卡确定性处理。</p>
           </article>
         """
+    elif session_status != SessionStatus.ACTIVE.value:
+        heading, guidance = {
+            SessionStatus.PLANNED.value: (
+                "等待 Keeper 开始本局", "可以先阅读角色和公开场景；开局后再声明调查行动。",
+            ),
+            SessionStatus.PAUSED.value: (
+                "等待 Keeper 恢复本局", "暂停期间可以回看已保存记录；恢复后再继续行动。",
+            ),
+        }.get(session_status, ("等待 Keeper 确认本局状态", "当前只回看已保存记录，不推进新的调查行动。"))
+        next_action_card = f"""
+          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
+            <p class="eyebrow">当前可以做什么</p>
+            <h3>{escape(heading)}</h3><p>{escape(guidance)}</p>
+            <a class="button-link" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+          </article>
+        """
     else:
         next_action_card = """
           <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
@@ -24504,7 +24601,7 @@ def _render_investigator_first_turn_human_surface(
           <div>
             <p class="eyebrow">Player-facing investigator table</p>
             <h2>你的调查起点</h2>
-            <p>先确认身份、当前公开场景与已知信息，再选择这一轮要做什么。</p>
+            <p>{'先确认身份、当前公开场景与已知信息，再选择这一轮要做什么。' if session_status == SessionStatus.ACTIVE.value else '这里显示你的角色、已保存记录与当前可见信息；是否开始或继续由 Keeper 决定。'}</p>
           </div>
           <span class="tag success">这里只显示调查员当前可见信息</span>
         </div>
@@ -26232,6 +26329,7 @@ def _render_app_keeper_from_service(
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
     receipt_action_id: str | None = None,
+    receipt_event_id: str | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -26280,6 +26378,13 @@ def _render_app_keeper_from_service(
         action_result = _saved_gameplay_receipt(
             [action.model_dump(mode="json") for action in keeper_view.visible_authoritative_actions],
             action_id=receipt_action_id, kind="keeper_narration", state_version=session.state_version,
+        )
+        if action_result is None:
+            notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
+    if receipt_event_id is not None:
+        action_result = _saved_scene_transition_receipt(
+            [event.model_dump(mode="json") for event in keeper_view.visible_events],
+            event_id=receipt_event_id,
         )
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
@@ -27083,6 +27188,7 @@ def _render_app_investigator_from_service(
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
     receipt_action_id: str | None = None,
+    receipt_kind: str = "player_action",
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -27102,10 +27208,12 @@ def _render_app_investigator_from_service(
     if receipt_action_id is not None:
         action_result = _saved_gameplay_receipt(
             view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
-            kind="player_action", state_version=view["state_version"], actor_id=viewer_id,
+            kind=receipt_kind, state_version=view["state_version"], actor_id=viewer_id,
         )
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
+        elif receipt_kind == "rule_check":
+            notice = "已显示这次已保存的确定性检定；当前处理进度以本轮状态卡为准。"
     response = _render_investigator_workspace_page(
         session_id=session_id,
         viewer_id=viewer_id,
@@ -27959,6 +28067,7 @@ def web_app_keeper_workspace(
     save_result: str | None = None,
     follow_up_created: bool = False,
     receipt_action_id: str | None = Query(default=None, max_length=96),
+    receipt_event_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
@@ -27977,6 +28086,7 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
+        receipt_event_id=receipt_event_id if demo_result == "scene-transitioned" else None,
     )
 
 
@@ -29729,7 +29839,8 @@ def web_app_investigator_workspace(
         viewer_id=viewer_id,
         notice=notice,
         detail=detail,
-        receipt_action_id=receipt_action_id if demo_result == "action-submitted" else None,
+        receipt_action_id=receipt_action_id if demo_result in {"action-submitted", "rule-check-recorded"} else None,
+        receipt_kind="rule_check" if demo_result == "rule-check-recorded" else "player_action",
     )
 
 
@@ -32563,7 +32674,7 @@ async def web_app_keeper_scene_transition(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.transition_keeper_scene(
@@ -32586,15 +32697,10 @@ async def web_app_keeper_scene_transition(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=DEMO_LOOP_NOTICE_COPY["scene-transitioned"],
-            action_result={
-                "kind": "keeper_scene_transition",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="scene-transitioned",
+            fragment="keeper-scene-transition",
+            receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33749,7 +33855,7 @@ async def web_app_keeper_check_prompt_cancel(
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/requested-check", response_class=HTMLResponse)
 async def web_app_investigator_requested_check(
     session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -33767,12 +33873,15 @@ async def web_app_investigator_requested_check(
                       expected_state_version=session.state_version,
                       bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
         if payload["check_kind"] == "skill":
-            service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
+            response = service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
                 skill_name=payload["check_name"], **params))
         else:
-            service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
+            response = service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
                 attribute_name=payload["check_name"], **params))
-        return _demo_loop_redirect(f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded", fragment="investigator-turn-status")
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded",
+            fragment="investigator-turn-status", receipt_action_id=response.authoritative_action.action_id,
+        )
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             detail={"message": "未掷骰：请求已变化或不可执行，请刷新并联系 Keeper。"}, status_code=_exception_status_code(exc))
@@ -33784,7 +33893,7 @@ async def web_app_investigator_skill_check(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     demo_session = False
     try:
@@ -33815,18 +33924,9 @@ async def web_app_investigator_skill_check(
                 source_player_action_id=source_player_action_id,
             ),
         )
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/investigator/{viewer_id}",
-                result="rule-check-recorded",
-                fragment="investigator-turn-status",
-            )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "skill_check", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded",
+            fragment="investigator-turn-status", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
         if demo_session:
@@ -33991,7 +34091,7 @@ async def web_app_investigator_attribute_check(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     demo_session = False
     try:
@@ -34022,18 +34122,9 @@ async def web_app_investigator_attribute_check(
                 source_player_action_id=source_player_action_id,
             ),
         )
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/investigator/{viewer_id}",
-                result="rule-check-recorded",
-                fragment="investigator-turn-status",
-            )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "attribute_check", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded",
+            fragment="investigator-turn-status", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
         if demo_session:

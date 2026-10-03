@@ -472,9 +472,13 @@ def test_standalone_rule_check_receipt_is_private_persistent_and_not_an_action_d
         f"/app/sessions/{session_id}/investigator/investigator-2"
     ).text
     assert "图书馆使用检定：35/70，成功" in own_page
-    assert "等待你的行动" in own_page
+    assert after["status"] == "planned"
+    assert "等待 Keeper 开始本局" in own_page
+    turn_status = own_page.split('<article id="investigator-turn-status"', 1)[1].split("</article>", 1)[0]
+    assert "等待你的行动" not in turn_status
     assert "行动已提交，等待 Keeper" not in own_page
     assert "图书馆使用检定：35/70，成功" not in peer_page
+    assert _get_snapshot(client, session_id) == after
 
 
 def test_investigator_playtest_page_attribute_check_submission_rerenders_with_result(

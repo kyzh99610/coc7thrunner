@@ -10,6 +10,7 @@ from coc_runner.api.web_app_layout import (
 )
 
 from tests.test_keeper_dashboard_ui import (
+    KEEPER_ID,
     _advance_keeper_dashboard_session,
     _start_keeper_dashboard_session,
 )
@@ -62,6 +63,16 @@ def test_keeper_workspace_human_first_turn_surface_is_read_only(
     client: TestClient,
 ) -> None:
     session_id = _start_keeper_dashboard_session(client)
+    started = client.post(
+        f"/app/sessions/{session_id}/keeper/lifecycle",
+        data={
+            "operator_id": KEEPER_ID,
+            "target_status": "active",
+            "expected_state_version": _get_snapshot(client, session_id)["state_version"],
+        },
+    )
+    assert started.status_code == 200
+    assert _get_snapshot(client, session_id)["status"] == "active"
     _advance_keeper_dashboard_session(client, session_id)
     before_snapshot = _get_snapshot(client, session_id)
 
