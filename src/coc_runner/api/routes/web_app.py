@@ -333,6 +333,9 @@ from coc_runner.domain.models import (
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
     EndCombatContextRequest,
     InvestigatorAttributeCheckRequest,
     InvestigatorCombinedSkillCheckRequest,
@@ -610,6 +613,12 @@ def _demo_loop_redirect(
     return RedirectResponse(url=location, status_code=status.HTTP_303_SEE_OTHER)
 
 
+_INVESTIGATOR_RECEIPT_KINDS = {
+    "action-submitted": "player_action", "rule-check-recorded": "rule_check",
+    "san-check-resolved": "san_check", "chase-action-recorded": "chase_action",
+}
+
+
 def _saved_gameplay_receipt(
     actions: list[dict[str, Any]], *, action_id: str | None, kind: str,
     state_version: int, actor_id: str | None = None,
@@ -638,6 +647,37 @@ def _saved_gameplay_receipt(
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
         }}
+    elif kind == "san_check":
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") != DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE):
+            return None
+        keys = {"source_label", "previous_sanity", "current_sanity", "applied_sanity_loss", "roll", "success"}
+        return {"kind": kind, "payload": {
+            **{key: structured.get(key) for key in keys}, "historical_receipt": True,
+            "message": "这次理智检定已保存。",
+        }}
+    elif kind == "chase_action":
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") not in {
+                    DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+                    DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
+                    DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
+                }):
+            return None
+        keys = {"roll", "effective_success", "gap_before", "gap_after", "position_before", "position_after",
+                "movement_actions_spent", "movement_actions_remaining", "movement_actions_forfeited",
+                "delay_actions", "barrier_blocked"}
+        speed = structured.get("type") == DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE
+        return {"kind": kind, "payload": {
+            **{key: structured.get(key) for key in keys}, "historical_receipt": True,
+            "message": "这次追逐行动已保存。", "skill_name": structured.get("check_label"),
+            "skill_value": structured.get("target_value"),
+            "action_type": "speed_check" if speed else structured.get("action_type", "legacy_check"),
+            "chase_context": {**(structured.get("saved_chase_display_state") or {}), "pursuers": [{
+                "actor_id": actor_id, "movement_rate": structured.get("base_movement_rate"),
+                "adjusted_movement_rate": structured.get("adjusted_movement_rate"),
+            }]}, "viewer_id": actor_id,
+        }}
     elif kind == "keeper_narration":
         if (action.get("source_type") != "manual_operator" or action.get("actor_type") != "keeper"
                 or structured.get("type") != "keeper_narration"):
@@ -663,6 +703,22 @@ def _saved_scene_transition_receipt(
             or (event.get("structured_payload") or {}).get("type") != KEEPER_SCENE_TRANSITION_ACTION_TYPE):
         return None
     return {"kind": "saved_scene_transition", "payload": {"message": event.get("text")}}
+
+
+def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != "keeper" or not event.get("is_authoritative")
+            or event.get("visibility_scope") != "kp_only"):
+        return None
+    saved = event.get("structured_payload") or {}
+    kind = saved.get("kind")
+    if (saved.get("type") != "keeper_conflict_control_receipt"
+            or kind not in {"combat_start", "combat_advance", "combat_end", "chase_start", "chase_stage", "chase_decision"}):
+        return None
+    return {"kind": kind, "payload": {
+        **saved, "message": event.get("text"), "historical_receipt": True,
+    }}
 
 
 def _demo_loop_error_code(exc: BaseException) -> str:
@@ -15466,7 +15522,7 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 str(payload.get("message") or ""),
                 f"结束原因：{_combat_end_reason_label(combat_context.get('end_reason'))}",
                 f"结束轮次：{combat_context.get('round_number') or '—'}",
-                "伤势与理智状态继续保留；现在可以返回调查或开始追逐。",
+                "伤势与理智状态继续保留；当前是否可以调查或追逐，以主操作区为准。",
             ]
         else:
             lines = [
@@ -15477,7 +15533,8 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             ]
         return _render_feedback_panel(
             title="战斗流程已更新",
-            lines=lines,
+            lines=(["已保存的战斗流程回执：以下是当时结果；当前顺序以主操作区为准，刷新不会再次换位。"]
+                   if payload.get("historical_receipt") else []) + lines,
         )
     if kind == "combat_npc_distance":
         return _render_feedback_panel(
@@ -15647,7 +15704,7 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "瞄准消耗完整行动；下一次射击同一目标时仅首枪获得奖励骰。",
             ],
         )
-    if kind in {"chase_start", "chase_decision"}:
+    if kind in {"chase_start", "chase_stage", "chase_decision"}:
         chase = payload.get("chase_context") or {}
         rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
         lines = [
@@ -15665,9 +15722,14 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                     f"当前行动者：{chase.get('current_turn_actor_id') or '等待速度检定'}",
                 ]
             )
+        elif chase.get("stage_history"):
+            stage = chase["stage_history"][-1]
+            lines.extend([f"阶段目标：{stage.get('public_goal') or '—'}",
+                          f"风险节点：{stage.get('risk_node_label') or '—'}"])
         return _render_feedback_panel(
             title="追逐流程已更新",
-            lines=lines,
+            lines=(["已保存的追逐流程回执：以下是当时结果；当前进度以主操作区为准，刷新不会再次推进。"]
+                   if payload.get("historical_receipt") else []) + lines,
         )
     if kind == "wound_resolution":
         lines = [
@@ -21764,18 +21826,19 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
             title = "本轮追逐检定"
         return _render_feedback_panel(
             title=title,
-            lines=lines,
+            lines=history_lines + lines,
         )
     if kind == "san_check":
         return _render_feedback_panel(
             title="最近一次理智检定",
             lines=[
+                *history_lines,
                 str(payload.get("message") or ""),
                 f"来源：{payload.get('source_label') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"SAN：{payload.get('previous_sanity') if payload.get('previous_sanity') is not None else '—'} -> {payload.get('current_sanity') if payload.get('current_sanity') is not None else '—'}",
                 f"实际损失：{payload.get('applied_sanity_loss') if payload.get('applied_sanity_loss') is not None else '—'}",
-                "叙事与疯狂状态后续仍由 Keeper 审查。",
+                "后续叙事与疯狂状态按 Keeper 裁定处理；这条历史回执不代表仍在等待审查。",
             ],
         )
     if kind == "melee_attack":
@@ -26330,6 +26393,7 @@ def _render_app_keeper_from_service(
     review_submission_failed: bool = False,
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
+    receipt_event_kind: str = "scene_transition",
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -26382,7 +26446,9 @@ def _render_app_keeper_from_service(
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if receipt_event_id is not None:
-        action_result = _saved_scene_transition_receipt(
+        receipt_builder = (_saved_conflict_control_receipt
+                           if receipt_event_kind == "conflict_control" else _saved_scene_transition_receipt)
+        action_result = receipt_builder(
             [event.model_dump(mode="json") for event in keeper_view.visible_events],
             event_id=receipt_event_id,
         )
@@ -27212,7 +27278,7 @@ def _render_app_investigator_from_service(
         )
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
-        elif receipt_kind == "rule_check":
+        elif receipt_kind in {"rule_check", "san_check", "chase_action"}:
             notice = "已显示这次已保存的确定性检定；当前处理进度以本轮状态卡为准。"
     response = _render_investigator_workspace_page(
         session_id=session_id,
@@ -28086,7 +28152,8 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
-        receipt_event_id=receipt_event_id if demo_result == "scene-transitioned" else None,
+        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded"} else None,
+        receipt_event_kind="conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition",
     )
 
 
@@ -28094,6 +28161,8 @@ def web_app_keeper_workspace(
 def web_app_investigator_live(
     session_id: str, viewer_id: str, request: Request,
     since: int | None = Query(default=None, ge=1, le=9007199254740991),
+    demo_result: str | None = None,
+    receipt_action_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
 ) -> JSONResponse:
     headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
@@ -28111,8 +28180,19 @@ def web_app_investigator_live(
         "state_version": view["state_version"], "changed": since != view["state_version"], "read_only": True,
     }
     if payload["changed"]:
+        receipt_kind = _INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "")
+        action_result = None
+        notice = None
+        if receipt_action_id is not None and receipt_kind is not None:
+            action_result = _saved_gameplay_receipt(
+                view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
+                kind=receipt_kind, state_version=view["state_version"], actor_id=viewer_id,
+            )
+            if action_result is None:
+                notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
         payload["html"] = _render_investigator_workspace_page(
             session_id=session_id, viewer_id=viewer_id, view=view, fragment_only=True,
+            action_result=action_result, notice=notice,
         ).body.decode("utf-8")
     return JSONResponse(payload, headers=headers)
 
@@ -29839,8 +29919,8 @@ def web_app_investigator_workspace(
         viewer_id=viewer_id,
         notice=notice,
         detail=detail,
-        receipt_action_id=receipt_action_id if demo_result in {"action-submitted", "rule-check-recorded"} else None,
-        receipt_kind="rule_check" if demo_result == "rule-check-recorded" else "player_action",
+        receipt_action_id=receipt_action_id if demo_result in _INVESTIGATOR_RECEIPT_KINDS else None,
+        receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "", "player_action"),
     )
 
 
@@ -31154,7 +31234,7 @@ async def web_app_keeper_combat_start(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -31183,12 +31263,9 @@ async def web_app_keeper_combat_start(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "combat_start", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -31962,7 +32039,7 @@ async def web_app_keeper_combat_advance(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -31980,12 +32057,9 @@ async def web_app_keeper_combat_advance(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "combat_advance", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -32003,7 +32077,7 @@ async def web_app_keeper_combat_end(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -32024,12 +32098,9 @@ async def web_app_keeper_combat_end(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "combat_end", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -32047,7 +32118,7 @@ async def web_app_keeper_chase_start(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -32093,12 +32164,9 @@ async def web_app_keeper_chase_start(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "chase_start", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -32116,7 +32184,7 @@ async def web_app_keeper_chase_stage(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -32137,12 +32205,9 @@ async def web_app_keeper_chase_stage(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "chase_stage", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -32160,7 +32225,7 @@ async def web_app_keeper_chase_decision(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -32181,15 +32246,9 @@ async def web_app_keeper_chase_decision(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "chase_decision",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33573,7 +33632,7 @@ async def web_app_investigator_chase_action(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -33598,15 +33657,9 @@ async def web_app_investigator_chase_action(
                 ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "chase_action",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="chase-action-recorded",
+            fragment="investigator-action-tools", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
@@ -34335,7 +34388,7 @@ async def web_app_investigator_san_check(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -34344,7 +34397,7 @@ async def web_app_investigator_san_check(
                 str(request.app.state.settings.db_url),
                 project_root=Path(__file__).resolve().parents[4],
             )
-        service.perform_investigator_san_check(
+        response = service.perform_investigator_san_check(
             session_id,
             InvestigatorSanCheckRequest(
                 actor_id=viewer_id,
@@ -34360,6 +34413,7 @@ async def web_app_investigator_san_check(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="san-check-resolved",
             fragment="investigator-action-tools",
+            receipt_action_id=response.authoritative_action.action_id if response.authoritative_action else None,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _demo_loop_redirect(

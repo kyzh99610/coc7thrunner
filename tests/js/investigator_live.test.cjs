@@ -61,7 +61,7 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
   return root;
 }
 
-function setup({ actionUrl = false, recovered = false } = {}) {
+function setup({ actionUrl = false, recovered = false, query = "" } = {}) {
   const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered });
   const document = new Node(); document.hidden = false; document.activeElement = null;
   const window = new Node(); const controls = new Node("investigator-live-controls");
@@ -81,7 +81,7 @@ function setup({ actionUrl = false, recovered = false } = {}) {
   };
   workspace.querySelectorAll("*").forEach(node => { node.focus = () => { document.activeElement = node; }; });
   nextRoot.querySelectorAll("*").forEach(node => { node.focus = () => { document.activeElement = node; }; });
-  const context = { document, window, location: { origin, href: origin + path + (actionUrl ? "/action" : "") },
+  const context = { document, window, location: { origin, href: origin + path + (actionUrl ? "/action" : "") + query },
     URL, AbortController, HTMLTextAreaElement: Textarea, HTMLFormElement: Form, HTMLDetailsElement: Details,
     Event: class {},
     setTimeout: (callback, delay) => { const id = ++nextId; jobs.set(id, { callback, delay }); return id; },
@@ -108,6 +108,27 @@ function setup({ actionUrl = false, recovered = false } = {}) {
 }
 
 const cases = {
+  async saved_receipt_selector() {
+    for (const result of ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded"]) {
+      const env = setup({ query: "?demo_result=" + result + "&receipt_action_id=action-saved&viewer_role=keeper&action_text=unsent" });
+      await env.tick(5000);
+      const url = new URL(env.requests[0].url);
+      assert.equal(url.pathname, path + "/live");
+      assert.equal(url.searchParams.get("demo_result"), result);
+      assert.equal(url.searchParams.get("receipt_action_id"), "action-saved");
+      assert.equal(url.searchParams.size, 3);
+      assert.equal(env.requests[0].options.method, "GET");
+    }
+    for (const options of [
+      { query: "?demo_result=keeper-narration-recorded&receipt_action_id=action-saved" },
+      { query: "?demo_result=san-check-resolved" },
+      { query: "?demo_result=san-check-resolved&receipt_action_id=" + "x".repeat(97) },
+      { actionUrl: true, query: "?demo_result=san-check-resolved&receipt_action_id=action-saved" },
+    ]) {
+      const env = setup(options); await env.tick(5000);
+      assert.equal(new URL(env.requests[0].url).searchParams.size, 1);
+    }
+  },
   async dirty() {
     const env = setup(); const text = env.text(); text.value = "unsent investigation";
     env.document.activeElement = text;

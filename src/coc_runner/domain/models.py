@@ -5179,6 +5179,7 @@ class StartCombatContextResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     combat_context: CombatContext
+    receipt_event_id: str | None = None
 
 
 class KeeperCombatNpcDistanceRequest(BaseModel):
@@ -6154,6 +6155,7 @@ class AdvanceCombatTurnResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     combat_context: CombatContext
+    receipt_event_id: str | None = None
 
 
 class EndCombatContextRequest(BaseModel):
@@ -6169,6 +6171,7 @@ class EndCombatContextResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     combat_context: CombatContext
+    receipt_event_id: str | None = None
 
 
 class StartChaseRequest(BaseModel):
@@ -6213,6 +6216,7 @@ class StartChaseResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     chase_context: ChaseContext
+    receipt_event_id: str | None = None
 
 
 class UpdateChaseStageRequest(BaseModel):
@@ -6238,6 +6242,7 @@ class UpdateChaseStageResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     chase_context: ChaseContext
+    receipt_event_id: str | None = None
 
 
 class InvestigatorChaseActionRequest(BaseModel):
@@ -6446,6 +6451,7 @@ class KeeperChaseDecisionResponse(BaseModel):
     language_preference: LanguagePreference
     decision: KeeperChaseDecision
     chase_context: ChaseContext
+    receipt_event_id: str | None = None
 
 
 class KeeperWoundResolutionRequest(BaseModel):

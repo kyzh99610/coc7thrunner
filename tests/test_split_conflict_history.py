@@ -64,7 +64,16 @@ def test_combat_history_keeps_original_witnesses_after_reunion_and_restart(
         operator_id=KEEPER_ID, end_reason='deescalated',
         expected_state_version=service.repository.get(sid).state_version,
     ))
-    events = [e for e in service.repository.get(sid).timeline if e.event_id not in prior_ids]
+    added = [e for e in service.repository.get(sid).timeline if e.event_id not in prior_ids]
+    receipts = [e for e in added if e.structured_payload.get('type') == 'keeper_conflict_control_receipt']
+    assert len(receipts) == 2
+    assert {e.structured_payload['kind'] for e in receipts} == {'combat_advance', 'combat_end'}
+    for receipt in receipts:
+        assert receipt.actor_id == KEEPER_ID and receipt.actor_type.value == 'keeper'
+        assert receipt.is_authoritative and receipt.visibility_scope.value == 'kp_only'
+        assert receipt.visible_to == []
+    receipt_ids = {e.event_id for e in receipts}
+    events = [e for e in added if e.event_id not in receipt_ids]
     assert len(events) >= 3
     for event in events:
         assert event.visibility_scope.value == ('shared_subset' if distant_count else 'public')
@@ -82,8 +91,14 @@ def test_combat_history_keeps_original_witnesses_after_reunion_and_restart(
             visible_ids = {e['event_id'] for e in view.json()['visible_events']}
             assert (view.json()['combat_context'] is not None) is (index > distant_count)
             assert (event_ids <= visible_ids) is (index > distant_count)
+            assert not receipt_ids.intersection(visible_ids)
             if index <= distant_count:
                 assert not event_ids.intersection(visible_ids)
+        keeper_view = c.get(f'/sessions/{sid}/state', params={
+            'viewer_id': KEEPER_ID, 'viewer_role': 'keeper',
+        })
+        assert keeper_view.status_code == 200
+        assert receipt_ids <= {e['event_id'] for e in keeper_view.json()['visible_events']}
         if distant_count:
             recap = c.get(f'/app/sessions/{sid}/recap').text
             public = recap.split('id="session-public-recap"', 1)[1].split('</section>', 1)[0]

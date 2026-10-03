@@ -23,6 +23,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 @pytest.mark.parametrize("scenario", [
     "dirty", "focus_and_clean", "recovered_post", "parameters_and_pause",
     "authorization_and_invalid_scope", "foreground_single_flight", "bounded",
+    "saved_receipt_selector",
 ])
 def test_shipped_live_script_behavior(scenario: str) -> None:
     from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT

@@ -50,6 +50,15 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   const scopedPath = "/app/sessions/" + encodeURIComponent(identity.session) +
     "/investigator/" + encodeURIComponent(identity.viewer) + "/live";
   if (endpoint.origin !== location.origin || endpoint.pathname !== scopedPath) return;
+  const pageUrl = new URL(location.href);
+  const receiptResult = pageUrl.searchParams.get("demo_result");
+  const receiptId = pageUrl.searchParams.get("receipt_action_id");
+  // Carry only an opaque saved-result selector, never draft text or role overrides.
+  if (pageUrl.pathname === scopedPath.slice(0, -5) && receiptId && receiptId.length <= 96 &&
+      ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded"].includes(receiptResult)) {
+    endpoint.searchParams.set("demo_result", receiptResult);
+    endpoint.searchParams.set("receipt_action_id", receiptId);
+  }
   const status = document.getElementById("investigator-live-status");
   const check = document.getElementById("investigator-live-check");
   const apply = document.getElementById("investigator-live-apply");

@@ -7673,6 +7673,46 @@ class SessionService:
                 )
             ) from exc
 
+    def _record_chase_receipt_display_state(
+        self, action: AuthoritativeAction, event: SessionEvent, chase: ChaseContext,
+    ) -> None:
+        display_state = {
+            "status": chase.status.value, "current_turn_actor_id": chase.current_turn_actor_id,
+        }
+        action.structured_action["saved_chase_display_state"] = display_state
+        event.structured_payload["saved_chase_display_state"] = dict(display_state)
+
+    def _record_conflict_control_receipt(
+        self, session: SessionState, *, operator_id: str, kind: str,
+        message: str, context: CombatContext | ChaseContext,
+        language: LanguagePreference, current_time: datetime,
+    ) -> str:
+        # Persist only the displayed result, not growing histories or private profiles.
+        if isinstance(context, CombatContext):
+            saved_context = context.model_dump(mode="json", include={
+                "current_actor_id": True, "round_number": True, "status": True, "end_reason": True,
+                "turn_order": {"__all__": {"actor_id", "display_name"}},
+            })
+            context_key = "combat_context"
+        else:
+            saved_context = context.model_dump(mode="json", include={
+                "quarry_name": True, "current_gap": True, "escape_threshold": True, "round_number": True,
+                "status": True, "rules_profile": True, "quarry_position": True, "quarry_adjusted_movement_rate": True,
+                "current_turn_actor_id": True, "obstacle_label": True, "difficulty": True,
+                "stage_history": {-1: {"public_goal", "risk_node_label", "stage_number"}},
+            })
+            context_key = "chase_context"
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
+            text=message, is_authoritative=True, language_preference=language,
+            created_at=current_time,
+            structured_payload={"type": "keeper_conflict_control_receipt", "kind": kind,
+                                context_key: saved_context},
+        )
+        session.timeline.append(event)
+        return event.event_id
+
     def start_combat_context(
         self,
         session_id: str,
@@ -7820,6 +7860,11 @@ class SessionService:
                     created_at=current_time,
                 )
             )
+            message = self._message("combat_context_started", effective_language)
+            receipt_id = self._record_conflict_control_receipt(
+                session, operator_id=request.operator_id, kind="combat_start", message=message,
+                context=session.combat_context, language=effective_language, current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -7829,11 +7874,12 @@ class SessionService:
                 language=effective_language,
             )
             return StartCombatContextResponse(
-                message=self._message("combat_context_started", effective_language),
+                message=message,
                 session_id=session.session_id,
                 state_version=session.state_version,
                 language_preference=effective_language,
                 combat_context=session.combat_context,
+                receipt_event_id=receipt_id,
             )
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -8019,6 +8065,11 @@ class SessionService:
                     created_at=current_time,
                 )
             )
+            message = self._message("combat_turn_advanced", effective_language)
+            receipt_id = self._record_conflict_control_receipt(
+                session, operator_id=request.operator_id, kind="combat_advance", message=message,
+                context=session.combat_context, language=effective_language, current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -8028,11 +8079,12 @@ class SessionService:
                 language=effective_language,
             )
             return AdvanceCombatTurnResponse(
-                message=self._message("combat_turn_advanced", effective_language),
+                message=message,
                 session_id=session.session_id,
                 state_version=session.state_version,
                 language_preference=effective_language,
                 combat_context=session.combat_context,
+                receipt_event_id=receipt_id,
             )
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -8190,6 +8242,10 @@ class SessionService:
                     created_at=current_time,
                 )
             )
+            receipt_id = self._record_conflict_control_receipt(
+                session, operator_id=request.operator_id, kind="combat_end", message=event_text,
+                context=combat, language=effective_language, current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -8204,6 +8260,7 @@ class SessionService:
                 state_version=session.state_version,
                 language_preference=effective_language,
                 combat_context=combat,
+                receipt_event_id=receipt_id,
             )
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -8447,6 +8504,11 @@ class SessionService:
                     "character_sheet_reference": COC7_CHASE_SHEET_REFERENCE,
                 },
             )
+            message = self._message("chase_started", effective_language)
+            receipt_id = self._record_conflict_control_receipt(
+                session, operator_id=request.operator_id, kind="chase_start", message=message,
+                context=session.chase_context, language=effective_language, current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -8456,11 +8518,12 @@ class SessionService:
                 language=effective_language,
             )
             return StartChaseResponse(
-                message=self._message("chase_started", effective_language),
+                message=message,
                 session_id=session.session_id,
                 state_version=session.state_version,
                 language_preference=effective_language,
                 chase_context=session.chase_context,
+                receipt_event_id=receipt_id,
             )
         except ConflictError as exc:
             raise ConflictError(
@@ -8590,6 +8653,11 @@ class SessionService:
                 "rule_reference": "house_rules.md §8.2",
             },
         )
+        message = "追逐阶段已更新。" if language == LanguagePreference.ZH_CN else "Chase stage updated."
+        receipt_id = self._record_conflict_control_receipt(
+            session, operator_id=request.operator_id, kind="chase_stage", message=message,
+            context=chase, language=language, current_time=current_time,
+        )
         session.state_version += 1
         session.updated_at = current_time
         self._save_session(
@@ -8599,11 +8667,12 @@ class SessionService:
             language=language,
         )
         return UpdateChaseStageResponse(
-            message="追逐阶段已更新。" if language == LanguagePreference.ZH_CN else "Chase stage updated.",
+            message=message,
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=language,
             chase_context=chase,
+            receipt_event_id=receipt_id,
         )
 
     def perform_investigator_chase_action(
@@ -8799,6 +8868,7 @@ class SessionService:
                     created_at=current_time,
                 )
             )
+            self._record_chase_receipt_display_state(authoritative_action, authoritative_event, chase)
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -9019,6 +9089,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        self._record_chase_receipt_display_state(authoritative_action, authoritative_event, chase)
         session.state_version += 1
         session.updated_at = current_time
         self._save_session(
@@ -9459,6 +9530,7 @@ class SessionService:
                 created_at=current_time,
             )
         )
+        self._record_chase_receipt_display_state(authoritative_action, authoritative_event, chase)
         session.state_version += 1
         session.updated_at = current_time
         self._save_session(
@@ -9819,6 +9891,11 @@ class SessionService:
                     ),
                 },
             )
+            message = self._message("chase_decision_recorded", effective_language)
+            receipt_id = self._record_conflict_control_receipt(
+                session, operator_id=request.operator_id, kind="chase_decision", message=message,
+                context=chase, language=effective_language, current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -9828,12 +9905,13 @@ class SessionService:
                 language=effective_language,
             )
             return KeeperChaseDecisionResponse(
-                message=self._message("chase_decision_recorded", effective_language),
+                message=message,
                 session_id=session.session_id,
                 state_version=session.state_version,
                 language_preference=effective_language,
                 decision=request.decision,
                 chase_context=chase,
+                receipt_event_id=receipt_id,
             )
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
