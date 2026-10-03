@@ -5082,11 +5082,13 @@ class InvestigatorFirstAidRequest(BaseModel):
     actor_id: str
     target_actor_id: str = Field(min_length=1, max_length=80)
     skill_name: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 
 
 class InvestigatorFirstAidResponse(BaseModel):
     message: str
+    receipt_event_id: str
     session_id: str
     viewer_id: str
     state_version: int

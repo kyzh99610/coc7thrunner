@@ -486,6 +486,7 @@ def test_first_aid_success_marks_the_healers_skill_only(client: TestClient) -> N
             actor_id="investigator-2",
             target_actor_id="investigator-1",
             skill_name="急救",
+            expected_state_version=session.state_version,
         ),
     )
     assert result.success is True

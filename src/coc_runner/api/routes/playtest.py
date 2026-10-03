@@ -4132,7 +4132,10 @@ def _render_investigator_first_aid_panel(
     skill_options: list[tuple[str, int]],
     selected_target_actor_id: str | None,
     selected_skill_name: str | None,
+    state_version: int | None,
 ) -> str:
+    if state_version is None:
+        return ""
     if session_status == SessionStatus.COMPLETED.value:
         return """
       <section class="panel">
@@ -4163,6 +4166,7 @@ def _render_investigator_first_aid_panel(
       <section class="panel">
         <h2>紧急急救</h2>
         <form method="post" action="/playtest/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/first-aid" data-submit-label="急救中...">
+          <input type="hidden" name="expected_state_version" value="{state_version}">
           <label>
             first_aid_target_actor_id
             <select name="first_aid_target_actor_id">
@@ -4636,6 +4640,7 @@ def _render_investigator_page(
           skill_options=first_aid_skill_options,
           selected_target_actor_id=first_aid_target_actor_id,
           selected_skill_name=first_aid_skill_name,
+          state_version=view.get("state_version"),
       )}
       {_render_investigator_opposed_check_panel(
           session_id=session_id,
@@ -5626,6 +5631,7 @@ async def submit_investigator_first_aid_via_ui(
                 actor_id=viewer_id,
                 target_actor_id=target_actor_id,
                 skill_name=skill_name,
+                expected_state_version=form.get("expected_state_version"),
             ),
         )
         return _render_investigator_page_from_service(

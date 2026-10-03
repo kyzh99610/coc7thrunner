@@ -7359,17 +7359,21 @@ def test_web_app_investigator_actions_run_inside_shell(
     assert "最近一次伤害结算" in damage_html
     assert "已完成伤害结算，目标 HP 已更新" in damage_html
 
+    assert client.post(f"/playtest/sessions/{session_id}/keeper/lifecycle", data={
+        "operator_id": "keeper-1", "target_status": "active",
+    }).status_code == 200
     first_aid_response = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-2/first-aid",
         data={
             "first_aid_target_actor_id": "investigator-1",
             "first_aid_skill_name": "急救",
+            "expected_state_version": _get_snapshot(client, session_id)["state_version"],
         },
     )
     assert first_aid_response.status_code == 200
     first_aid_html = first_aid_response.text
-    assert "最近一次急救" in first_aid_html
-    assert "已完成紧急急救检定" in first_aid_html
+    assert "已保存的紧急急救回执" in first_aid_html
+    assert "这次紧急急救结果已保存" in first_aid_html
     assert "状态：濒死（仍可救助）" in first_aid_html
     assert "昏迷但稳定" in first_aid_html
 

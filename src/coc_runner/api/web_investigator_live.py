@@ -61,7 +61,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     endpoint.searchParams.set("receipt_action_id", receiptId);
   }
   const receiptEventId = pageUrl.searchParams.get("receipt_event_id");
-  if (pageUrl.pathname === scopedPath.slice(0, -5) && receiptResult === "attack-declared" &&
+  if (pageUrl.pathname === scopedPath.slice(0, -5) && ["attack-declared", "first-aid-recorded"].includes(receiptResult) &&
       receiptEventId && receiptEventId.length <= 96) {
     endpoint.searchParams.set("demo_result", receiptResult);
     endpoint.searchParams.set("receipt_event_id", receiptEventId);

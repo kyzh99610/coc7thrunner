@@ -941,6 +941,9 @@ def test_investigator_first_aid_success_stabilizes_dying_target_without_auto_dea
     healer = make_participant("investigator-2", "周岚")
     healer["character"]["skills"]["急救"] = 60
     session_id = _start_investigator_ui_session(client, participants=[target, healer])
+    assert client.post(f"/playtest/sessions/{session_id}/keeper/lifecycle", data={
+        "operator_id": "keeper-1", "target_status": "active",
+    }).status_code == 200
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
@@ -996,6 +999,7 @@ def test_investigator_first_aid_success_stabilizes_dying_target_without_auto_dea
         data={
             "first_aid_target_actor_id": "investigator-1",
             "first_aid_skill_name": "急救",
+            "expected_state_version": _get_snapshot(client, session_id)["state_version"],
         },
     )
 
@@ -1023,9 +1027,11 @@ def test_investigator_first_aid_success_stabilizes_dying_target_without_auto_dea
     ).text
     assert "昏迷" in target_html
     assert "已稳定" in target_html
-    assert "濒死" not in target_html
-    assert "短时可救" not in target_html
-    assert "已死亡" not in target_html
+    current_summary = target_html.split("<h2>我的摘要</h2>", 1)[1].split("</section>", 1)[0]
+    assert "濒死" not in current_summary
+    assert "短时可救" not in current_summary
+    assert "已死亡" not in current_summary
+    assert "急救" in target_html.split("<h2>最近可见事件</h2>", 1)[1]
 
 
 def test_investigator_first_aid_failure_keeps_dying_state_without_mechanical_auto_death(
@@ -1036,6 +1042,9 @@ def test_investigator_first_aid_failure_keeps_dying_state_without_mechanical_aut
     healer = make_participant("investigator-2", "周岚")
     healer["character"]["skills"]["急救"] = 60
     session_id = _start_investigator_ui_session(client, participants=[target, healer])
+    assert client.post(f"/playtest/sessions/{session_id}/keeper/lifecycle", data={
+        "operator_id": "keeper-1", "target_status": "active",
+    }).status_code == 200
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
@@ -1091,6 +1100,7 @@ def test_investigator_first_aid_failure_keeps_dying_state_without_mechanical_aut
         data={
             "first_aid_target_actor_id": "investigator-1",
             "first_aid_skill_name": "急救",
+            "expected_state_version": _get_snapshot(client, session_id)["state_version"],
         },
     )
 

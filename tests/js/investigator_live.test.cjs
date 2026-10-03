@@ -120,13 +120,15 @@ const cases = {
       assert.equal(url.searchParams.size, 3);
       assert.equal(env.requests[0].options.method, "GET");
     }
-    const eventEnv = setup({ query: "?demo_result=attack-declared&receipt_event_id=event-saved&receipt_action_id=ignored&viewer_role=keeper" });
-    await eventEnv.tick(5000);
-    const eventUrl = new URL(eventEnv.requests[0].url);
-    assert.equal(eventUrl.searchParams.get("demo_result"), "attack-declared");
-    assert.equal(eventUrl.searchParams.get("receipt_event_id"), "event-saved");
-    assert.equal(eventUrl.searchParams.size, 3);
-    assert.equal(eventEnv.requests[0].options.method, "GET");
+    for (const result of ["attack-declared", "first-aid-recorded"]) {
+      const eventEnv = setup({ query: "?demo_result=" + result + "&receipt_event_id=event-saved&receipt_action_id=ignored&viewer_role=keeper" });
+      await eventEnv.tick(5000);
+      const eventUrl = new URL(eventEnv.requests[0].url);
+      assert.equal(eventUrl.searchParams.get("demo_result"), result);
+      assert.equal(eventUrl.searchParams.get("receipt_event_id"), "event-saved");
+      assert.equal(eventUrl.searchParams.size, 3);
+      assert.equal(eventEnv.requests[0].options.method, "GET");
+    }
     for (const options of [
       { query: "?demo_result=keeper-narration-recorded&receipt_action_id=action-saved" },
       { query: "?demo_result=san-check-resolved" },
@@ -136,6 +138,8 @@ const cases = {
       { query: "?demo_result=attack-declared&receipt_event_id=" + "x".repeat(97) },
       { actionUrl: true, query: "?demo_result=attack-declared&receipt_event_id=event-saved" },
       { query: "?demo_result=attack-declared&receipt_action_id=event-saved" },
+      { query: "?demo_result=first-aid-recorded&receipt_event_id=" + "x".repeat(97) },
+      { actionUrl: true, query: "?demo_result=first-aid-recorded&receipt_event_id=event-saved" },
     ]) {
       const env = setup(options); await env.tick(5000);
       assert.equal(new URL(env.requests[0].url).searchParams.size, 1);

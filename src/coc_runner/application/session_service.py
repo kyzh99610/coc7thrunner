@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, validate_emergency_first_aid
+
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, withdrawn_player_action_ids,
@@ -17768,6 +17770,15 @@ class SessionService:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("first_aid_session_completed", effective_language))
             self._require_no_active_development_phase(session, effective_language)
+            expected_version = self._resolve_mutation_expected_version(
+                session, request.expected_state_version, language=effective_language,
+            )
+            try:
+                validate_emergency_first_aid(
+                    session, healer=healer, target=target, skill_name=request.skill_name.strip(),
+                )
+            except ValueError as exc:
+                raise ValueError(self._message(str(exc), effective_language)) from exc
 
             skill_name = request.skill_name.strip()
             if skill_name not in {"急救", "医学"}:
@@ -17792,7 +17803,6 @@ class SessionService:
                 )
 
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
             target_state = self._ensure_character_state(
                 session,
                 actor_id=request.target_actor_id,
@@ -17866,6 +17876,32 @@ class SessionService:
                 )
             target_state.last_updated_at = current_time
             after_state_label = self._render_wound_state_label(target_state)
+            event = SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=healer.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.SHARED_SUBSET,
+                visible_to=[healer.actor_id, target.actor_id],
+                text=self._message(
+                    "first_aid_event", effective_language, healer_name=healer.display_name,
+                    target_name=target.display_name, skill_name=skill_name,
+                    total=dice_result.roll.total, skill_value=skill_value,
+                    before=before_state_label, after=after_state_label,
+                ),
+                structured_payload={
+                    "control_type": FIRST_AID_RECEIPT,
+                    "target_actor_id": target.actor_id, "target_actor_name": target.display_name,
+                    "skill_name": skill_name, "skill_value": skill_value,
+                    "roll": dice_result.roll.model_dump(mode="json"), "success": dice_result.success,
+                    "before_state_label": before_state_label, "after_state_label": after_state_label,
+                    "is_unconscious": target_state.is_unconscious, "is_dying": target_state.is_dying,
+                    "is_stable": target_state.is_stable, "rescue_window_open": target_state.rescue_window_open,
+                    "death_confirmed": target_state.death_confirmed,
+                },
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            session.timeline.append(event)
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -17876,6 +17912,7 @@ class SessionService:
             )
             return InvestigatorFirstAidResponse(
                 message=self._message("first_aid_recorded", effective_language),
+                receipt_event_id=event.event_id,
                 session_id=session.session_id,
                 viewer_id=request.actor_id,
                 state_version=session.state_version,
@@ -33559,6 +33596,13 @@ class SessionService:
             "damage_resolution_requires_hit": "需要先完成一次命中的攻击判定，才能继续结算伤害。",
             "damage_resolution_target_mismatch": "当前待结算伤害的目标与本次提交的目标不一致。",
             "first_aid_recorded": "已完成紧急急救检定",
+            "first_aid_event": "{healer_name} 对 {target_name} 使用{skill_name}：{total}/{skill_value}；{before} → {after}。伤势后续仍需 Keeper 裁定。",
+            "first_aid_session_not_active": "只有进行中的会话可以进行紧急急救。",
+            "first_aid_healer_unavailable": "救助者缺席、昏迷或无法行动，不能执行紧急急救；请联系 Keeper。",
+            "first_aid_self_rescue_invalid": "紧急急救需要能行动的另一名调查员施救。",
+            "first_aid_same_scene_required": "紧急急救要求救助者与目标在同一地点；请先汇合。",
+            "first_aid_target_already_stable": "目标已经稳定，不会再次进行紧急急救；后续治疗请交由 Keeper 裁定。",
+            "first_aid_dying_requires_first_aid": "濒死目标必须先用急救稳定伤势；医学不能替代这次抢救。",
             "first_aid_session_completed": "本局已结束，当前页面不再进行新的紧急急救。",
             "first_aid_invalid": "紧急急救参数无效",
             "first_aid_skill_not_found": "技能“{skill_name}”不在当前角色的急救/医学列表中。",
@@ -34124,6 +34168,13 @@ class SessionService:
             "damage_resolution_requires_hit": "A successful hit is required before damage can be resolved.",
             "damage_resolution_target_mismatch": "The pending damage target does not match this damage resolution request.",
             "first_aid_recorded": "Emergency first aid check completed",
+            "first_aid_event": "{healer_name} used {skill_name} on {target_name}: {total}/{skill_value}; {before} -> {after}. Later wound consequences require Keeper adjudication.",
+            "first_aid_session_not_active": "Emergency first aid requires an active session.",
+            "first_aid_healer_unavailable": "The rescuer is absent, unconscious or unable to act; contact the Keeper.",
+            "first_aid_self_rescue_invalid": "Emergency rescue requires another investigator who can act.",
+            "first_aid_same_scene_required": "The rescuer and target must be in the same location; reunite first.",
+            "first_aid_target_already_stable": "The target is already stable. Further treatment requires Keeper adjudication, not another emergency rescue.",
+            "first_aid_dying_requires_first_aid": "A dying target must first be stabilized with First Aid, not Medicine.",
             "first_aid_session_completed": "This session is completed and no longer accepts new emergency first aid actions.",
             "first_aid_invalid": "Emergency first aid request is invalid",
             "first_aid_skill_not_found": "Skill {skill_name} is not available as emergency first aid on this character.",

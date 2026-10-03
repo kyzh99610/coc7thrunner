@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.first_aid import FIRST_AID_RECEIPT
+
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest,
@@ -767,6 +769,32 @@ def _saved_attack_declaration_receipt(
         "movement_actions_spent": saved.get("movement_actions_spent"),
         "movement_actions_remaining": saved.get("movement_actions_remaining"),
     }}
+
+
+def _saved_first_aid_receipt(
+    events: list[dict[str, Any]], *, event_id: str, actor_id: str,
+) -> dict[str, Any] | None:
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != "investigator" or event.get("actor_id") != actor_id
+            or not event.get("is_authoritative")):
+        return None
+    saved = event.get("structured_payload") or {}
+    if saved.get("control_type") != FIRST_AID_RECEIPT:
+        return None
+    return {"kind": "first_aid", "payload": {
+        **{key: saved.get(key) for key in {
+            "target_actor_name", "skill_name", "skill_value", "roll", "success",
+            "before_state_label", "after_state_label",
+        }},
+        "historical_receipt": True, "message": "这次紧急急救结果已保存。",
+    }}
+
+
+_INVESTIGATOR_EVENT_RECEIPTS = {
+    "attack-declared": _saved_attack_declaration_receipt,
+    "first-aid-recorded": _saved_first_aid_receipt,
+}
 
 
 def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
@@ -22358,13 +22386,14 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         )
     if kind == "first_aid":
         return _render_feedback_panel(
-            title="最近一次急救",
+            title="已保存的紧急急救回执" if payload.get("historical_receipt") else "最近一次急救",
             lines=[
                 str(payload.get("message") or ""),
                 f"目标：{payload.get('target_actor_name') or '—'}",
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"状态：{payload.get('before_state_label') or '—'} -> {payload.get('after_state_label') or '—'}",
+                "这是当时的处理结果，不代表当前伤势；刷新不会再次掷骰。伤势后续仍需 Keeper 裁定。",
             ],
         )
     if kind == "skill_development":
@@ -23941,6 +23970,7 @@ def _render_investigator_first_aid_form(
     target_options: list[tuple[str, str]],
     skill_options: list[tuple[str, int]],
     session_status: str,
+    state_version: int,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的紧急急救。</p>'
@@ -23956,6 +23986,7 @@ def _render_investigator_first_aid_form(
     )
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/first-aid">
+        <input type="hidden" name="expected_state_version" value="{state_version}">
         <div class="field-grid">
           <label>
             目标
@@ -23966,6 +23997,7 @@ def _render_investigator_first_aid_form(
             <select name="first_aid_skill_name" required><option value="" selected disabled>请选择急救技能</option>{skill_html}</select>
           </label>
         </div>
+        <p class="helper">救助者须能行动并与目标处于同一地点。濒死时先用急救稳定伤势；医学不能替代抢救。长期治疗和伤势后续仍由 Keeper 裁定。</p>
         <button class="button-button secondary" type="submit">紧急急救</button>
       </form>
     """
@@ -25293,7 +25325,7 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>紧急急救</h3>
-                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status)}
+                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status, state_version=view["state_version"])}
                 </article>
               </div>
               <div class="toolbar">
@@ -27375,6 +27407,7 @@ def _render_app_investigator_from_service(
     receipt_action_id: str | None = None,
     receipt_kind: str = "player_action",
     receipt_event_id: str | None = None,
+    receipt_event_kind: str = "attack-declared",
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -27401,11 +27434,11 @@ def _render_app_investigator_from_service(
         elif action_result["payload"].get("historical_receipt"):
             notice = "已显示这次已保存的操作回执；当前处理进度以本轮状态卡为准。"
     elif receipt_event_id is not None:
-        action_result = _saved_attack_declaration_receipt(
+        action_result = _INVESTIGATOR_EVENT_RECEIPTS[receipt_event_kind](
             view.get("visible_events") or [], event_id=receipt_event_id, actor_id=viewer_id,
         )
         notice = (
-            "已显示当时的行动声明；当前处理进度以战斗/追逐状态为准。" if action_result is not None else
+            "已显示当时保存的操作回执；请以当前状态卡为准。" if action_result is not None else
             "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
         )
     response = _render_investigator_workspace_page(
@@ -28319,8 +28352,8 @@ def web_app_investigator_live(
             )
             if action_result is None:
                 notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
-        elif receipt_event_id is not None and demo_result == "attack-declared":
-            action_result = _saved_attack_declaration_receipt(
+        elif receipt_event_id is not None and demo_result in _INVESTIGATOR_EVENT_RECEIPTS:
+            action_result = _INVESTIGATOR_EVENT_RECEIPTS[demo_result](
                 view.get("visible_events") or [], event_id=receipt_event_id, actor_id=viewer_id,
             )
             if action_result is None:
@@ -30057,7 +30090,8 @@ def web_app_investigator_workspace(
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result in _INVESTIGATOR_RECEIPT_KINDS else None,
         receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "", "player_action"),
-        receipt_event_id=receipt_event_id if demo_result == "attack-declared" else None,
+        receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
+        receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
     )
 
 
@@ -35236,25 +35270,27 @@ async def web_app_investigator_first_aid(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request, session=session, expected_state_version=form.get("expected_state_version"),
+        )
         response = service.perform_investigator_first_aid(
             session_id,
             InvestigatorFirstAidRequest(
                 actor_id=viewer_id,
                 target_actor_id=_normalize_form_text(form.get("first_aid_target_actor_id")) or "",
                 skill_name=_normalize_form_text(form.get("first_aid_skill_name")) or "",
+                expected_state_version=form.get("expected_state_version"),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "first_aid", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="first-aid-recorded",
+            receipt_event_id=response.receipt_event_id, fragment="investigator-action-tools",
         )
-    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
