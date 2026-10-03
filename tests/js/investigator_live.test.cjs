@@ -109,7 +109,8 @@ function setup({ actionUrl = false, recovered = false, query = "" } = {}) {
 
 const cases = {
   async saved_receipt_selector() {
-    for (const result of ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded"]) {
+    for (const result of ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded",
+                         "luck-spent", "push-check-requested", "push-check-resolved"]) {
       const env = setup({ query: "?demo_result=" + result + "&receipt_action_id=action-saved&viewer_role=keeper&action_text=unsent" });
       await env.tick(5000);
       const url = new URL(env.requests[0].url);

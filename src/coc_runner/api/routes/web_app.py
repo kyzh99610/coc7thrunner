@@ -616,6 +616,8 @@ def _demo_loop_redirect(
 _INVESTIGATOR_RECEIPT_KINDS = {
     "action-submitted": "player_action", "rule-check-recorded": "rule_check",
     "san-check-resolved": "san_check", "chase-action-recorded": "chase_action",
+    "luck-spent": "luck_spend", "push-check-requested": "push_check_request",
+    "push-check-resolved": "pushed_check",
 }
 
 
@@ -637,8 +639,19 @@ def _saved_gameplay_receipt(
         check_kind = structured.get("check_kind")
         if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
                 or structured.get("type") != DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
-                or check_kind not in {"skill", "attribute"}):
+                or check_kind not in {"skill", "attribute", "combined_skill", "opposed"}):
             return None
+        if check_kind in {"combined_skill", "opposed"}:
+            keys = (
+                {"resolution_mode", "skill_results", "roll", "success"}
+                if check_kind == "combined_skill" else
+                {"actor_goal", "opponent_goal", "actor_check_label", "actor_target_value",
+                 "opponent_label", "opponent_target_value", "roll", "opponent_roll", "resolution"}
+            )
+            return {"kind": f"{check_kind}_check", "payload": {
+                **{key: structured.get(key) for key in keys}, "historical_receipt": True,
+                "message": "这次检定已保存。",
+            }}
         return {"kind": f"{check_kind}_check", "payload": {
             "message": f"已完成{'技能' if check_kind == 'skill' else '属性'}检定。{action.get('text') or ''}",
             "historical_receipt": True,
@@ -646,6 +659,24 @@ def _saved_gameplay_receipt(
             f"{check_kind}_name": structured.get("check_label"),
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
+        }}
+    elif kind in {"luck_spend", "pushed_check", "push_check_request"}:
+        expected_type = {
+            "luck_spend": DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+            "pushed_check": DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+            "push_check_request": INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+        }[kind]
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") != expected_type):
+            return None
+        keys = {
+            "luck_spend": {"check_label", "original_roll_total", "effective_roll_total",
+                           "effective_outcome", "luck_spent", "previous_luck", "current_luck"},
+            "pushed_check": {"check_label", "target_value", "roll", "success", "push_failure_consequence"},
+            "push_check_request": {"check_label", "justification"},
+        }[kind]
+        return {"kind": kind, "payload": {
+            **{key: structured.get(key) for key in keys}, "historical_receipt": True,
         }}
     elif kind == "san_check":
         if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
@@ -21732,12 +21763,13 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="最近一次组合技能检定",
             lines=[
+                *history_lines,
                 str(payload.get("message") or ""),
                 f"Keeper 指定：{mode_label}",
                 f"一次掷骰：{roll.get('total') or '—'}",
                 *skill_lines,
                 f"聚合成功：{_bool_label(payload.get('success'))}",
-                "叙事与线索后果仍待 Keeper 审查。",
+                "叙事与线索后果由 Keeper 裁定；当前处理进度以本轮状态卡为准。",
             ],
         )
     if kind == "opposed_check":
@@ -21751,6 +21783,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="最近一次对抗检定",
             lines=[
+                *history_lines,
                 str(payload.get("message") or ""),
                 f"你的目标：{payload.get('actor_goal') or '—'}",
                 f"对手目标：{payload.get('opponent_goal') or '—'}",
@@ -21758,7 +21791,42 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"对手：{payload.get('opponent_label') or '—'} {payload.get('opponent_target_value') or '—'} · {opponent_roll.get('total') or '—'} / {_roll_outcome_label(opponent_roll.get('outcome'))}",
                 f"结果：{resolution_label}",
                 "同成功等级先比较技能/属性值；仍相同由 Keeper 决定是否重新发起。对抗检定不能孤注一掷。",
-                "叙事、线索与状态后果仍待 Keeper 审查。",
+                "叙事、线索与状态后果由 Keeper 裁定；当前处理进度以本轮状态卡为准。",
+            ],
+        )
+    if kind == "luck_spend":
+        return _render_feedback_panel(
+            title="已保存的幸运消费",
+            lines=[
+                *history_lines,
+                f"检定：{payload.get('check_label') or '—'}",
+                f"原始骰点 → 消费后结果：{payload.get('original_roll_total')} → {payload.get('effective_roll_total')}",
+                f"消费后等级：{_roll_outcome_label(payload.get('effective_outcome'))}",
+                f"本次消费：{payload.get('luck_spent')} 点",
+                f"当时幸运：{payload.get('previous_luck')} → {payload.get('current_luck')}",
+                "刷新不会再次扣点；当前余额以人物状态为准，叙事后果由 Keeper 裁定。",
+            ],
+        )
+    if kind == "pushed_check":
+        return _render_feedback_panel(
+            title="已保存的孤注一掷检定",
+            lines=[
+                *history_lines,
+                f"检定：{payload.get('check_label') or '—'} / {payload.get('target_value')}",
+                f"重掷：{roll.get('total')} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"成功：{_bool_label(payload.get('success'))}",
+                f"当时锁定的失败后果：{payload.get('push_failure_consequence') or '—'}",
+                "这条回执不再次消费授权，也不自动实施失败后果；当前裁定以 Keeper 的正式记录为准。",
+            ],
+        )
+    if kind == "push_check_request":
+        return _render_feedback_panel(
+            title="已保存的孤注一掷请求",
+            lines=[
+                "这是当时提交的请求，不表示现在仍待处理；当前进度以本轮状态卡为准。",
+                f"检定：{payload.get('check_label') or '—'}",
+                f"重试方法：{payload.get('justification') or '—'}",
+                "请求本身不掷骰；只有 Keeper 授权后，调查员才能明确执行一次重掷。",
             ],
         )
     if kind == "attribute_check":
@@ -27278,8 +27346,8 @@ def _render_app_investigator_from_service(
         )
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
-        elif receipt_kind in {"rule_check", "san_check", "chase_action"}:
-            notice = "已显示这次已保存的确定性检定；当前处理进度以本轮状态卡为准。"
+        elif action_result["payload"].get("historical_receipt"):
+            notice = "已显示这次已保存的操作回执；当前处理进度以本轮状态卡为准。"
     response = _render_investigator_workspace_page(
         session_id=session_id,
         viewer_id=viewer_id,
@@ -34036,21 +34104,10 @@ async def web_app_investigator_combined_skill_check(
             session_id,
             combined_request,
         )
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/investigator/{viewer_id}",
-                result="rule-check-recorded",
-                fragment="investigator-turn-status",
-            )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "combined_skill_check",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="rule-check-recorded", fragment="investigator-action-tools",
+            receipt_action_id=response.authoritative_action.action_id if response.authoritative_action else None,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session:
@@ -34106,21 +34163,10 @@ async def web_app_investigator_opposed_check(
                 expected_state_version=expected_state_version,
             ),
         )
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/investigator/{viewer_id}",
-                result="rule-check-recorded",
-                fragment="investigator-turn-status",
-            )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "opposed_check",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="rule-check-recorded", fragment="investigator-action-tools",
+            receipt_action_id=response.authoritative_action.action_id if response.authoritative_action else None,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session:
@@ -34218,7 +34264,7 @@ async def web_app_investigator_luck_spend(
         )
         if expected_state_version is None:
             raise ValueError("luck_spend_state_conflict")
-        service.spend_investigator_luck(
+        response = service.spend_investigator_luck(
             session_id,
             InvestigatorLuckSpendRequest(
                 actor_id=viewer_id,
@@ -34235,6 +34281,7 @@ async def web_app_investigator_luck_spend(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="luck-spent",
             fragment="investigator-luck-spend-control",
+            receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _demo_loop_redirect(
@@ -34262,7 +34309,7 @@ async def web_app_investigator_push_check_request(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        service.request_investigator_pushed_check(
+        response = service.request_investigator_pushed_check(
             session_id,
             InvestigatorPushCheckRequest(
                 actor_id=viewer_id,
@@ -34282,6 +34329,7 @@ async def web_app_investigator_push_check_request(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="push-check-requested",
             fragment="investigator-push-check-control",
+            receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _demo_loop_redirect(
@@ -34359,7 +34407,7 @@ async def web_app_investigator_push_check_execute(
                 str(request.app.state.settings.db_url),
                 project_root=Path(__file__).resolve().parents[4],
             )
-        service.perform_investigator_pushed_check(
+        response = service.perform_investigator_pushed_check(
             session_id,
             InvestigatorPushedCheckExecutionRequest(
                 actor_id=viewer_id,
@@ -34373,6 +34421,7 @@ async def web_app_investigator_push_check_execute(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="push-check-resolved",
             fragment="investigator-push-check-control",
+            receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _demo_loop_redirect(
