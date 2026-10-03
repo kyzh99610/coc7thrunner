@@ -590,11 +590,15 @@ def _demo_loop_redirect(
     result: str | None = None,
     error: str | None = None,
     fragment: str | None = None,
+    receipt_action_id: str | None = None,
 ) -> RedirectResponse:
     query = urlencode(
         {
             key: value
-            for key, value in (("demo_result", result), ("demo_error", error))
+            for key, value in (
+                ("demo_result", result), ("demo_error", error),
+                ("receipt_action_id", receipt_action_id),
+            )
             if value
         }
     )
@@ -602,6 +606,36 @@ def _demo_loop_redirect(
     if fragment:
         location += f"#{quote(fragment, safe='-')}"
     return RedirectResponse(url=location, status_code=status.HTTP_303_SEE_OTHER)
+
+
+def _saved_gameplay_receipt(
+    actions: list[dict[str, Any]], *, action_id: str | None, kind: str,
+    state_version: int, actor_id: str | None = None,
+) -> dict[str, Any] | None:
+    # Receipt URLs select only persisted, already visibility-scoped actions.
+    action = next((item for item in actions if item.get("action_id") == action_id), None)
+    if action is None or action.get("invalidated_by_rollback_version") is not None:
+        return None
+    structured = action.get("structured_action") or {}
+    if kind == "player_action":
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") != "free_text_action"):
+            return None
+        message = "行动声明已记录。"
+    elif kind == "keeper_narration":
+        if (action.get("source_type") != "manual_operator" or action.get("actor_type") != "keeper"
+                or structured.get("type") != "keeper_narration"):
+            return None
+        count = len(structured.get("source_player_action_ids") or [])
+        message = (
+            f"Keeper 已记录正式结果并裁定 {count} 条调查员声明。"
+            if count else "Keeper 已将确认后的叙事写入本局正式历史。"
+        )
+    else:
+        return None
+    return {"kind": kind, "payload": {
+        "authoritative_action": action, "message": message, "state_version": state_version,
+    }}
 
 
 def _demo_loop_error_code(exc: BaseException) -> str:
@@ -26197,6 +26231,7 @@ def _render_app_keeper_from_service(
     status_code: int = status.HTTP_200_OK,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
+    receipt_action_id: str | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -26241,6 +26276,13 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    if receipt_action_id is not None:
+        action_result = _saved_gameplay_receipt(
+            [action.model_dump(mode="json") for action in keeper_view.visible_authoritative_actions],
+            action_id=receipt_action_id, kind="keeper_narration", state_version=session.state_version,
+        )
+        if action_result is None:
+            notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if session.status == SessionStatus.COMPLETED and service.knowledge_repository is not None:
         snapshot["follow_up_character_options"] = _list_playtest_imported_character_options(
             KnowledgeService(service.knowledge_repository),
@@ -27040,6 +27082,7 @@ def _render_app_investigator_from_service(
     notebook_draft: dict[str, str] | None = None,
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
+    receipt_action_id: str | None = None,
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -27056,6 +27099,13 @@ def _render_app_investigator_from_service(
             body_html=body,
             status_code=_exception_status_code(exc),
         )
+    if receipt_action_id is not None:
+        action_result = _saved_gameplay_receipt(
+            view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
+            kind="player_action", state_version=view["state_version"], actor_id=viewer_id,
+        )
+        if action_result is None:
+            notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     response = _render_investigator_workspace_page(
         session_id=session_id,
         viewer_id=viewer_id,
@@ -27908,6 +27958,7 @@ def web_app_keeper_workspace(
     demo_error: str | None = None,
     save_result: str | None = None,
     follow_up_created: bool = False,
+    receipt_action_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
@@ -27925,6 +27976,7 @@ def web_app_keeper_workspace(
         local_llm_service=local_llm_service,
         notice=notice,
         detail=detail,
+        receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
     )
 
 
@@ -29667,6 +29719,7 @@ def web_app_investigator_workspace(
     viewer_id: str,
     demo_result: str | None = None,
     demo_error: str | None = None,
+    receipt_action_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
@@ -29676,6 +29729,7 @@ def web_app_investigator_workspace(
         viewer_id=viewer_id,
         notice=notice,
         detail=detail,
+        receipt_action_id=receipt_action_id if demo_result == "action-submitted" else None,
     )
 
 
@@ -29688,7 +29742,7 @@ async def web_app_investigator_action(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id"))
@@ -29715,21 +29769,10 @@ async def web_app_investigator_action(
                 **player_declaration_audience(session, viewer_id),
             ),
         )
-        if demo_session and conversation_record_id is None:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/investigator/{viewer_id}",
-                result="action-submitted",
-                fragment="investigator-turn-status",
-            )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice="行动已提交。等待 Keeper 准备并审查本轮结果。",
-            action_result={
-                "kind": "player_action",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="action-submitted", fragment="investigator-turn-status",
+            receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session and conversation_record_id is None and form.get("keep_action_draft") != "true":
@@ -32693,7 +32736,7 @@ async def web_app_keeper_narration(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.record_keeper_narration(
@@ -32724,15 +32767,9 @@ async def web_app_keeper_narration(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=DEMO_LOOP_NOTICE_COPY["keeper-narration-recorded"],
-            action_result={
-                "kind": "keeper_narration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-narration-recorded",
+            fragment="keeper-manual-narration", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
