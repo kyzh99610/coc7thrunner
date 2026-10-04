@@ -327,7 +327,7 @@ def _require_fog_harbor_rule_check_open(
 
 
 def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
-    """Return the local DB path or fail closed outside project-local demo roots."""
+    """Allow isolated demos and the explicit local campaign store, never production."""
 
     parsed = urlsplit(db_url)
     if parsed.scheme != "sqlite" or parsed.netloc not in {"", "localhost"}:
@@ -350,9 +350,11 @@ def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
         (project_root / "build-artifacts").resolve(),
         (project_root / "test-artifacts").resolve(),
     )
-    if resolved == production_db or not any(
+    campaign_db = project_root.resolve() / "local-data" / "campaigns.sqlite"
+    safe_campaign = resolved == campaign_db and campaign_db.resolve() == campaign_db
+    if resolved == production_db or not (safe_campaign or any(
         resolved == root or root in resolved.parents for root in allowed_roots
-    ):
+    )):
         raise ValueError("demo_play_loop_database_not_isolated")
     return resolved
 

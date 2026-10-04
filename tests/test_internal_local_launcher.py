@@ -773,7 +773,7 @@ def test_collect_environment_snapshot_returns_clear_error_when_service_python_mi
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def test_resolve_project_root_supports_frozen_dist_layout() -> None:
+def test_frozen_launcher_uses_its_own_directory_not_an_ancestor_repository() -> None:
     run_dir = _make_run_dir()
     fake_root = run_dir / "fake-repo"
     fake_exe = fake_root / "build-artifacts" / "internal-launcher-exe" / "dist" / "CoCRunnerInternalLauncher.exe"
@@ -793,7 +793,7 @@ def test_resolve_project_root_supports_frozen_dist_layout() -> None:
             frozen=True,
         )
 
-        assert resolved == fake_root
+        assert resolved == fake_exe.parent
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
 

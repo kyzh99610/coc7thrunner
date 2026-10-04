@@ -476,6 +476,7 @@ from coc_runner.domain.scenario_examples import (
     whispering_guesthouse_payload,
 )
 from coc_runner.error_details import build_structured_error_detail, extract_error_detail
+from coc_runner.runtime_paths import bundled_resource_root, runtime_project_root
 
 
 router = APIRouter(prefix="/app", tags=["web-app"])
@@ -998,7 +999,7 @@ def _guard_fog_harbor_demo_write(
         return False
     require_isolated_demo_database(
         str(request.app.state.settings.db_url),
-        project_root=Path(__file__).resolve().parents[4],
+        project_root=runtime_project_root(),
     )
     require_demo_state_version(session, expected_state_version)
     return True
@@ -1022,7 +1023,7 @@ def _guard_player_turn_action_write(
         )
     require_isolated_demo_database(
         str(request.app.state.settings.db_url),
-        project_root=Path(__file__).resolve().parents[4],
+        project_root=runtime_project_root(),
     )
     return resolve_fog_harbor_player_action_expected_version(
         session,
@@ -1055,7 +1056,7 @@ def _guard_player_turn_rule_check_write(
         )
     require_isolated_demo_database(
         str(request.app.state.settings.db_url),
-        project_root=Path(__file__).resolve().parents[4],
+        project_root=runtime_project_root(),
     )
     expected_version, source_action_id = resolve_fog_harbor_rule_check_expected_version(
         session,
@@ -1203,7 +1204,7 @@ def _parse_usd_to_cents(value: str | None) -> int:
     return amount
 
 EXPERIMENTAL_REACT_SHELL_ROOT = (
-    Path(__file__).resolve().parents[4] / "desktop" / "react_renderer"
+    bundled_resource_root() / "desktop" / "react_renderer"
 )
 EXPERIMENTAL_REACT_SHELL_ASSET_FILENAMES: dict[str, str] = {
     "app.js": "react-shell-app.js",
@@ -34558,7 +34559,7 @@ async def web_app_investigator_push_check_execute(
         if session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID:
             require_isolated_demo_database(
                 str(request.app.state.settings.db_url),
-                project_root=Path(__file__).resolve().parents[4],
+                project_root=runtime_project_root(),
             )
         response = service.perform_investigator_pushed_check(
             session_id,
@@ -34597,7 +34598,7 @@ async def web_app_investigator_san_check(
         if session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID:
             require_isolated_demo_database(
                 str(request.app.state.settings.db_url),
-                project_root=Path(__file__).resolve().parents[4],
+                project_root=runtime_project_root(),
             )
         response = service.perform_investigator_san_check(
             session_id,

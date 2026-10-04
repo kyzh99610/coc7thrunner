@@ -20,8 +20,8 @@ $srcPath = Join-Path $projectRoot "src"
 $tmpRoot = Join-Path $projectRoot ".tmp"
 $consoleFlag = if ($Windowed) { "--windowed" } else { "--console" }
 $pythonCandidates = @(
-    (Join-Path $projectRoot ".tools\python312\python.exe"),
-    (Join-Path $projectRoot ".venv\Scripts\python.exe")
+    (Join-Path $projectRoot ".venv\Scripts\python.exe"),
+    (Join-Path $projectRoot ".tools\python312\python.exe")
 )
 $pythonExe = $null
 
@@ -29,7 +29,7 @@ foreach ($candidate in $pythonCandidates) {
     if (-not (Test-Path $candidate)) {
         continue
     }
-    & $candidate -c "import tkinter as tk; root = tk.Tk(); root.destroy()" *> $null
+    & $candidate -c "import PyInstaller, fastapi, uvicorn, sqlalchemy, pydantic; import tkinter as tk; root = tk.Tk(); root.destroy()" *> $null
     if ($LASTEXITCODE -eq 0) {
         $pythonExe = $candidate
         break
@@ -69,6 +69,10 @@ $arguments = @(
     "--hidden-import", "tkinter",
     "--hidden-import", "tkinter.ttk",
     "--hidden-import", "tkinter.scrolledtext",
+    "--hidden-import", "coc_runner.main",
+    "--collect-submodules", "uvicorn",
+    "--add-data", "$srcPath\coc_runner\prompts;coc_runner/prompts",
+    "--add-data", "$projectRoot\desktop\react_renderer;desktop/react_renderer",
     $entryScript
 )
 

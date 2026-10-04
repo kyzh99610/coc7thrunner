@@ -7,6 +7,7 @@ import queue
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -108,6 +109,7 @@ class EnvironmentSnapshot:
     local_llm_model: str = ""
     dice_backend_mode: str = ""
     error: str = ""
+    embedded_runtime: bool = False
 
     @property
     def llm_summary(self) -> str:
@@ -372,11 +374,11 @@ def resolve_project_root(
     runtime_cwd = (cwd or Path.cwd()).resolve()
     candidates: list[Path] = []
     if env_project_root:
+        if resolved_frozen:
+            return Path(env_project_root).resolve()
         candidates.append(Path(env_project_root).resolve())
     if resolved_frozen:
-        executable_dir = runtime_executable.parent
-        candidates.append(executable_dir)
-        candidates.extend(parent for parent in executable_dir.parents)
+        return runtime_executable.parent
     if len(runtime_module.parents) >= 3:
         candidates.append(runtime_module.parents[2])
     candidates.append(runtime_cwd)
@@ -393,7 +395,15 @@ def resolve_project_root(
 
 
 def default_service_python(project_root: Path) -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable)
     return project_root / ".venv" / "Scripts" / "python.exe"
+
+
+def _uses_embedded_runtime(service_python: Path) -> bool:
+    return bool(getattr(sys, "frozen", False)) and (
+        service_python.resolve() == Path(sys.executable).resolve()
+    )
 
 
 def default_launcher_pythonw(project_root: Path) -> Path:
@@ -492,6 +502,8 @@ def build_launcher_subprocess_env(
         path_parts.append(existing_pythonpath)
     env["PYTHONPATH"] = os.pathsep.join(path_parts)
     temp_root = project_root / ".tmp"
+    if temp_root.is_symlink() or temp_root.resolve() != temp_root:
+        raise ValueError("临时目录包含符号链接，已拒绝启动。")
     temp_root.mkdir(parents=True, exist_ok=True)
     env["TMP"] = str(temp_root)
     env["TEMP"] = str(temp_root)
@@ -516,6 +528,11 @@ def build_launcher_subprocess_env(
         demo_db_path = default_launcher_demo_db_path(project_root)
         demo_db_path.parent.mkdir(parents=True, exist_ok=True)
         env["COC_RUNNER_DB_URL"] = default_launcher_demo_db_url(project_root)
+    if getattr(sys, "frozen", False) and env["COC_RUNNER_DB_URL"] not in {
+        default_launcher_demo_db_url(project_root),
+        default_launcher_campaign_db_url(project_root),
+    }:
+        raise ValueError("便携版只能使用程序目录内的本地团或独立试玩存档。")
     return env
 
 
@@ -553,8 +570,19 @@ def build_service_command(
     service_python: Path,
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
+    project_root: Path | None = None,
+    storage_mode: LauncherStorageMode = "demo",
 ) -> list[str]:
     host = require_loopback_launcher_host(host)
+    if _uses_embedded_runtime(service_python):
+        if project_root is None:
+            raise ValueError("Embedded service requires a data directory.")
+        return [
+            str(service_python), "--runtime-service",
+            "--project-root", str(project_root.resolve()),
+            "--runtime-storage-mode", storage_mode,
+            "--host", host, "--port", str(port),
+        ]
     return [
         str(service_python),
         "-m",
@@ -583,6 +611,11 @@ def _run_json_probe(
     env: Mapping[str, str],
     timeout_seconds: float,
 ) -> tuple[dict[str, object] | None, str]:
+    if _uses_embedded_runtime(service_python):
+        return _run_embedded_probe(
+            service_python=service_python, script=script,
+            project_root=project_root, env=env, timeout_seconds=timeout_seconds,
+        )
     try:
         result = subprocess.run(
             [str(service_python), "-c", script],
@@ -611,6 +644,41 @@ def _run_json_probe(
         return None, f"环境探测返回了非 JSON 输出：{stdout_text}"
 
 
+def _run_embedded_probe(
+    *, service_python: Path, script: str, project_root: Path,
+    env: Mapping[str, str], timeout_seconds: float,
+) -> tuple[dict[str, object] | None, str]:
+    kinds = {_PYTHON_INFO_SCRIPT: "python", _APP_PROBE_SCRIPT: "app"}
+    if script not in kinds:
+        return None, "不支持的内置环境检查。"
+    with tempfile.NamedTemporaryFile(
+        dir=project_root / ".tmp", suffix=".json", delete=False,
+    ) as output:
+        output_path = Path(output.name)
+    try:
+        result = subprocess.run(
+            [str(service_python), "--runtime-probe", kinds[script],
+             "--project-root", str(project_root),
+             "--runtime-output", str(output_path)],
+            cwd=project_root, env=dict(env), capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+            timeout=timeout_seconds, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0:
+            return None, _tail_error_text(result.stderr, result.stdout) or "内置环境检查失败。"
+        payload = json.loads(output_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            return None, "内置环境检查结果无效。"
+        return payload, ""
+    except subprocess.TimeoutExpired:
+        return None, "内置环境检查超时。"
+    except (OSError, ValueError):
+        return None, "未能读取内置环境检查结果。"
+    finally:
+        output_path.unlink(missing_ok=True)
+
+
 def collect_environment_snapshot(
     *,
     project_root: Path,
@@ -623,6 +691,7 @@ def collect_environment_snapshot(
         project_root=resolved_project_root,
         service_python=resolved_service_python,
         bundled_python=bundled_python(resolved_project_root),
+        embedded_runtime=_uses_embedded_runtime(resolved_service_python),
     )
     if not resolved_service_python.exists():
         snapshot.error = f"未找到项目虚拟环境解释器：{resolved_service_python}"
@@ -728,6 +797,7 @@ def _environment_snapshot_payload(snapshot: EnvironmentSnapshot | None) -> dict[
         "local_llm_model": snapshot.local_llm_model,
         "dice_backend_mode": snapshot.dice_backend_mode,
         "error": snapshot.error,
+        "embedded_runtime": snapshot.embedded_runtime,
     }
 
 
@@ -939,6 +1009,8 @@ class LocalServiceManager:
             service_python=self.service_python,
             host=self.host,
             port=self.port,
+            project_root=self.project_root,
+            storage_mode=storage_mode,
         )
         try:
             child_env = build_launcher_subprocess_env(
@@ -1058,6 +1130,9 @@ class LocalServiceManager:
         )
 
     def launch_electron_live_beta(self, *, scenario_template: str | None = None) -> bool:
+        if _uses_embedded_runtime(self.service_python):
+            self._last_error = "便携版使用浏览器工作区；不包含可选的 Electron 开发工具。"
+            return False
         if self._active_storage_mode == "campaign":
             self._last_error = "本地团运行中；请先停止本地团，再启动实验 Demo。"
             return False
@@ -2078,6 +2153,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--service-python", type=Path, default=None)
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    runtime_modes = parser.add_mutually_exclusive_group()
+    runtime_modes.add_argument("--runtime-service", action="store_true", help=argparse.SUPPRESS)
+    runtime_modes.add_argument("--runtime-probe", choices=("python", "app"), help=argparse.SUPPRESS)
+    parser.add_argument("--runtime-output", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--runtime-storage-mode", choices=("demo", "campaign"), default="demo", help=argparse.SUPPRESS)
     parser.add_argument(
         "--smoke-json",
         action="store_true",
@@ -2091,6 +2171,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        if args.runtime_service or args.runtime_probe:
+            host = require_loopback_launcher_host(args.host)
+            if args.smoke_json or args.service_python or not 1 <= args.port <= 65535:
+                raise ValueError("无效的内置服务启动参数。")
+            runtime_root = (args.project_root or project_root_from_module()).resolve()
+            if args.runtime_probe:
+                output = args.runtime_output
+                temporary_dir = runtime_root / ".tmp"
+                if (
+                    output is None or output.is_symlink()
+                    or output.absolute().parent != temporary_dir
+                    or output.resolve().parent != temporary_dir
+                ):
+                    raise ValueError("环境检查结果必须保存在本地临时目录。")
+            child_env = build_launcher_subprocess_env(
+                runtime_root, os.environ, storage_mode=args.runtime_storage_mode,
+            )
+            os.environ.update(child_env)
+            os.chdir(runtime_root)
+            from coc_runner.packaged_runtime import run_packaged_runtime
+
+            return run_packaged_runtime(
+                host=host, port=args.port, probe=args.runtime_probe,
+                output_path=args.runtime_output,
+            )
         if args.smoke_json:
             exit_code, payload = run_headless_smoke(
                 project_root=args.project_root,
@@ -2109,6 +2214,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     except Exception as exc:
+        if args.runtime_service or args.runtime_probe:
+            report_fatal_launcher_error(
+                exc, project_root=args.project_root,
+                reporter=lambda _title, _message: None,
+            )
+            return 1
         if args.smoke_json:
             log_path = report_fatal_launcher_error(
                 exc,

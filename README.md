@@ -27,6 +27,31 @@ See [Project System Audit](docs/project-system-audit.md) and
 
 ## Quick Start
 
+### Windows 便携跑团入口
+
+已构建的窗口版需要整个 `CoCRunnerInternalLauncherWindowed` 文件夹，包括 EXE
+和 `_internal/`，不能只复制 EXE。把文件夹放到可写位置，双击
+`CoCRunnerInternalLauncherWindowed.exe`，选择“创建本地团”或“继续本地团”；
+随后在浏览器中完成主持、人物行动和人工审稿。无需安装 Python、准备源码仓库
+或打开 PowerShell；本地模型未配置时仍可人工和确定性游玩。
+
+本地团存于该程序文件夹的 `local-data/campaigns.sqlite`，试玩另库存放。
+关闭启动器会停止它自己启动的服务，不会删除存档。搬迁时先关闭启动器，保留
+整个程序文件夹及 `local-data/`，或用启动器的单文件备份导出与恢复；不要覆盖
+自己的存档。便携版使用浏览器工作区，不包含可选的 Electron 开发工具。
+
+开发者在依赖已经安装的环境下构建：
+
+```powershell
+powershell.exe -NoProfile -File scripts/Build-InternalLauncherExe.ps1 -Windowed
+```
+
+输出位于 `build-artifacts/internal-launcher-exe-windowed/dist/`，游戏服务、中文
+界面及必要本地资源一并打包。构建脚本不安装依赖或下载模型；这仍是本地开发
+构建，不是安装程序、签名发行版或公网部署。
+
+### 源码开发入口
+
 Python 3.12 is the required baseline. Do not create the virtualenv from a
 Windows Store `WindowsApps` shim.
 
