@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.wound_treatment import TreatmentMethod as WoundTreatmentMethod, WoundTreatmentState
+
 import re
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -1882,6 +1884,7 @@ class SessionCharacterState(BaseModel):
     last_import_sync_report: CharacterImportSyncReport | None = None
     pending_damage_context: "PendingDamageContext | None" = None
     wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
+    wound_treatment: WoundTreatmentState | None = Field(default=None, exclude_if=lambda value: value is None)
     wound_recovery_accounted_through_elapsed_minutes: int | None = Field(
         default=None,
         ge=0,
@@ -7232,6 +7235,40 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    method: WoundTreatmentMethod
+    caregiver_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    timing_confirmed: bool
+    treatment_confirmed: bool
+    injury_age_minutes: int | None = Field(default=None, ge=0, le=525600)
+    same_day: bool | None = None
+    treatment_minutes: int = Field(default=0, ge=0, le=1440)
+    stability_elapsed_minutes: int | None = Field(default=None, ge=0, le=525600)
+    pushed: bool = False
+    cooperative_first_aid: bool = False
+    reason: str = Field(min_length=5, max_length=300)
+    dice_source: Literal["server", "table"] = "server"
+    roll_total: int | None = Field(default=None, ge=1, le=100)
+    healing_roll: int | None = Field(default=None, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def validate_treatment_dice(self) -> "KeeperWoundTreatmentRequest":
+        if (self.dice_source == "table") != (self.roll_total is not None):
+            raise ValueError("桌面骰须输入出目；系统骰不能附带伪造出目。")
+        if self.dice_source == "server" and self.healing_roll is not None:
+            raise ValueError("系统骰不能附带预填的治疗骰。")
+        if self.method != "medicine" and self.healing_roll is not None:
+            raise ValueError("只有医学治疗可以附带 1D3 治疗骰。")
+        if (self.method == "stability_check") != (self.caregiver_actor_id is None):
+            raise ValueError("急救／医学须选择治疗者；稳定复查不替治疗者检定。")
+        if self.cooperative_first_aid and (self.method != "first_aid" or self.pushed):
+            raise ValueError("同时协作仅用于急救，不能与推动混用。")
+        return self
 
 
 class KeeperSanityPeriodRequest(KeeperLiveControlRequest):

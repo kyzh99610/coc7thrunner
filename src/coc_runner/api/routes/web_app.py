@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT
+from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
+from coc_runner.domain.models import KeeperWoundTreatmentRequest
+from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.domain.player_declaration import (
@@ -786,6 +789,7 @@ def _saved_first_aid_receipt(
         **{key: saved.get(key) for key in {
             "target_actor_name", "skill_name", "skill_value", "roll", "success",
             "before_state_label", "after_state_label",
+            "hp_before", "hp_after", "temporary_hit_point", "needs_medical_care",
         }},
         "historical_receipt": True, "message": "这次紧急急救结果已保存。",
     }}
@@ -795,6 +799,23 @@ _INVESTIGATOR_EVENT_RECEIPTS = {
     "attack-declared": _saved_attack_declaration_receipt,
     "first-aid-recorded": _saved_first_aid_receipt,
 }
+
+
+def _saved_wound_treatment_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
+    event = next((e for e in events if e.get("event_id") == event_id), None)
+    if (not event or event.get("actor_type") != "keeper" or event.get("event_type") != "manual_action"
+            or not event.get("is_authoritative")):
+        return None
+    payload = event.get("structured_payload") or {}
+    if payload.get("control_type") != WOUND_TREATMENT_RECEIPT:
+        return None
+    record = payload.get("record") or {}
+    return {"kind": "saved_wound_treatment", "payload": {
+        "target_actor_name": payload.get("target_actor_name"), "boundary": payload.get("boundary"),
+        "record": {key: record.get(key) for key in {
+            "method", "roll_total", "skill_value", "difficulty", "success", "healing_roll", "hp_before", "hp_after",
+        }},
+    }}
 
 
 def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
@@ -7171,6 +7192,7 @@ def _character_snapshot(
       </div>
       <div class="pill-row">{''.join(status_tags)}</div>
       {latest_recovery_html}
+      {treatment_summary(state)}
       {latest_mp_recovery_html}
     """
 
@@ -13411,6 +13433,7 @@ def _render_wound_cards(
         )
         recovery_blocked = (
             state.get("death_confirmed")
+            or (state.get("wound_treatment") or {}).get("needs_medical_care")
             or state.get("is_dying")
             or state.get("rescue_window_open")
             or (state.get("is_unconscious") and not state.get("is_stable"))
@@ -13439,7 +13462,7 @@ def _render_wound_cards(
             recovery_form = f'<p class="meta-line">恢复暂不可用：{escape(recovery_blocked_reason)}</p>'
         elif recovery_blocked:
             recovery_form = '<p class="meta-line">请先完成急救与危急伤势裁定，再记录长期恢复。</p>'
-        elif current_hit_points >= int(max_hit_points):
+        elif current_hit_points >= int(max_hit_points) and not state.get("heavy_wound_active"):
             recovery_form = '<p class="meta-line">当前 HP 已满，无需记录恢复。</p>'
         elif state.get("heavy_wound_active") and clock_configured and available_days < 7:
             recovery_form = (
@@ -13510,6 +13533,9 @@ def _render_wound_cards(
               <p class="meta-line">HP {escape(str(current_hit_points))} / {escape(str(max_hit_points))}</p>
               {latest_recovery_html}
               {action_toolbar}
+              <p class="helper">“判定为稳定昏迷”是 Keeper 人工例外裁定：解除临时稳定的医学衔接限制，不额外恢复 HP；并非成功医学检定。</p>
+              {keeper_treatment_form(session_id=session_id, actor_id=actor_id, operator_id=operator_id,
+                  state_version=state_version, state=state, participants=participant_by_id, world_time=world_time)}
               <div class="divider"></div>
               <h4>Keeper 监督的伤势恢复</h4>
               <p class="meta-line">规则锚点：COC7th核心规则书v1.2.1.pdf · p96（PDF p104）；COC七版规则空白卡.xlsx · 人物卡 B125:L129。</p>
@@ -15557,6 +15583,14 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         return ""
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
+    if kind == "saved_wound_treatment":
+        record = payload.get("record") or {}
+        return _render_feedback_panel(title="已保存的伤势治疗回执", lines=[
+            f"伤者：{payload.get('target_actor_name') or '—'}；处理：{WOUND_TREATMENT_LABELS.get(record.get('method'), '治疗')}",
+            f"掷骰：{record.get('roll_total')}/{record.get('skill_value')}；难度：{record.get('difficulty')}；{'成功' if record.get('success') else '失败'}",
+            f"HP：{record.get('hp_before')} → {record.get('hp_after')}；治疗骰：{record.get('healing_roll') or '无'}",
+            str(payload.get("boundary") or ""), "这是已保存的历史治疗；刷新不会再次掷骰或回血。",
+        ])
     if kind == "saved_scene_transition":
         return _render_feedback_panel(
             title="已保存的场景切换回执",
@@ -22393,6 +22427,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"状态：{payload.get('before_state_label') or '—'} -> {payload.get('after_state_label') or '—'}",
+                f"HP：{payload.get('hp_before', '—')} → {payload.get('hp_after', '—')}；{'临时稳定，仍需医学' if payload.get('temporary_hit_point') else '以当前伤势为准'}",
                 "这是当时的处理结果，不代表当前伤势；刷新不会再次掷骰。伤势后续仍需 Keeper 裁定。",
             ],
         )
@@ -26597,7 +26632,7 @@ def _render_app_keeper_from_service(
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if receipt_event_id is not None:
-        receipt_builder = (_saved_conflict_control_receipt
+        receipt_builder = (_saved_wound_treatment_receipt if receipt_event_kind == "wound_treatment" else _saved_conflict_control_receipt
                            if receipt_event_kind == "conflict_control" else _saved_scene_transition_receipt)
         action_result = receipt_builder(
             [event.model_dump(mode="json") for event in keeper_view.visible_events],
@@ -28313,8 +28348,8 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
-        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded"} else None,
-        receipt_event_kind="conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition",
+        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded"} else None,
+        receipt_event_kind="wound_treatment" if demo_result == "wound-treatment-recorded" else "conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition",
     )
 
 
@@ -32614,6 +32649,31 @@ async def web_app_keeper_wound_recovery(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/treat", response_class=HTMLResponse)
+async def web_app_keeper_wound_treatment(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        payload = {key: value for key, value in form.items() if value != ""}
+        event_id = service.record_keeper_wound_treatment(
+            session_id, actor_id, KeeperWoundTreatmentRequest.model_validate({
+                **payload, "pushed": form.get("pushed") == "true",
+                "timing_confirmed": form.get("timing_confirmed") == "true",
+                "treatment_confirmed": form.get("treatment_confirmed") == "true",
+            }),
+        )
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="wound-treatment-recorded",
+                                   receipt_event_id=event_id, fragment=f"wound-treatment-{actor_id}")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+                                             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post(

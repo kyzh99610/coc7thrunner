@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, validate_emergency_first_aid
+from coc_runner.application.wound_treatment import current_game_minute, record_keeper_wound_treatment
+from coc_runner.domain.wound_treatment import (
+    TreatmentPlan, WoundTreatmentRecord, WoundTreatmentState, append_treatment,
+    plan_wound_treatment, resolve_wound_treatment,
+)
+from coc_runner.domain.models import KeeperWoundTreatmentRequest
+from coc_runner.domain.check_difficulty import CheckDifficulty
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.domain.player_declaration import (
@@ -17816,6 +17823,23 @@ class SessionService:
                     self._message("first_aid_target_not_in_danger", effective_language)
                 )
 
+            if skill_name != "急救":
+                raise ValueError("医学需要至少一小时治疗，请由 Keeper 使用伤势治疗面板结算。")
+            treatment = target_state.wound_treatment or WoundTreatmentState()
+            game_minute = current_game_minute(session)
+            if treatment.first_aid_attempted and target_state.is_dying:
+                raise ValueError("抢救已尝试过；请由 Keeper 确认上一轮仍存活，再结算新的抢救。")
+            if target_state.is_dying and treatment.injured_game_minute is None:
+                # Legacy emergency rescue does not invent an injury timestamp or lasting recovery.
+                treatment_plan = TreatmentPlan("first_aid", CheckDifficulty.REGULAR, None, game_minute, None)
+            else:
+                treatment_plan = plan_wound_treatment(
+                    treatment, method="first_aid", hp=target_state.current_hit_points,
+                    maximum=target.character.max_hit_points, dying=target_state.is_dying,
+                    dead=target_state.death_confirmed, game_minute=game_minute, injury_age_minutes=None,
+                    same_day=None, treatment_minutes=0, pushed=False, timing_confirmed=True,
+                )
+
             before_state_label = self._render_wound_state_label(target_state)
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
@@ -17825,6 +17849,25 @@ class SessionService:
                 target_value=skill_value,
                 language=effective_language,
             )
+            treatment_result = resolve_wound_treatment(
+                treatment_plan, state=treatment, hp=target_state.current_hit_points,
+                maximum=target.character.max_hit_points, dying=target_state.is_dying,
+                skill_value=skill_value, roll_total=dice_result.roll.total, healing_roll=None,
+            )
+            treatment_record = WoundTreatmentRecord(
+                method="first_aid", caregiver_actor_id=healer.actor_id, caregiver_name=healer.display_name,
+                skill_value=skill_value, roll_total=dice_result.roll.total, outcome=dice_result.roll.outcome,
+                difficulty=treatment_plan.difficulty, success=treatment_result.success,
+                hp_before=target_state.current_hit_points, hp_after=treatment_result.hp_after,
+                hp_delta=treatment_result.hp_after - target_state.current_hit_points,
+                temporary_hit_point=treatment_result.temporary_hit_point,
+                needs_medical_care=treatment_result.needs_medical_care,
+                injury_age_minutes=treatment_plan.injury_age_minutes, game_minute=game_minute,
+                treatment_minutes=0, dice_source="server", reason="现场紧急抢救，伤势后续交由 Keeper 确认。",
+                recorded_at=current_time,
+            )
+            target_state.wound_treatment = append_treatment(treatment, treatment_record)
+            target_state.current_hit_points = treatment_result.hp_after
             self._record_skill_development_mark(
                 session=session,
                 actor_id=request.actor_id,
@@ -17838,8 +17881,8 @@ class SessionService:
             if dice_result.success:
                 self._apply_humane_wound_state(
                     target_state,
-                    heavy_wound=target_state.heavy_wound_active,
-                    unconscious=True,
+                    heavy_wound=target_state.heavy_wound_active and not treatment_result.clears_major_wound,
+                    unconscious=not treatment_result.wake_up,
                     dying=False,
                     stable=True,
                     rescue_window_open=False,
@@ -17897,6 +17940,9 @@ class SessionService:
                     "is_unconscious": target_state.is_unconscious, "is_dying": target_state.is_dying,
                     "is_stable": target_state.is_stable, "rescue_window_open": target_state.rescue_window_open,
                     "death_confirmed": target_state.death_confirmed,
+                    "hp_before": treatment_record.hp_before, "hp_after": treatment_record.hp_after,
+                    "temporary_hit_point": treatment_result.temporary_hit_point,
+                    "needs_medical_care": treatment_result.needs_medical_care,
                 },
                 language_preference=effective_language,
                 created_at=current_time,
@@ -18023,6 +18069,9 @@ class SessionService:
                 )
 
             if request.resolution == KeeperWoundResolution.KEEP_RESCUE_WINDOW_OPEN:
+                if target_state.wound_treatment and target_state.wound_treatment.temporary_hit_point:
+                    target_state.current_hit_points = max(0, target_state.current_hit_points - 1)
+                    target_state.wound_treatment.temporary_hit_point = False
                 self._apply_humane_wound_state(
                     target_state,
                     heavy_wound=target_state.heavy_wound_active,
@@ -18051,6 +18100,9 @@ class SessionService:
                     actor_name=target.display_name,
                 )
             elif request.resolution == KeeperWoundResolution.STABILIZE_UNCONSCIOUS:
+                if target_state.wound_treatment:
+                    target_state.wound_treatment.temporary_hit_point = False
+                    target_state.wound_treatment.needs_medical_care = False
                 self._apply_humane_wound_state(
                     target_state,
                     heavy_wound=target_state.heavy_wound_active,
@@ -18078,6 +18130,7 @@ class SessionService:
                     effective_language,
                     actor_name=target.display_name,
                 )
+                message += "这是 Keeper 的人工伤势裁定，不是医学检定；已解除临时稳定的医学衔接限制，没有额外恢复 HP。"
             else:
                 self._apply_humane_wound_state(
                     target_state,
@@ -18154,6 +18207,11 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def record_keeper_wound_treatment(
+        self, session_id: str, actor_id: str, request: KeeperWoundTreatmentRequest,
+    ) -> str:
+        return record_keeper_wound_treatment(self, session_id, actor_id, request)
 
     def record_keeper_wound_recovery(
         self,
@@ -18236,6 +18294,8 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_wound_recovery_target_deceased", effective_language)
                 )
+            if target_state.wound_treatment and target_state.wound_treatment.needs_medical_care:
+                raise ValueError("急救仍是临时稳定，须先完成医学治疗或 Keeper 另行伤势裁定，不能直接跳到休养恢复。")
             if target_state.is_dying or target_state.rescue_window_open:
                 raise ValueError(
                     self._message("keeper_wound_recovery_target_dying", effective_language)
@@ -18244,7 +18304,7 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_wound_recovery_target_unstable", effective_language)
                 )
-            if target_state.current_hit_points >= target.character.max_hit_points:
+            if target_state.current_hit_points >= target.character.max_hit_points and not target_state.heavy_wound_active:
                 raise ValueError(
                     self._message("keeper_wound_recovery_target_full_hp", effective_language)
                 )
@@ -18356,7 +18416,8 @@ class SessionService:
                 bonus_dice, penalty_dice = resolve_recovery_check_modifier(
                     rest_quality=request.rest_quality,
                     medical_outcome=(
-                        medical_skill_roll.outcome if medical_skill_roll is not None else None
+                        medical_skill_roll.outcome if medical_skill_roll is not None else
+                        RollOutcome.SUCCESS if target_state.wound_treatment and target_state.wound_treatment.medical_recovery_bonus_available else None
                     ),
                 )
                 constitution_roll = self._execute_dice_check(
@@ -18385,6 +18446,8 @@ class SessionService:
                 recovery_die_results=recovery_die_results,
             )
             target_state.current_hit_points = resolution.hp_after
+            if target_state.wound_treatment and target_state.heavy_wound_active:
+                target_state.wound_treatment.medical_recovery_bonus_available = False
             if world_time_accounted_through_elapsed_minute is not None:
                 target_state.wound_recovery_accounted_through_elapsed_minutes = (
                     world_time_accounted_through_elapsed_minute
@@ -32275,6 +32338,7 @@ class SessionService:
             self._anchor_wound_recovery_to_current_world_time(
                 session=session,
                 character_state=character_state,
+                new_injury=character_state.current_hit_points < hit_points_before,
             )
         magic_points_before = character_state.current_magic_points
         character_state.current_magic_points = self._resolve_bounded_value(
@@ -32828,6 +32892,7 @@ class SessionService:
             self._anchor_wound_recovery_to_current_world_time(
                 session=session,
                 character_state=character_state,
+                new_injury=False,
             )
         if character_state.current_magic_points != magic_points_before_sync:
             self._anchor_magic_point_recovery_to_current_world_time(
@@ -32993,7 +33058,10 @@ class SessionService:
         *,
         session: SessionState,
         character_state: SessionCharacterState,
+        new_injury: bool = True,
     ) -> None:
+        if new_injury:
+            character_state.wound_treatment = WoundTreatmentState(injured_game_minute=current_game_minute(session))
         canonical_state = session.canonical_state
         if canonical_state is None or not canonical_state.world_time_state.clock_configured:
             return

@@ -93,7 +93,7 @@ def resolve_wound_recovery(
         raise ValueError("max_hit_points must be positive")
     if not 0 <= current_hit_points <= max_hit_points:
         raise ValueError("current_hit_points must be between zero and max_hit_points")
-    if current_hit_points == max_hit_points:
+    if current_hit_points == max_hit_points and not heavy_wound_active:
         raise ValueError("a fully healed character cannot recover more hit points")
     if not 1 <= elapsed_days <= 30:
         raise ValueError("elapsed_days must be between 1 and 30")
@@ -135,6 +135,8 @@ def resolve_wound_recovery(
         hp_after=hp_after,
         max_hit_points=max_hit_points,
         heavy_wound_before=True,
-        heavy_wound_after=hp_after * 2 < max_hit_points,
+        heavy_wound_after=(hp_after * 2 < max_hit_points and constitution_outcome not in {
+            RollOutcome.CRITICAL_SUCCESS, RollOutcome.EXTREME_SUCCESS,
+        }),
         recovery_dice_expression=recovery_dice_expression,
     )

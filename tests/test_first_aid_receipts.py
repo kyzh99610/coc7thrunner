@@ -79,7 +79,7 @@ def test_first_aid_saves_exact_scoped_result_once_and_survives_refresh_live_rest
     assert event["visible_to"] == ["investigator-2", "investigator-1"]
     assert saved["character_states"]["investigator-1"]["death_confirmed"] is False
     assert saved["character_states"]["investigator-1"]["is_stable"] == (total == 20)
-    assert saved["character_states"]["investigator-1"]["current_hit_points"] == 0
+    assert saved["character_states"]["investigator-1"]["current_hit_points"] == (1 if total == 20 else 0)
     assert saved["draft_actions"] == before["draft_actions"]
     _assert_reads_only(client, sid, location, "已保存的紧急急救回执")
     receipt = _result(client.get(location))
