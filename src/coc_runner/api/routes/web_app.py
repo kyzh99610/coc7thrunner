@@ -86,7 +86,12 @@ from coc_runner.api.session_role_start import (
     prepare_session_role_start,
     reserve_restored_session_role,
 )
-from coc_runner.api.session_role_visibility import visible_keeper_sessions
+from coc_runner.api.session_role_visibility import visible_keeper_sessions, visible_investigator_sessions
+from coc_runner.api.web_investigator_navigation import (
+    investigator_href, render_investigator_sidebar,
+    render_investigator_directory_sidebar, render_investigator_session_card,
+    render_investigator_history, render_investigator_clues,
+)
 from coc_runner.application.session_continuity import deterministic_follow_up_session_id
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.api.keeper_operator_snapshot_panel import (
@@ -6970,6 +6975,12 @@ def _render_sidebar(
     session_snapshot: dict[str, Any] | None = None,
     active_viewer_id: str | None = None,
 ) -> str:
+    if active_viewer_id and session_snapshot:
+        return render_investigator_sidebar(
+            session_id=str(session_snapshot.get("session_id") or ""),
+            viewer_id=active_viewer_id, view=session_snapshot,
+            active_section=active_section,
+        )
     session_id = str((session_snapshot or {}).get("session_id") or "")
     short_session_id = _short_session_id(session_id)
     participants = [
@@ -12274,7 +12285,11 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
     return response
 
 
-def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
+def _render_sessions_page(
+    *, sessions: list[dict[str, Any]],
+    investigator_sessions: list[dict[str, str]] | None = None,
+    keeper_actions: bool = True,
+) -> HTMLResponse:
     grouped: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
     for session in sessions:
@@ -12305,11 +12320,21 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
             """
             for group_name in order
         )
-    else:
+    elif not investigator_sessions:
         sections = (
             '<section class="surface"><h2>Session 列表</h2>'
-            '<p class="empty">当前还没有 session。先创建一局，再从这里进入新的 Web GUI 壳。</p>'
+            '<p class="empty">当前没有可继续的会话。新建本地团，或使用主持人提供的加入地址与角色码进入已有团。</p>'
             "</section>"
+        )
+    else:
+        sections = ""
+    if investigator_sessions:
+        sections = (
+            '<section id="my-investigator-sessions" class="surface">'
+            '<h2>我加入的会话</h2><p>每个入口只打开此浏览器已加入的角色，不切换其他调查员。</p>'
+            '<div class="card-list">'
+            + "".join(render_investigator_session_card(entry) for entry in investigator_sessions)
+            + "</div></section>" + sections
         )
     body = (
         _page_head(
@@ -12321,7 +12346,7 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
                 ("首次可玩路径", "/app/first-playable", "secondary"),
                 ("准备资料", "/app/knowledge", "secondary"),
                 ("旧版 Session 列表", "/playtest/sessions", "ghost"),
-            ],
+            ] if keeper_actions else [],
         )
         + f"""
         <section class="surface">
@@ -12329,7 +12354,7 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">Sessions</p>
-              <strong>{escape(str(len(sessions)))}</strong>
+              <strong>{escape(str(len(sessions) + len(investigator_sessions or [])))}</strong>
               <span>已发现的会话</span>
             </article>
             <article class="metric">
@@ -12349,7 +12374,10 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
     )
     return render_web_app_shell(
         title="会话工作区",
-        sidebar_html=_render_sidebar(active_section="sessions"),
+        sidebar_html=(
+            _render_sidebar(active_section="sessions") if keeper_actions
+            else render_investigator_directory_sidebar()
+        ),
         body_html=body,
     )
 
@@ -24187,7 +24215,7 @@ def _render_investigator_free_action_form(
     if session_status == SessionStatus.PLANNED.value:
         return (
             '<p class="empty">本局尚未开始。请等待 Keeper 在主持台点击“开始本局”。</p>'
-            f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}">返回会话总览</a>'
+            f'<a class="button-link ghost" href="{escape(investigator_href(session_id, viewer_id), quote=True)}/recap">查看我的调查回顾</a>'
         )
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前不再接受新的调查行动。</p>'
@@ -24243,7 +24271,7 @@ def _render_investigator_turn_status(
           <article id="investigator-turn-status" class="investigator-first-turn-card">
             <p class="eyebrow">本局状态</p><h3>{escape(heading)}</h3>
             <p>{escape(guidance)}</p>
-            <a class="button-link secondary" href="/app/sessions/{escape(str(view.get('session_id') or ''))}/recap">查看本局回顾</a>
+            <a class="button-link secondary" href="{escape(investigator_href(str(view.get('session_id') or ''), viewer_id), quote=True)}/recap">查看本局回顾</a>
           </article>
         """
     events = [
@@ -24815,7 +24843,7 @@ def _render_investigator_first_turn_human_surface(
             <p class="eyebrow">本局已收束</p>
             <h3>等待 Keeper 开启幕间成长</h3>
             <p>{escape(conclusion_title)}已经写入公开结局；当前不再接受新的调查行动。</p>
-            <a class="button-link" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+            <a class="button-link" href="{escape(investigator_href(session_id, viewer_id), quote=True)}/recap">查看本局回顾</a>
             <p class="helper">成长检定与幸运恢复仍由 Keeper 明确开启，并按规则书和人物卡确定性处理。</p>
           </article>
         """
@@ -24832,7 +24860,7 @@ def _render_investigator_first_turn_human_surface(
           <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
             <p class="eyebrow">当前可以做什么</p>
             <h3>{escape(heading)}</h3><p>{escape(guidance)}</p>
-            <a class="button-link" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+            <a class="button-link" href="{escape(investigator_href(session_id, viewer_id), quote=True)}/recap">查看本局回顾</a>
           </article>
         """
     else:
@@ -25126,9 +25154,9 @@ def _render_investigator_workspace_page(
             title=f"{viewer_name} 的调查员工作区",
             summary="你当前只会看到此调查员可见的信息。Keeper-only 内容不会在这里公开。",
             actions=[
-                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+                ("我的调查回顾", investigator_href(session_id, viewer_id) + "/recap", "ghost"),
                 ("高级调查员详情", legacy_href, ""),
-                ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
+                ("已知线索", investigator_href(session_id, viewer_id) + "/recap#investigator-recap-clues", "secondary"),
             ],
         )
         + (
@@ -27766,7 +27794,12 @@ def web_app_sessions(
         sessions=[
             session.model_dump(mode="json")
             for session in visible_keeper_sessions(request, service)
-        ]
+        ],
+        investigator_sessions=visible_investigator_sessions(request, service),
+        keeper_actions=(
+            not request.app.state.session_role_access.protected_session_ids()
+            or has_local_keeper_access(request, request.app.state.session_role_access)
+        ),
     )
 
 
@@ -30129,6 +30162,54 @@ def web_app_investigator_workspace(
         receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
     )
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/recap", response_class=HTMLResponse)
+def web_app_investigator_recap(
+    session_id: str,
+    viewer_id: str,
+    page: int = Query(default=1, ge=1, le=999999),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        view = _load_investigator_web_view(service, session_id, viewer_id)
+    except (LookupError, ValueError, PermissionError) as exc:
+        return render_web_app_shell(
+            title="调查回顾不可用",
+            sidebar_html=render_investigator_directory_sidebar(),
+            body_html=_detail_block(extract_error_detail(exc)) + _page_head(
+                eyebrow="我的调查回顾", title="无法打开此角色的回顾",
+                summary="请从自己的会话入口进入，或向主持人核对角色加入码。",
+                actions=[("我的会话", "/app/sessions", "ghost")],
+            ),
+            status_code=_exception_status_code(exc),
+        )
+    workspace = investigator_href(session_id, viewer_id)
+    own = next(participant for participant in view["participants"] if participant["actor_id"] == viewer_id)
+    scene = view.get("current_scene") or {}
+    clues = (view.get("scenario") or {}).get("clues") or []
+    body = (
+        _page_head(
+            eyebrow="调查员回顾 / Investigator Recap",
+            title=f"{own['display_name']} 的调查回顾",
+            summary="只整理你已获知的信息，不公开主持人手册或其他调查员的私人记录。",
+            actions=[("继续我的调查", workspace, ""), ("我的私人笔记", workspace + "#investigator-notebook", "ghost")],
+        )
+        + _render_public_scenario_resolution(view.get("scenario_resolution"))
+        + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
+          f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
+        + render_investigator_clues(clues)
+        + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
+        + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page)
+    )
+    response = render_web_app_shell(
+        title=f"{own['display_name']} - 我的调查回顾",
+        sidebar_html=render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=view, active_section="recap"),
+        body_html=body,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 @router.post(

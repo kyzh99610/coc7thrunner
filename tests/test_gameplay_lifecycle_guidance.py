@@ -78,7 +78,10 @@ def test_non_active_guidance_matches_saved_lifecycle_and_never_writes(
         assert "声明下一步行动" not in player_next
         assert "#investigator-action-tools" not in player_next
         assert "SYNTHETIC_ENDING_KEEPER_ONLY" not in player_page.text
-        assert f'/app/sessions/{sid}/recap' in player_card
+        player_recap = f'/app/sessions/{sid}/investigator/investigator-1/recap'
+        assert player_recap in player_card
+        assert f'/app/sessions/{sid}/recap' not in player_card
+        assert client.get(player_recap).status_code == 200
         if target == "completed":
             assert "#keeper-development-phase" in keeper_card
         else:

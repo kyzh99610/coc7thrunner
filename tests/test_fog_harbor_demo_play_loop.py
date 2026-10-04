@@ -269,7 +269,8 @@ def test_fog_harbor_web_loop_approves_two_rounds_and_keeps_investigator_safe(
         f"/app/sessions/{session_id}/investigator/{investigator_id}"
     )
     assert "进行中" in investigator_page.text
-    assert "isolated-demo-play-loop" in investigator_page.text
+    assert "我的调查回顾" in investigator_page.text
+    assert "isolated-demo-play-loop" not in investigator_page.text
     assert "提交行动给 Keeper" in investigator_page.text
     assert "潮洞机械" not in investigator_page.text
     safe_view = client.app.state.session_service.get_session_view(

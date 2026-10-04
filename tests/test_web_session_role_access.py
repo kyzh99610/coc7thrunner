@@ -295,7 +295,9 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
         ).status_code == 403
         assert player.get("/app/knowledge").status_code == 403
         assert player.get("/playtest/knowledge").status_code == 403
-        assert session_id not in player.get("/app/sessions").text
+        player_directory = player.get("/app/sessions")
+        assert f"/app/sessions/{session_id}/investigator/investigator-1" in player_directory.text
+        assert f"/app/sessions/{session_id}/keeper" not in player_directory.text
         denied_write = player.post(
             f"/app/sessions/{session_id}/keeper/lifecycle",
             data={"target_status": "active", "operator_id": "keeper"},

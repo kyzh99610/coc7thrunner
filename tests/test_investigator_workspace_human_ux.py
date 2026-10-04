@@ -109,7 +109,7 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     next_card = html.split('<article id="investigator-next-action"', 1)[1].split("</article>", 1)[0]
     assert "声明下一步行动" not in next_card
     assert "#investigator-action-tools" not in next_card
-    assert f'/app/sessions/{session_id}/recap' in next_card
+    assert f'/app/sessions/{session_id}/investigator/investigator-1/recap' in next_card
     assert 'href="#investigator-action-tools"' not in html
     assert "最近可见事件" in html
     assert "session_started" in html
