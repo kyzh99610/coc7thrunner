@@ -271,9 +271,9 @@ def _playtest_scenario_templates() -> list[dict[str, Any]]:
         {
             "template_id": "midnight_archive",
             "title": "雨夜档案馆",
-            "summary": "雨夜档案馆里散着烧焦便笺与借阅记录，适合沿文书与地下异常慢慢下探。",
-            "experience_hint": "偏档案探索",
-            "recommended_party": "推荐 1-3 名调查员",
+            "summary": "在阅览室、地下楼梯、保管间与后院核对夜间借阅、卷宗副本和设备来源；不必下楼，也能保全证据并由 Keeper 确认结案。",
+            "experience_hint": "四场景文书调查 · 双路径核验 · 三种结局",
+            "recommended_party": "推荐 1-4 名调查员",
             "builder": midnight_archive_payload,
         },
         {

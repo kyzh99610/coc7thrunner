@@ -366,7 +366,7 @@ def test_midnight_archive_authored_scenario_uses_scene_ids_and_fail_forward_clea
         and prompt["scene_id"] == "scene.archive_basement_stairs"
         for prompt in final_keeper["keeper_workflow"]["active_prompts"]
     )
-    assert "余悸" in final_investigator["own_character_state"]["temporary_conditions"]
+    assert "余悸" not in final_investigator["own_character_state"]["temporary_conditions"]
 
 
 def test_blackout_clinic_authored_scenario_supports_prompt_priority_and_workflow_summary(

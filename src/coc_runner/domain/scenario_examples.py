@@ -296,7 +296,15 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         beat_id="beat.archive_review_catalog",
                     )
                 ],
-                keeper_notes=["守夜人不愿独自靠近地下楼梯间，但会提供旧借阅记录。"],
+                keeper_notes=[
+                    "主持真相：代理借阅人想销毁市政工程复检的原件，以新卷宗替换旧卷宗。"
+                    "他把修复用加热铜筒带入保管区，铜筒却烫伤楼梯并引发烟气。"
+                    "声音与热量有可核验的设备来源，不自动等于超自然现象。",
+                    "陆先生怕因擅自放行而丢工作；先核对事实与安全再问责任。"
+                    "他可带路、提供目录副本，但不会因一次说服就承认没有亲见的毁档行为。",
+                    "不要强迫下楼或开战。玩家可从后院请修复师核对设备，也可封闭现场等待支援。"
+                    "危险、损伤和 SAN 均由 Keeper 发起并使用确定性检定，不随线索发现自动扣数值。",
+                ],
             ),
             ScenarioScene(
                 scene_id="scene.archive_basement_stairs",
@@ -304,7 +312,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 summary="楼梯扶手带着异常温热，台阶边缘有像被拖拽过的细碎擦痕。",
                 phase="investigation",
                 revealed=False,
-                linked_clue_ids=["clue.burn_mark"],
+                linked_clue_ids=["clue.burn_mark", "clue.burned_memo"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.archive.inspect_stairs",
@@ -314,6 +322,38 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 ],
                 keeper_notes=["若调查员在此停留过久，可引导出压抑与灼热感。"],
             ),
+            ScenarioScene(
+                scene_id="scene.archive_storage",
+                title="地下保管间",
+                summary="保管柜前散着两份编号相同的卷宗封面，矮窗外是一条通向后院的检修道。",
+                linked_clue_ids=["clue.archive_duplicate_register", "clue.archive_repair_tag"],
+                scene_objectives=[SceneObjective(
+                    objective_id="objective.archive.compare_originals",
+                    text="核对两份卷宗与设备来源，再决定保全哪些可验证材料",
+                    beat_id="beat.archive_secure_evidence",
+                )],
+                keeper_notes=[
+                    "卷宗原件记录旧堤工程的复检缺口；替换件删去了签收附页。只在 Keeper 揭示后公开线索全文。",
+                    "可从楼梯到达，也可由修复师从后院指明检修道。机械维修可争取更安全或更快的进入，失败不锁死入口。",
+                    "先让玩家声明如何避开热筒、封闭烟气或等待支援；不因选中场景就自动治愈、受伤或救援成功。",
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.archive_repair_shed",
+                title="后院检修棚",
+                summary="棚下晾着被雨打湿的工具袋，一名修复师正找回登记在领用单上的铜筒。",
+                linked_clue_ids=["clue.burn_mark", "clue.archive_repair_tag", "clue.archive_duplicate_register"],
+                scene_objectives=[SceneObjective(
+                    objective_id="objective.archive.trace_equipment",
+                    text="通过领用记录和卷宗副本交叉核验夜间作业",
+                    beat_id="beat.archive_secure_evidence",
+                )],
+                keeper_notes=[
+                    "陶简想保住工作与工具，并非自动敌人。他解释铜筒用途、指认编号；不会替玩家决定进入地下。",
+                    "他保存卷宗签收附页的压印副本，允许不愿下楼的队伍核对篡改；取得原件或副本均需具体行动与 Keeper 确认。",
+                    "若玩家动武，先处理在场关系与冲突；证据仍可从阅览室目录、保管间原件或之后的合法支援取得。",
+                ],
+            ),
         ],
         clues=[
             ScenarioClue(
@@ -321,6 +361,9 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 title="烧焦便笺",
                 text="便笺提到地下保管柜被临时加锁，且夜间有人借走了不该外借的卷宗。",
                 visibility_scope="kp_only",
+                core_clue_flag=True,
+                alternate_paths=["核对阅览室借阅目录与陆先生的放行时间", "查看楼梯口夹着的借阅便笺副联"],
+                fail_forward_text="搜索失败时，陆先生仍能指出副联存放处；核对会更慢，并让他担心被追责，不自动给出幕后动机。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
@@ -329,8 +372,8 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 text="扶手与台阶交界处有新近灼痕，像是有人拖着滚烫金属物经过。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["核对夜间借阅目录与守夜人口供", "观察楼梯扶手的余温与焦味来源"],
-                fail_forward_text="即使没找到完整证据，也会意识到地下楼梯间发生了异常且不可忽视。",
+                alternate_paths=["观察地下楼梯扶手的余温与焦味来源", "在后院请陶简核对工具袋上的焦痕与铜筒编号"],
+                fail_forward_text="即使侦查失败，热量与焦味仍提供调查方向；可转向后院核对设备，代价是等待支援与证据受烟气影响的风险。",
                 fail_forward_triggers=[
                     ClueFailForwardTrigger(
                         action_types=["investigate_search"],
@@ -341,6 +384,26 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         discovered_via="archive_fail_forward",
                     )
                 ],
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.archive_duplicate_register",
+                title="两份不同的签收附页",
+                text="保管卷宗与检修棚副本的编号相同，签收附页却有一处不同：副本记录了旧堤工程尚未完成的复检，替换件删去了这一栏。",
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["比较地下保管间的原件与替换件", "向后院修复师借取签收压印副本并与目录核对"],
+                fail_forward_text="图书馆使用失败仍能找出附页格式不一致；陆先生或陶简可提供复本，代价是核验更慢或原件字迹受损，不直接认定谁有罪。",
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.archive_repair_tag",
+                title="铜筒领用与维修单",
+                text="铜筒铭牌与维修单编号一致，领用时间早于闭馆；委托栏指向当晚代理借阅人。它能解释楼梯余温，但不能单独证明毁档意图。",
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["读取地下铜筒铭牌并核对随附维修单", "由陶简在后院出示领用底单并解释用途"],
+                fail_forward_text="机械维修失败不要求强拆热筒；等冷却或从后院底单核对同一编号，花费时间并保留对委托人动机的疑问。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
         ],
@@ -354,7 +417,10 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        reveal_scenes=[{"scene_id": "scene.archive_basement_stairs"}],
+                        reveal_scenes=[
+                            {"scene_id": "scene.archive_basement_stairs"},
+                            {"scene_id": "scene.archive_repair_shed"},
+                        ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
                                 prompt_text="KP：守夜人提到地下楼梯间时，应明显压低声音并看向走廊尽头。",
@@ -386,7 +452,9 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"current_scene_in": {"scene_ids": ["scene.archive_basement_stairs"]}},
+                            {"current_scene_in": {"scene_ids": [
+                                "scene.archive_basement_stairs", "scene.archive_repair_shed",
+                            ]}},
                         ]
                     }
                 ),
@@ -395,11 +463,9 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        apply_statuses=[
-                            ApplyStatusConsequence(
-                                actor_id="investigator-1",
-                                add_temporary_conditions=["余悸"],
-                            )
+                        reveal_scenes=[
+                            {"scene_id": "scene.archive_storage"},
+                            {"scene_id": "scene.archive_repair_shed"},
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
@@ -431,11 +497,36 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"scene_is": {"scene_id": "scene.archive_basement_stairs"}},
-                            {"any_actor_has_status": {"status": "余悸"}},
+                            {"current_scene_in": {"scene_ids": [
+                                "scene.archive_basement_stairs", "scene.archive_repair_shed",
+                            ]}},
                         ]
                     }
                 ),
+                complete_conditions=BeatCondition.model_validate({
+                    "current_scene_in": {"scene_ids": ["scene.archive_storage", "scene.archive_repair_shed"]}
+                }),
+            ),
+            ScenarioBeat(
+                beat_id="beat.archive_secure_evidence",
+                title="交叉核验卷宗与铜筒来源",
+                unlock_conditions=BeatCondition.model_validate({
+                    "beat_status_is": {"beat_id": "beat.archive_inspect_stairs", "status": "completed"}
+                }),
+                complete_conditions=BeatCondition.model_validate({
+                    "all_of": [
+                        {"clue_discovered": {"clue_id": "clue.archive_duplicate_register"}},
+                        {"clue_discovered": {"clue_id": "clue.archive_repair_tag"}},
+                    ]
+                }),
+                consequences=[BeatConsequence(mark_scene_objectives_complete=[
+                    MarkSceneObjectiveCompleteConsequence(
+                        objective_id="objective.archive.compare_originals", scene_id="scene.archive_storage",
+                    ),
+                    MarkSceneObjectiveCompleteConsequence(
+                        objective_id="objective.archive.trace_equipment", scene_id="scene.archive_repair_shed",
+                    ),
+                ])],
             ),
         ],
         npcs=[
@@ -444,8 +535,47 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 name="守夜人陆先生",
                 role="档案馆守夜人",
                 initial_attitude="nervous",
-                keeper_notes=["他知道楼梯间最近不对劲，但不愿意独自确认。"],
-            )
+                keeper_notes=[
+                    "他亲见代理借阅人在闭馆后进入，但没有亲见毁档；不要把怀疑说成证词。",
+                    "他先回避擅自放行，安全得到照顾后可以提供副联与目录，不会自愿独自下楼。",
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.archive_restorer", name="陶简", role="临时文书修复师",
+                initial_attitude="wary",
+                keeper_notes=[
+                    "他接受代理借阅人的维修委托，起初以为只是烘干受潮文件；发现签收栏不同后留下压印副本。",
+                    "愿意核对设备和副本，但不会替玩家承担危险或因讨好就交出所有工具。拒绝合作时保管间仍有另一套可核验记录。",
+                ],
+            ),
+        ],
+        conclusions=[
+            ScenarioConclusion(
+                conclusion_id="conclusion.archive_resolved", title="雨停前的原件",
+                outcome=ScenarioConclusionOutcome.RESOLVED,
+                public_epilogue="调查员把借阅目录、签收附页与铜筒维修单交叉核对，保全了可以再次检验的证据。档案馆停止本夜作业，记录中的差异与设备来源已查清；责任认定仍需后续调查。",
+                public_follow_up_hook="签收附页上的旧堤复检编号可引向河岸工程档案；Keeper 可在幕间成长后确认下一案。",
+                keeper_notes=["结案不自动认定代理人有罪，不自动熄灭设备、治疗伤势或公开尚未发现的真相。按实际行动编辑尾声。"],
+                required_completed_beat_ids=["beat.archive_secure_evidence"],
+                required_discovered_clue_ids=["clue.archive_duplicate_register", "clue.archive_repair_tag"],
+                required_current_scene_ids=["scene.archive_storage", "scene.archive_repair_shed"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.archive_partial", title="封馆待查",
+                outcome=ScenarioConclusionOutcome.PARTIAL,
+                public_epilogue="调查员记录了夜间借阅与楼梯异常，选择先封闭现场等待支援。设备来源或卷宗差异仍有未核实之处，本案以保留疑点的方式暂时收束。",
+                public_follow_up_hook="馆方等待重新核对借阅单与签收附页，未决线索可保留到下一场。",
+                keeper_notes=["不得从部分结案推断真相已公开、原件完整或现场危险已经消除。"],
+                required_completed_beat_ids=["beat.archive_inspect_stairs"],
+                required_discovered_clue_ids=["clue.burn_mark"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.archive_withdrawal", title="带着疑问离馆",
+                outcome=ScenarioConclusionOutcome.ABANDONED,
+                public_epilogue="调查员离开档案馆，保留已经确认的行动与可见记录，没有对尚未查明的原因作出结论。本次委托由 Keeper 明确确认暂告结束。",
+                public_follow_up_hook="是否返回档案馆取决于下一场的人物状态与新的公开委托。",
+                keeper_notes=["只能由 Keeper 结合实际行动选择，不由超时、模型失联或失败检定自动触发。"],
+            ),
         ],
         language_preference=LanguagePreference.ZH_CN,
     )
