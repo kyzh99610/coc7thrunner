@@ -279,9 +279,9 @@ def _playtest_scenario_templates() -> list[dict[str, Any]]:
         {
             "template_id": "blackout_clinic",
             "title": "停电诊所",
-            "summary": "停电诊所里的病历、封锁区与失控异变更强调压迫感与医疗现场推进。",
-            "experience_hint": "偏医疗异变",
-            "recommended_party": "推荐 2-4 名调查员",
+            "summary": "沿封箱、设备维修单与交接副联核对停电夜的移柜疑点；不必打开患者病历，也能保全证据并由 Keeper 确认结案。",
+            "experience_hint": "四场景诊所调查 · 双路径核验 · 三种结局",
+            "recommended_party": "推荐 1-4 名调查员",
             "builder": blackout_clinic_payload,
         },
     ]

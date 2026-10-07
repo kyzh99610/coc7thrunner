@@ -445,6 +445,6 @@ def test_blackout_clinic_authored_scenario_supports_prompt_priority_and_workflow
         objective["text"] == "确认停电前最后接触病历室的人是谁"
         for objective in keeper_state["keeper_workflow"]["summary"]["recently_completed_objectives"]
     )
-    assert investigator_state["scenario"]["scenes"][-1]["scene_id"] == "scene.clinic_records"
-    investigator_clues = {clue["clue_id"]: clue for clue in investigator_state["scenario"]["clues"]}
-    assert investigator_clues["clue.cabinet_key"]["status"] == "private_to_actor"
+    assert any(scene["scene_id"] == "scene.clinic_records" for scene in investigator_state["scenario"]["scenes"])
+    assert "clue.cabinet_key" not in investigator_state["own_character_state"]["clue_ids"]
+    assert all(clue["clue_id"] != "clue.cabinet_key" for clue in investigator_state["scenario"]["clues"])

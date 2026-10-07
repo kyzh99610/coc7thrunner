@@ -385,7 +385,7 @@ def test_keeper_demo_summary_stays_coherent_during_short_blackout_clinic_run(
     active_prompt = keeper_state["keeper_workflow"]["active_prompts"][0]
 
     assert summary["active_prompt_count"] == 1
-    assert summary["unresolved_objective_count"] == 1
+    assert summary["unresolved_objective_count"] == 2
     assert any("高优先提示" in line for line in summary["prompt_lines"])
     assert any("待处理场景目标" in line for line in summary["objective_lines"])
     assert any("最近完成目标" in line for line in summary["completed_objective_lines"])

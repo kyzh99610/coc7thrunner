@@ -608,7 +608,12 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                         beat_id="beat.clinic_review_intake",
                     )
                 ],
-                keeper_notes=["护士陈述时语速很快，但一提病历室就明显停顿。"],
+                keeper_notes=[
+                    "主持真相：管理人趁停电要求把含违规收费记录的封箱改送私人仓库；临时护工只负责移柜，并未亲见销毁。"
+                    "老旧备用线路接入移动柜充电器后过载，冷光来自应急灯，不能仅凭异响认定超自然事件。",
+                    "许护士怕患者身份与病历被公开，愿意提供去标识的时间、封箱编号与交接流程，不会因社交成功交出诊断详情。",
+                    "调查可沿病历柜封条，或沿机房维修单与护工保留的副联推进；患者照护、送电与设备操作不由发现线索自动完成。",
+                ],
             ),
             ScenarioScene(
                 scene_id="scene.clinic_records",
@@ -616,7 +621,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 summary="金属档案柜半开着，冷白应急灯照出地上拖拽留下的浅痕。",
                 phase="investigation",
                 revealed=False,
-                linked_clue_ids=["clue.cabinet_key"],
+                linked_clue_ids=["clue.cabinet_key", "clue.clinic_transfer_ledger"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.clinic.inspect_records",
@@ -624,7 +629,38 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                         beat_id="beat.clinic_inspect_records",
                     )
                 ],
-                keeper_notes=["病历室异响可引出即时危险判断或额外压力。"],
+                keeper_notes=[
+                    "许护士可陪同查封条和移柜编号，不要求读取患者身份、诊断或个人档案。钥匙须在玩家提出查找或借用后由 Keeper 明确交付。",
+                    "强开柜门可能损坏封条或引来工作人员，但未授权的患者资料仍不作为公开线索。钥匙丢失时仍有移柜副联可核对。",
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.clinic_service_yard", title="机房外侧",
+                summary="应急灯把维修架上的旧线路图照得发白，电工正把未接电的充电器挪出雨水。",
+                linked_clue_ids=["clue.clinic_power_work_order", "clue.clinic_transfer_ledger"],
+                scene_objectives=[SceneObjective(
+                    objective_id="objective.clinic.trace_power",
+                    text="不擅自送电，先核对维修单与移动柜领用记录",
+                    beat_id="beat.clinic_inspect_records",
+                )],
+                keeper_notes=[
+                    "唐芸可说明过载风险与维修单时间，不能仅凭线路故障指认毁档者。调查员也可只读取编号，不触碰带电设备。",
+                    "机械维修或电气维修失败仍可从纸质维修单、领用抄页与护工证言核对；代价是等待电工或记录不完整，不自动恢复供电。",
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.clinic_observation", title="观察室外廊",
+                summary="外廊的长椅旁停着一辆封箱推车，临时护工正在等护士确认下一次交接。",
+                linked_clue_ids=["clue.clinic_handover_receipt", "clue.clinic_transfer_ledger"],
+                scene_objectives=[SceneObjective(
+                    objective_id="objective.clinic.crosscheck_custody",
+                    text="核对封箱编号、送达地点与停电时序，再决定如何保全记录",
+                    beat_id="beat.clinic_crosscheck_transfer",
+                )],
+                keeper_notes=[
+                    "患者仍由诊所工作人员照护；进入外廊不等于患者已被救治或危险解除。可在护士陪同下核对去标识的交接副联。",
+                    "老余保留了第一版交接地点，后来被口头要求改送私人仓库；他不清楚箱内具体病历，也没有亲见管理人销毁记录。",
+                ],
             ),
         ],
         clues=[
@@ -633,13 +669,40 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 title="夜班登记簿",
                 text="登记簿显示停电前最后进入病历室的是一名临时护工。",
                 visibility_scope="kp_only",
+                core_clue_flag=True,
+                alternate_paths=["向许护士核对去标识的夜班进出记录", "请临时护工说明移柜任务并核对自己的签入副联"],
+                fail_forward_text="图书馆使用或说服失败仍可获得移柜的大致时间与护工身份；核验更慢或需护士陪同，不公开患者诊断，也不把最后进门当作犯罪证明。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.cabinet_key",
                 title="病历柜钥匙",
-                text="钥匙挂在档案柜背后的钉子上，只会被真正进入病历室的人看到。",
+                text="病历柜背后挂着备用钥匙；许护士也可在核对权限与用途后出借值班钥匙。取得钥匙不代表获准公开患者资料。",
                 visibility_scope="kp_only",
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.clinic_transfer_ledger", title="移柜登记抄页",
+                text="抄页只保留移动柜编号与时间：同一封箱在停电前登记去院内资料室，停电后的交接栏却改为院外仓库。没有患者姓名或诊断。",
+                visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
+                alternate_paths=["在病历室核对封条编号与去标识的移柜登记", "在机房领用抄页或外廊护工副联核对同一移动柜编号"],
+                fail_forward_text="搜索失败可先发现交接栏被改写的痕迹，再请护士或护工取副联；代价是等待与不完整时序，不强迫开柜或泄露患者信息。",
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.clinic_power_work_order", title="备用线路维修单",
+                text="维修单显示备用线路原供应急照明，移动柜充电器在停电前被接入同一回路。记录能解释过载与冷光，但不能单独证明停电是故意制造的。",
+                visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
+                alternate_paths=["请机房电工核对纸质维修单与未接电的充电器编号", "由护士提供前台维修单副本，再与病历室移柜时间核对"],
+                fail_forward_text="电气维修失败仍能读出维修单时间和设备编号，可等电工解释；花费时间、不完整说明或证据受潮是代价，不自动触电、恢复供电或消除危险。",
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.clinic_handover_receipt", title="封箱交接副联",
+                text="副联上的封箱编号与移柜登记一致，第一版目的地为院内资料室；随后附上改送私人仓库的手写便条，尚无合法接收方签字。",
+                visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
+                alternate_paths=["在观察室外廊请护工出示自己保留的交接副联", "请护士从前台封箱登记复本核对接收方与更改目的地的便条"],
+                fail_forward_text="社交失败不会抹去交接副本，可由护士陪同核对或回前台取复本；代价是护工更谨慎或需等待，不自动交出整箱病历。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
         ],
@@ -653,16 +716,9 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        reveal_scenes=[{"scene_id": "scene.clinic_records"}],
-                        reveal_clues=[
-                            {
-                                "clue_id": "clue.cabinet_key",
-                                "share_with_party": False,
-                                "visible_to_actor_ids": ["investigator-1"],
-                                "owner_actor_ids": ["investigator-1"],
-                                "discovered_by_actor_ids": ["investigator-1"],
-                                "discovered_via": "beat:beat.clinic_review_intake",
-                            }
+                        reveal_scenes=[
+                            {"scene_id": "scene.clinic_records"},
+                            {"scene_id": "scene.clinic_service_yard"},
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
@@ -670,7 +726,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                                 category="npc_pressure",
                                 scene_id="scene.clinic_reception",
                                 priority=KeeperPromptPriority.HIGH,
-                                reason="护士知道病历室里发生了异常，但不敢直说。",
+                                reason="护士担心患者隐私与不明交接；先问时间、编号与陪同权限，不擅自开柜。",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -695,17 +751,50 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"scene_is": {"scene_id": "scene.clinic_records"}},
-                            {
-                                "actor_owns_clue": {
-                                    "actor_id": "investigator-1",
-                                    "clue_id": "clue.cabinet_key",
-                                }
-                            },
+                            {"current_scene_in": {"scene_ids": [
+                                "scene.clinic_records", "scene.clinic_service_yard",
+                            ]}},
                         ]
                     }
                 ),
-                scene_objective="决定先检查钥匙对应的柜门，还是先回头安抚护士。",
+                scene_objective="核对去标识的移柜记录与维修单；可走病历室封条或机房纸质记录，不必借钥匙或读取诊断。",
+                complete_conditions=BeatCondition.model_validate({"any_of": [
+                    {"clue_discovered": {"clue_id": "clue.cabinet_key"}},
+                    {"clue_discovered": {"clue_id": "clue.clinic_power_work_order"}},
+                ]}),
+                consequences=[BeatConsequence(
+                    reveal_scenes=[{"scene_id": "scene.clinic_observation"}],
+                    queue_kp_prompts=[QueueKPPromptConsequence(
+                        prompt_text="KP：核对照护与电气风险；不因拿到钥匙或维修单就自动送电、治愈患者或扣减 SAN。",
+                        category="hazard", scene_id="scene.clinic_service_yard",
+                        priority=KeeperPromptPriority.HIGH,
+                        reason="是否靠近设备、等待工作人员或暂停交接应先由玩家说明，再由 Keeper 裁定。",
+                    )],
+                    mark_scene_objectives_complete=[
+                        MarkSceneObjectiveCompleteConsequence(
+                            objective_id="objective.clinic.inspect_records", scene_id="scene.clinic_records",
+                        ),
+                        MarkSceneObjectiveCompleteConsequence(
+                            objective_id="objective.clinic.trace_power", scene_id="scene.clinic_service_yard",
+                        ),
+                    ],
+                )],
+            ),
+            ScenarioBeat(
+                beat_id="beat.clinic_crosscheck_transfer", title="交叉核验移柜、线路与交接",
+                unlock_conditions=BeatCondition.model_validate({
+                    "beat_status_is": {"beat_id": "beat.clinic_inspect_records", "status": "completed"}
+                }),
+                complete_conditions=BeatCondition.model_validate({"all_of": [
+                    {"clue_discovered": {"clue_id": "clue.clinic_transfer_ledger"}},
+                    {"clue_discovered": {"clue_id": "clue.clinic_power_work_order"}},
+                    {"clue_discovered": {"clue_id": "clue.clinic_handover_receipt"}},
+                ]}),
+                consequences=[BeatConsequence(mark_scene_objectives_complete=[
+                    MarkSceneObjectiveCompleteConsequence(
+                        objective_id="objective.clinic.crosscheck_custody", scene_id="scene.clinic_observation",
+                    )
+                ])],
             ),
         ],
         npcs=[
@@ -714,8 +803,57 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 name="许护士",
                 role="夜班护士",
                 initial_attitude="anxious",
-                keeper_notes=["她知道停电前有人进入病历室，但担心牵连自己。"],
-            )
+                keeper_notes=[
+                    "她知道移柜但不知管理人要掩盖违规收费；保护患者资料是底线，愿意陪同核对去标识记录，不因一次魅惑放弃隐私。",
+                    "惊慌不等于有罪或失去判断；合理解释用途、保全封条可获得配合，威胁则让她要求主管或其他见证人在场。",
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.clinic_orderly", name="老余", role="临时护工", initial_attitude="guarded",
+                keeper_notes=[
+                    "只执行移柜任务，收到两版交接地点后留下第一版副联；没有亲见销毁，不能替管理人承认动机。",
+                    "怕被当成失窃者，但愿在护士见证下核对编号。被逼迫时仍可改查前台复本，不把冲突变成必打战斗。",
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.clinic_technician", name="唐芸", role="夜间维修电工", initial_attitude="cautious",
+                keeper_notes=[
+                    "希望设备不被乱动，会提供维修单与线路用途；不能仅凭过载推断谁有罪，也不会为讨好调查员冒险送电。",
+                    "无合适技能的调查员也可等她陪同核对纸质编号，不需要强制检定才继续。",
+                ],
+            ),
+        ],
+        conclusions=[
+            ScenarioConclusion(
+                conclusion_id="conclusion.clinic_resolved", title="照回登记簿",
+                outcome=ScenarioConclusionOutcome.RESOLVED,
+                public_epilogue="调查员核对了移柜编号、备用线路维修单与交接副联，保全了可再次检验的材料。未经核实的交接暂缓，目的地变化与过载时序已被记录；患者情况与责任认定仍由相应人员继续处理。",
+                public_follow_up_hook="私人仓库便条上只有代收地点与日期，可在下一案核对承运方，不携带患者诊断或身份。",
+                keeper_notes=["按实际行动编辑尾声；完整结案不自动治愈、恢复供电、判人有罪或公开整箱病历。"],
+                required_completed_beat_ids=["beat.clinic_crosscheck_transfer"],
+                required_discovered_clue_ids=[
+                    "clue.clinic_transfer_ledger", "clue.clinic_power_work_order", "clue.clinic_handover_receipt",
+                ],
+                required_current_scene_ids=[
+                    "scene.clinic_records", "scene.clinic_service_yard", "scene.clinic_observation",
+                ],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.clinic_partial", title="守住前台",
+                outcome=ScenarioConclusionOutcome.PARTIAL,
+                public_epilogue="调查员记录了夜班进出与尚未核实的移柜情况，选择先维持现场边界并等待工作人员处理。线路原因与接收方仍有疑点，本案暂时收束，不把推测写成事实。",
+                public_follow_up_hook="封箱编号与接收方仍待核验，可在后续取得去标识的正规副本。",
+                keeper_notes=["部分结案不保证患者安全、证据完整或危险解除；不得未经确认公开病历。"],
+                required_completed_beat_ids=["beat.clinic_review_intake"],
+                required_discovered_clue_ids=["clue.intake_log"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.clinic_withdrawal", title="在停电夜撤离",
+                outcome=ScenarioConclusionOutcome.ABANDONED,
+                public_epilogue="调查员退出本次委托，保留已经确认的行动与公开记录。诊所未解的问题仍在；Keeper 结合实际选择确认本场结束，不自动替调查员救治、夺取病历或决定责任。",
+                public_follow_up_hook="是否再次接受调查由下一场的公开委托与人物状态决定。",
+                keeper_notes=["不因失败检定、无人回应或模型不可用自动撤离；仍需明确人工确认。"],
+            ),
         ],
         language_preference=LanguagePreference.ZH_CN,
     )
