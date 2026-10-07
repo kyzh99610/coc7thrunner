@@ -37,9 +37,13 @@ class SceneEventAudience(TypedDict):
     visible_to: list[str]
 
 
-def player_declaration_audience(session: SessionState, actor_id: str) -> SceneEventAudience:
-    """Freeze the actor's local witnesses when a split-party action is declared."""
+def player_declaration_audience(
+    session: SessionState, actor_id: str, *, private_to_keeper: bool = False,
+) -> SceneEventAudience:
+    """Freeze witnesses, allowing the player to narrow a declaration to themselves."""
     scene = investigator_scene(session, actor_id)
+    if private_to_keeper:
+        return {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "visible_to": [actor_id]}
     if not session.investigator_scenes:
         return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
     return {
@@ -65,6 +69,11 @@ def npc_interaction_audience(
 ) -> SceneEventAudience:
     if not npc_runtime.known_to_investigators:
         return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+    if source_action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
+        if (npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
+                and source_action.actor_id not in npc_runtime.visible_to):
+            return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+        return {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "visible_to": [source_action.actor_id]}
     if npc_runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET:
         return {
             "visibility_scope": source_action.visibility_scope,

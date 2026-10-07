@@ -14113,7 +14113,8 @@ def _render_keeper_narration_controls(
             <label class="checkbox-row keeper-pending-declaration">
               <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
               <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=220))}{receipt_copy}{draft_copy}
-              {render_npc_conversation_action_reference(action)}</span>
+              {render_npc_conversation_action_reference(action)}
+              {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>
             </label>
             """
         )
@@ -14682,7 +14683,7 @@ def _render_keeper_npc_social_resolution_controls(
         source_action = pending_action_by_id.get(source_action_id)
         if (
             source_action is None
-            or source_action.get("visibility_scope") not in {"public", "shared_subset"}
+            or source_action.get("visibility_scope") not in {"public", "shared_subset", "investigator_private"}
             or source_action_id in pending_draft_source_ids
         ):
             continue
@@ -14790,7 +14791,7 @@ def _render_keeper_npc_social_resolution_controls(
     return f"""
       <article id="keeper-npc-social-resolution" class="list-card">
         <div class="list-head"><h3>NPC 社交裁定</h3><span class="tag">Keeper 明确确认</span></div>
-        <p>把调查员的公开或同地点声明、确定性技能回执与一个当前在场 NPC 绑定，由 Keeper 决定对方如何回应以及态度是否变化。</p>
+        <p>把调查员的公开、小组或本人私密声明、确定性技能回执与一个当前在场 NPC 绑定，由 Keeper 决定对方如何回应以及态度是否变化。回复不会扩大原声明的可见范围。</p>
         <p class="helper">规则锚点：{escape(COC7_NPC_SOCIAL_RULE_REFERENCE)}；{escape(COC7_NPC_SOCIAL_SHEET_REFERENCE)}；{escape(NPC_SOCIAL_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">取悦（魅惑）、话术、恐吓和说服可影响合作或机会，但不抹除 NPC 动机与边界；心理学只提供洞察。不会自动公开线索、切换场景、推进时间、调用 AI 或修改角色数值。</p>
         <div class="card-list">{cards_html}</div>
@@ -24213,6 +24214,7 @@ def _render_investigator_free_action_form(
     player_turn_token: str | None,
     block_reason: str | None,
     npc_conversations: list[dict[str, Any]] | None = None,
+    private_action: bool = False,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
         return (
@@ -24245,8 +24247,13 @@ def _render_investigator_free_action_form(
           <textarea id="investigator-action-text" name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
         {render_npc_conversation_action_selector(npc_conversations or [])}
+        <label class="checkbox-line">
+          <input type="checkbox" name="private_action" value="true"{' checked' if private_action else ''} />
+          <strong>仅我与 Keeper 可见</strong>
+        </label>
+        <p class="helper">私密声明及相应检定不会展示给同伴；结果仍由 Keeper 明确裁定。</p>
         <button class="button-button" type="submit">提交行动给 Keeper</button>
-        <p class="helper">未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
+        <p class="helper">未勾选私密且未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
 
@@ -25037,6 +25044,7 @@ def _render_investigator_workspace_page(
     notebook_draft: dict[str, str] | None = None,
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
+    action_draft_private: bool = False,
     fragment_only: bool = False,
 ) -> HTMLResponse:
     participants = [
@@ -25181,7 +25189,7 @@ def _render_investigator_workspace_page(
         )
         + _render_investigator_location_states(view)
         + '</div>'
-        + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text)
+        + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text, private_action=action_draft_private)
         + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
         + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft)
         + f"""
@@ -25253,6 +25261,7 @@ def _render_investigator_workspace_page(
                         viewer_id=viewer_id,
                     ),
                     npc_conversations=view.get("visible_npc_conversations") or [],
+                    private_action=action_draft_private,
                 )}
               </article>
               <div class="surface-grid">
@@ -27470,6 +27479,7 @@ def _render_app_investigator_from_service(
     notebook_draft: dict[str, str] | None = None,
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
+    action_draft_private: bool = False,
     receipt_action_id: str | None = None,
     receipt_kind: str = "player_action",
     receipt_event_id: str | None = None,
@@ -27517,6 +27527,7 @@ def _render_app_investigator_from_service(
         notebook_draft=notebook_draft,
         withdrawal_draft_reason=withdrawal_draft_reason,
         action_draft_text=action_draft_text,
+        action_draft_private=action_draft_private,
     )
     response.status_code = status_code
     return response
@@ -30232,6 +30243,7 @@ async def web_app_investigator_action(
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id"))
+    private_choice = form.get("private_action")
     demo_session = False
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -30244,6 +30256,8 @@ async def web_app_investigator_action(
             expected_demo_round_token=form.get("expected_demo_round_token"),
             expected_player_turn_token=form.get("expected_player_turn_token"),
         )
+        if private_choice not in {None, "false", "true"}:
+            raise ValueError("私密声明选项无效，行动未提交；请重新核对可见范围。")
         response = service.submit_player_action(
             session_id,
             PlayerActionRequest(
@@ -30252,7 +30266,7 @@ async def web_app_investigator_action(
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
-                **player_declaration_audience(session, viewer_id),
+                **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
         )
         return _demo_loop_redirect(
@@ -30261,7 +30275,7 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and conversation_record_id is None and form.get("keep_action_draft") != "true":
+        if demo_session and conversation_record_id is None and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
@@ -30281,6 +30295,7 @@ async def web_app_investigator_action(
             detail=detail,
             status_code=_exception_status_code(exc),
             action_draft_text=action_text,
+            action_draft_private=private_choice not in {None, "false"},
         )
 
 

@@ -26668,7 +26668,9 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_npc_social_source_not_pending", effective_language)
                 )
-            if source_action.visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
+            if source_action.visibility_scope not in {
+                VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET, VisibilityScope.INVESTIGATOR_PRIVATE,
+            }:
                 raise ValueError(
                     self._message("keeper_npc_social_source_not_public", effective_language)
                 )
@@ -34004,7 +34006,7 @@ class SessionService:
             "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
             "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
             "keeper_npc_social_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_npc_social_source_not_public": "NPC 互动裁定只能绑定公开或同地点小组可见的调查员声明。",
+            "keeper_npc_social_source_not_public": "NPC 互动裁定只能绑定调查员的公开、小组或本人私密声明；回复不可扩大原可见范围。",
             "keeper_npc_social_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_npc_social_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
             "keeper_npc_social_skill_required": "NPC 互动裁定必须绑定技能检定，不能绑定属性检定。",
@@ -34576,7 +34578,7 @@ class SessionService:
             "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
             "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",
             "keeper_npc_social_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_npc_social_source_not_public": "NPC interaction rulings may only resolve public or local-group investigator declarations.",
+            "keeper_npc_social_source_not_public": "NPC interaction rulings require public, group or self-private investigator declarations; replies cannot widen their audience.",
             "keeper_npc_social_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_npc_social_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
             "keeper_npc_social_skill_required": "NPC interaction rulings require a skill check, not an attribute check.",

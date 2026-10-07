@@ -57,7 +57,8 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
     Object.assign(text, { name: "action_text", value: draft, selectionStart: 4, form: action });
     text.dataset.liveRetain = String(retain);
     const checkbox = new Node(); Object.assign(checkbox, { name: "confirmed", type: "checkbox", checked: confirmation, form: action });
-    action.append(text, checkbox); root.append(action);
+    const privacy = new Node(); Object.assign(privacy, { name: "private_action", type: "checkbox", checked: false, form: action });
+    action.append(text, checkbox, privacy); root.append(action);
   }
   return root;
 }
@@ -109,6 +110,42 @@ function setup({ actionUrl = false, recovered = false, query = "", revision = ""
 }
 
 const cases = {
+  async private_action_retention() {
+    for (const recovered of [false, true]) {
+      const env = setup({ actionUrl: recovered });
+      const form = env.workspace.children.find(node => node instanceof Form);
+      if (recovered) {
+        const draft = new Textarea("private-error-draft"); draft.value = "私密的未提交行动"; draft.readOnly = true;
+        draft.dataset = { liveDraftAction: path + "/action", liveDraftName: "action_text", liveDraftPrivate: "true" };
+        env.workspace.append(draft); env.workspace.dataset.preserveDraft = "true";
+        const button = new Node(); button.dataset = { adoptSource: draft.id, adoptTarget: "action-text" };
+        button.closest = () => button;
+        await env.document.fire("click", { target: button });
+        assert.equal(form.children[2].checked, true, "adopting an error draft keeps it private");
+      } else {
+        env.text().value = "私密的未提交行动";
+        form.children[1].checked = true;
+        form.children[2].checked = true;
+      }
+      await env.tick(5000); await env.node("apply").fire("click");
+      const replacement = env.workspace.children.find(node => node instanceof Form);
+      assert.equal(replacement.children[2].checked, false);
+      const card = env.node("drafts").children[0];
+      const adopt = card.children.find(node => node.textContent === "填回未提交文字");
+      assert.ok(adopt);
+      await adopt.fire("click");
+      assert.equal(env.text().value, "私密的未提交行动");
+      assert.equal(replacement.children[2].checked, true);
+      assert.equal(replacement.children[1].checked, false, "not a confirmation or automatic submission");
+      assert.ok(env.requests.every(request => request.options.method === "GET"));
+    }
+    const publicDraft = setup(); publicDraft.text().value = "可以公开的文字";
+    await publicDraft.tick(5000); await publicDraft.node("apply").fire("click");
+    const form = publicDraft.workspace.children.find(node => node instanceof Form);
+    form.children[2].checked = true;
+    await publicDraft.node("drafts").children[0].children[1].fire("click");
+    assert.equal(form.children[2].checked, true, "restoring public text never widens a chosen private audience");
+  },
   async invisible_prompt() {
     const first = "a".repeat(64), second = "b".repeat(64);
     const env = setup({ revision: first });

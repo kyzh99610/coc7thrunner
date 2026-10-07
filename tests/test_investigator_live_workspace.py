@@ -26,6 +26,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
     "authorization_and_invalid_scope", "foreground_single_flight", "bounded",
     "saved_receipt_selector",
     "invisible_prompt", "visible_revision_validation", "scoped_receipt_selector",
+    "private_action_retention",
 ])
 def test_shipped_live_script_behavior(scenario: str) -> None:
     from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT

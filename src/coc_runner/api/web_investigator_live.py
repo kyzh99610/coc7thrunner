@@ -42,15 +42,18 @@ def render_investigator_live_controls(session_id: str, viewer_id: str) -> str:
     """
 
 
-def render_unsubmitted_live_action(session_id: str, viewer_id: str, text: str | None) -> str:
+def render_unsubmitted_live_action(
+    session_id: str, viewer_id: str, text: str | None, *, private_action: bool = False,
+) -> str:
     if text is None:
         return ""
     action = f"/app/sessions/{session_id}/investigator/{viewer_id}/action"
     return f"""
       <article id="investigator-live-action-draft" class="feedback-panel">
         <h3>这次行动没有提交</h3><p>原文字仍在此页；请核对最新场景，再决定是否填写新行动。不会自动重试。</p>
+        {'<p>原声明仅我与 Keeper 可见；填回文字时会保留私密选项。</p>' if private_action else ''}
         <label>未提交的行动文字<textarea id="investigator-retained-action" aria-label="未提交的行动文字" rows="4" readonly
-          data-live-draft-action="{escape(action, quote=True)}" data-live-draft-name="action_text">{escape(text)}</textarea></label>
+          data-live-draft-action="{escape(action, quote=True)}" data-live-draft-name="action_text" data-live-draft-private="{str(private_action).lower()}">{escape(text)}</textarea></label>
         <button type="button" class="button-button secondary" data-adopt-source="investigator-retained-action" data-adopt-target="investigator-action-text">填回行动文字（不提交）</button>
       </article>
     """
@@ -104,6 +107,16 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   const editable = () => Array.from(workspace.querySelectorAll("form input, form textarea, form select"))
     .filter(node => node.name && node.type !== "hidden" && !node.disabled && !node.readOnly);
   const valueOf = node => ["checkbox", "radio"].includes(node.type) ? String(node.checked) : node.value;
+  function actionIsPrivate(node) {
+    return node.name === "action_text" && editable().some(candidate => candidate.form === node.form &&
+      candidate.name === "private_action" && candidate.type === "checkbox" && candidate.checked);
+  }
+  function keepActionPrivate(target, privately) {
+    if (!privately || target.name !== "action_text") return;
+    const privacy = editable().find(node => node.form === target.form &&
+      node.name === "private_action" && node.type === "checkbox");
+    if (privacy) { privacy.checked = true; privacy.dispatchEvent(new Event("change", { bubbles: true })); }
+  }
   function remember() {
     baseline = new WeakMap();
     for (const node of editable()) baseline.set(node, valueOf(node));
@@ -160,6 +173,9 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
       const text = document.createElement("textarea"); text.readOnly = true; text.rows = 3;
       text.value = saved.value; text.setAttribute("aria-label", "未提交内容：" + saved.label);
       label.append(text); card.append(label);
+      if (saved.privateAction) {
+        const hint = document.createElement("p"); hint.textContent = "仅我与 Keeper 可见；填回时保留私密选项。"; card.append(hint);
+      }
       if (saved.copyable) {
         const button = document.createElement("button"); button.type = "button";
         button.className = "button-button secondary"; button.textContent = "填回未提交文字";
@@ -167,6 +183,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
           const target = editable().find(node => node.name === saved.name && node.form.action === saved.action &&
             (node instanceof HTMLTextAreaElement || ["text", "search"].includes(node.type)));
           if (!target) { status.textContent = "原表单已不适用；文字仍保留供你核对，请选择新行动。"; return; }
+          keepActionPrivate(target, saved.privateAction === true);
           target.value = saved.value; target.dispatchEvent(new Event("input", { bubbles: true })); target.focus();
           status.textContent = "文字已填回但尚未提交；请按最新场景重新核对关联对象与参数。";
         });
@@ -190,13 +207,15 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         retained.set(action + "\n" + node.dataset.liveDraftName, {
           action, name: node.dataset.liveDraftName,
           label: node.getAttribute("aria-label"), value: node.value, copyable: true,
+          privateAction: node.dataset.liveDraftPrivate === "true",
         });
       }
       for (const node of changes()) {
         const label = node.getAttribute("aria-label") || node.labels?.[0]?.textContent.trim().slice(0, 80) || node.name;
         const value = ["checkbox", "radio"].includes(node.type) ? (node.checked ? "已勾选" : "未勾选") : node.value;
         retained.set(node.form.action + "\n" + node.name, { action: node.form.action, name: node.name,
-          label, value, copyable: node instanceof HTMLTextAreaElement || ["text", "search"].includes(node.type) });
+          label, value, privateAction: actionIsPrivate(node),
+          copyable: node instanceof HTMLTextAreaElement || ["text", "search"].includes(node.type) });
       }
     }
     const openDetails = Array.from(workspace.querySelectorAll("details[open][id]")).map(node => node.id);
@@ -264,6 +283,16 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     if (paused) { stopTimer(); request?.abort(); status.textContent = "同步已暂停；未提交内容仍在此页。"; }
     else { checksRemaining = 720; failures = 0; poll(); }
   });
+  // Preserve a failed private declaration before the shared text-adoption handler runs.
+  document.addEventListener("click", event => {
+    const button = event.target?.closest?.("[data-adopt-source][data-adopt-target]");
+    if (!button) return;
+    const source = document.getElementById(button.dataset.adoptSource);
+    const target = document.getElementById(button.dataset.adoptTarget);
+    if (source instanceof HTMLTextAreaElement && target instanceof HTMLTextAreaElement && workspace.contains(target)) {
+      keepActionPrivate(target, source.dataset.liveDraftPrivate === "true");
+    }
+  }, true);
   document.addEventListener("submit", event => {
     if (!(event.target instanceof HTMLFormElement) || !workspace.contains(event.target)) return;
     if (closed || pending) {
