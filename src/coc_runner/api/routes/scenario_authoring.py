@@ -14,6 +14,7 @@ from coc_runner.api.dependencies import get_knowledge_service, get_session_servi
 from coc_runner.api.multipart_file_upload import read_single_multipart_file
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import prepare_session_role_start
+from coc_runner.api.web_campaign_roster import render_follow_up_roster
 from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request, _normalize_playtest_setup_form_values,
     _playtest_investigator_profiles, _list_playtest_imported_character_options,
@@ -23,7 +24,7 @@ from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import ScenarioScaffold
+from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 
 
@@ -50,7 +51,9 @@ LABELS = {
 }
 
 
-async def read_authoring_form(request: Request) -> dict[str, str]:
+async def read_authoring_form(
+    request: Request, *, follow_up_source: SessionState | None = None,
+) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         raise ValueError("请使用页面上的编写表单；导入文件请使用独立导入入口。")
     chunks = bytearray()
@@ -64,8 +67,15 @@ async def read_authoring_form(request: Request) -> dict[str, str]:
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
-    allowed = {"title", "hook", "keeper_truth", "start_request_id", "keeper_name", "playtest_group", "authoring_confirmed"}
-    allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck"))
+    allowed = {"title", "hook", "keeper_truth", "authoring_confirmed"}
+    if follow_up_source is None:
+        allowed.update({"start_request_id", "keeper_name", "playtest_group"})
+        allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck"))
+    else:
+        allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed"})
+        allowed.update(f"{prefix}_{participant.actor_id}" for participant in follow_up_source.participants
+                       if participant.kind == ParticipantKind.HUMAN for prefix in ("roster", "retirement_reason"))
+        allowed.update(f"replacement_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck"))
     allowed.update(f"{kind}_order" for kind in ROW_FIELDS)
     allowed.update(f"{kind}_{index}_{field}" for kind, fields in ROW_FIELDS.items()
                    for index in range(1, ROW_LIMITS[kind] + 1) for field in fields)
@@ -156,7 +166,7 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
 
 def render_editor(
     values: dict[str, str], cards: list[dict[str, Any]], *, preview: ScenarioScaffold | None = None,
-    error: str = "", status: int = 200,
+    error: str = "", status: int = 200, follow_up_source: SessionState | None = None,
 ) -> HTMLResponse:
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
         value = escape(values.get(name, ""), quote=True)
@@ -208,28 +218,52 @@ def render_editor(
                      + f'<label>已创建或导入的人物卡<select name="{card_name}"><option value="">使用快速人物卡</option>' + ''.join(
                          f'<option value="{escape(card["source_id"], quote=True)}" {"selected" if values.get(card_name) == card["source_id"] else ""}>{escape(card["investigator_name"])}</option>' for card in cards) + '</select></label>'
                      + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label></article>')
+    prefix = "/app/scenarios"
+    party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
+                  + field("playtest_group", "团名 / 分组（可空）", limit=80) + ''.join(party))
+    request_identity = f'<input type="hidden" name="start_request_id" value="{escape(values.get("start_request_id", ""), quote=True)}" />'
+    confirmation = '我已审阅本剧本的公开内容、隐藏真相、NPC 动机与核心线索备用路径，确认用此剧本创建独立的新团。'
+    submit_label = "确认剧本并创建新团"
+    context = ""
+    if follow_up_source is not None:
+        prefix = f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
+        request_identity = f'<input type="hidden" name="expected_state_version" value="{escape(values.get("expected_state_version", str(follow_up_source.state_version)), quote=True)}" />'
+        party_html = ('<h2 id="authoring-party">沿用队伍与人物卡</h2>'
+                      '<p>人物当前资源、成长后技能、物品与各自私密案件记忆沿用原团；不会重建人物卡或替玩家行动。</p>'
+                      + render_follow_up_roster(follow_up_source, imported_cards=cards, form_values=values)
+                      + '<label class="checkbox-line"><input type="checkbox" name="carryover_confirmed" value="true" '
+                      + ('checked' if values.get("carryover_confirmed") == "true" else '')
+                      + ' />我已核对人物当前状态、成长和队伍名单，确认携带至下一场。</label>')
+        confirmation = '我已审阅此原创后续案件的公开内容、隐藏真相、NPC 动机与核心线索备用路径，确认创建连续团下一场。'
+        submit_label = "确认原创剧本并创建下一场"
+        context = (f'<section class="surface"><h2>为《{escape(follow_up_source.scenario.title)}》编写后续案件</h2>'
+                   '<p>预览和导入都不保存、不创建场次。最终确认后才创建计划中的下一场，仍须 Keeper 明确开始。原场次保持不变，调查员须使用新场次加入码。</p>'
+                   f'<a class="button-link ghost" href="/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper#keeper-follow-up-session">返回原场主持台</a></section>')
+    party_instruction = ('先预览主持手册，再核对沿用人物与队伍并确认下一场；无需写代码或调用本地模型。'
+                         if follow_up_source is not None else
+                         '先预览主持手册，再填写 1–4 名调查员并确认开团；无需写代码或调用本地模型。')
     body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心线索、NPC 与结局。'
-            '先预览主持手册，再填写 1–4 名调查员并确认开团；无需写代码或调用本地模型。</p></header>'
+            + party_instruction + '</p></header>'
+            + context
             + (f'<section class="detail-error" role="alert"><h2>尚未创建游戏</h2><p>{escape(error)}</p></section>' if error else '')
             + (render_run_sheet(preview) if preview else '')
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "核心线索"), ("npc", "NPC"), ("ending", "结局"), ("party", "队伍与开团")))
-            + '</nav><form class="form-stack" action="/app/scenarios/preview" method="post">'
-            + f'<input type="hidden" name="start_request_id" value="{escape(values.get("start_request_id", ""), quote=True)}" />'
+            + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
+            + request_identity
             + ''.join(order_fields)
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit">预览 / 更新主持手册（不保存、不调用 AI）</button>'
-            + '<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
-            + field("playtest_group", "团名 / 分组（可空）", limit=80) + ''.join(party)
+            + party_html
             + '<label class="checkbox-line"><input type="checkbox" name="authoring_confirmed" value="true" />'
-            '我已审阅本剧本的公开内容、隐藏真相、NPC 动机与核心线索备用路径，确认用此剧本创建独立的新团。</label>'
-            + '<button class="button-button" type="submit" formaction="/app/scenarios/create">确认剧本并创建新团</button></form></section>'
+            + confirmation + '</label>'
+            + f'<button class="button-button" type="submit" formaction="{prefix}/create">{submit_label}</button></form></section>'
             + '<section class="surface"><h2>导入此前导出的原创剧本</h2><p>只导入剧本内容，不导入角色、秘密笔记或旧团状态。导入后仍需审阅并确认开团。</p>'
-            '<form method="post" action="/app/scenarios/import" enctype="multipart/form-data"><label>本地剧本文件'
+            f'<form method="post" action="{prefix}/import" enctype="multipart/form-data"><label>本地剧本文件'
             '<input type="file" name="scenario_file" accept=".json,application/json" required /></label><button class="button-button secondary">导入并预览</button></form></section>')
     return shell(body, status=status)
 
@@ -299,26 +333,32 @@ async def create_scenario_session(
                              status=409 if isinstance(exc, ConflictError) else 400)
 
 
+async def read_imported_scenario(request: Request) -> ScenarioAuthoringDraft:
+    upload = await read_single_multipart_file(
+        request, field_name="scenario_file", max_file_bytes=MAX_FORM_BYTES,
+        allowed_content_types=frozenset({"application/json", "application/octet-stream", "text/plain"}),
+        error_code_prefix="scenario_import", error_scope="scenario_import", file_label="原创剧本文件（最多 256 KiB）",
+    )
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("原创剧本文件含重复字段，未导入任何游戏。")
+        return dict(pairs)
+
+    try:
+        payload = json.loads(upload.content.decode("utf-8-sig"), object_pairs_hook=unique_object)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("请选择有效的 UTF-8 原创剧本 JSON 文件。") from exc
+    if not isinstance(payload, dict) or payload.get("format") != "coc-original-scenario/v1":
+        raise ValueError("此文件不是支持的原创剧本版本，未导入任何游戏。")
+    return ScenarioAuthoringDraft.model_validate(payload)
+
+
 @router.post("/app/scenarios/import", response_class=HTMLResponse)
 async def import_scenario(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> HTMLResponse:
     values = {"start_request_id": uuid4().hex}
     try:
-        upload = await read_single_multipart_file(
-            request, field_name="scenario_file", max_file_bytes=MAX_FORM_BYTES,
-            allowed_content_types=frozenset({"application/json", "application/octet-stream", "text/plain"}),
-            error_code_prefix="scenario_import", error_scope="scenario_import", file_label="原创剧本文件（最多 256 KiB）",
-        )
-        def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            if len({key for key, _ in pairs}) != len(pairs):
-                raise ValueError("原创剧本文件含重复字段，未导入任何游戏。")
-            return dict(pairs)
-        try:
-            payload = json.loads(upload.content.decode("utf-8-sig"), object_pairs_hook=unique_object)
-        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
-            raise ValueError("请选择有效的 UTF-8 原创剧本 JSON 文件。") from exc
-        if not isinstance(payload, dict) or payload.get("format") != "coc-original-scenario/v1":
-            raise ValueError("此文件不是支持的原创剧本版本，未导入任何游戏。")
-        draft = ScenarioAuthoringDraft.model_validate(payload)
+        draft = await read_imported_scenario(request)
         values.update(draft_form_values(draft))
         return render_editor(values, _list_playtest_imported_character_options(knowledge), preview=draft.compile(values["start_request_id"]))
     except (ValidationError, ValueError) as exc:

@@ -16473,6 +16473,7 @@ def _render_keeper_follow_up_session_controls(
         {readiness_html}
         <h4>将携带的调查员</h4>
         <ul class="meta-list">{roster_html}</ul>
+        <p>不想使用内置模板？<a class="button-link secondary" href="/app/sessions/{quote(session_id, safe='')}/keeper/follow-up/scenario">编写 / 导入原创后续案件</a>：沿用此团人物卡，预览后再明确确认创建下一场。</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/follow-up">
           <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0), quote=True)}" />
