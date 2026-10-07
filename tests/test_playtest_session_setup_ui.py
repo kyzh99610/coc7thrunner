@@ -29,7 +29,7 @@ def test_playtest_session_create_page_displays_minimal_setup_form(
     assert "雾港旅店的低语" in html
     assert "雨夜档案馆" in html
     assert "停电诊所" in html
-    assert "偏封闭空间调查" in html
+    assert "四场景旅店调查 · 双路径联络 · 三种结局" in html
     assert "四场景文书调查 · 双路径核验 · 三种结局" in html
     assert "四场景诊所调查 · 双路径核验 · 三种结局" in html
     assert "当前选中模板" in html

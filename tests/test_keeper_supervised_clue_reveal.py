@@ -122,7 +122,7 @@ def test_default_keeper_workspace_prioritizes_current_scene_clues_without_player
         f'name="expected_state_version" value="{before["state_version"]}"'
         in html
     )
-    assert html.index(LOBBY_CLUE_TITLE) < html.index("地窖门槛符号")
+    assert html.index(f'data-clue-id="{LOBBY_CLUE_ID}"') < html.index('data-clue-id="clue.cellar_sigil"')
     assert (
         f'action="/app/sessions/{session_id}/keeper/reveal/clues/{LOBBY_CLUE_ID}"'
         in html

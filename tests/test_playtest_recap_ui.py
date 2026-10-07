@@ -12,7 +12,7 @@ from tests.test_session_import import KEEPER_ID
 def test_playtest_recap_page_displays_summary_and_key_timeline_entries(
     client: TestClient,
 ) -> None:
-    session_id = _start_keeper_dashboard_session(client)
+    session_id = _start_keeper_dashboard_session(client, legacy_lifecycle=True)
     prompt_id, _ = _advance_keeper_dashboard_session(client, session_id)
 
     activate_response = client.post(

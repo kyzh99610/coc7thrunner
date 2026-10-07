@@ -263,9 +263,9 @@ def _playtest_scenario_templates() -> list[dict[str, Any]]:
         {
             "template_id": "whispering_guesthouse",
             "title": "雾港旅店的低语",
-            "summary": "旅店老板封死地下储物间，调查员要在封闭空间里顺着低语与旧图纸找出真相。",
-            "experience_hint": "偏封闭空间调查",
-            "recommended_party": "推荐 1-2 名调查员",
+            "summary": "沿旧图纸、搬运副联与传声管的回应追查低语；可以在后院联络，不必潜入账房或强拆地窖，由 Keeper 确认处置与结局。",
+            "experience_hint": "四场景旅店调查 · 双路径联络 · 三种结局",
+            "recommended_party": "推荐 1-4 名调查员",
             "builder": whispering_guesthouse_payload,
         },
         {

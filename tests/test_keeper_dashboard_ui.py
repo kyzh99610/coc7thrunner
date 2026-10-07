@@ -54,13 +54,16 @@ def _register_runtime_source(
     assert ingest_response.status_code == 200
 
 
-def _start_keeper_dashboard_session(client: TestClient) -> str:
+def _start_keeper_dashboard_session(client: TestClient, *, legacy_lifecycle: bool = False) -> str:
+    scenario = whispering_guesthouse_payload()
+    if legacy_lifecycle:
+        scenario["conclusions"] = []
     response = client.post(
         "/sessions/start",
         json={
             "keeper_name": "KP",
             "keeper_id": KEEPER_ID,
-            "scenario": whispering_guesthouse_payload(),
+            "scenario": scenario,
             "participants": [
                 make_participant("investigator-1", "林舟"),
                 make_participant("ai-1", "测试调查员", kind="ai"),
@@ -513,7 +516,7 @@ def test_keeper_dashboard_can_start_minimal_combat_context_and_advance_turn_orde
 def test_keeper_dashboard_completed_lifecycle_clears_combat_context_and_hides_stale_combat_state(
     client: TestClient,
 ) -> None:
-    session_id = _start_keeper_dashboard_session(client)
+    session_id = _start_keeper_dashboard_session(client, legacy_lifecycle=True)
 
     activate_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/lifecycle",
@@ -602,7 +605,7 @@ def test_keeper_dashboard_advance_combat_turn_wraps_round_after_last_actor(
 def test_keeper_dashboard_rejects_start_combat_context_when_session_is_not_active(
     client: TestClient,
 ) -> None:
-    session_id = _start_keeper_dashboard_session(client)
+    session_id = _start_keeper_dashboard_session(client, legacy_lifecycle=True)
 
     before_planned_snapshot = _get_snapshot(client, session_id)
     planned_response = client.post(
@@ -1788,7 +1791,7 @@ def test_keeper_dashboard_san_suggestions_can_read_template_card_imported_hook_m
 def test_keeper_dashboard_lifecycle_controls_transition_status_and_render_closeout_summary(
     client: TestClient,
 ) -> None:
-    session_id = _start_keeper_dashboard_session(client)
+    session_id = _start_keeper_dashboard_session(client, legacy_lifecycle=True)
 
     activate_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/lifecycle",
@@ -1875,7 +1878,7 @@ def test_keeper_dashboard_invalid_lifecycle_transition_renders_structured_error_
 def test_keeper_dashboard_completed_session_rejects_objective_control_without_mutating_state(
     client: TestClient,
 ) -> None:
-    session_id = _start_keeper_dashboard_session(client)
+    session_id = _start_keeper_dashboard_session(client, legacy_lifecycle=True)
     objective_id = "objective.lobby.observe_keeper"
 
     activate_response = client.post(
@@ -2129,21 +2132,21 @@ def test_keeper_dashboard_reveal_clue_and_scene_controls_apply_and_surface_resul
     assert "旅店旧图纸" in investigator_page.text
 
     scene_response = client.post(
-        f"/playtest/sessions/{session_id}/keeper/reveal/scenes/scene.guesthouse_office",
+        f"/playtest/sessions/{session_id}/keeper/reveal/scenes/scene.guesthouse_cellar",
         data={"operator_id": KEEPER_ID},
     )
 
     assert scene_response.status_code == 200
     scene_html = scene_response.text
     assert "已公开场景" in scene_html
-    assert "旅店账房" in scene_html
+    assert "封死的地窖门" in scene_html
     assert "最近控场结果" in scene_html
     assert '控场类型：<span class="mono">Reveal 场景</span>' in scene_html
-    assert "已公开场景：旅店账房" in scene_html
-    assert "找到能指向地窖的记录" in scene_html
+    assert "已公开场景：封死的地窖门" in scene_html
+    assert "核对门槛标记与回应，决定安全接近的方法" in scene_html
     assert 'href="#reveal-control"' in scene_html
     assert (
-        f'/playtest/sessions/{session_id}/keeper/reveal/scenes/scene.guesthouse_office#live-control"'
+        f'/playtest/sessions/{session_id}/keeper/reveal/scenes/scene.guesthouse_cellar#live-control"'
         not in scene_html
     )
 
@@ -2155,7 +2158,7 @@ def test_keeper_dashboard_reveal_clue_and_scene_controls_apply_and_surface_resul
     visible_scene_ids = {
         scene["scene_id"] for scene in investigator_state.json()["scenario"]["scenes"]
     }
-    assert "scene.guesthouse_office" in visible_scene_ids
+    assert "scene.guesthouse_cellar" in visible_scene_ids
 
 
 def test_keeper_dashboard_invalid_reveal_control_renders_structured_error_without_mutating_state(

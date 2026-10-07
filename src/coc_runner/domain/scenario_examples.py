@@ -22,7 +22,6 @@ from coc_runner.domain.models import (
     ScenarioScene,
     SceneObjective,
     UpdateNPCAttitudeConsequence,
-    ApplyStatusConsequence,
     VisibilityScope,
 )
 
@@ -34,7 +33,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
         hook="一名旧友来信称旅店老板封死了地下储物间，却每晚都能听见门后传来低语。",
         starting_location="雾港旅店",
         start_scene_id="scene.guesthouse_lobby",
-        tags=["调查", "旅店", "低语", "小型剧本"],
+        tags=["调查", "旅店", "低语", "多路径", "原创短模组"],
         scenes=[
             ScenarioScene(
                 scene_id="scene.guesthouse_lobby",
@@ -50,7 +49,11 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                         beat_id="beat.lobby_pressure",
                     )
                 ],
-                keeper_notes=["如果调查员直接提到地窖，老板先否认其存在。"],
+                keeper_notes=[
+                    "真相：维修工魏临被塌落的煤架困在储物间内；旧传声管把他的求助送到大堂。秦老板怕追究失修责任，先称门后无人，后来才承认当晚安排过维修。",
+                    "按玩家问题逐层透露，不能把失态当成认罪。可请求老板陪同查账，也可找张嫂从后院核对管道；不必潜入或威胁。",
+                    "开场读信、问低语出现的时间，再让队伍选调查方法。尚未核验的受困者情况不在公开开场中直接揭晓。",
+                ],
             ),
             ScenarioScene(
                 scene_id="scene.guesthouse_office",
@@ -65,22 +68,40 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                         beat_id="beat.office_records",
                     )
                 ],
-                keeper_notes=["账房门平时上锁，但老板转身时可趁机溜入。"],
+                keeper_notes=["账房门平时上锁，可说明用途请秦老板陪同，或核对张嫂保留的送货副联；不能因不开锁就锁死核心线索。"],
             ),
             ScenarioScene(
                 scene_id="scene.guesthouse_cellar",
                 title="封死的地窖门",
                 summary="走廊尽头的木门被铁链封住，门槛边有异常磨损与潮湿腥味。",
                 phase="investigation",
-                linked_clue_ids=["clue.cellar_sigil"],
+                linked_clue_ids=["clue.cellar_sigil", "clue.guesthouse_voice_trace"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.cellar.assess_whispers",
-                        text="确认地窖入口异常并决定是否需要理智审阅",
+                        text="核对门槛标记与回应，决定安全接近的方法",
                         beat_id="beat.cellar_entry",
                     )
                 ],
-                keeper_notes=["若调查员继续贴门聆听，低语会明显加重心理压力。"],
+                keeper_notes=[
+                    "门内煤架不稳，强拆有坍塌风险；可先说话确认回应、请维修人员支撑，或从后院管道联络。危险处置、SAN 与伤势均需 Keeper 单独裁定。",
+                    "门槛旧印记是维修工标出的通风方向，不是已证实的仪式；不因发现它自动让任何调查员心神不宁。",
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.guesthouse_service_yard", title="旅店后院的传声管",
+                summary="雨棚下堆着空煤筐，墙角留着一截旧传声管。管口有雨水，靠近时能听见断续的气流。",
+                phase="investigation",
+                linked_clue_ids=["clue.office_ledger", "clue.cellar_sigil", "clue.guesthouse_voice_trace"],
+                scene_objectives=[SceneObjective(
+                    objective_id="objective.guesthouse.verify_response",
+                    text="从安全位置核对低语来源与对方回应，再决定是否求援",
+                    beat_id="beat.guesthouse_crosscheck_voice",
+                )],
+                keeper_notes=[
+                    "张嫂可提供送煤副联和旧管道维修说明，替代进入账房或贴近地窖门。",
+                    "敲击与说话是联络办法，不自动代表已救出或对方无伤；若玩家退出，可保留联络记录、请求外援或选择部分结案。",
+                ],
             ),
         ],
         clues=[
@@ -89,6 +110,9 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 title="旅店旧图纸",
                 text="旧图纸显示账房后方原本有通往地下储物间的狭窄通道。",
                 visibility_scope="kp_only",
+                core_clue_flag=True,
+                alternate_paths=["经老板同意查看柜台旧图纸", "让张嫂指认后院的旧管道走向"],
+                fail_forward_text="图纸模糊时，张嫂仍能指出账房后方通道与后院管口；要花时间等她核对，不因一次失败锁死路线。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
@@ -96,6 +120,9 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 title="储物间账本残页",
                 text="残页上记着夜间有人额外搬运煤炭，却从未登记地窖钥匙。",
                 visibility_scope="kp_only",
+                core_clue_flag=True,
+                alternate_paths=["在老板陪同下查账本残页", "到后院核对张嫂保留的送煤副联"],
+                fail_forward_text="字迹浸湿时仍能比对搬运时段；副联或送货人可补证，代价是等待与暴露调查意图。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
@@ -104,7 +131,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 text="门槛内侧被反复描摹过一个歪斜的旧印记。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["查看旧图纸上的封堵标记", "逼问老板为什么封死地窖入口"],
+                alternate_paths=["从安全位置查看门槛磨损与标记", "在后院核对张嫂保存的同式管道维修标记"],
                 fail_forward_text="即使侦查失败，也会因门槛磨损与异味意识到这里存在关键异常。",
                 fail_forward_triggers=[
                     ClueFailForwardTrigger(
@@ -118,6 +145,14 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 ],
                 language_preference=LanguagePreference.ZH_CN,
             ),
+            ScenarioClue(
+                clue_id="clue.guesthouse_voice_trace", title="传声管的三短一长回应",
+                text="后院管口与地窖门后的声音有相同停顿。问话后出现三短一长的敲击，并传来要求先撑住煤架的短句；声音能回应，不只是不断循环的回声。",
+                visibility_scope="kp_only", core_clue_flag=True,
+                alternate_paths=["在地窖门外保持距离问话并核对敲击", "从后院传声管联络，再请张嫂核对旧管道结构"],
+                fail_forward_text="听不清姓名也能记录有意回应与煤架风险；换位置、等待雨声减弱或请熟悉管道的人协助，不能因一次聆听失败断绝求援。",
+                language_preference=LanguagePreference.ZH_CN,
+            ),
         ],
         beats=[
             ScenarioBeat(
@@ -129,6 +164,10 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
+                        reveal_scenes=[
+                            {"scene_id": "scene.guesthouse_office"},
+                            {"scene_id": "scene.guesthouse_service_yard"},
+                        ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
                                 prompt_text="KP：秦老板看到调查员翻出旧图纸时，应表现出短暂失态。",
@@ -158,7 +197,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"current_scene_in": {"scene_ids": ["scene.guesthouse_office"]}},
+                            {"current_scene_in": {"scene_ids": ["scene.guesthouse_office", "scene.guesthouse_service_yard"]}},
                         ]
                     }
                 ),
@@ -167,6 +206,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
+                        reveal_scenes=[{"scene_id": "scene.guesthouse_cellar"}],
                         npc_attitude_updates=[
                             UpdateNPCAttitudeConsequence(
                                 npc_id="npc.innkeeper",
@@ -204,7 +244,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"current_scene_in": {"scene_ids": ["scene.guesthouse_cellar"]}},
+                            {"current_scene_in": {"scene_ids": ["scene.guesthouse_cellar", "scene.guesthouse_service_yard"]}},
                         ]
                     }
                 ),
@@ -213,18 +253,13 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        apply_statuses=[
-                            ApplyStatusConsequence(
-                                actor_id="investigator-1",
-                                add_temporary_conditions=["心神不宁"],
-                            )
-                        ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
                                 prompt_text="KP：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
                                 category="sanity_review",
                                 scene_id="scene.guesthouse_cellar",
                                 reason="核心线索伴随明显精神压力",
+                                priority=KeeperPromptPriority.HIGH,
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -239,7 +274,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioBeat(
                 beat_id="beat.sanity_review",
                 title="裁定地窖低语的理智影响",
-                scene_objective="决定是否要求理智检定与人工审阅",
+                scene_objective="由 Keeper 区分求助、环境危险与未证实的异常；不自动扣 SAN 或添加心理状态",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "all_of": [
@@ -249,11 +284,28 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                                     "status": "completed",
                                 }
                             },
-                            {"scene_is": {"scene_id": "scene.guesthouse_cellar"}},
-                            {"any_actor_has_status": {"status": "心神不宁"}},
+                            {"current_scene_in": {"scene_ids": ["scene.guesthouse_cellar", "scene.guesthouse_service_yard"]}},
                         ]
                     }
                 ),
+            ),
+            ScenarioBeat(
+                beat_id="beat.guesthouse_crosscheck_voice", title="连起账页、标记与回应",
+                scene_objective="核对独立证据，选择安全联络、请求支援或撤离；救援与结案仍由 Keeper 确认。",
+                unlock_conditions=BeatCondition.model_validate({
+                    "beat_status_is": {"beat_id": "beat.cellar_entry", "status": "completed"},
+                }),
+                complete_conditions=BeatCondition.model_validate({"all_of": [
+                    {"clue_discovered": {"clue_id": "clue.office_ledger"}},
+                    {"clue_discovered": {"clue_id": "clue.cellar_sigil"}},
+                    {"clue_discovered": {"clue_id": "clue.guesthouse_voice_trace"}},
+                ]}),
+                consequences=[BeatConsequence(mark_scene_objectives_complete=[
+                    MarkSceneObjectiveCompleteConsequence(
+                        objective_id="objective.guesthouse.verify_response",
+                        scene_id="scene.guesthouse_service_yard",
+                    ),
+                ])],
             ),
         ],
         npcs=[
@@ -262,8 +314,55 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 name="秦老板",
                 role="旅店老板",
                 initial_attitude="guarded",
-                keeper_notes=["他知道地窖里曾发生过事，但不愿主动提起。"],
-            )
+                keeper_notes=[
+                    "知道当晚安排魏临维修但未亲见煤架塌落；怕失修责任，先否认有人，再承认安排维修。不能直接替受困者保证安全。",
+                    "合理说明救援用途可让他给账页与钥匙，社交成功只是获得合作机会，不抹掉他的恐惧或自动认罪。",
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.guesthouse_housekeeper", name="张嫂", role="旅店值夜人",
+                initial_attitude="cautious",
+                keeper_notes=[
+                    "熟悉后院传声管，保留送煤副联；愿协助核对，只说亲见搬运时段，不知道老板隐瞒的全部原因。",
+                    "保护住客隐私，不把所有房客登记公开；威胁她时可改找送货人或等待维修支援，不逼成必打战斗。",
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.guesthouse_repairer", name="魏临", role="夜间维修工",
+                initial_attitude="distressed",
+                keeper_notes=[
+                    "困在煤架后，能从旧传声管断续说话；只有 Keeper 确认身份或实际救援后才公开相应信息。",
+                    "希望先支撑煤架，不能为顺剧情让他自行脱困。NPC 伤势、生死、救援结果都不因发现线索自动写入。",
+                ],
+            ),
+        ],
+        conclusions=[
+            ScenarioConclusion(
+                conclusion_id="conclusion.guesthouse_resolved", title="让低语有了回应",
+                outcome=ScenarioConclusionOutcome.RESOLVED,
+                public_epilogue="调查员将搬运时段、管道标记与能回答问题的声音连在一起，从安全位置建立了联络。Keeper 按实际行动确认本案的处置与救援结果；登记疑点及旅店失修责任仍需另行核实，不把推测写成认罪。",
+                public_follow_up_hook="维修副联留有另一处旧管道的地址，是否继续由下一场公开委托决定。",
+                keeper_notes=["按实际救援结果编辑尾声；不自动宣布魏临无伤获救、消除危险、回复 SAN 或判老板有罪。"],
+                required_completed_beat_ids=["beat.guesthouse_crosscheck_voice"],
+                required_discovered_clue_ids=["clue.office_ledger", "clue.cellar_sigil", "clue.guesthouse_voice_trace"],
+                required_current_scene_ids=["scene.guesthouse_cellar", "scene.guesthouse_service_yard", "scene.guesthouse_lobby"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.guesthouse_partial", title="在雨棚下等待支援",
+                outcome=ScenarioConclusionOutcome.PARTIAL,
+                public_epilogue="调查员记录已确认的路线与低语疑点，选择保持距离并请求支援。声音来源、人员情况与旅店责任尚有待核实；这不是已经救出或危险解除的证明。",
+                public_follow_up_hook="后续可以请熟悉旧管道的维修人员核验回应，或追查当晚送货副联。",
+                keeper_notes=["保留未知事实；等待外援不自动救援，也不因单次失败强制放弃。"],
+                required_completed_beat_ids=["beat.lobby_pressure"],
+                required_discovered_clue_ids=["clue.old_floorplan"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.guesthouse_withdrawal", title="离开低语中的旅店",
+                outcome=ScenarioConclusionOutcome.ABANDONED,
+                public_epilogue="调查员结束本次委托，保留已经确认的行动与公开记录。旅店的疑点没有因此消失，后续是否回来由新的委托与实际人物状态决定。",
+                public_follow_up_hook="旧友仍在等待回信，可在下一场说明已知情况或再次接受调查。",
+                keeper_notes=["撤离需要 Keeper 明确确认；不把没人回应、模型失败或检定失败变成自动退场。"],
+            ),
         ],
         language_preference=LanguagePreference.ZH_CN,
     )

@@ -271,16 +271,20 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
     completed = client.post(
-        f"/app/sessions/{session_id}/keeper/lifecycle",
-        data={
+        f"/sessions/{session_id}/keeper/scenario-resolution",
+        json={
             "operator_id": keeper_id,
-            "target_status": "completed",
+            "conclusion_id": "conclusion.guesthouse_withdrawal",
+            "public_epilogue": "调查员主动结束本次委托，未核实的旅店疑点仍保留。",
+            "resolution_confirmed": True,
             "expected_state_version": before["state_version"],
         },
         follow_redirects=False,
     )
-    assert completed.status_code == 200
+    assert completed.status_code == 201
     completed_snapshot = _snapshot(client, session_id)
+    assert completed_snapshot["status"] == "completed"
+    assert completed_snapshot["scenario_resolution"]["outcome"] == "abandoned"
     rejected = client.post(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={

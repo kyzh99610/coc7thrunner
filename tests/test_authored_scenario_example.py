@@ -133,6 +133,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
     assert {scene["scene_id"] for scene in after_lobby_investigator["scenario"]["scenes"]} == {
         "scene.guesthouse_lobby",
         "scene.guesthouse_office",
+        "scene.guesthouse_service_yard",
     }
     assert any(
         objective["objective_id"] == "objective.office.find_records"
@@ -237,7 +238,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
 
     final_clues = {clue["clue_id"]: clue for clue in investigator_final["scenario"]["clues"]}
     assert final_clues["clue.cellar_sigil"]["status"] == "shared_with_party"
-    assert "心神不宁" in investigator_final["own_character_state"]["temporary_conditions"]
+    assert "心神不宁" not in investigator_final["own_character_state"]["temporary_conditions"]
     assert keeper_final["progress_state"]["current_beat"] == "beat.sanity_review"
     assert "clue.cellar_sigil" in keeper_final["progress_state"]["activated_fail_forward_clues"]
     assert any(
