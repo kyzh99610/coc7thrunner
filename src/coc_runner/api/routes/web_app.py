@@ -11,6 +11,7 @@ from coc_runner.domain.player_declaration import (
 )
 from coc_runner.api.web_player_declaration import render_declaration_withdrawal
 from coc_runner.api.web_investigator_live import (
+    investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
 )
 from coc_runner.api.web_keeper_review_copy import (
@@ -25437,7 +25438,7 @@ def _render_investigator_workspace_page(
         """
     )
     body = (
-        f'<div id="investigator-live-workspace" data-session="{escape(session_id, quote=True)}" '
+        f'<div id="investigator-live-workspace" data-visible-revision="{investigator_live_revision(view)}" data-session="{escape(session_id, quote=True)}" '
         f'data-viewer="{escape(viewer_id, quote=True)}" data-version="{int(view["state_version"])}" '
         f'data-preserve-draft="{str(detail is not None or notebook_draft is not None or withdrawal_draft_reason is not None or action_draft_text is not None).lower()}">{body}</div>'
     )
@@ -28392,6 +28393,7 @@ def web_app_keeper_workspace(
 def web_app_investigator_live(
     session_id: str, viewer_id: str, request: Request,
     since: int | None = Query(default=None, ge=1, le=9007199254740991),
+    since_view: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$"),
     demo_result: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
     receipt_event_id: str | None = Query(default=None, max_length=96),
@@ -28411,6 +28413,10 @@ def web_app_investigator_live(
         "session_id": session_id, "viewer_id": viewer_id,
         "state_version": view["state_version"], "changed": since != view["state_version"], "read_only": True,
     }
+    if since_view is not None:
+        revision = investigator_live_revision(view)
+        payload["visible_revision"] = revision
+        payload["changed"] = since_view != revision or since is None or since > view["state_version"]
     if payload["changed"]:
         receipt_kind = _INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "")
         action_result = None

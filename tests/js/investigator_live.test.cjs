@@ -44,9 +44,10 @@ class Details extends Node {}
 const origin = "http://127.0.0.1:8876";
 const path = "/app/sessions/session-1/investigator/player-1";
 
-function build(version, { draft = "", retain = false, form = true, confirmation = false } = {}) {
+function build(version, { draft = "", retain = false, form = true, confirmation = false, revision = "" } = {}) {
   const root = new Node("investigator-live-workspace");
   root.dataset = { session: "session-1", viewer: "player-1", version: String(version), preserveDraft: "false" };
+  if (revision) root.dataset.visibleRevision = revision;
   for (const id of ["investigator-live-reading", "investigator-live-character"]) {
     const node = new Node(id); node.textContent = "visible revision " + version; node.parent = root; root.append(node);
   }
@@ -61,8 +62,8 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
   return root;
 }
 
-function setup({ actionUrl = false, recovered = false, query = "" } = {}) {
-  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered });
+function setup({ actionUrl = false, recovered = false, query = "", revision = "" } = {}) {
+  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered, revision });
   const document = new Node(); document.hidden = false; document.activeElement = null;
   const window = new Node(); const controls = new Node("investigator-live-controls");
   controls.dataset.liveUrl = path + "/live";
@@ -108,6 +109,76 @@ function setup({ actionUrl = false, recovered = false, query = "" } = {}) {
 }
 
 const cases = {
+  async invisible_prompt() {
+    const first = "a".repeat(64), second = "b".repeat(64);
+    const env = setup({ revision: first });
+    const text = env.text(); text.value = "继续调查，不替别人行动。";
+    env.document.activeElement = text;
+    env.node("apply").hidden = true;
+    env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true,
+        state_version: 2, visible_revision: first, changed: false }) });
+    await env.tick(5000);
+    assert.equal(env.text(), text); assert.equal(text.value, "继续调查，不替别人行动。");
+    assert.equal(text.selectionStart, 4); assert.equal(env.document.activeElement, text);
+    assert.equal(env.workspace.dataset.version, "1"); assert.equal(env.node("apply").hidden, true);
+    await env.node("check").fire("click");
+    const url = new URL(env.requests[1].url);
+    assert.equal(url.searchParams.get("since"), "2");
+    assert.equal(url.searchParams.get("since_view"), first);
+    env.setRoot(build(3, { revision: second }));
+    env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true,
+        state_version: 3, visible_revision: second, changed: true, html: "scoped workspace" }) });
+    await env.node("check").fire("click");
+    assert.equal(env.text(), text); assert.equal(text.selectionStart, 4);
+    assert.equal(env.node("apply").hidden, false); assert.equal((await env.submit()).prevented, true);
+    await env.node("apply").fire("click");
+    assert.equal(env.workspace.dataset.version, "3");
+    assert.equal(env.workspace.dataset.visibleRevision, second);
+    assert.equal(env.node("drafts").children[0].children[0].children[0].value, "继续调查，不替别人行动。");
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+    const allowed = setup({ revision: first });
+    allowed.text().value = "另一个玩家收到提示，不影响我的行动。";
+    allowed.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true,
+        state_version: 2, visible_revision: first, changed: false }) });
+    await allowed.tick(5000);
+    assert.equal((await allowed.submit()).prevented, false);
+  },
+  async visible_revision_validation() {
+    const revision = "a".repeat(64);
+    for (const data of [
+      { state_version: 2, changed: false },
+      { state_version: 2, changed: false, visible_revision: "invalid" },
+      { state_version: 2, changed: false, visible_revision: "b".repeat(64) },
+      { state_version: 0, changed: false, visible_revision: revision },
+      { state_version: 2, changed: true, visible_revision: revision, html: "mismatched root" },
+    ]) {
+      const env = setup({ revision }); const text = env.text(); text.value = "未提交文字";
+      env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+        json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true, ...data }) });
+      await env.tick(5000);
+      assert.equal(env.workspace.dataset.version, "1"); assert.equal(env.text(), text);
+      assert.equal(text.value, "未提交文字");
+      assert.match(env.node("status").textContent, /暂时无法|连接/);
+    }
+  },
+  async scoped_receipt_selector() {
+    const revision = "a".repeat(64);
+    const env = setup({ revision, query: "?demo_result=san-check-resolved&receipt_action_id=saved&viewer_role=keeper" });
+    env.setRoot(build(2, { revision }));
+    env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true,
+        state_version: 2, visible_revision: revision, changed: true, html: "scoped workspace" }) });
+    await env.tick(5000);
+    const url = new URL(env.requests[0].url);
+    assert.equal(url.searchParams.get("since_view"), revision);
+    assert.equal(url.searchParams.get("demo_result"), "san-check-resolved");
+    assert.equal(url.searchParams.get("receipt_action_id"), "saved");
+    assert.equal(url.searchParams.has("viewer_role"), false);
+    assert.equal(env.workspace.dataset.version, "2");
+  },
   async saved_receipt_selector() {
     for (const result of ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded",
                          "luck-spent", "push-check-requested", "push-check-resolved"]) {

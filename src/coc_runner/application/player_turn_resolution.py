@@ -20,6 +20,9 @@ from coc_runner.domain.models import (
     VisibilityScope,
 )
 from coc_runner.application.push_check_workflow import effective_rule_check_receipt
+from coc_runner.application.san_check_workflow import rebasable_san_check_action_count
+from coc_runner.application.combined_skill_check_workflow import rebasable_combined_skill_check_action_count
+from coc_runner.application.opposed_check_workflow import rebasable_opposed_check_action_count
 
 
 PLAYER_DECLARATION_ACTION_TYPE = "free_text_action"
@@ -240,6 +243,13 @@ def build_player_turn_token(session: SessionState) -> str:
     normalized_state_version = session.state_version - sum(
         _is_rebasable_turn_record(action)
         for action in (*batch.source_actions, *batch.rule_check_receipts)
+    )
+    # Prompt lifecycle records carry no effects; resolved receipts keep their
+    # existing rebase rules, so actual character/world changes still invalidate.
+    normalized_state_version -= (
+        rebasable_san_check_action_count(session.authoritative_actions)
+        + rebasable_combined_skill_check_action_count(session.authoritative_actions)
+        + rebasable_opposed_check_action_count(session.authoritative_actions)
     )
     payload = {
         "session_id": session.session_id,

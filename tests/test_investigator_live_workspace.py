@@ -4,6 +4,7 @@ from copy import copy
 from contextlib import contextmanager
 from pathlib import Path
 import json
+import re
 import shutil
 import subprocess
 
@@ -24,6 +25,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
     "dirty", "focus_and_clean", "recovered_post", "parameters_and_pause",
     "authorization_and_invalid_scope", "foreground_single_flight", "bounded",
     "saved_receipt_selector",
+    "invisible_prompt", "visible_revision_validation", "scoped_receipt_selector",
 ])
 def test_shipped_live_script_behavior(scenario: str) -> None:
     from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT
@@ -139,6 +141,51 @@ def test_bad_revision_rejected_without_mutation(client: TestClient, since: str) 
     before = client.app.state.session_service.snapshot_session(SOURCE_ID)
     assert _get(client, params={"since": since}).status_code == 422
     assert client.app.state.session_service.snapshot_session(SOURCE_ID) == before
+
+
+@pytest.mark.parametrize("revision", ["", "a" * 63, "a" * 65, "G" * 64, "<script>"])
+def test_bad_visible_revision_rejected_without_mutation(client: TestClient, revision: str) -> None:
+    _start_source(client)
+    before = client.app.state.session_service.snapshot_session(SOURCE_ID)
+    assert _get(client, params={"since_view": revision}).status_code == 422
+    assert client.app.state.session_service.snapshot_session(SOURCE_ID) == before
+
+
+def test_visible_revision_is_scoped_readonly_and_cannot_hide_future_version(client: TestClient) -> None:
+    _start_source(client)
+    service = client.app.state.session_service
+    before = service.snapshot_session(SOURCE_ID)
+    initial = _get(client).json()
+    revision = re.search(r'data-visible-revision="([a-f0-9]{64})"', initial["html"]).group(1)
+    version = initial["state_version"]
+    same = _get(client, params={"since": version, "since_view": revision}).json()
+    assert same["visible_revision"] == revision and same["changed"] is False
+    assert "html" not in same
+    for params in [
+        {"since": version + 1, "since_view": revision},
+        {"since_view": revision},
+        {"since": version, "since_view": "0" * 64},
+    ]:
+        changed = _get(client, params=params).json()
+        assert changed["changed"] is True and "html" in changed
+        assert changed["visible_revision"] == revision
+    with _role(client, "investigator-2"):
+        assert client.get(_url(), params={"since": version, "since_view": revision}).status_code == 403
+    assert service.snapshot_session(SOURCE_ID) == before
+
+
+def test_visible_revision_tracks_content_and_turn_token_not_storage_bookkeeping() -> None:
+    from coc_runner.api.web_investigator_live import investigator_live_revision
+
+    original = {"state_version": 3, "updated_at": "before", "scene": {"title": "当前现场"},
+                "player_turn_status": {"turn_token": "turn-1", "state_version": 3}}
+    bookkeeping = original | {"state_version": 4, "updated_at": "after",
+                              "player_turn_status": {"turn_token": "turn-1", "state_version": 4}}
+    assert investigator_live_revision(original) == investigator_live_revision(bookkeeping)
+    assert investigator_live_revision(original) != investigator_live_revision(original | {"scene": {"title": "新现场"}})
+    assert investigator_live_revision(original) != investigator_live_revision(original | {
+        "player_turn_status": {"turn_token": "turn-2", "state_version": 3},
+    })
 
 
 def test_identity_and_cross_site_fail_closed(client: TestClient) -> None:

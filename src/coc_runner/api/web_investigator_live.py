@@ -1,6 +1,23 @@
 from __future__ import annotations
 
 from html import escape
+import hashlib
+import json
+from typing import Any
+
+
+def investigator_live_revision(view: dict[str, Any]) -> str:
+    """Fingerprint only an already role-scoped view, not the underlying session."""
+    def content(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: content(item) for key, item in value.items()
+                    if key not in {"state_version", "updated_at"}}
+        if isinstance(value, list):
+            return [content(item) for item in value]
+        return value
+
+    payload = json.dumps(content(view), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def render_investigator_live_controls(session_id: str, viewer_id: str) -> str:
@@ -74,6 +91,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   const retainedPanel = document.getElementById("investigator-live-retained");
   const readonlyIds = ["investigator-live-reading", "investigator-live-character"];
   let version = Number(workspace.dataset.version);
+  let revision = workspace.dataset.visibleRevision || "";
   let pending = null;
   let timer = null;
   let request = null;
@@ -121,7 +139,8 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     }
     const root = template.content.querySelector("#investigator-live-workspace");
     if (!root || root.dataset.session !== identity.session || root.dataset.viewer !== identity.viewer ||
-        Number(root.dataset.version) !== data.state_version) throw new Error("invalid workspace");
+        Number(root.dataset.version) !== data.state_version ||
+        (revision && root.dataset.visibleRevision !== data.visible_revision)) throw new Error("invalid workspace");
     return root;
   }
   function updateReadonly(root) {
@@ -183,6 +202,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     const openDetails = Array.from(workspace.querySelectorAll("details[open][id]")).map(node => node.id);
     workspace.replaceChildren(...Array.from(root.childNodes));
     workspace.dataset.version = root.dataset.version;
+    workspace.dataset.visibleRevision = root.dataset.visibleRevision || "";
     for (const id of openDetails) { const node = document.getElementById(id); if (node instanceof HTMLDetailsElement) node.open = true; }
     workspace.dataset.preserveDraft = "false";
     remember(); pending = null; apply.hidden = true; showRetained();
@@ -197,6 +217,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const url = new URL(endpoint); url.searchParams.set("since", String(version));
+      if (revision) url.searchParams.set("since_view", revision);
       const response = await fetch(url, { method: "GET", credentials: "same-origin", cache: "no-store",
         redirect: "error", headers: { Accept: "application/json" }, signal: controller.signal });
       if ([401, 403, 404].includes(response.status)) {
@@ -206,14 +227,22 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
       const data = await response.json();
       if (closed || controller.signal.aborted) return;
       if (data.session_id !== identity.session || data.viewer_id !== identity.viewer || data.read_only !== true) throw new Error("invalid scope");
+      if (revision && (typeof data.visible_revision !== "string" || !/^[a-f0-9]{64}$/.test(data.visible_revision))) throw new Error("invalid visible revision");
       if (data.changed === true) {
         const root = parseWorkspace(data);
         version = data.state_version;
+        revision = data.visible_revision || "";
         if (changes().length || editable().includes(document.activeElement) || workspace.dataset.preserveDraft === "true" || retained.size) {
           updateReadonly(root); pending = root; apply.hidden = false;
           status.textContent = "桌面有新情况，可见场景与结果已更新；正在填写的内容和光标保留。请核对后更新操作区再提交。";
         } else replaceWorkspace(root, false);
-      } else if (data.changed !== false || data.state_version !== version) throw new Error("invalid revision");
+      } else {
+        if (data.changed !== false || !Number.isSafeInteger(data.state_version) || data.state_version < version ||
+            (revision ? data.visible_revision !== revision : data.state_version !== version)) throw new Error("invalid revision");
+        // An invisible, effect-free peer prompt may advance the storage version.
+        // Keep the old form and its turn token; the server still validates both.
+        version = data.state_version;
+      }
       if (failures && data.changed === false) status.textContent = pending
         ? "连接已恢复；请核对新情况并更新操作区。原输入保留。"
         : "连接已恢复，当前没有新的可见结果。未提交内容仍在此页。";
