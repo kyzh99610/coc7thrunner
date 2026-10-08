@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+from urllib.parse import quote, urlencode
+
+
+CASE_HISTORY_PAGE_SIZE = 8
+OUTCOME_LABELS = {"resolved": "已解决", "partial": "部分解决", "failed": "未能解决", "abandoned": "暂时离开"}
+FINDING_LABELS = {
+    "partial_fail_forward": "部分发现／后续方向",
+    "no_new_information": "未取得新信息",
+    "private_to_investigator": "个人发现",
+    "shared_with_party": "共享发现",
+}
+
+
+def _clue_summary(value: Any, *, full_text: bool) -> str:
+    text = " ".join(str(value or "").split())
+    return text if full_text or len(text) <= 420 else text[:419].rstrip() + "…"
+
+
+def render_case_memory_cards(
+    history: list[dict[str, Any]], *, limit: int,
+    include_source_recap_link: bool, full_text: bool = False,
+) -> str:
+    cards = []
+    for memory in reversed(history[-limit:]):
+        clue_rows = "".join(
+            '<li>'
+            f'<span class="tag {"success" if clue.get("shared_with_party") else ""}">'
+            f'{"队伍共享" if clue.get("shared_with_party") else "个人记忆"}</span> '
+            f'<strong>{escape(str(clue.get("title") or "未命名线索"))}</strong> '
+            f'<span>{escape(_clue_summary(clue.get("summary"), full_text=full_text))}</span></li>'
+            for clue in memory.get("known_clues") or [] if isinstance(clue, dict)
+        )
+        findings = "".join(
+            '<li>'
+            f'<span class="tag">{escape(FINDING_LABELS.get(str(finding.get("outcome")), "已确认结果"))}</span> '
+            f'<span class="tag">{"队伍共享" if finding.get("shared_with_party") else "当时仅限部分调查员"}</span> '
+            f'<span>{escape(str(finding.get("summary") or ""))}</span></li>'
+            for finding in memory.get("investigation_findings") or [] if isinstance(finding, dict)
+        )
+        findings_section = (
+            '<h5>已确认的调查记录</h5>'
+            '<p class="helper">保留你当时可见的 Keeper 裁定；部分发现仍待核实，不等于完整线索。</p>'
+            f'<ul class="meta-list case-memory-findings">{findings}</ul>' if findings else ""
+        )
+        follow_up = str(memory.get("public_follow_up_hook") or "").strip()
+        source_id = str(memory.get("source_session_id") or "")
+        source_link = (
+            f'<a class="button-link ghost" href="/app/sessions/{quote(source_id, safe="")}/recap">查看该场公开回顾</a>'
+            if source_id and include_source_recap_link else ""
+        )
+        outcome = OUTCOME_LABELS.get(str(memory.get("outcome")), "Keeper 已收束")
+        cards.append(f"""
+          <article class="list-card case-memory-card">
+            <div class="list-head">
+              <h4>第 {escape(str(memory.get('campaign_sequence_number') or '—'))} 场 · {escape(str(memory.get('scenario_title') or '未命名案件'))}</h4>
+              <span class="tag">{escape(outcome)}</span>
+            </div>
+            <p><strong>{escape(str(memory.get('conclusion_title') or 'Keeper 已收束'))}</strong></p>
+            <p>{escape(str(memory.get('public_epilogue') or ''))}</p>
+            {f'<p class="meta-line"><strong>公开后续：</strong>{escape(follow_up)}</p>' if follow_up else ''}
+            <h5>该调查员在本场已知的线索</h5>
+            <ul class="meta-list case-memory-clues">{clue_rows or '<li>该场没有归档到此调查员名下的已知线索。</li>'}</ul>
+            {findings_section}{source_link}
+          </article>
+        """)
+    return "".join(cards)
+
+
+def _searchable_case_text(memory: dict[str, Any]) -> str:
+    # Search only the already-scoped archive, never the source scenario or snapshot.
+    values = [memory.get(key) for key in (
+        "scenario_title", "conclusion_title", "public_epilogue", "public_follow_up_hook",
+    )]
+    for clue in memory.get("known_clues") or []:
+        if isinstance(clue, dict):
+            values.extend((clue.get("title"), clue.get("summary")))
+    for finding in memory.get("investigation_findings") or []:
+        if isinstance(finding, dict):
+            values.append(finding.get("summary"))
+    return "\n".join(" ".join(str(value or "").split()) for value in values).casefold()
+
+
+def render_case_history_archive(
+    history: list[dict[str, Any]], *, base_href: str, query: str, page: int,
+    actor_options: list[tuple[str, str]] | None = None, selected_actor_id: str | None = None,
+) -> str:
+    query = " ".join(query.split())
+    matches = [memory for memory in history if not query or query.casefold() in _searchable_case_text(memory)]
+    page_count = max(1, (len(matches) + CASE_HISTORY_PAGE_SIZE - 1) // CASE_HISTORY_PAGE_SIZE)
+    selected_page = min(max(page, 1), page_count)
+    newest = list(reversed(matches))
+    start = (selected_page - 1) * CASE_HISTORY_PAGE_SIZE
+    items = newest[start:start + CASE_HISTORY_PAGE_SIZE]
+    # Stored history and the shared card renderer both use chronological input.
+    cards = render_case_memory_cards(list(reversed(items)), limit=CASE_HISTORY_PAGE_SIZE,
+                                     include_source_recap_link=False, full_text=True)
+    params = {"actor_id": selected_actor_id} if selected_actor_id is not None else {}
+    clear_href = base_href + ("?" + urlencode(params) if params else "")
+    actor_selector = ""
+    if actor_options is not None:
+        options = "".join(
+            f'<option value="{escape(actor_id, quote=True)}"{" selected" if actor_id == selected_actor_id else ""}>{escape(name)}</option>'
+            for actor_id, name in actor_options
+        )
+        actor_selector = f'<label>调查员<select name="actor_id">{options}</select></label>'
+    links = "".join(
+        f'<a class="button-link ghost" href="{escape(base_href + "?" + urlencode({**params, "q": query, "page": number}), quote=True)}#case-history-results">{label}</a>'
+        for label, number, available in (
+            ("较新的案件", selected_page - 1, selected_page > 1),
+            ("较早的案件", selected_page + 1, selected_page < page_count),
+        ) if available
+    )
+    empty = ("没有找到匹配的往期案件。试试剧本名称、线索标题或你记得的记录。" if query
+             else "还没有往期案件记录。Keeper 确认结案并创建下一场后，可在这里查阅。")
+    return f"""
+      <section class="surface">
+        <h2>查找往期案件</h2>
+        <p>按剧本、结局、已知线索或已确认的调查记录查找；不会搜索未获知的秘密。</p>
+        <form method="get" action="{escape(base_href, quote=True)}" class="form-grid">
+          {actor_selector}
+          <label>搜索已知案件<input type="search" name="q" value="{escape(query, quote=True)}" maxlength="120" placeholder="剧本、线索或调查记录"></label>
+          <div class="toolbar"><button type="submit">查找案件</button>
+            <a class="button-link ghost" href="{escape(clear_href, quote=True)}">清除搜索</a></div>
+        </form>
+      </section>
+      <section id="case-history-results" class="surface">
+        <div class="surface-header"><div><h2>往期案件记录</h2>
+          <p>保留当时已知的归档记录；不会改写当前案件的线索归属。</p></div>
+          <span class="tag">第 {selected_page} / {page_count} 页 · {len(matches)} 场</span></div>
+        <div class="card-list">{cards or f'<p class="empty" role="status">{empty}</p>'}</div>
+        <nav class="toolbar" aria-label="案件档案翻页">{links}</nav>
+      </section>
+    """

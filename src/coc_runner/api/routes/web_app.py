@@ -93,6 +93,10 @@ from coc_runner.api.web_investigator_navigation import (
     render_investigator_directory_sidebar, render_investigator_session_card,
     render_investigator_history, render_investigator_clues,
 )
+from coc_runner.api.web_case_memory import (
+    render_case_memory_cards as _render_case_memory_cards,
+    render_case_history_archive,
+)
 from coc_runner.application.session_continuity import deterministic_follow_up_session_id
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.api.keeper_operator_snapshot_panel import (
@@ -19891,6 +19895,7 @@ def _render_keeper_campaign_memory(snapshot: dict[str, Any]) -> str:
                 <span class="tag">{escape(str(len(history)))} 场</span>
               </div>
               <div class="card-list">{_render_case_memory_cards(history, limit=5, include_source_recap_link=True)}</div>
+              <a class="button-link ghost" href="/app/sessions/{quote(str(snapshot['session_id']), safe='')}/keeper/case-history?{urlencode({'actor_id': actor_id})}">查看全部往期案件（{len(history)} 场）</a>
             </article>
             """
         )
@@ -24640,79 +24645,9 @@ def _render_investigator_inventory_summary(
     """
 
 
-def _render_case_memory_cards(
-    history: list[dict[str, Any]],
-    *,
-    limit: int,
-    include_source_recap_link: bool,
-) -> str:
-    cards: list[str] = []
-    for memory in reversed(history[-limit:]):
-        known_clues = [
-            clue
-            for clue in memory.get("known_clues") or []
-            if isinstance(clue, dict)
-        ]
-        clue_rows = "".join(
-            f"""
-            <li>
-              <span class="tag {'success' if clue.get('shared_with_party') else ''}">{'队伍共享' if clue.get('shared_with_party') else '个人记忆'}</span>
-              <strong>{escape(str(clue.get('title') or '未命名线索'))}</strong>
-              <span>{escape(_excerpt(clue.get('summary'), limit=420))}</span>
-            </li>
-            """
-            for clue in known_clues
-        )
-        finding_labels = {
-            "partial_fail_forward": "部分发现／后续方向",
-            "no_new_information": "未取得新信息",
-            "private_to_investigator": "个人发现",
-            "shared_with_party": "共享发现",
-        }
-        finding_rows = "".join(
-            '<li>'
-            f'<span class="tag">{escape(finding_labels.get(str(finding.get("outcome")), "已确认结果"))}</span> '
-            f'<span class="tag">{"队伍共享" if finding.get("shared_with_party") else "当时仅限部分调查员"}</span> '
-            f'<span>{escape(str(finding.get("summary") or ""))}</span>'
-            '</li>'
-            for finding in memory.get("investigation_findings") or []
-            if isinstance(finding, dict)
-        )
-        findings_section = (
-            '<h5>已确认的调查记录</h5>'
-            '<p class="helper">保留你当时可见的 Keeper 裁定；部分发现仍待核实，不等于完整线索。</p>'
-            f'<ul class="meta-list case-memory-findings">{finding_rows}</ul>'
-            if finding_rows else ""
-        )
-        follow_up = str(memory.get("public_follow_up_hook") or "").strip()
-        source_session_id = str(memory.get("source_session_id") or "").strip()
-        source_link = (
-            f'<a class="button-link ghost" href="/app/sessions/{escape(source_session_id, quote=True)}/recap">查看该场公开回顾</a>'
-            if source_session_id and include_source_recap_link
-            else ""
-        )
-        cards.append(
-            f"""
-            <article class="list-card case-memory-card">
-              <div class="list-head">
-                <h4>第 {escape(str(memory.get('campaign_sequence_number') or '—'))} 场 · {escape(str(memory.get('scenario_title') or '未命名案件'))}</h4>
-                <span class="tag">{escape(str(memory.get('outcome') or 'keeper_confirmed'))}</span>
-              </div>
-              <p><strong>{escape(str(memory.get('conclusion_title') or 'Keeper 已收束'))}</strong></p>
-              <p>{escape(str(memory.get('public_epilogue') or ''))}</p>
-              {f'<p class="meta-line"><strong>公开后续：</strong>{escape(follow_up)}</p>' if follow_up else ''}
-              <h5>该调查员在本场已知的线索</h5>
-              <ul class="meta-list case-memory-clues">{clue_rows or '<li>该场没有归档到此调查员名下的已知线索。</li>'}</ul>
-              {findings_section}
-              {source_link}
-            </article>
-            """
-        )
-    return "".join(cards)
-
-
 def _render_investigator_case_memory(
     own_character_state: dict[str, Any],
+    *, archive_href: str | None = None,
 ) -> str:
     history = [
         memory
@@ -24727,6 +24662,7 @@ def _render_investigator_case_memory(
         <h3>往期案件记忆</h3>
         <p>保留你在结案时实际知道的公开与个人线索，以及已确认的调查记录；不会带入其他调查员的私密发现。</p>
         <div class="card-list">{_render_case_memory_cards(history, limit=8, include_source_recap_link=False)}</div>
+        {f'<a class="button-link ghost" href="{escape(archive_href, quote=True)}">查看全部往期案件（{len(history)} 场）</a>' if archive_href else ''}
         <p class="helper">这些记录不会把旧 clue ID 或旧场景状态写进新案件，也不会自动改变当前线索归属。</p>
       </article>
     """
@@ -24990,7 +24926,7 @@ def _render_investigator_first_turn_human_surface(
           {_render_investigator_turn_status(view, viewer_id=viewer_id)}
           {_render_investigator_financial_summary(own_character_state)}
           {_render_investigator_inventory_summary(own_character_state)}
-          {_render_investigator_case_memory(own_character_state)}
+          {_render_investigator_case_memory(own_character_state, archive_href=investigator_href(session_id, viewer_id) + '/case-history')}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -30245,6 +30181,79 @@ def web_app_investigator_workspace(
     )
 
 
+def _case_history_response(
+    *, title: str, sidebar: str, body: str, status_code: int = 200,
+) -> HTMLResponse:
+    response = render_web_app_shell(title=title, sidebar_html=sidebar, body_html=body, status_code=status_code)
+    response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
+    return response
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/case-history", response_class=HTMLResponse)
+def web_app_investigator_case_history(
+    session_id: str, viewer_id: str,
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1, le=999999),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        view = _load_investigator_web_view(service, session_id, viewer_id)
+    except (LookupError, ValueError, PermissionError) as exc:
+        return _case_history_response(
+            title="案件档案不可用", sidebar=render_investigator_directory_sidebar(),
+            body=_page_head(eyebrow="往期案件", title="无法打开此角色的案件档案",
+                            summary="请从自己的会话入口进入，或向主持人核对角色加入码。",
+                            actions=[("我的会话", "/app/sessions", "ghost")]),
+            status_code=_exception_status_code(exc),
+        )
+    workspace = investigator_href(session_id, viewer_id)
+    own = next(person for person in view["participants"] if person["actor_id"] == viewer_id)
+    history = (view.get("own_character_state") or {}).get("case_memory_history") or []
+    return _case_history_response(
+        title=f"{own['display_name']} - 往期案件",
+        sidebar=render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=view, active_section="case-history"),
+        body=_page_head(eyebrow="我的案件档案", title=f"{own['display_name']} 的往期案件",
+                        summary="查阅你当时已经获知的线索和 Keeper 已确认的调查记录，不包含其他角色的私密发现。",
+                        actions=[("继续我的调查", workspace, ""), ("本局回顾", workspace + "/recap", "ghost")])
+             + render_case_history_archive(history, base_href=workspace + "/case-history", query=q, page=page),
+    )
+
+
+@router.get("/sessions/{session_id}/keeper/case-history", response_class=HTMLResponse)
+def web_app_keeper_case_history(
+    session_id: str, actor_id: str | None = Query(default=None, max_length=80),
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1, le=999999),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        snapshot = service.snapshot_session(session_id)
+        people = _human_investigators(snapshot["participants"], keeper_id=snapshot.get("keeper_id"))
+        options = [(str(person["actor_id"]), str(person["display_name"])) for person in people]
+        if actor_id is not None and actor_id not in {key for key, _ in options}:
+            raise ValueError("请选择本局调查员。")
+        selected = actor_id if actor_id is not None else options[0][0] if options else None
+        history = ((snapshot.get("character_states") or {}).get(selected) or {}).get("case_memory_history") or []
+    except (LookupError, ValueError) as exc:
+        return _case_history_response(
+            title="案件档案不可用", sidebar=_render_sidebar(active_section="keeper"),
+            body=_page_head(eyebrow="Keeper 案件档案", title="无法打开案件档案",
+                            summary="请核对会话和调查员，从本局主持台重新进入。",
+                            actions=[("我的会话", "/app/sessions", "ghost")]),
+            status_code=_exception_status_code(exc),
+        )
+    base = f"/app/sessions/{quote(session_id, safe='')}/keeper"
+    return _case_history_response(
+        title="Keeper - 往期案件",
+        sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
+        body=_page_head(eyebrow="Keeper 案件档案", title="调查员往期案件",
+                        summary="按调查员分别查阅当时已知的记录；个人记忆不可当作全队已经获知的信息。",
+                        actions=[("返回主持台", base, "")])
+             + render_case_history_archive(history, base_href=base + "/case-history", query=q, page=page,
+                                           actor_options=options, selected_actor_id=selected),
+    )
+
+
 @router.get("/sessions/{session_id}/investigator/{viewer_id}/recap", response_class=HTMLResponse)
 def web_app_investigator_recap(
     session_id: str,
@@ -30280,7 +30289,7 @@ def web_app_investigator_recap(
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + render_investigator_clues(clues)
-        + _render_investigator_case_memory(view.get("own_character_state") or {})
+        + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
         + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
         + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page)
     )

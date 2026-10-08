@@ -24,6 +24,7 @@ def render_investigator_sidebar(
         ("我的会话", "/app/sessions", "sessions"),
         ("我的调查员", workspace, "investigator"),
         ("我的调查回顾", workspace + "/recap", "recap"),
+        ("往期案件", workspace + "/case-history", "case-history"),
         ("已知线索", workspace + "/recap#investigator-recap-clues", "clues"),
     ]
     nav = "".join(
