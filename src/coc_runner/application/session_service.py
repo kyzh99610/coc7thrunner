@@ -12,6 +12,7 @@ from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, withdrawn_player_action_ids,
+    declaration_attendance_block_reason,
 )
 
 from coc_runner.domain.investigator_location import (
@@ -3944,6 +3945,10 @@ class SessionService:
         )
         try:
             action_type = str(request.structured_action.get("type") or "").strip()
+            if participant.kind == ParticipantKind.HUMAN and action_type == "free_text_action":
+                blocked = declaration_attendance_block_reason(session, request.actor_id)
+                if blocked:
+                    raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:

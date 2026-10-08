@@ -11,6 +11,13 @@ if TYPE_CHECKING:
 PLAYER_DECLARATION_WITHDRAWAL = "player_declaration_withdrawal"
 
 
+def declaration_attendance_block_reason(session: SessionState, actor_id: str) -> str | None:
+    attendance = session.participant_attendance.get(actor_id)
+    if attendance is not None and attendance.status == "absent":
+        return "你当前暂时缺席，不能提交新的调查声明；请先让 Keeper 恢复你的在场状态。"
+    return None
+
+
 class PlayerDeclarationWithdrawalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

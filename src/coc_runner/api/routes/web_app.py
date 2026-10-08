@@ -47,6 +47,7 @@ from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPrompt
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
 )
+from coc_runner.api.web_investigator_next_action import render_active_investigator_next_action
 
 import json
 import os
@@ -24039,6 +24040,8 @@ def _fog_harbor_investigator_action_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    if ((view.get("participant_attendance") or {}).get(viewer_id) or {}).get("status") == "absent":
+        return "你当前暂时缺席，不能提交新的调查声明；请先让 Keeper 恢复你的在场状态。"
     scenario = view.get("scenario") or {}
     if scenario.get("scenario_id") != FOG_HARBOR_SCENARIO_ID:
         turn_status = view.get("player_turn_status") or {}
@@ -24651,6 +24654,7 @@ def _render_investigator_first_turn_human_surface(
     session_id: str,
     viewer_id: str,
     view: dict[str, Any],
+    active_next_action: str | None = None,
 ) -> str:
     participants = [
         item
@@ -24740,15 +24744,11 @@ def _render_investigator_first_turn_human_surface(
           </article>
         """
     else:
-        next_action_card = """
-          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
-            <p class="eyebrow">下一步行动</p>
-            <h3>声明下一步行动</h3>
-            <p>描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。</p>
-            <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
-            <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
-          </article>
-        """
+        next_action_card = active_next_action or render_active_investigator_next_action(
+            viewer_id=viewer_id,
+            view=view,
+            action_block_reason=_fog_harbor_investigator_action_block_reason(view, viewer_id=viewer_id),
+        )
     return f"""
       <section id="investigator-first-turn-surface" class="surface investigator-first-turn-surface">
         <div class="surface-header">
@@ -25006,6 +25006,20 @@ def _render_investigator_workspace_page(
         visible_authoritative_actions,
         finalized_receipt_ids=set((view.get("player_turn_status") or {}).get("blocked_rule_check_receipt_ids") or []),
     )
+    requested_checks: list[tuple[str, str]] = []
+    if view.get("own_san_int_opportunities"):
+        requested_checks.append(("理智冲击后的智力检定", "#investigator-san-int"))
+    if pending_san_check_prompt is not None:
+        requested_checks.append(("查看并执行理智检定", "#investigator-sanity-check"))
+    if pending_combined_skill_check_prompt is not None:
+        requested_checks.append(("查看并执行组合技能检定", "#investigator-combined-check"))
+    if pending_opposed_check_prompt is not None:
+        requested_checks.append(("查看并执行对抗检定", "#investigator-opposed-check"))
+    if any(
+        (prompt.get("structured_action") or {}).get("target_actor_id") == viewer_id
+        for prompt in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []
+    ):
+        requested_checks.append(("查看并执行指定检定", "#investigator-requested-checks"))
     clue_share_workflow = _clue_share_workflow_payloads(
         visible_authoritative_actions
     )
@@ -25053,6 +25067,11 @@ def _render_investigator_workspace_page(
             session_id=session_id,
             viewer_id=viewer_id,
             view=view,
+            active_next_action=render_active_investigator_next_action(
+                viewer_id=viewer_id, view=view,
+                action_block_reason=_fog_harbor_investigator_action_block_reason(view, viewer_id=viewer_id),
+                requested_checks=requested_checks, push_workflow=push_check_workflow,
+            ),
         )
         + _render_investigator_location_states(view)
         + '</div>'
@@ -25154,7 +25173,7 @@ def _render_investigator_workspace_page(
                       ),
                   )}
                 </article>
-                <article class="list-card">
+                <article id="investigator-combined-check" class="list-card">
                   <h3>组合技能检定</h3>
                   {_render_investigator_combined_skill_form(
                       session_id=session_id,
@@ -25176,7 +25195,7 @@ def _render_investigator_workspace_page(
                       pending_prompt=pending_combined_skill_check_prompt,
                   )}
                 </article>
-                <article class="list-card">
+                <article id="investigator-opposed-check" class="list-card">
                   <h3>对抗检定</h3>
                   {_render_investigator_opposed_check_form(
                       session_id=session_id,
@@ -25220,7 +25239,7 @@ def _render_investigator_workspace_page(
                       ),
                   )}
                 </article>
-                <article class="list-card">
+                <article id="investigator-sanity-check" class="list-card">
                   <h3>理智检定</h3>
                   {render_sanity_condition(own_character_state.get('sanity_condition'))}
                   {render_sanity_treatment(own_character_state.get('sanity_treatment'))}
@@ -25261,7 +25280,7 @@ def _render_investigator_workspace_page(
                 </div>
               </div>
               <div class="surface-grid">
-                <article class="list-card">
+                <article id="investigator-combat-controls" class="list-card">
                   <h3>Keeper 监督战斗</h3>
                   {_render_investigator_supervised_combat_controls(session_id=session_id, viewer_id=viewer_id, view=view, participant=participant, own_character_state=own_character_state, session_status=session_status)}
                 </article>

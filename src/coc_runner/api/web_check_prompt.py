@@ -77,7 +77,7 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
             <input type="hidden" name="check_prompt_action_id" value="{escape(prompt["action_id"], quote=True)}">
             <button type="submit"{disabled}>执行指定检定</button>
           </form></article>''')
-    return ''.join(parts)
+    return '<div id="investigator-requested-checks">' + ''.join(parts) + '</div>'
 
 
 def required_difficulty_copy(structured: dict[str, Any]) -> str:
