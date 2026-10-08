@@ -93,6 +93,12 @@ from coc_runner.api.web_investigator_navigation import (
     render_investigator_directory_sidebar, render_investigator_session_card,
     render_investigator_history, render_investigator_clues,
 )
+from coc_runner.api.web_world_memory import (
+    WORLD_HISTORY_PAGE_SIZE,
+    location_access_label as _location_access_label,
+    render_world_history_archive,
+    render_world_memory_cards,
+)
 from coc_runner.api.web_case_memory import (
     render_case_memory_cards as _render_case_memory_cards,
     render_case_history_archive,
@@ -14841,14 +14847,6 @@ def _render_keeper_npc_social_resolution_controls(
     """
 
 
-def _location_access_label(value: object) -> str:
-    return {
-        LocationAccessState.UNKNOWN.value: "尚未裁定",
-        LocationAccessState.OPEN.value: "可进入",
-        LocationAccessState.RESTRICTED.value: "受限",
-        LocationAccessState.CLOSED.value: "关闭",
-        LocationAccessState.DESTROYED.value: "已毁",
-    }.get(str(value or ""), str(value or "尚未裁定"))
 
 
 def _render_keeper_location_state_controls(
@@ -19926,136 +19924,7 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
     if not history:
         return ""
 
-    cards: list[str] = []
-    for memory in reversed(history[-5:]):
-        npc_rows: list[str] = []
-        for npc in memory.get("npc_memories") or []:
-            if not isinstance(npc, dict):
-                continue
-            role = str(npc.get("role") or "身份未记录")
-            location = str(npc.get("final_scene_title") or "最终地点未记录")
-            tags = [str(value) for value in npc.get("state_tags") or []]
-            hit_points = ""
-            if npc.get("current_hit_points") is not None:
-                hit_points = (
-                    f" · HP {escape(str(npc.get('current_hit_points')))}"
-                    f"/{escape(str(npc.get('max_hit_points') or '?'))}"
-                )
-            note_rows = "".join(
-                f"<li>{escape(str(note))}</li>"
-                for note in npc.get("keeper_notes") or []
-            )
-            npc_rows.append(
-                f"""
-                <li class="world-memory-row">
-                  <strong>{escape(str(npc.get('name') or '未命名 NPC'))}</strong>
-                  <span> · {escape(role)} · {escape(str(npc.get('final_stance') or 'neutral'))}</span>
-                  <span> · {escape(location)}{hit_points}</span>
-                  {f'<p class="meta-line">状态标签：{escape("、".join(tags))}</p>' if tags else ''}
-                  {f'<details><summary>Keeper-only 备注</summary><ul class="meta-list">{note_rows}</ul></details>' if note_rows else ''}
-                </li>
-                """
-            )
-
-        location_rows: list[str] = []
-        for location in memory.get("location_memories") or []:
-            if not isinstance(location, dict):
-                continue
-            note_rows = "".join(
-                f"<li>{escape(str(note))}</li>"
-                for note in [
-                    *(location.get("keeper_notes") or []),
-                    *(location.get("runtime_notes") or []),
-                ]
-            )
-            structured_condition = str(location.get("keeper_condition") or "")
-            public_summary = str(location.get("public_summary") or "")
-            access_state = str(location.get("access_state") or "")
-            location_rows.append(
-                f"""
-                <li class="world-memory-row">
-                  <strong>{escape(str(location.get('title') or '未命名地点'))}</strong>
-                  <span> · {escape(str(location.get('final_status') or 'unknown'))}</span>
-                  <span> · 进入 {escape(str(location.get('entry_count') or 0))} 次</span>
-                  {'<span class="tag">结案时所在</span>' if location.get('was_current') else ''}
-                  {f'<p class="meta-line">结构化状况：{escape(_location_access_label(access_state))} · {escape(structured_condition)}</p>' if structured_condition else ''}
-                  {f'<p class="meta-line">调查员公开摘要：{escape(public_summary)}</p>' if public_summary else ''}
-                  {f'<details><summary>Keeper-only 地点备注</summary><ul class="meta-list">{note_rows}</ul></details>' if note_rows else ''}
-                </li>
-                """
-            )
-
-        thread_rows: list[str] = []
-        for thread in memory.get("unresolved_threads") or []:
-            if not isinstance(thread, dict):
-                continue
-            source_label = str(
-                thread.get("source_scene_title")
-                or thread.get("source_beat_title")
-                or "来源未标注"
-            )
-            thread_rows.append(
-                f"""
-                <li class="world-memory-row">
-                  <strong>{escape(str(thread.get('text') or '未命名未解事项'))}</strong>
-                  <span> · {escape(str(thread.get('status') or 'active'))}</span>
-                  <span> · {escape(source_label)}</span>
-                  <span class="tag {'success' if thread.get('public_to_investigators') else 'warn'}">
-                    {'调查员公开' if thread.get('public_to_investigators') else 'Keeper-only'}
-                  </span>
-                </li>
-                """
-            )
-
-        if memory.get("world_time_configured"):
-            archived_world_time = format_world_time(
-                game_day=int(memory.get("final_world_day") or 1),
-                minute_of_day=int(memory.get("final_minute_of_day") or 0),
-            )
-            archived_time_reason = str(
-                memory.get("final_world_time_reason") or "未记录公开说明"
-            )
-            world_time_summary = (
-                f"世界时间：{escape(archived_world_time)} · 前案本场累计 "
-                f"{escape(format_elapsed_minutes(int(memory.get('elapsed_minutes_total') or 0)))}"
-                f" · {escape(archived_time_reason)}"
-            )
-        else:
-            world_time_summary = "世界时间：时钟未设置（未自动推断）"
-
-        cards.append(
-            f"""
-            <article class="list-card keeper-world-memory-case">
-              <div class="list-head">
-                <div>
-                  <p class="eyebrow">第 {escape(str(memory.get('campaign_sequence_number') or '?'))} 场归档</p>
-                  <h3>{escape(str(memory.get('scenario_title') or '前案'))}</h3>
-                  <p>{escape(str(memory.get('conclusion_title') or 'Keeper 已收束'))}</p>
-                </div>
-                <span class="tag">{escape(str(memory.get('outcome') or 'resolved'))}</span>
-              </div>
-              <ul class="meta-list">
-                <li>结案地点：{escape(str(memory.get('final_scene_title') or '未记录'))}</li>
-                <li>{world_time_summary}</li>
-              </ul>
-              <h4>NPC 最终状态</h4>
-              <ul class="meta-list">{''.join(npc_rows) or '<li>没有归档到发生过变化的 NPC。</li>'}</ul>
-              <h4>到访地点状态</h4>
-              <ul class="meta-list">{''.join(location_rows) or '<li>没有归档到到访地点。</li>'}</ul>
-              <h4>未解事项</h4>
-              <ul class="meta-list">{''.join(thread_rows) or '<li>结案时没有仍处于可行动状态的目标。</li>'}</ul>
-              <details>
-                <summary>来源与归档边界</summary>
-                <ul class="meta-list">
-                  <li>{escape(str(memory.get('rules_reference') or ''))}</li>
-                  <li>{escape(str(memory.get('character_sheet_reference') or ''))}</li>
-                  <li>source session：<code>{escape(str(memory.get('source_session_id') or ''))}</code></li>
-                </ul>
-              </details>
-            </article>
-            """
-        )
-
+    cards = render_world_memory_cards(history, limit=WORLD_HISTORY_PAGE_SIZE)
     return f"""
       <section id="keeper-campaign-world-memory" class="surface">
         <div class="surface-header">
@@ -20066,7 +19935,8 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
           </div>
           <span class="tag warn">仅作 Keeper 参考</span>
         </div>
-        <div class="card-list">{''.join(cards)}</div>
+        <p><a class="button-link ghost" href="/app/sessions/{quote(str(snapshot.get('session_id') or ''), safe='')}/keeper/world-history">查看全部世界交接（{len(history)} 场）</a></p>
+        <div class="card-list">{cards}</div>
         <div class="callout warning">
           <strong>不会自动套用到当前案件</strong>
           <p>这些是结案时冻结的只读交接摘要，不是当前 canonical truth；任何复现人物、地点或后果仍需 Keeper 在新场明确确认。</p>
@@ -30181,7 +30051,7 @@ def web_app_investigator_workspace(
     )
 
 
-def _case_history_response(
+def _history_archive_response(
     *, title: str, sidebar: str, body: str, status_code: int = 200,
 ) -> HTMLResponse:
     response = render_web_app_shell(title=title, sidebar_html=sidebar, body_html=body, status_code=status_code)
@@ -30199,7 +30069,7 @@ def web_app_investigator_case_history(
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
     except (LookupError, ValueError, PermissionError) as exc:
-        return _case_history_response(
+        return _history_archive_response(
             title="案件档案不可用", sidebar=render_investigator_directory_sidebar(),
             body=_page_head(eyebrow="往期案件", title="无法打开此角色的案件档案",
                             summary="请从自己的会话入口进入，或向主持人核对角色加入码。",
@@ -30209,7 +30079,7 @@ def web_app_investigator_case_history(
     workspace = investigator_href(session_id, viewer_id)
     own = next(person for person in view["participants"] if person["actor_id"] == viewer_id)
     history = (view.get("own_character_state") or {}).get("case_memory_history") or []
-    return _case_history_response(
+    return _history_archive_response(
         title=f"{own['display_name']} - 往期案件",
         sidebar=render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=view, active_section="case-history"),
         body=_page_head(eyebrow="我的案件档案", title=f"{own['display_name']} 的往期案件",
@@ -30235,7 +30105,7 @@ def web_app_keeper_case_history(
         selected = actor_id if actor_id is not None else options[0][0] if options else None
         history = ((snapshot.get("character_states") or {}).get(selected) or {}).get("case_memory_history") or []
     except (LookupError, ValueError) as exc:
-        return _case_history_response(
+        return _history_archive_response(
             title="案件档案不可用", sidebar=_render_sidebar(active_section="keeper"),
             body=_page_head(eyebrow="Keeper 案件档案", title="无法打开案件档案",
                             summary="请核对会话和调查员，从本局主持台重新进入。",
@@ -30243,7 +30113,7 @@ def web_app_keeper_case_history(
             status_code=_exception_status_code(exc),
         )
     base = f"/app/sessions/{quote(session_id, safe='')}/keeper"
-    return _case_history_response(
+    return _history_archive_response(
         title="Keeper - 往期案件",
         sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body=_page_head(eyebrow="Keeper 案件档案", title="调查员往期案件",
@@ -30251,6 +30121,35 @@ def web_app_keeper_case_history(
                         actions=[("返回主持台", base, "")])
              + render_case_history_archive(history, base_href=base + "/case-history", query=q, page=page,
                                            actor_options=options, selected_actor_id=selected),
+    )
+
+
+@router.get("/sessions/{session_id}/keeper/world-history", response_class=HTMLResponse)
+def web_app_keeper_world_history(
+    session_id: str,
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1, le=999999),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except LookupError as exc:
+        return _history_archive_response(
+            title="世界交接不可用", sidebar=_render_sidebar(active_section="keeper"),
+            body=_page_head(eyebrow="Keeper 世界交接", title="无法打开世界交接档案",
+                            summary="请核对会话，从本局主持台重新进入。",
+                            actions=[("我的会话", "/app/sessions", "ghost")]),
+            status_code=_exception_status_code(exc),
+        )
+    base = f"/app/sessions/{quote(session_id, safe='')}/keeper"
+    return _history_archive_response(
+        title="Keeper - 前案世界交接",
+        sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
+        body=_page_head(eyebrow="Keeper 世界交接", title="前案世界交接档案",
+                        summary="查阅历次结案的 NPC、地点和未解事项；这是主持人的历史参考，不代表调查员已经获知。",
+                        actions=[("返回主持台", base + "#keeper-campaign-world-memory", "")])
+             + render_world_history_archive(snapshot.get("campaign_world_memory_history") or [],
+                                            base_href=base + "/world-history", query=q, page=page),
     )
 
 
