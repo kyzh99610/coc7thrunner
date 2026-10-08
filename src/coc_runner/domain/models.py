@@ -7508,6 +7508,7 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
     outcome: ClueDiscoveryOutcomeKind
     result_narration: str = Field(min_length=1, max_length=600)
     resolution_confirmed: bool
+    audience_expansion_confirmed: bool = False
 
     @field_validator(
         "source_player_action_id",

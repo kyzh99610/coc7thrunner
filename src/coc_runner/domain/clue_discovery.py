@@ -17,6 +17,11 @@ class ClueDiscoveryOutcomeKind(StrEnum):
     NO_NEW_INFORMATION = "no_new_information"
 
 
+def clue_discovery_available(status: str) -> bool:
+    """Incomplete evidence remains investigable through a new reviewed action."""
+    return status in {"undiscovered", "partially_understood"}
+
+
 def clue_discovery_outcome_allowed(
     *,
     outcome: ClueDiscoveryOutcomeKind,

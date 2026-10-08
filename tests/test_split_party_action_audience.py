@@ -369,6 +369,7 @@ def test_split_party_clue_ruling_keeps_non_share_result_local(
         clue_id=clues.CORE_CLUE_ID,
         outcome="shared_with_party",
         narration=shared_text,
+        audience_expansion_confirmed=True,
     )
     assert shared.status_code == 201, shared.text
     assert shared.json()["authoritative_event"]["visibility_scope"] == "public"

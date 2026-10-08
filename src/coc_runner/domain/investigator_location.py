@@ -7,6 +7,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalVisibilityScope,
     NpcRuntimeState,
 )
+from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.models import (
     AuthoritativeAction, ParticipantAttendanceStatus, SceneState, SessionState, VisibilityScope,
 )
@@ -60,6 +61,25 @@ def scene_event_audience(session: SessionState) -> SceneEventAudience:
     if len(witnesses) == len(session.participants):
         return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
     return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": witnesses}
+
+
+def clue_discovery_audience(
+    source_action: AuthoritativeAction,
+    outcome: ClueDiscoveryOutcomeKind,
+    *,
+    audience_expansion_confirmed: bool = False,
+) -> SceneEventAudience:
+    """Keep investigation results scoped unless the Keeper explicitly publishes them."""
+    if outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
+        if source_action.visibility_scope != VisibilityScope.PUBLIC and not audience_expansion_confirmed:
+            raise ValueError("clue_discovery_audience_expansion_unconfirmed")
+        return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
+    if outcome == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR:
+        return {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "visible_to": [source_action.actor_id]}
+    return {
+        "visibility_scope": source_action.visibility_scope,
+        "visible_to": list(source_action.visible_to),
+    }
 
 
 def npc_interaction_audience(

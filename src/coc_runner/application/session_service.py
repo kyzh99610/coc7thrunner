@@ -15,6 +15,7 @@ from coc_runner.domain.player_declaration import (
 )
 
 from coc_runner.domain.investigator_location import (
+    clue_discovery_audience,
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     present_investigators_at_scene,
     scene_event_audience,
@@ -691,6 +692,7 @@ from coc_runner.domain.clue_discovery import (
     COC7_CLUE_DISCOVERY_RULE_REFERENCE,
     COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
     ClueDiscoveryOutcomeKind,
+    clue_discovery_available,
     clue_discovery_outcome_allowed,
 )
 from coc_runner.domain.npc_social import (
@@ -23589,13 +23591,21 @@ class SessionService:
                         effective_language,
                     )
                 )
-            if source_action.visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
+            if source_action.visibility_scope not in {
+                VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET, VisibilityScope.INVESTIGATOR_PRIVATE,
+            }:
                 raise ValueError(
-                    self._message(
-                        "keeper_clue_discovery_source_not_public",
-                        effective_language,
-                    )
+                    self._message("keeper_clue_discovery_source_not_public", effective_language)
                 )
+            try:
+                audience = clue_discovery_audience(
+                    source_action, request.outcome,
+                    audience_expansion_confirmed=request.audience_expansion_confirmed,
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    self._message("keeper_clue_discovery_audience_expansion_unconfirmed", effective_language)
+                ) from exc
             if request.source_player_action_id in set(
                 turn_batch.pending_draft_source_ids
             ):
@@ -23658,7 +23668,7 @@ class SessionService:
                 raise LookupError(
                     self._message("clue_not_found", effective_language, clue_ref=clue_id)
                 )
-            if clue.status != ClueProgressState.UNDISCOVERED:
+            if not clue_discovery_available(clue.status.value):
                 raise ValueError(
                     self._message(
                         "keeper_clue_discovery_clue_unavailable",
@@ -23826,6 +23836,7 @@ class SessionService:
                     "type": KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
                     "control_type": "resolve_clue_discovery",
                     "resolves_player_actions": True,
+                    "audience_expansion_confirmed": request.audience_expansion_confirmed,
                     "source_player_action_ids": [source_action.action_id],
                     "rule_check_receipt_action_id": receipt.action_id,
                     "source_actor_id": source_action.actor_id,
@@ -23873,19 +23884,8 @@ class SessionService:
                 language=effective_language,
                 current_time=current_time,
             )
-            private_result = (
-                request.outcome
-                == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR
-            )
-            if private_result:
-                authoritative_event.visibility_scope = VisibilityScope.INVESTIGATOR_PRIVATE
-                authoritative_event.visible_to = [source_action.actor_id]
-            elif request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
-                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
-                authoritative_event.visible_to = []
-            else:
-                authoritative_event.visibility_scope = source_action.visibility_scope
-                authoritative_event.visible_to = list(source_action.visible_to)
+            authoritative_event.visibility_scope = audience["visibility_scope"]
+            authoritative_event.visible_to = audience["visible_to"]
             authoritative_event.text = event_text
             visible_payload: dict[str, Any] = {
                 "type": KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
@@ -33904,12 +33904,13 @@ class SessionService:
             "keeper_clue_discovery_unconfirmed": "请先明确确认这次线索发现裁定。",
             "keeper_clue_discovery_already_resolved": "这条调查员声明已经完成线索裁定，不能重复应用。",
             "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定公开或同地点小组可见的调查员声明；私密行动请使用 Keeper 叙事。",
+            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定调查员的公开、小组或本人私密声明。",
+            "keeper_clue_discovery_audience_expansion_unconfirmed": "这条声明只在局部小组或本人可见；公开线索结果前，请单独明确确认扩大到全桌。",
             "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
             "keeper_clue_discovery_check_required": "线索裁定必须绑定技能、组合技能或属性检定回执。",
             "keeper_clue_discovery_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定线索。",
-            "keeper_clue_discovery_clue_unavailable": "线索“{title}”已经进入发现流程；请使用现有线索公开或分享控件继续处理。",
+            "keeper_clue_discovery_clue_unavailable": "线索“{title}”已经完整发现；请使用现有线索公开或分享控件继续处理。",
             "keeper_clue_discovery_wrong_scene": "这条线索不属于当前场景，不能绑定为本次调查结果。",
             "keeper_clue_discovery_core_fail_forward_required": "失败的核心线索检定不能裁定为完全没有新信息；请选择部分 fail-forward、仅行动者发现或全桌公开。",
             "keeper_clue_discovery_partial_unsupported": "这条线索没有 fail-forward 或替代发现路径，不能裁定为部分 fail-forward。",
@@ -34476,12 +34477,13 @@ class SessionService:
             "keeper_clue_discovery_unconfirmed": "Explicitly confirm this clue discovery ruling first.",
             "keeper_clue_discovery_already_resolved": "This investigator declaration already has a clue ruling and cannot be applied twice.",
             "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_clue_discovery_source_not_public": "Clue rulings may only resolve public or local-group investigator declarations; use Keeper narration for private actions.",
+            "keeper_clue_discovery_source_not_public": "Clue rulings require public, group or self-private investigator declarations.",
+            "keeper_clue_discovery_audience_expansion_unconfirmed": "This declaration is group-scoped or private; separately confirm publishing the clue result to the whole table.",
             "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
             "keeper_clue_discovery_check_required": "Clue rulings require a skill, combined-skill, or attribute check receipt.",
             "keeper_clue_discovery_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the clue.",
-            "keeper_clue_discovery_clue_unavailable": "Clue {title} has already entered discovery; continue with the existing clue reveal or sharing controls.",
+            "keeper_clue_discovery_clue_unavailable": "Clue {title} is already fully discovered; continue with the existing clue reveal or sharing controls.",
             "keeper_clue_discovery_wrong_scene": "This clue does not belong to the current scene and cannot be bound to this investigation result.",
             "keeper_clue_discovery_core_fail_forward_required": "A failed core-clue check cannot result in no new information; choose partial fail-forward, private discovery, or party discovery.",
             "keeper_clue_discovery_partial_unsupported": "This clue has no fail-forward or alternate discovery path and cannot use a partial fail-forward ruling.",

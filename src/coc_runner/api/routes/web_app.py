@@ -234,6 +234,7 @@ from coc_runner.domain.clue_discovery import (
     COC7_CLUE_DISCOVERY_RULE_REFERENCE,
     COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
     ClueDiscoveryOutcomeKind,
+    clue_discovery_available,
 )
 from coc_runner.domain.character_creation import (
     INVESTIGATOR_FINANCIAL_ERA_LABELS,
@@ -14333,6 +14334,7 @@ def _clue_discovery_outcome_options(
     *,
     clue: dict[str, Any],
     check_succeeded: bool,
+    selected_outcome: str = "",
 ) -> str:
     labels = {
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY: "完整发现并公开给全桌",
@@ -14349,7 +14351,8 @@ def _clue_discovery_outcome_options(
     if not (bool(clue.get("core_clue_flag")) and not check_succeeded):
         outcomes.append(ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION)
     return '<option value="">请选择结果与可见范围</option>' + "".join(
-        f'<option value="{escape(outcome.value, quote=True)}">'
+        f'<option value="{escape(outcome.value, quote=True)}"'
+        f'{" selected" if selected_outcome == outcome.value else ""}>'
         f"{escape(labels[outcome])}</option>"
         for outcome in outcomes
     )
@@ -14385,6 +14388,7 @@ def _render_keeper_clue_discovery_resolution_controls(
     session_id: str,
     snapshot: dict[str, Any],
     push_check_workflow: dict[str, list[dict[str, Any]]],
+    working_copy: Mapping[str, str] | None = None,
 ) -> str:
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
@@ -14415,26 +14419,6 @@ def _render_keeper_clue_discovery_resolution_controls(
     }
     scenario = snapshot.get("scenario") or {}
     current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
-    current_scene_clue_ids = {
-        str(clue_id)
-        for scene in scenario.get("scenes") or []
-        if isinstance(scene, dict) and str(scene.get("scene_id") or "") == current_scene_id
-        for clue_id in scene.get("linked_clue_ids") or []
-        if str(clue_id)
-    }
-    eligible_clues = [
-        clue
-        for clue in scenario.get("clues") or []
-        if isinstance(clue, dict)
-        and str(clue.get("clue_id") or "") in current_scene_clue_ids
-        and str(clue.get("status") or "undiscovered") == "undiscovered"
-    ]
-    eligible_clues.sort(
-        key=lambda clue: (
-            not bool(clue.get("core_clue_flag")),
-            str(clue.get("title") or clue.get("clue_id") or ""),
-        )
-    )
 
     cards: list[str] = []
     for receipt in turn_status.get("rule_check_receipts") or []:
@@ -14451,13 +14435,48 @@ def _render_keeper_clue_discovery_resolution_controls(
         source_action = pending_action_by_id.get(source_action_id)
         if (
             source_action is None
-            or source_action.get("visibility_scope") not in {"public", "shared_subset"}
+            or source_action.get("visibility_scope") not in {"public", "shared_subset", "investigator_private"}
             or source_action_id in pending_draft_source_ids
         ):
             continue
         actor_id = str(source_action.get("actor_id") or "")
         actor_name = str(
             (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
+        )
+        actor_scene = (
+            (snapshot.get("investigator_scenes") or {}).get(actor_id)
+            or snapshot.get("current_scene")
+            or {}
+        )
+        actor_scene_id = str(actor_scene.get("scene_id") or current_scene_id)
+        actor_scene_clue_ids = {
+            str(clue_id)
+            for scene in scenario.get("scenes") or []
+            if isinstance(scene, dict) and str(scene.get("scene_id") or "") == actor_scene_id
+            for clue_id in scene.get("linked_clue_ids") or []
+            if str(clue_id)
+        }
+        eligible_clues = sorted(
+            (
+                clue for clue in scenario.get("clues") or []
+                if isinstance(clue, dict)
+                and str(clue.get("clue_id") or "") in actor_scene_clue_ids
+                and clue_discovery_available(str(clue.get("status") or "undiscovered"))
+            ),
+            key=lambda clue: (
+                not bool(clue.get("core_clue_flag")),
+                str(clue.get("title") or clue.get("clue_id") or ""),
+            ),
+        )
+        expansion_control = (
+            '<label class="checkbox-line"><input type="checkbox" name="audience_expansion_confirmed" value="true" />'
+            '<span>若选择完整发现并公开给全桌，我明确确认把本次审阅后的结果传给原可见范围以外的调查员</span></label>'
+            if source_action.get("visibility_scope") != "public" else ""
+        )
+        private_guidance = (
+            '<p class="helper">原声明仅行动者与 Keeper 可见；私密发现和部分结果仍保留这个范围。'
+            '完整线索可由调查员另行请求向指定队友分享，Keeper 批准前不会公开。</p>'
+            if source_action.get("visibility_scope") == "investigator_private" else ""
         )
         receipt_action_id = str(receipt.get("action_id") or "")
         base_receipt_action_id = str(
@@ -14504,6 +14523,19 @@ def _render_keeper_clue_discovery_resolution_controls(
         target_forms: list[str] = []
         for clue in eligible_clues:
             clue_id = str(clue.get("clue_id") or "")
+            preserved = (
+                working_copy
+                if working_copy
+                and working_copy.get("clue_id") == clue_id
+                and working_copy.get("source_player_action_id") == source_action_id
+                and working_copy.get("rule_check_receipt_action_id") == receipt_action_id
+                else {}
+            )
+            preserved_notice = (
+                '<p class="helper">上次提交未应用；已保留叙事与结果选择。'
+                '请核对当前线索和检定回执后重新确认，不会自动重试或公开。</p>'
+                if preserved else ""
+            )
             clue_title = str(clue.get("title") or clue_id)
             clue_text = str(clue.get("text") or "尚未填写线索正文。")
             is_core = bool(clue.get("core_clue_flag"))
@@ -14520,6 +14552,8 @@ def _render_keeper_clue_discovery_resolution_controls(
             )
             if is_core and not check_succeeded:
                 badges += '<span class="tag warn">失败不能彻底锁死</span>'
+            if clue.get("status") == "partially_understood":
+                badges += '<span class="tag">部分理解 · 本次继续追查</span>'
             guidance_items = "".join(
                 f"<li>{escape(path)}</li>" for path in alternate_paths[:4]
             )
@@ -14545,12 +14579,14 @@ def _render_keeper_clue_discovery_resolution_controls(
                   <p>{escape(clue_text)}</p>
                   {guidance}
                   <label>Keeper 线索裁定
-                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded)}</select>
+                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''))}</select>
                   </label>
                   <label>本次可见结果叙事
-                    <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写调查员此刻真正获得或观察到的信息；部分 fail-forward 不要复制完整隐藏线索正文。" required></textarea>
+                    <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写调查员此刻真正获得或观察到的信息；部分 fail-forward 不要复制完整隐藏线索正文。" required>{escape(preserved.get('result_narration', '')[:600])}</textarea>
                   </label>
-                  <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认结合最终检定回执裁定这条线索，并关闭该玩家声明</label>
+                  {preserved_notice}
+                  {expansion_control}
+                  <label class="checkbox-line"><input type="checkbox" name="resolution_confirmed" value="true" required /> <span>Keeper 确认结合最终检定回执裁定这条线索，并关闭该玩家声明</span></label>
                   <button class="button-button secondary" type="submit">确认线索发现裁定</button>
                 </form>
                 """
@@ -14558,13 +14594,15 @@ def _render_keeper_clue_discovery_resolution_controls(
         target_html = (
             "".join(target_forms)
             if target_forms
-            else '<p class="empty">当前场景没有尚未发现的关联线索；可使用 Keeper 正式叙事关闭行动。</p>'
+            else '<p class="empty">行动者当前地点没有尚未完整发现的关联线索；可使用 Keeper 正式叙事关闭行动。</p>'
         )
         cards.append(
             f"""
             <article class="list-card keeper-clue-discovery-card" data-source-action-id="{escape(source_action_id, quote=True)}">
               <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">最终有效回执</span></div>
               <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+              <p class="meta-line">行动者地点：{escape(str(actor_scene.get('title') or actor_scene_id))}</p>
+              {private_guidance}
               <p class="helper">检定决定信息质量与代价，不会自动公开线索。核心线索失败时必须保留部分信息或替代路径。</p>
               <div class="card-list">{target_html}</div>
             </article>
@@ -14575,12 +14613,12 @@ def _render_keeper_clue_discovery_resolution_controls(
         cards_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定调查结果。</p>'
     else:
         cards_html = "".join(cards) or (
-            '<p class="empty">当前没有可绑定线索的公开技能、组合技能或属性检定。调查员可先声明搜查、查阅、观察或其他调查行动并完成检定。</p>'
+            '<p class="empty">当前没有可绑定线索的调查检定。调查员可先声明搜查、查阅、观察或其他调查行动并完成技能、组合技能或属性检定。</p>'
         )
     return f"""
       <article id="keeper-clue-discovery-resolution" class="list-card">
         <div class="list-head"><h3>调查行动与线索裁定</h3><span class="tag">Keeper 明确确认</span></div>
-        <p>把公开或同地点调查声明、最终确定性检定回执与当前场景的一条线索绑定，由 Keeper 明确选择全桌、私密、部分 fail-forward 或暂无新信息的结果。</p>
+        <p>把调查声明、最终确定性检定回执与行动者所在地的一条线索绑定，由 Keeper 明确选择全桌、私密、部分 fail-forward 或暂无新信息的结果。私密或小组声明要公开结果时，须另行确认扩大可见范围。</p>
         <p class="helper">规则锚点：{escape(COC7_CLUE_DISCOVERY_RULE_REFERENCE)}；{escape(COC7_CLUE_DISCOVERY_SHEET_REFERENCE)}；{escape(CLUE_DISCOVERY_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">不会调用 AI、推进游戏内时钟或修改角色数值；完整发现可能按模组确定性规则完成 beat 或解锁后续场景。部分 fail-forward 只公开 Keeper 填写的安全叙事，不泄漏完整隐藏线索正文。</p>
         <div class="card-list">{cards_html}</div>
@@ -20765,6 +20803,7 @@ def _render_keeper_workspace_page(
     selected_assistant_task: str | None = None,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
+    clue_discovery_working_copy: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -20985,7 +21024,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
+            {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
@@ -26620,6 +26659,7 @@ def _render_app_keeper_from_service(
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "scene_transition",
+    clue_discovery_working_copy: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -26707,6 +26747,7 @@ def _render_app_keeper_from_service(
         selected_assistant_task=selected_assistant_task,
         review_working_copy=review_working_copy,
         review_submission_failed=review_submission_failed,
+        clue_discovery_working_copy=clue_discovery_working_copy,
     )
     response.status_code = status_code
     return response
@@ -33358,6 +33399,9 @@ async def web_app_keeper_resolve_clue_discovery(
                 resolution_confirmed=(
                     _normalize_form_text(form.get("resolution_confirmed")) == "true"
                 ),
+                audience_expansion_confirmed=(
+                    _normalize_form_text(form.get("audience_expansion_confirmed")) == "true"
+                ),
             ),
         )
         return _render_app_keeper_from_service(
@@ -33377,6 +33421,16 @@ async def web_app_keeper_resolve_clue_discovery(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+            clue_discovery_working_copy={
+                "clue_id": clue_id,
+                **{
+                    key: _normalize_form_text(form.get(key)) or ""
+                    for key in (
+                        "source_player_action_id", "rule_check_receipt_action_id",
+                        "outcome", "result_narration",
+                    )
+                },
+            },
         )
 
 

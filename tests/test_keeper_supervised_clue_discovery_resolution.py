@@ -251,6 +251,7 @@ def _resolve(
     expected_state_version: int | None = None,
     operator_id: str = KEEPER_ID,
     confirmed: bool = True,
+    audience_expansion_confirmed: bool = False,
 ) -> Any:
     version = expected_state_version or int(_snapshot(client, session_id)["state_version"])
     return client.post(
@@ -263,6 +264,7 @@ def _resolve(
             "outcome": outcome,
             "result_narration": narration,
             "resolution_confirmed": confirmed,
+            "audience_expansion_confirmed": audience_expansion_confirmed,
         },
     )
 
