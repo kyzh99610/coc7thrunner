@@ -36,6 +36,7 @@ from coc_runner.domain.models import (
     VisibilityScope,
 )
 from coc_runner.domain.secrets import is_visible_to_viewer
+from coc_runner.domain.investigation_memory import archive_investigation_findings
 
 
 FOLLOW_UP_CARRYOVER_POLICY = "keeper-confirmed-character-sheet-carryover-v1"
@@ -263,6 +264,7 @@ def build_investigator_case_memory(
         public_epilogue=resolution.public_epilogue,
         public_follow_up_hook=resolution.public_follow_up_hook,
         known_clues=known_clues,
+        investigation_findings=archive_investigation_findings(source_session, actor_id=actor_id),
         resolved_at=resolution.resolved_at,
     )
 

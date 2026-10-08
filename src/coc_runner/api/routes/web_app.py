@@ -24663,6 +24663,27 @@ def _render_case_memory_cards(
             """
             for clue in known_clues
         )
+        finding_labels = {
+            "partial_fail_forward": "部分发现／后续方向",
+            "no_new_information": "未取得新信息",
+            "private_to_investigator": "个人发现",
+            "shared_with_party": "共享发现",
+        }
+        finding_rows = "".join(
+            '<li>'
+            f'<span class="tag">{escape(finding_labels.get(str(finding.get("outcome")), "已确认结果"))}</span> '
+            f'<span class="tag">{"队伍共享" if finding.get("shared_with_party") else "当时仅限部分调查员"}</span> '
+            f'<span>{escape(str(finding.get("summary") or ""))}</span>'
+            '</li>'
+            for finding in memory.get("investigation_findings") or []
+            if isinstance(finding, dict)
+        )
+        findings_section = (
+            '<h5>已确认的调查记录</h5>'
+            '<p class="helper">保留你当时可见的 Keeper 裁定；部分发现仍待核实，不等于完整线索。</p>'
+            f'<ul class="meta-list case-memory-findings">{finding_rows}</ul>'
+            if finding_rows else ""
+        )
         follow_up = str(memory.get("public_follow_up_hook") or "").strip()
         source_session_id = str(memory.get("source_session_id") or "").strip()
         source_link = (
@@ -24682,6 +24703,7 @@ def _render_case_memory_cards(
               {f'<p class="meta-line"><strong>公开后续：</strong>{escape(follow_up)}</p>' if follow_up else ''}
               <h5>该调查员在本场已知的线索</h5>
               <ul class="meta-list case-memory-clues">{clue_rows or '<li>该场没有归档到此调查员名下的已知线索。</li>'}</ul>
+              {findings_section}
               {source_link}
             </article>
             """
@@ -24703,7 +24725,7 @@ def _render_investigator_case_memory(
       <article id="investigator-case-memory" class="investigator-first-turn-card">
         <p class="eyebrow">仅你与 Keeper 可见</p>
         <h3>往期案件记忆</h3>
-        <p>保留你在结案时实际知道的公开与个人线索；不会带入其他调查员的私密发现。</p>
+        <p>保留你在结案时实际知道的公开与个人线索，以及已确认的调查记录；不会带入其他调查员的私密发现。</p>
         <div class="card-list">{_render_case_memory_cards(history, limit=8, include_source_recap_link=False)}</div>
         <p class="helper">这些记录不会把旧 clue ID 或旧场景状态写进新案件，也不会自动改变当前线索归属。</p>
       </article>
@@ -30258,6 +30280,7 @@ def web_app_investigator_recap(
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + render_investigator_clues(clues)
+        + _render_investigator_case_memory(view.get("own_character_state") or {})
         + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
         + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page)
     )

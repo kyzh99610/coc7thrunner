@@ -8,6 +8,9 @@ COC7_CLUE_DISCOVERY_RULE_REFERENCE = (
 )
 COC7_CLUE_DISCOVERY_SHEET_REFERENCE = "COC七版规则空白卡.xlsx · 属性与技能字段"
 CLUE_DISCOVERY_HOUSE_RULE_REFERENCE = "house_rules.md 4.2, 6.1-6.5, 9.1-9.3"
+KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
+    "keeper_supervised_clue_discovery_resolution"
+)
 
 
 class ClueDiscoveryOutcomeKind(StrEnum):

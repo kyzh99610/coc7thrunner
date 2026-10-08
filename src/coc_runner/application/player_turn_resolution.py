@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Collection, Mapping, Sequence
 
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.models import (
@@ -27,9 +28,6 @@ from coc_runner.application.opposed_check_workflow import rebasable_opposed_chec
 
 PLAYER_DECLARATION_ACTION_TYPE = "free_text_action"
 KEEPER_NARRATION_ACTION_TYPE = "keeper_narration"
-KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
-    "keeper_supervised_clue_discovery_resolution"
-)
 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_social_resolution"
 KEEPER_SCENE_TRANSITION_ACTION_TYPE = "keeper_supervised_scene_transition"
 KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE = (

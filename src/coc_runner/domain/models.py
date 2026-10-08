@@ -1529,6 +1529,21 @@ class ArchivedClueMemory(BaseModel):
         return normalized
 
 
+class ArchivedInvestigationFinding(BaseModel):
+    source_event_id: str = Field(min_length=1, max_length=80)
+    outcome: ClueDiscoveryOutcomeKind
+    summary: str = Field(min_length=1, max_length=600)
+    shared_with_party: bool = False
+
+    @field_validator("summary")
+    @classmethod
+    def normalize_summary(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("archived investigation finding must not be blank")
+        return normalized
+
+
 class InvestigatorCaseMemory(BaseModel):
     source_session_id: str = Field(
         min_length=9,
@@ -1547,6 +1562,9 @@ class InvestigatorCaseMemory(BaseModel):
         max_length=600,
     )
     known_clues: list[ArchivedClueMemory] = Field(default_factory=list, max_length=64)
+    investigation_findings: list[ArchivedInvestigationFinding] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     resolved_at: datetime
 
     @model_validator(mode="after")
@@ -1554,6 +1572,9 @@ class InvestigatorCaseMemory(BaseModel):
         clue_keys = [(clue.title, clue.summary) for clue in self.known_clues]
         if len(clue_keys) != len(set(clue_keys)):
             raise ValueError("case memory known clues must be unique")
+        event_ids = [finding.source_event_id for finding in self.investigation_findings]
+        if len(event_ids) != len(set(event_ids)):
+            raise ValueError("case memory investigation findings must be unique")
         return self
 
 
