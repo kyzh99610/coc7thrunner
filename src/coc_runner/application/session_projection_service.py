@@ -62,6 +62,7 @@ from coc_runner.domain.models import (
     VisibilityScope,
 )
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
+from coc_runner.domain.scenario_beat_outcome import requires_keeper_outcome
 from coc_runner.domain.secrets import (
     filter_session_for_viewer,
     is_visible_to_viewer,
@@ -2212,6 +2213,10 @@ class SessionProjectionService:
         for beat in session.scenario.beats:
             runtime = canonical_state.beat_runtime.get(beat.beat_id)
             if runtime is None:
+                continue
+            if viewer_role != ViewerRole.KEEPER and requires_keeper_outcome(session, beat):
+                # Outcome attestations may be Keeper-only or scoped to a group.
+                # The public narration, not internal beat status, conveys them.
                 continue
             if viewer_role != ViewerRole.KEEPER and runtime.status not in {
                 CanonicalBeatStatus.CURRENT,

@@ -4,6 +4,7 @@ from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, present_investigators_at_scene,
 )
 from coc_runner.domain.models import (
+    AuthoritativeAction,
     BehaviorPrecedent,
     CharacterSecrets,
     ChaseContext,
@@ -34,6 +35,10 @@ from coc_runner.domain.npc_conversation import project_npc_conversations
 from coc_runner.domain.san_int import san_int_opportunities
 from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
+)
+from coc_runner.domain.scenario_beat_outcome import (
+    BEAT_OUTCOME_CONFIRMED_KEY,
+    KEEPER_CONFIRMED_BEAT_KEY,
 )
 
 
@@ -339,6 +344,12 @@ def _sanitize_event_for_investigator(
     event: SessionEvent,
 ) -> SessionEvent:
     sanitized_event = event.model_copy(deep=True)
+    if KEEPER_CONFIRMED_BEAT_KEY in sanitized_event.structured_payload:
+        for key in (
+            KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY,
+            "applied_beat_transitions", "applied_effects", "execution_summary",
+        ):
+            sanitized_event.structured_payload.pop(key, None)
     if sanitized_event.event_type != EventType.REVIEWED_ACTION:
         sanitized_event.rules_grounding = _sanitize_rules_grounding_for_investigator(
             sanitized_event.rules_grounding
@@ -370,6 +381,18 @@ def _sanitize_event_for_investigator(
         sanitized_event.rules_grounding
     )
     return sanitized_event
+
+
+def _sanitize_beat_outcome_action(action: AuthoritativeAction) -> AuthoritativeAction:
+    if KEEPER_CONFIRMED_BEAT_KEY not in action.structured_action:
+        return action
+    safe = action.model_copy(deep=True)
+    safe.structured_action.pop(KEEPER_CONFIRMED_BEAT_KEY, None)
+    safe.structured_action.pop(BEAT_OUTCOME_CONFIRMED_KEY, None)
+    safe.applied_beat_transitions = []
+    safe.applied_effects = []
+    safe.execution_summary = None
+    return safe
 
 
 def _project_combat_context_for_viewer(
@@ -466,7 +489,7 @@ def filter_session_for_viewer(
         visible_draft_actions = []
         visible_reviewed_actions = []
         visible_authoritative_actions = [
-            action
+            _sanitize_beat_outcome_action(action)
             for action in session.authoritative_actions
             if action.review_id is None
             and action.draft_id is None

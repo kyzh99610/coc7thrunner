@@ -13,6 +13,10 @@ from coc_runner.domain.models import (
     ScenarioResolutionView,
     SessionState,
 )
+from coc_runner.domain.scenario_beat_outcome import (
+    keeper_confirmed_beat_ids,
+    requires_keeper_outcome,
+)
 
 
 KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE = "keeper_supervised_scenario_resolution"
@@ -29,6 +33,7 @@ class ScenarioConclusionAssessment:
     missing_discovered_clue_ids: tuple[str, ...]
     current_scene_allowed: bool
     blocker_codes: tuple[str, ...]
+    missing_keeper_confirmed_beat_ids: tuple[str, ...] = ()
 
 
 def find_scenario_conclusion(
@@ -74,8 +79,18 @@ def assess_scenario_conclusion(
         not conclusion.required_current_scene_ids
         or session.current_scene.scene_id in conclusion.required_current_scene_ids
     )
+    confirmed_ids = keeper_confirmed_beat_ids(session)
+    relevant_ids = completed_beat_ids | set(conclusion.required_completed_beat_ids)
+    missing_confirmation_ids = tuple(
+        beat.beat_id
+        for beat in session.scenario.beats
+        if beat.beat_id in relevant_ids
+        and requires_keeper_outcome(session, beat)
+        and beat.beat_id not in confirmed_ids
+    )
     blocker_codes = (
         *(f"missing_completed_beat:{beat_id}" for beat_id in missing_beat_ids),
+        *(f"missing_keeper_beat_outcome:{beat_id}" for beat_id in missing_confirmation_ids),
         *(f"missing_discovered_clue:{clue_id}" for clue_id in missing_clue_ids),
         *(
             ()
@@ -90,6 +105,7 @@ def assess_scenario_conclusion(
         missing_discovered_clue_ids=missing_clue_ids,
         current_scene_allowed=current_scene_allowed,
         blocker_codes=tuple(blocker_codes),
+        missing_keeper_confirmed_beat_ids=missing_confirmation_ids,
     )
 
 

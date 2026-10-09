@@ -726,6 +726,13 @@ from coc_runner.domain.scenario_resolution import (
     assess_scenario_conclusion,
     find_scenario_conclusion,
 )
+from coc_runner.domain.scenario_beat_outcome import (
+    BEAT_OUTCOME_CONFIRMED_KEY,
+    KEEPER_CONFIRMED_BEAT_KEY,
+    action_confirms_beat,
+    keeper_confirmed_beat_ids,
+    requires_keeper_outcome,
+)
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
@@ -20057,6 +20064,11 @@ class SessionService:
                     )
                 structured_action["audience_expansion_confirmed"] = True
 
+        if request.confirmed_beat_id is not None:
+            self._validate_keeper_beat_outcome(session, request, effective_language)
+            structured_action[KEEPER_CONFIRMED_BEAT_KEY] = request.confirmed_beat_id
+            structured_action[BEAT_OUTCOME_CONFIRMED_KEY] = True
+
         response = self.submit_manual_action(
             session_id,
             ManualActionRequest(
@@ -20071,6 +20083,7 @@ class SessionService:
                 language_preference=effective_language,
             ),
             _validated_player_resolution=True,
+            _validated_beat_outcome=request.confirmed_beat_id is not None,
         )
         if source_player_action_ids:
             response.message = (
@@ -20083,7 +20096,62 @@ class SessionService:
             )
         else:
             response.message = self._message("keeper_narration_recorded", effective_language)
+        if request.confirmed_beat_id is not None:
+            beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
+            response.message += f" 已确认剧情结果：{beat.title}。"
         return response
+
+    def _validate_keeper_beat_outcome(
+        self,
+        session: SessionState,
+        request: KeeperNarrationRequest,
+        language: LanguagePreference,
+    ) -> None:
+        assert request.confirmed_beat_id is not None
+        beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
+        if not requires_keeper_outcome(session, beat):
+            raise ValueError("该剧情节点不使用重大结果确认流程。")
+        if beat.beat_id in keeper_confirmed_beat_ids(session):
+            raise ConflictError("该剧情结果已由 Keeper 确认；请勿重复提交。")
+        blockers = set(collect_scenario_resolution_runtime_blockers(session))
+        pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
+        if pending_ids <= set(request.source_player_action_ids):
+            blockers.discard("unresolved_player_turn")
+        if blockers:
+            raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
+
+        candidate = AuthoritativeAction(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=session.keeper_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=request.visibility_scope,
+            text=request.narration_text,
+        )
+        block = beat.block_conditions or beat.block_when
+        complete = beat.complete_conditions or beat.complete_when
+        unlock = beat.unlock_conditions or beat.unlock_when
+
+        def matches(condition: BeatCondition) -> bool:
+            return self._evaluate_beat_condition(
+                session=session, authoritative_action=candidate,
+                condition=condition, language=language,
+            )
+
+        if (
+            beat.beat_id in session.progress_state.blocked_beats
+            or (block is not None and matches(block))
+            or not self._beat_required_clues_satisfied(session, beat)
+            or complete is None
+            or not matches(complete)
+        ):
+            raise ValueError("该节点的前置证据或完成条件尚未满足；发现线索不等于已完成实际结果。")
+        available_ids = {
+            *session.progress_state.unlocked_beats,
+            *session.progress_state.completed_beats,
+            session.progress_state.current_beat,
+        }
+        if beat.beat_id not in available_ids and (unlock is None or not matches(unlock)):
+            raise ValueError("该剧情节点尚未解锁，请先完成前序调查。")
 
     def resolve_keeper_group_skill_check(
         self,
@@ -21906,6 +21974,7 @@ class SessionService:
         request: ManualActionRequest,
         *,
         _validated_player_resolution: bool = False,
+        _validated_beat_outcome: bool = False,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -21948,6 +22017,12 @@ class SessionService:
             ),
         )
         try:
+            if (
+                {KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY}
+                & request.structured_action.keys()
+                and not _validated_beat_outcome
+            ):
+                raise ValueError("剧情结果确认只能由 Keeper 正式叙事的专用确认流程生成。")
             if (
                 request.structured_action.get("resolves_player_actions") is True
                 and request.structured_action.get("type") in {
@@ -30864,6 +30939,10 @@ class SessionService:
             if beat.beat_id not in progress_state.unlocked_beats and progress_state.current_beat != beat.beat_id:
                 continue
             if not self._beat_required_clues_satisfied(session, beat):
+                continue
+            if requires_keeper_outcome(session, beat) and not action_confirms_beat(
+                session, authoritative_action, beat.beat_id
+            ):
                 continue
             if self._evaluate_beat_condition(
                 session=session,

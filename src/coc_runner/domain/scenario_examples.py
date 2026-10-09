@@ -1310,6 +1310,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ScenarioBeat(
                 beat_id="beat.fog_harbor_rescue",
                 title="在涨潮前找到林守潮",
+                keeper_confirmation_required=True,
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "beat_status_is": {
@@ -1327,13 +1328,6 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        npc_attitude_updates=[
-                            UpdateNPCAttitudeConsequence(
-                                npc_id="npc.fog_harbor.lin",
-                                attitude="rescued_and_cooperative",
-                                note="调查员回应了求救信号，林守潮愿意说明公开可核验的搬运事实。",
-                            )
-                        ],
                         mark_scene_objectives_complete=[
                             MarkSceneObjectiveCompleteConsequence(
                                 objective_id="objective.fog_harbor.rescue_lin",

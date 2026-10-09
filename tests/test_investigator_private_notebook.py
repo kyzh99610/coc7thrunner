@@ -337,7 +337,7 @@ def test_note_html_and_rejected_input_cannot_inject_scripts_or_share_secrets(cli
 
 def test_four_player_notebooks_do_not_block_keeper_review_multiscene_ending_or_next_case(client: TestClient) -> None:
     from tests.test_keeper_supervised_campaign_world_memory import KEEPER_ID
-    from tests.test_keeper_supervised_scenario_resolution import _play_round, FULL_CONCLUSION_ID
+    from tests.test_keeper_supervised_scenario_resolution import _confirm_fog_harbor_rescue, _play_round, FULL_CONCLUSION_ID
     _start_source(client, participant_count=4)
     beats = (
         ("scene.fog_harbor_dock", "码头", "我沿潮湿脚印检查码头石阶。"),
@@ -370,6 +370,7 @@ def test_four_player_notebooks_do_not_block_keeper_review_multiscene_ending_or_n
                 assert result.status_code == 303
         _play_round(client, session_id=SOURCE_ID, keeper_id=KEEPER_ID, investigator_id="investigator-1", action_text=action)
         assert not inspect_player_turn(client.app.state.session_service.repository.get(SOURCE_ID)).source_actions
+    _confirm_fog_harbor_rescue(client, session_id=SOURCE_ID, keeper_id=KEEPER_ID)
     before = _snapshot(client)
     assert len(before["progress_state"]["completed_beats"]) == 6
     ending = client.post(f"/sessions/{SOURCE_ID}/keeper/scenario-resolution", json={

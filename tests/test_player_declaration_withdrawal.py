@@ -434,7 +434,7 @@ def test_forged_withdrawal_history_cannot_cancel_another_intent(client: TestClie
 
 
 def test_four_investigators_can_correct_intent_across_scenes_and_finish_case(client: TestClient) -> None:
-    from tests.test_keeper_supervised_scenario_resolution import _play_round, FULL_CONCLUSION_ID
+    from tests.test_keeper_supervised_scenario_resolution import _confirm_fog_harbor_rescue, _play_round, FULL_CONCLUSION_ID
     _start_source(client, participant_count=4)
     beats = (
         ("scene.fog_harbor_dock", "码头", "我沿潮湿脚印检查码头石阶。"),
@@ -468,6 +468,7 @@ def test_four_investigators_can_correct_intent_across_scenes_and_finish_case(cli
         assert not inspect_player_turn(state).source_actions
         assert withdrawn_player_action_ids(state) == withdrawn
         assert all(not withdrawn.intersection(r.final_structured_action.get("source_player_action_ids", [])) for r in state.reviewed_actions)
+    _confirm_fog_harbor_rescue(client, session_id=SOURCE_ID, keeper_id=KEEPER_ID)
     before = _state(client)
     assert len(before.progress_state.completed_beats) == 6
     assert client.post(f"/sessions/{SOURCE_ID}/keeper/scenario-resolution", json={

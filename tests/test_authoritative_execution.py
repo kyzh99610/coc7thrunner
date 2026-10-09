@@ -265,6 +265,7 @@ def test_authoritative_action_updates_canonical_beat_scene_gate_and_npc_runtime(
     assert start_response.status_code == 201
     session_id = start_response.json()["session_id"]
 
+    initial_npc = _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"]["npc.innkeeper"]
     action_response = client.post(
         f"/sessions/{session_id}/player-action",
         json={
@@ -1354,8 +1355,8 @@ def test_authoritative_action_updates_canonical_beat_scene_gate_and_npc_runtime(
         if npc["npc_id"] == "npc.innkeeper"
     )
     assert innkeeper_runtime["stance"] == "defensive"
-    assert innkeeper_runtime["known_to_investigators"] is True
-    assert innkeeper_runtime["present_in_scene"] is True
+    assert innkeeper_runtime["known_to_investigators"] == initial_npc["known_to_investigators"]
+    assert innkeeper_runtime["present_in_scene"] == initial_npc["present_in_scene"]
 
     assert snapshot_state["canonical_state"]["active_beat_id"] == "beat.office_records"
     assert snapshot_state["canonical_state"]["completed_beat_ids"] == ["beat.lobby_pressure"]
@@ -1393,7 +1394,9 @@ def test_authoritative_action_updates_canonical_beat_scene_gate_and_npc_runtime(
     assert snapshot_state["canonical_state"]["objective_runtime"]["objective.office.find_records"]["status"] == "active"
     assert snapshot_state["canonical_state"]["objective_runtime"]["objective.office.find_records"]["activation_source"] == "scene_reveal"
     assert snapshot_state["canonical_state"]["npc_runtime"]["npc.innkeeper"]["stance"] == "defensive"
-    assert snapshot_state["canonical_state"]["npc_runtime"]["npc.innkeeper"]["known_to_investigators"] is True
+    current_npc = snapshot_state["canonical_state"]["npc_runtime"]["npc.innkeeper"]
+    for field in ("known_to_investigators", "present_in_scene", "active_scene_id", "visibility_scope", "visible_to"):
+        assert current_npc[field] == initial_npc[field]
 
 
 def test_authoritative_action_tightens_next_beat_attribution_for_single_completed_objective(

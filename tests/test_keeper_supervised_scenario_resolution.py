@@ -123,6 +123,27 @@ def _play_complete_fog_harbor(
             investigator_id=investigator_id,
             action_text=action_text,
         )
+    _confirm_fog_harbor_rescue(client, session_id=session_id, keeper_id=keeper_id)
+
+
+def _confirm_fog_harbor_rescue(client: TestClient, *, session_id: str, keeper_id: str) -> None:
+    # Discovering the signal is not the rescue itself. The Keeper must attest
+    # the actual result before the module may unlock its successful endings.
+    service = client.app.state.session_service
+    assert "beat.fog_harbor_rescue" not in service.snapshot_session(session_id)["progress_state"]["completed_beats"]
+    confirmed = client.post(
+        f"/sessions/{session_id}/keeper/narration",
+        json={
+            "operator_id": keeper_id,
+            "expected_state_version": service.snapshot_session(session_id)["state_version"],
+            "narration_text": "调查员用安全绳接应林守潮，将他带离涨潮水线。Keeper 核对后确认救援完成。",
+            "visibility_scope": "public",
+            "narration_confirmed": True,
+            "confirmed_beat_id": "beat.fog_harbor_rescue",
+            "beat_outcome_confirmed": True,
+        },
+    )
+    assert confirmed.status_code == 201, confirmed.text
 
 
 def test_fog_harbor_has_complete_fail_forward_finale_and_valid_conclusions(

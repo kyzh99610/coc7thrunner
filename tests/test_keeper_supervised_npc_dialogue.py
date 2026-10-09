@@ -305,7 +305,7 @@ def test_answer_html_is_escaped_and_cannot_inject_effects(client: TestClient) ->
 
 
 def test_four_investigators_can_finish_multiscene_module_after_dialogue_and_restart(client: TestClient) -> None:
-    from tests.test_keeper_supervised_scenario_resolution import _play_round, FULL_CONCLUSION_ID
+    from tests.test_keeper_supervised_scenario_resolution import _confirm_fog_harbor_rescue, _play_round, FULL_CONCLUSION_ID
     npc_id, _, source_id = _prepare(client)
     assert _reply(client, npc_id, source_id).status_code == 200
     assert _record(client, npc_id, text=SECRET, publish_to_witnesses="false").status_code == 200
@@ -367,6 +367,7 @@ def test_four_investigators_can_finish_multiscene_module_after_dialogue_and_rest
     with TestClient(create_app(client.app.state.settings)) as restarted:
         assert _snapshot(restarted) == saved
         rounds(restarted, range(3, 6))
+        _confirm_fog_harbor_rescue(restarted, session_id=SOURCE_ID, keeper_id=KEEPER_ID)
         before = _snapshot(restarted)
         assert len(visited) >= 4
         assert len(before["progress_state"]["completed_beats"]) == 6

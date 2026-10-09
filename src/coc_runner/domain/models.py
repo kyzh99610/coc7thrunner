@@ -1121,6 +1121,7 @@ class ScenarioBeat(BaseModel):
     required_clues: list[str] = Field(default_factory=list)
     optional_clues: list[str] = Field(default_factory=list)
     start_unlocked: bool = False
+    keeper_confirmation_required: bool = False
     unlock_conditions: BeatCondition | None = None
     block_conditions: BeatCondition | None = None
     complete_conditions: BeatCondition | None = None
@@ -6842,6 +6843,8 @@ class KeeperNarrationRequest(BaseModel):
     source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
     narration_confirmed: bool
     audience_expansion_confirmed: bool = False
+    confirmed_beat_id: str | None = Field(default=None, min_length=1, max_length=120)
+    beat_outcome_confirmed: bool = False
     language_preference: LanguagePreference | None = None
 
     @field_validator("narration_text", "recipient_actor_id")
@@ -6866,6 +6869,8 @@ class KeeperNarrationRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
+        if bool(self.confirmed_beat_id) != self.beat_outcome_confirmed:
+            raise ValueError("选择剧情节点后必须单独确认实际结果；不能只勾选确认而未选择节点。")
         allowed_scopes = {
             VisibilityScope.PUBLIC,
             VisibilityScope.INVESTIGATOR_PRIVATE,

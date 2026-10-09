@@ -484,10 +484,12 @@ from coc_runner.domain.models import (
     VisibilityScope,
     ViewerRole,
 )
+from coc_runner.domain.scenario_beat_outcome import BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_CONFIRMED_BEAT_KEY
 from coc_runner.domain.scenario_resolution import (
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
     assess_scenario_conclusion,
 )
+from coc_runner.api.web_keeper_beat_outcomes import render_keeper_beat_outcome_fields
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
 from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
@@ -531,7 +533,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-int-recorded": "已记录本次 INT 检定，刷新或重复提交不会重掷；表现和后续仍由 Keeper 裁定。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
-    "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
+    "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；刷新当前页面不会重复执行，也没有调用 AI。",
     "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
 }
 
@@ -742,6 +744,8 @@ def _saved_gameplay_receipt(
             f"Keeper 已记录正式结果并裁定 {count} 条调查员声明。"
             if count else "Keeper 已将确认后的叙事写入本局正式历史。"
         )
+        if structured.get(KEEPER_CONFIRMED_BEAT_KEY) and structured.get(BEAT_OUTCOME_CONFIRMED_KEY) is True:
+            message += " 已确认所选重大剧情结果。"
     else:
         return None
     return {"kind": kind, "payload": {
@@ -14063,6 +14067,10 @@ def _render_keeper_narration_controls(
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
     session_status = str(snapshot.get("status") or "")
+    try:
+        beat_outcome_fields = render_keeper_beat_outcome_fields(SessionState.model_validate(snapshot))
+    except ValidationError:
+        beat_outcome_fields = ""
     participants = [
         participant
         for participant in snapshot.get("participants") or []
@@ -14164,6 +14172,7 @@ def _render_keeper_narration_controls(
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
             {pending_actions_html}
+            {beat_outcome_fields}
             <label>叙事可见范围
               <select name="visibility_scope" required>
                 <option value="">请选择叙事可见范围</option>
@@ -14191,7 +14200,7 @@ def _render_keeper_narration_controls(
       <article id="keeper-manual-narration" class="list-card">
         <div class="list-head"><h3>Keeper 正式叙事</h3><span class="tag">无 AI 也可继续</span></div>
         <p class="helper">这是人类 Keeper 直接确认的 authoritative narration，不经过 AI 草稿审查。可公开给全桌、私语一名调查员、告知指定小组，或仅作为 Keeper 记录。</p>
-        <p class="meta-line">这里只记录文字，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck、状态或 review。勾选声明只表示 Keeper 已裁定其叙事结果；需要数值变化时请使用对应规则控件。</p>
+        <p class="meta-line">未选择重大剧情结果时，这里只记录文字，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck、状态或 review。勾选声明只表示 Keeper 已裁定其叙事结果；需要数值变化时请使用对应规则控件。</p>
         <p class="meta-line">公开叙事可一次裁定多名调查员；私语只能裁定接收者自己的单条声明；小组裁定必须包含全部所选声明的作者。跨组传播局部声明必须单独确认；只传播 Keeper 审阅后的结果，不自动公开原声明全文。Keeper-only 记录不能关闭玩家声明。</p>
         {controls}
       </article>
@@ -15952,13 +15961,22 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
     if kind == "keeper_narration":
         action = payload.get("authoritative_action") or {}
         audience = str(action.get("visibility_scope") or "public")
+        structured = action.get("structured_action") or {}
+        outcome_confirmed = (
+            bool(structured.get(KEEPER_CONFIRMED_BEAT_KEY))
+            and structured.get(BEAT_OUTCOME_CONFIRMED_KEY) is True
+        )
         return _render_feedback_panel(
             title="Keeper 正式叙事已记录",
             lines=[
                 str(payload.get("message") or ""),
                 f"可见范围：{audience}",
                 f"state_version：{payload.get('state_version') or '—'}",
-                "没有调用 AI，也没有自动修改场景、时钟、线索或角色数值。",
+                (
+                    "已按 Keeper 确认完成剧情节点；NPC 位置和人物数值仍需分别裁定，没有调用 AI。"
+                    if outcome_confirmed else
+                    "没有调用 AI，也没有自动修改场景、时钟、线索或角色数值。"
+                ),
             ],
         )
     if kind == "keeper_clue_discovery":
@@ -16356,6 +16374,10 @@ def _render_keeper_scenario_resolution_controls(
         missing_labels.extend(
             "未取得线索：" + clue_title_by_id.get(clue_id, clue_id)
             for clue_id in assessment.missing_discovered_clue_ids
+        )
+        missing_labels.extend(
+            "重大结果尚未经 Keeper 确认：" + beat_title_by_id.get(beat_id, beat_id)
+            for beat_id in assessment.missing_keeper_confirmed_beat_ids
         )
         if not assessment.current_scene_allowed:
             missing_labels.append("当前位置不符合该结局条件")
@@ -33256,6 +33278,8 @@ async def web_app_keeper_narration(
                 audience_expansion_confirmed=(
                     _normalize_form_text(form.get("audience_expansion_confirmed")) == "true"
                 ),
+                confirmed_beat_id=_normalize_form_text(form.get("confirmed_beat_id")) or None,
+                beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
             ),
         )
         return _demo_loop_redirect(

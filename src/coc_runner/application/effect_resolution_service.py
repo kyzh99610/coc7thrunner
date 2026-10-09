@@ -592,36 +592,12 @@ class EffectResolutionService:
             if applied_effect.effect_type != "beat_consequence.npc_attitude":
                 continue
             npc_id = applied_effect.target_ref
-            visibility_scope, visible_to = resolve_npc_knowledge_scope(
-                runtime=npc_runtime.get(npc_id),
-                known_to_investigators=True,
-                known_to_actor_ids=None,
-                participant_ids=participant_ids,
-            )
-            if npc_id in seen_npc_ids:
-                npc_updates.append(
-                    NpcRuntimeUpdate(
-                        npc_id=npc_id,
-                        stance=session.progress_state.npc_attitudes.get(npc_id),
-                        known_to_investigators=True,
-                        present_in_scene=True,
-                        active_scene_id=current_scene_id,
-                        visibility_scope=visibility_scope,
-                        visible_to=visible_to if visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else None,
-                        add_state_tags=["attitude_shift", "beat_progression"],
-                    )
-                )
-                continue
-            seen_npc_ids.add(npc_id)
+            # A stance change is not evidence of presence or permission to
+            # disclose an NPC. Those facts use the explicit Keeper controls.
             npc_updates.append(
                 NpcRuntimeUpdate(
                     npc_id=npc_id,
                     stance=session.progress_state.npc_attitudes.get(npc_id),
-                    known_to_investigators=True,
-                    present_in_scene=True,
-                    active_scene_id=current_scene_id,
-                    visibility_scope=visibility_scope,
-                    visible_to=visible_to if visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else None,
                     add_state_tags=["attitude_shift", "beat_progression"],
                 )
             )
