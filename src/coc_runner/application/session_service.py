@@ -739,6 +739,9 @@ from coc_runner.domain.scenario_pressure import (
     CLOCK_ELAPSED_KEY, CLOCK_START_KEY, OUTCOME_OVERRIDE_KEY, PRESSURE_OUTCOME_KEYS,
     scenario_pressure,
 )
+from coc_runner.domain.narration_npc_outcome import (
+    NARRATION_NPC_OUTCOME_KEY, is_keeper_npc_outcome, narration_npc_effect,
+)
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
@@ -20131,6 +20134,17 @@ class SessionService:
                 if request.beat_outcome_override_confirmed:
                     structured_action[OUTCOME_OVERRIDE_KEY] = request.beat_outcome_override_reason
 
+        npc_effects: list[NpcStateEffect] = []
+        if request.npc_outcome is not None:
+            blockers = set(collect_scenario_resolution_runtime_blockers(session))
+            pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
+            if pending_ids <= set(source_player_action_ids):
+                blockers.discard("unresolved_player_turn")
+            if blockers:
+                raise ConflictError("同步 NPC 结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
+            npc_effects.append(narration_npc_effect(session, request.npc_outcome, request.visibility_scope, visible_to))
+            structured_action[NARRATION_NPC_OUTCOME_KEY] = True
+
         response = self.submit_manual_action(
             session_id,
             ManualActionRequest(
@@ -20140,12 +20154,14 @@ class SessionService:
                 actor_type=ActorType.KEEPER,
                 action_text=request.narration_text,
                 structured_action=structured_action,
+                effects=ActionEffects(npc_state_effects=npc_effects) if npc_effects else None,
                 visibility_scope=request.visibility_scope,
                 visible_to=visible_to,
                 language_preference=effective_language,
             ),
             _validated_player_resolution=True,
             _validated_beat_outcome=request.confirmed_beat_id is not None,
+            _validated_npc_outcome=bool(npc_effects),
         )
         if source_player_action_ids:
             response.message = (
@@ -20161,6 +20177,8 @@ class SessionService:
         if request.confirmed_beat_id is not None:
             beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
             response.message += f" 已确认剧情结果：{beat.title}。"
+        if npc_effects:
+            response.message += " NPC 状态已与本次叙事同步保存。"
         return response
 
     def _validate_keeper_beat_outcome(
@@ -22044,6 +22062,7 @@ class SessionService:
         *,
         _validated_player_resolution: bool = False,
         _validated_beat_outcome: bool = False,
+        _validated_npc_outcome: bool = False,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -22086,6 +22105,8 @@ class SessionService:
             ),
         )
         try:
+            if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
+                raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
             if (
                 {KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, *PRESSURE_OUTCOME_KEYS}
                 & request.structured_action.keys()
@@ -30548,7 +30569,9 @@ class SessionService:
             != AuthoritativeActionSource.MANUAL_OPERATOR
         ):
             raise ValueError("financial_state_mutation_requires_keeper_operator")
-        if authoritative_action.effects.npc_state_effects and (
+        if authoritative_action.effects.npc_state_effects and not (
+            is_keeper_npc_outcome(authoritative_action) and authoritative_action.actor_id == session.keeper_id
+        ) and (
             authoritative_action.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
             or authoritative_action.structured_action.get("type")
             not in {

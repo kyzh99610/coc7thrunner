@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from coc_runner.domain.canonical_state import CanonicalVisibilityScope
+from coc_runner.domain.models import (
+    ActorType, AuthoritativeAction, AuthoritativeActionSource,
+    KeeperNarrationNpcOutcome, NpcStateEffect, SessionState, VisibilityScope,
+)
+
+
+NARRATION_NPC_OUTCOME_KEY = "keeper_narration_npc_outcome_confirmed"
+
+
+def is_keeper_npc_outcome(action: AuthoritativeAction) -> bool:
+    return (
+        action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+        and action.actor_type == ActorType.KEEPER
+        and action.structured_action.get("type") == "keeper_narration"
+        and action.structured_action.get(NARRATION_NPC_OUTCOME_KEY) is True
+    )
+
+
+def narration_npc_effect(
+    session: SessionState, outcome: KeeperNarrationNpcOutcome,
+    scope: VisibilityScope, visible_to: list[str],
+) -> NpcStateEffect:
+    if not outcome.update_confirmed:
+        raise ValueError("请单独确认将 NPC 结果与本次叙事一起保存。")
+    runtime = session.canonical_state.npc_runtime.get(outcome.npc_id) if session.canonical_state else None
+    if runtime is None or not any(npc.npc_id == outcome.npc_id for npc in session.scenario.npcs):
+        raise LookupError("本局没有这个 NPC；请先登记或带回人物。")
+    participants = [actor.actor_id for actor in session.participants]
+    audience = (
+        set(participants) if scope == VisibilityScope.PUBLIC else
+        set() if scope == VisibilityScope.KP_ONLY else set(visible_to)
+    )
+    known = set()
+    if runtime.known_to_investigators:
+        known = set(runtime.visible_to) if runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else set(participants)
+    if not known <= audience:
+        raise ValueError("这次叙事未覆盖所有已认识该 NPC 的调查员，不能静默改写他们可见的状态。请扩大本次接收范围，或另记私密对话而不更新 NPC 状态。")
+    return NpcStateEffect(
+        npc_id=outcome.npc_id, stance=outcome.stance,
+        known_to_investigators=bool(audience),
+        known_to_actor_ids=[actor_id for actor_id in participants if actor_id in audience] or None,
+        present_in_current_scene=outcome.present_in_current_scene,
+    )

@@ -110,7 +110,7 @@ class AiTurnContextBuilder:
             "pending_review_summary": pending_review_summary,
             "operator_snapshot_digest": _keeper_snapshot_digest(keeper_snapshot),
         }
-        _include_npc_conversations(context_payload, view_payload)
+        _include_npc_context(context_payload, view_payload)
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.KEEPER.value,
@@ -159,7 +159,7 @@ class AiTurnContextBuilder:
             "own_character_state": role_scoped_projection_payload["own_character_state"],
             "recent_visible_timeline": recent_visible_timeline,
         }
-        _include_npc_conversations(context_payload, view_payload)
+        _include_npc_context(context_payload, view_payload)
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.PLAYER.value,
@@ -182,7 +182,17 @@ class AiTurnContextBuilder:
         )
 
 
-def _include_npc_conversations(context: JsonObject, view: JsonObject) -> None:
+def _include_npc_context(context: JsonObject, view: JsonObject) -> None:
+    fields = (
+        "npc_id", "name", "role", "known_to_investigators", "stance",
+        "present_in_scene", "active_scene_id", "combat_status", "current_hit_points",
+    )
+    npcs = (view.get("canonical_projection") or {}).get("npcs") or []
+    if npcs:
+        context["npc_states"] = [
+            {field: npc[field] for field in fields if field in npc}
+            for npc in npcs if isinstance(npc, dict)
+        ]
     records = [VisibleNpcConversation.model_validate(item) for item in view.get("visible_npc_conversations") or []]
     if records:
         context["npc_conversation_lines"] = npc_conversation_context_lines(records)

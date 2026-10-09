@@ -126,6 +126,7 @@ def _build_keeper_summary(context: AiVisibleSummaryContextLike) -> AiVisibleSumm
         part
         for part in (
             scene_sentence,
+            _npc_state_sentence(payload.get("npc_states")),
             f"最近可见事件：{latest_event}" if latest_event else None,
             _pending_review_sentence(pending_count, explicit_count),
         )
@@ -199,6 +200,7 @@ def _build_player_summary(context: AiVisibleSummaryContextLike) -> AiVisibleSumm
             part
             for part in (
                 scene_sentence,
+                _npc_state_sentence(payload.get("npc_states")),
                 f"最近可见事件：{latest_event}" if latest_event else None,
                 f"自身状态：{own_status}" if own_status else None,
             )
@@ -258,6 +260,21 @@ def _scene_sentence(scene: Mapping[str, Any]) -> str | None:
     if not parts:
         return None
     return "；".join(parts)
+
+
+def _npc_state_sentence(value: Any) -> str | None:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return None
+    items: list[str] = []
+    for npc in value:
+        if not isinstance(npc, Mapping) or npc.get("known_to_investigators") is not True:
+            continue
+        name, stance = _safe_text(npc.get("name"), 40), _safe_text(npc.get("stance"), 100)
+        if name and stance:
+            items.append(f"{name}：{stance}（{'在场' if npc.get('present_in_scene') else '不在当前地点'}）")
+        if len(items) == 4:
+            break
+    return "NPC 当前状态：" + "；".join(items) if items else None
 
 
 def _timeline_items(value: Any, *, role: AiTableRole) -> tuple[str, ...]:

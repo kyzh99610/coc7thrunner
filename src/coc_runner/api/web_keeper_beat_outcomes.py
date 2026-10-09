@@ -55,7 +55,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
       <fieldset id="keeper-beat-outcomes">
         <legend>重大剧情结果确认</legend>
         <p class="helper">发现线索不代表已完成对应行动，例如听到求救信号不代表已经救出失踪者。请在下方正式叙事中写明实际经过与结果，再选择节点并单独确认；AI 草稿和公开线索不会代替这次决定。</p>
-        <p class="helper">确认会完成对应剧情节点与模组预设的后续条件，但不会自动移动 NPC、改变人物数值或公开未选择的私密内容。NPC 状态仍由 Keeper 的 NPC 控件核对。</p>
+        <p class="helper">确认会完成对应剧情节点与模组预设的后续条件，但不会自动移动 NPC、改变人物数值或公开未选择的私密内容。可在本次叙事中单独确认同步 NPC 结果，也可使用 NPC 控件另行核对。</p>
         {f'<ul class="meta-list">{"".join(records)}</ul>' if records else ''}
         {controls}
       </fieldset>

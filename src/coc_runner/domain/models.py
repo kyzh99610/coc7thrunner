@@ -6887,6 +6887,21 @@ class KeeperGroupSkillCheckResolutionResponse(BaseModel):
     authoritative_action: AuthoritativeAction
 
 
+class KeeperNarrationNpcOutcome(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    npc_id: str = Field(min_length=1, max_length=160)
+    stance: str = Field(min_length=1, max_length=120)
+    present_in_current_scene: bool
+    update_confirmed: bool
+
+    @field_validator("npc_id", "stance")
+    @classmethod
+    def normalize_outcome_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("NPC 结果不能为空。")
+        return value.strip()
+
+
 class KeeperNarrationRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
@@ -6901,6 +6916,9 @@ class KeeperNarrationRequest(BaseModel):
     beat_outcome_confirmed: bool = False
     beat_outcome_override_confirmed: bool = False
     beat_outcome_override_reason: str | None = Field(default=None, min_length=1, max_length=600)
+    npc_outcome: KeeperNarrationNpcOutcome | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     language_preference: LanguagePreference | None = None
 
     @field_validator("narration_text", "recipient_actor_id")

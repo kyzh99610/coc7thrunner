@@ -491,6 +491,8 @@ from coc_runner.domain.scenario_resolution import (
     assess_scenario_conclusion,
 )
 from coc_runner.api.web_keeper_beat_outcomes import render_keeper_beat_outcome_fields
+from coc_runner.api.web_keeper_npc_outcome import render_keeper_npc_outcome_fields
+from coc_runner.domain.models import KeeperNarrationNpcOutcome
 from coc_runner.api.web_keeper_scenario_pressure import render_keeper_scenario_pressure
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
 from coc_runner.domain.scenario_examples import (
@@ -14074,9 +14076,12 @@ def _render_keeper_narration_controls(
     state_version = int(snapshot.get("state_version") or 0)
     session_status = str(snapshot.get("status") or "")
     try:
-        beat_outcome_fields = render_keeper_beat_outcome_fields(SessionState.model_validate(snapshot))
+        narration_session = SessionState.model_validate(snapshot)
+        beat_outcome_fields = render_keeper_beat_outcome_fields(narration_session)
+        npc_outcome_fields = render_keeper_npc_outcome_fields(narration_session)
     except ValidationError:
         beat_outcome_fields = ""
+        npc_outcome_fields = ""
     participants = [
         participant
         for participant in snapshot.get("participants") or []
@@ -14198,6 +14203,7 @@ def _render_keeper_narration_controls(
               <textarea name="narration_text" maxlength="2000" rows="5" placeholder="描述调查员此刻真正看到、听到或经历的结果；不要在公开叙事中填写 Keeper-only 真相。" required></textarea>
             </label>
             <label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" /> 若所选声明原本只供局部小组或个人查看，我明确确认这段审阅后的结果可传给原接收范围以外的调查员</label>
+            {npc_outcome_fields}
             <label class="checkbox-row"><input type="checkbox" name="narration_confirmed" value="true" required /> 我确认这段文字现在就作为正式叙事写入本局历史</label>
             <button class="button-button secondary" type="submit">记录 Keeper 叙事</button>
           </form>
@@ -14206,7 +14212,7 @@ def _render_keeper_narration_controls(
       <article id="keeper-manual-narration" class="list-card">
         <div class="list-head"><h3>Keeper 正式叙事</h3><span class="tag">无 AI 也可继续</span></div>
         <p class="helper">这是人类 Keeper 直接确认的 authoritative narration，不经过 AI 草稿审查。可公开给全桌、私语一名调查员、告知指定小组，或仅作为 Keeper 记录。</p>
-        <p class="meta-line">未选择重大剧情结果时，这里只记录文字，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck、状态或 review。勾选声明只表示 Keeper 已裁定其叙事结果；需要数值变化时请使用对应规则控件。</p>
+        <p class="meta-line">未选择重大剧情结果或确认 NPC 同步时，这里只记录文字。NPC 同步仅更新所选人物的状态、介绍范围与在场位置，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck 或 review。需要数值变化时请使用对应规则控件。</p>
         <p class="meta-line">公开叙事可一次裁定多名调查员；私语只能裁定接收者自己的单条声明；小组裁定必须包含全部所选声明的作者。跨组传播局部声明必须单独确认；只传播 Keeper 审阅后的结果，不自动公开原声明全文。Keeper-only 记录不能关闭玩家声明。</p>
         {controls}
       </article>
@@ -33319,6 +33325,17 @@ async def web_app_keeper_narration(
                 beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
                 beat_outcome_override_confirmed=(form.get("beat_outcome_override_confirmed") == "true"),
                 beat_outcome_override_reason=_normalize_form_text(form.get("beat_outcome_override_reason")) or None,
+                npc_outcome=(
+                    KeeperNarrationNpcOutcome(
+                        npc_id=_normalize_form_text(form.get("npc_outcome_id")) or "",
+                        stance=_normalize_form_text(form.get("npc_outcome_stance")) or "",
+                        present_in_current_scene=form.get("npc_outcome_present") == "true",
+                        update_confirmed=form.get("npc_outcome_confirmed") == "true",
+                    )
+                    if any(form.get(key) for key in (
+                        "npc_outcome_id", "npc_outcome_stance", "npc_outcome_present", "npc_outcome_confirmed",
+                    )) else None
+                ),
             ),
         )
         return _demo_loop_redirect(

@@ -41,6 +41,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_CONFIRMED_BEAT_KEY,
 )
 from coc_runner.domain.scenario_pressure import PRESSURE_OUTCOME_KEYS
+from coc_runner.domain.narration_npc_outcome import NARRATION_NPC_OUTCOME_KEY
 
 
 PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
@@ -345,6 +346,7 @@ def _sanitize_event_for_investigator(
     event: SessionEvent,
 ) -> SessionEvent:
     sanitized_event = event.model_copy(deep=True)
+    sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
     if KEEPER_CONFIRMED_BEAT_KEY in sanitized_event.structured_payload:
         for key in (
             KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY,
@@ -386,9 +388,10 @@ def _sanitize_event_for_investigator(
 
 
 def _sanitize_beat_outcome_action(action: AuthoritativeAction) -> AuthoritativeAction:
-    if KEEPER_CONFIRMED_BEAT_KEY not in action.structured_action:
+    if KEEPER_CONFIRMED_BEAT_KEY not in action.structured_action and NARRATION_NPC_OUTCOME_KEY not in action.structured_action:
         return action
     safe = action.model_copy(deep=True)
+    safe.structured_action.pop(NARRATION_NPC_OUTCOME_KEY, None)
     safe.structured_action.pop(KEEPER_CONFIRMED_BEAT_KEY, None)
     safe.structured_action.pop(BEAT_OUTCOME_CONFIRMED_KEY, None)
     for key in PRESSURE_OUTCOME_KEYS:

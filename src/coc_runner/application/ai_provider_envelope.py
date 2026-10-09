@@ -154,6 +154,18 @@ def _provider_sanitized_context(context: "AiTurnContext") -> JsonObject:
             if isinstance(event, dict)
         ],
     }
+    npcs = context.context_payload.get("npc_states") or []
+    if npcs:
+        visible_npcs = [
+            _provider_compact_object(npc, fields=(
+                "npc_id", "name", "role", "stance", "present_in_scene",
+                "active_scene_id", "combat_status", "current_hit_points",
+            ))
+            for npc in npcs[:_PROVIDER_ENVELOPE_LIST_LIMIT]
+            if isinstance(npc, dict) and npc.get("known_to_investigators") is True
+        ]
+        if visible_npcs:
+            sanitized["npc_states"] = visible_npcs
     if context.role == AiTableRole.KEEPER:
         sanitized["pending_review_summary"] = _provider_compact_object(
             context.pending_review_summary,
