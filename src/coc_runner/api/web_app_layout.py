@@ -9821,7 +9821,18 @@ WEB_APP_SHELL_SCRIPT = """
     if (!(source instanceof HTMLTextAreaElement) || !(target instanceof HTMLTextAreaElement)) {
       return;
     }
-    target.value = source.value;
+    if (trigger.getAttribute("data-adopt-mode") === "append") {
+      const addition = source.value;
+      const next = target.value.includes(addition) ? target.value
+        : target.value + (target.value ? "\\n" : "") + addition;
+      if (target.maxLength >= 0 && next.length > target.maxLength) {
+        const statusNode = statusId ? document.getElementById(statusId) : null;
+        if (statusNode) statusNode.textContent = "行动文字已接近长度上限；原输入没有修改，请自行整理后再加入意图。";
+        target.focus();
+        return;
+      }
+      target.value = next;
+    } else target.value = source.value;
     target.focus();
     target.setSelectionRange(target.value.length, target.value.length);
     target.dispatchEvent(new Event("input", { bubbles: true }));

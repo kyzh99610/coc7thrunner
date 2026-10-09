@@ -26,6 +26,7 @@ def render_investigator_sidebar(
         ("我的调查回顾", workspace + "/recap", "recap"),
         ("往期案件", workspace + "/case-history", "case-history"),
         ("已知线索", workspace + "/recap#investigator-recap-clues", "clues"),
+        ("已知地点", workspace + "#investigator-known-places", "places"),
     ]
     nav = "".join(
         f'<a class="nav-link{" active" if key == active_section else ""}" '

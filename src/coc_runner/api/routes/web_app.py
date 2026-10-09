@@ -48,6 +48,7 @@ from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
 )
 from coc_runner.api.web_investigator_next_action import render_active_investigator_next_action
+from coc_runner.api.web_investigator_places import render_investigator_places
 
 import json
 import os
@@ -25164,6 +25165,11 @@ def _render_investigator_workspace_page(
             ),
         )
         + _render_investigator_location_states(view)
+        + render_investigator_places(
+            view,
+            can_plan=session_status == SessionStatus.ACTIVE.value
+            and _fog_harbor_investigator_action_block_reason(view, viewer_id=viewer_id) is None,
+        )
         + '</div>'
         + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text, private_action=action_draft_private)
         + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
