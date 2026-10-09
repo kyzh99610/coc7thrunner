@@ -249,8 +249,9 @@ def test_keeper_web_form_adopts_returning_npc_with_public_safe_note(
     assert runtime["present_in_scene"] is False
 
 
-def test_reentry_does_not_overwrite_npc_already_present_in_current_scene(
-    client: TestClient,
+@pytest.mark.parametrize("remote", [False, True])
+def test_reentry_does_not_overwrite_npc_already_placed_in_session(
+    client: TestClient, remote: bool,
 ) -> None:
     child = _follow_up(
         client,
@@ -265,7 +266,10 @@ def test_reentry_does_not_overwrite_npc_already_present_in_current_scene(
     expected_version = session.state_version
     runtime = session.canonical_state.npc_runtime[NPC_ID]
     runtime.present_in_scene = True
-    runtime.active_scene_id = session.current_scene.scene_id
+    runtime.active_scene_id = (
+        next(scene.scene_id for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id)
+        if remote else session.current_scene.scene_id
+    )
     session.state_version += 1
     session.updated_at = datetime.now(timezone.utc)
     service.repository.save(
@@ -278,11 +282,11 @@ def test_reentry_does_not_overwrite_npc_already_present_in_current_scene(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "当前已在场" in keeper_page.text
+    assert ("已在其他地点" if remote else "当前已在场") in keeper_page.text
     assert 'name="campaign_memory_source_session_id"' not in keeper_page.text
     response = _adopt(client, present)
     assert response.status_code == 400
-    assert "已在当前场景" in response.text
+    assert ("已在其他地点" if remote else "已在当前场景") in response.text
     assert (
         json.dumps(
             service.snapshot_session(child["session_id"]),

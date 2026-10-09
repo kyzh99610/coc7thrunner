@@ -473,7 +473,7 @@ def test_web_form_feedback_rollback_and_sqlite_restart_preserve_npc_state(
         assert NPC_KEEPER_NOTE not in restarted_page.text
 
 
-def test_scene_transition_clears_npc_presence_but_keeps_public_identity(
+def test_scene_transition_preserves_npc_location_but_hides_remote_presence(
     client: TestClient,
 ) -> None:
     session_id = _start_session(client, participant_count=1)
@@ -502,8 +502,8 @@ def test_scene_transition_clears_npc_presence_but_keeps_public_identity(
     after_transition = _get_snapshot(client, session_id)
     runtime = _npc_runtime(after_transition)
     assert runtime["known_to_investigators"] is True
-    assert runtime["present_in_scene"] is False
-    assert runtime["active_scene_id"] is None
+    assert runtime["present_in_scene"] is True
+    assert runtime["active_scene_id"] == after_update["current_scene"]["scene_id"]
     npc_projection = _investigator_state(
         client,
         session_id,

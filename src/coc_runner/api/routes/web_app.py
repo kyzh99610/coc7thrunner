@@ -13755,7 +13755,7 @@ def _render_keeper_npc_travel_controls(snapshot: dict[str, Any]) -> str:
     return f"""
       <fieldset class="keeper-npc-travel"><legend>随队 NPC（可选，不会自动跟随）</legend>
         {''.join(choices)}
-        <p class="helper">只勾选实际从移动者所在地点同行的人物，且移动者必须全部认识他们。不会改变 NPC 态度、伤势或知情范围；需要搬运或护送时，由 Keeper 先确认安排。</p>
+        <p class="helper">只勾选实际从移动者所在地点同行的人物，且移动者必须全部认识他们。未选人物保留原地点，返回该地点可继续互动。不会改变 NPC 态度、伤势或知情范围；需要搬运或护送时，由 Keeper 先确认安排。</p>
         <label class="checkbox-row"><input type="checkbox" name="npc_travel_confirmed" value="true" />我已确认所选 NPC 的同行或护送安排</label>
       </fieldset>
     """
@@ -20134,10 +20134,12 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
                 "<p>前案包含受伤、失能或其他战斗遗留。请使用专用生命值/战斗状态控件逐项裁定，系统不会自动复活或清除伤势。</p></div>"
             )
         elif already_present:
-            status_label = '<span class="tag warn">当前已在场</span>'
+            here = runtime.get("active_scene_id") == (snapshot.get("current_scene") or {}).get("scene_id")
+            status_label = '<span class="tag warn">当前已在场</span>' if here else '<span class="tag warn">已在其他地点</span>'
+            location_text = "该 NPC 已在当前场景中。" if here else "该 NPC 保留在其他地点，不会因采用前案基线而自动移动。"
             action_html = (
                 '<div class="callout warning"><strong>无需重新套用</strong>'
-                "<p>该 NPC 已在当前场景中。请使用当前 NPC 状态控件继续裁定，避免覆盖本场已发生的变化。</p></div>"
+                f"<p>{location_text}请使用当前 NPC 状态控件继续裁定，避免覆盖本场已发生的变化。</p></div>"
             )
         elif visibility_conflict:
             status_label = '<span class="tag warn">公开身份不可撤回</span>'

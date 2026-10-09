@@ -465,6 +465,7 @@ class ScenarioRuntimeService:
                 runtime.reveal_source = existing.reveal_source
             canonical_state.clue_runtime[clue.clue_id] = runtime
 
+        scene_ids = {scene.scene_id for scene in session.scenario.scenes}
         for npc in session.scenario.npcs:
             runtime = canonical_state.npc_runtime.get(npc.npc_id) or build_npc_runtime_state(
                 npc=npc,
@@ -485,10 +486,9 @@ class ScenarioRuntimeService:
             if firearm_profile is not None and runtime.firearm_reserve_ammo is None:
                 runtime.firearm_reserve_ammo = firearm_profile.starting_reserve_ammo
             runtime.stance = session.progress_state.npc_attitudes.get(npc.npc_id, runtime.stance)
-            if (
-                not session.investigator_scenes
-                and runtime.active_scene_id != canonical_state.active_scene_id
-            ):
+            # A placed NPC stays at that location when the party leaves. Missing
+            # placements remain unavailable rather than following Keeper focus.
+            if runtime.active_scene_id not in scene_ids:
                 runtime.present_in_scene = False
                 runtime.active_scene_id = None
             if not runtime.known_to_investigators:

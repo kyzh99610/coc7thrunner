@@ -8400,11 +8400,14 @@ class SessionService:
                 raise ValueError("追逐参与者必须在主持人当前场景，不能把远处调查员自动拉入追逐。")
             if quarry_participant is not None and request.quarry_id not in present_actor_ids:
                 raise ValueError("被追逐的调查员不在主持人当前场景。")
-            if quarry_npc is not None and session.investigator_scenes:
+            if quarry_npc is not None:
                 runtime = session.canonical_state.npc_runtime.get(request.quarry_id)
                 if (
-                    runtime is None or not runtime.present_in_scene
-                    or runtime.active_scene_id != session.current_scene.scene_id
+                    (session.investigator_scenes or runtime is not None and runtime.active_scene_id is not None)
+                    and (
+                        runtime is None or not runtime.present_in_scene
+                        or runtime.active_scene_id != session.current_scene.scene_id
+                    )
                 ):
                     raise ValueError("被追逐的 NPC 不在主持人当前场景。")
             quarry_name = (
@@ -26500,7 +26503,9 @@ class SessionService:
                 if npc_runtime.present_in_scene:
                     raise ValueError(
                         self._message(
-                            "keeper_campaign_npc_already_present",
+                            "keeper_campaign_npc_already_present"
+                            if npc_runtime.active_scene_id == session.current_scene.scene_id
+                            else "keeper_campaign_npc_already_placed",
                             effective_language,
                             name=npc.name,
                         )
@@ -34175,6 +34180,7 @@ class SessionService:
             "keeper_campaign_npc_identity_conflict": "当前模组中的 {npc_id} 与前案姓名不一致；为避免把不同人物合并，不能一键采用。",
             "keeper_campaign_npc_combat_review_required": "{name} 的前案记录包含受伤、失能或其他战斗遗留；请由 Keeper 使用专用状态流程逐项处理。",
             "keeper_campaign_npc_already_present": "{name} 已在当前场景；请使用当前 NPC 状态控件裁定，不要重新套用前案基线。",
+            "keeper_campaign_npc_already_placed": "{name} 已在其他地点；请保留本场位置和状态，不要重新套用前案基线。",
             "keeper_campaign_npc_payload_mismatch": "{name} 的回归采用参数与冻结归档不一致；请刷新页面后重试。",
             "keeper_campaign_npc_memory_adopted": "已采用 {name} 的最新前案基线：{stance}；NPC 不会自动出现在当前场景。",
             "keeper_location_state_session_unavailable": "只有进行中或已暂停的会话才能记录地点状况。",
@@ -34748,6 +34754,7 @@ class SessionService:
             "keeper_campaign_npc_identity_conflict": "The current scenario name for NPC {npc_id} conflicts with the archived identity; one-click adoption is blocked.",
             "keeper_campaign_npc_combat_review_required": "The archived state for {name} contains injury, incapacity, or another combat carryover; resolve it through dedicated Keeper controls.",
             "keeper_campaign_npc_already_present": "{name} is already present in the current scene; use the current NPC controls instead of reapplying an archived baseline.",
+            "keeper_campaign_npc_already_placed": "{name} is already placed at another location; preserve the current placement and state instead of reapplying an archived baseline.",
             "keeper_campaign_npc_payload_mismatch": "The reentry values for {name} no longer match the frozen archive; refresh and try again.",
             "keeper_campaign_npc_memory_adopted": "Adopted the latest archived baseline for {name}: {stance}; the NPC was not placed in the current scene.",
             "keeper_location_state_session_unavailable": "Location conditions can only be recorded in active or paused sessions.",

@@ -2492,7 +2492,7 @@ class SessionProjectionService:
                 continue
             if viewer_role != ViewerRole.KEEPER and not is_npc_known_to_investigator(runtime, viewer_id):
                 continue
-            remote_npc = bool(session.investigator_scenes) and viewer_role != ViewerRole.KEEPER and (
+            remote_npc = viewer_role != ViewerRole.KEEPER and (
                 not runtime.present_in_scene
                 or runtime.active_scene_id != canonical_state.active_scene_id
             )

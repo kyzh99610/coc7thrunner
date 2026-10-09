@@ -444,7 +444,15 @@ def build_fog_harbor_demo_turn_draft(
             action_text=combined_action_text,
             revision_number=revision_number,
         )
-    if session.investigator_scenes:
+    npc_runtime = (
+        session.canonical_state.npc_runtime.get(npc_id)
+        if npc_id is not None and session.canonical_state is not None else None
+    )
+    has_remote_npc = (
+        npc_runtime is not None and npc_runtime.active_scene_id is not None
+        and npc_runtime.active_scene_id not in source_scene_ids
+    )
+    if session.investigator_scenes or has_remote_npc:
         scene_transition = None
         if clue is not None:
             location = investigator_scene(session, source_actor_ids[0])
@@ -453,10 +461,6 @@ def build_fog_harbor_demo_turn_draft(
                 "这只是待审线索结果，具体取得方式、代价与后续行动由 Keeper 裁定。"
             )
         # Location links can suggest evidence, not materialize a distant NPC.
-        npc_runtime = (
-            session.canonical_state.npc_runtime.get(npc_id)
-            if npc_id is not None and session.canonical_state is not None else None
-        )
         if (
             npc_runtime is None or not npc_runtime.present_in_scene
             or npc_runtime.active_scene_id not in source_scene_ids
