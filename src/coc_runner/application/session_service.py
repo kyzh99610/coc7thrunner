@@ -21,6 +21,7 @@ from coc_runner.domain.investigator_location import (
     present_investigators_at_scene,
     scene_event_audience,
 )
+from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_known_actor_ids,
     is_npc_known_to_investigator,
@@ -19473,6 +19474,13 @@ class SessionService:
             visible_title=request.public_title, visible_summary=request.public_summary,
             keeper_override_confirmed=request.keeper_override_confirmed,
         )
+        npc_updates = plan_accompanying_npcs(
+            session, actor_ids=tuple(request.actor_ids),
+            npc_ids=tuple(request.accompanying_npc_ids),
+            target_scene_id=request.target_scene_id, confirmed=request.npc_travel_confirmed,
+        )
+        npc_details = {"accompanying_npc_ids": list(npc_updates)} if npc_updates else {}
+        npc_names = "、".join(npc.name for npc in session.scenario.npcs if npc.npc_id in npc_updates)
         current_time = datetime.now(timezone.utc)
         destination = locations[request.actor_ids[0]]
         event = SessionEvent(
@@ -19484,7 +19492,8 @@ class SessionService:
                 else VisibilityScope.SHARED_SUBSET
             ),
             visible_to=list(request.actor_ids),
-            text=f"Keeper 确认你们抵达{destination.title}。{destination.summary} {request.reason}",
+            text=(f"Keeper 确认你们抵达{destination.title}。{destination.summary} {request.reason}"
+                  + (f" 同行人物：{npc_names}。" if npc_names else "")),
             structured_payload={
                 "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
                 "control_type": "investigator_scene_assignment",
@@ -19493,12 +19502,15 @@ class SessionService:
                 "source_actor_ids": [pending[source].actor_id for source in request.source_player_action_ids],
                 "current_scene_title": destination.title,
                 "reason": request.reason,
+                **npc_details,
             },
             is_authoritative=True,
             language_preference=language,
             created_at=current_time,
         )
         session.investigator_scenes = locations
+        if npc_updates:
+            session.canonical_state.npc_runtime.update(npc_updates)
         session.timeline.append(event)
         self._append_audit_log(
             session, action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -19510,6 +19522,7 @@ class SessionService:
                 "target_scene_id": request.target_scene_id,
                 "source_player_action_ids": list(request.source_player_action_ids),
                 "keeper_override_confirmed": request.keeper_override_confirmed,
+                **npc_details,
             },
         )
         session.state_version += 1
@@ -19903,6 +19916,12 @@ class SessionService:
             )
 
         previous_scene = session.current_scene.model_copy(deep=True)
+        npc_updates = plan_accompanying_npcs(
+            session, actor_ids=tuple(participant.actor_id for participant in session.participants),
+            npc_ids=tuple(request.accompanying_npc_ids),
+            target_scene_id=request.target_scene_id, confirmed=request.npc_travel_confirmed,
+        )
+        npc_details = {"accompanying_npc_ids": list(npc_updates)} if npc_updates else {}
         source_action_id = f"keeper-scene-transition-{uuid4().hex}"
         applied_effect = self._apply_scene_transition_effect(
             session=session,
@@ -19943,6 +19962,10 @@ class SessionService:
             current_title=session.current_scene.title,
             reason=request.reason,
         )
+        if npc_updates:
+            session.canonical_state.npc_runtime.update(npc_updates)
+            npc_names = "、".join(npc.name for npc in session.scenario.npcs if npc.npc_id in npc_updates)
+            event_text += f" 同行人物：{npc_names}。"
         authoritative_event = SessionEvent(
             event_type=EventType.MANUAL_ACTION,
             actor_id=request.operator_id,
@@ -19960,6 +19983,7 @@ class SessionService:
                 "current_scene_title": session.current_scene.title,
                 "reason": request.reason,
                 "keeper_override_used": keeper_override_used,
+                **npc_details,
             },
             is_authoritative=True,
             language_preference=effective_language,
@@ -19984,6 +20008,7 @@ class SessionService:
                     "source_actor_ids": [
                         action.actor_id for action in source_actions
                     ],
+                    **npc_details,
                 },
                 created_at=current_time,
             )

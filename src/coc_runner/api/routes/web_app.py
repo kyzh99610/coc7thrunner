@@ -13730,6 +13730,42 @@ def _render_keeper_world_time_controls(
     """
 
 
+def _render_keeper_npc_travel_controls(snapshot: dict[str, Any]) -> str:
+    scenario = snapshot.get("scenario") or {}
+    runtime_by_id = (snapshot.get("canonical_state") or {}).get("npc_runtime") or {}
+    scene_titles = {
+        str(scene["scene_id"]): str(scene["title"])
+        for scene in scenario.get("scenes") or []
+    }
+    current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    choices: list[str] = []
+    for npc in scenario.get("npcs") or []:
+        npc_id = str(npc.get("npc_id") or "")
+        runtime = runtime_by_id.get(npc_id) or {}
+        if not runtime.get("known_to_investigators") or not runtime.get("present_in_scene"):
+            continue
+        location = str(runtime.get("active_scene_id") or current_scene_id)
+        label = f"{npc.get('name') or npc_id} · {scene_titles.get(location, '当前地点')}"
+        choices.append(
+            f'<label class="checkbox-row"><input type="checkbox" name="accompany_npc__{escape(npc_id, quote=True)}" value="true" />'
+            f'{escape(label)}</label>'
+        )
+    if not choices:
+        return '<p class="helper">暂无可同行 NPC；先在出发地点明确介绍人物并确认其在场。</p>'
+    return f"""
+      <fieldset class="keeper-npc-travel"><legend>随队 NPC（可选，不会自动跟随）</legend>
+        {''.join(choices)}
+        <p class="helper">只勾选实际从移动者所在地点同行的人物，且移动者必须全部认识他们。不会改变 NPC 态度、伤势或知情范围；需要搬运或护送时，由 Keeper 先确认安排。</p>
+        <label class="checkbox-row"><input type="checkbox" name="npc_travel_confirmed" value="true" />我已确认所选 NPC 的同行或护送安排</label>
+      </fieldset>
+    """
+
+
+def _selected_accompanying_npc_ids(form: dict[str, Any]) -> list[str]:
+    return [key.removeprefix("accompany_npc__") for key, value in form.items()
+            if key.startswith("accompany_npc__") and value == "true"]
+
+
 def _render_keeper_scene_transition_controls(
     *,
     session_id: str,
@@ -13823,6 +13859,7 @@ def _render_keeper_scene_transition_controls(
             <label>公开标题（私密场景必填）<input type="text" name="public_title" maxlength="120" placeholder="全桌可见的地点名称" /></label>
             <label>公开描述（私密场景必填）<textarea name="public_summary" maxlength="600" rows="3" placeholder="只写调查员此刻可见、可听、可感知的内容"></textarea></label>
             <label>公开切换说明（会展示给全桌）<input type="text" name="reason" value="调查员前往新的调查地点" maxlength="200" required /></label>
+            {_render_keeper_npc_travel_controls(snapshot)}
             <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required /> Keeper 确认立即切换当前场景</label>
             <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" /> 我明确确认进入尚未开放的模组场景或新登记地点</label>
             <button class="button-button secondary" type="submit">切换当前场景</button>
@@ -13902,6 +13939,7 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) 
           <label>移动者可见的地点名称（隐藏场景必填）<input name="public_title" maxlength="120" /></label>
           <label>移动者可见的环境（隐藏场景必填）<textarea name="public_summary" maxlength="600" rows="3"></textarea></label>
           <label>移动说明（仅移动者可见）<input name="reason" required maxlength="200" /></label>
+          {_render_keeper_npc_travel_controls(snapshot)}
           <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" />明确确认进入尚未开放的模组场景或新登记地点</label>
           <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required />确认只移动勾选调查员</label>
           <button class="button-button secondary" type="submit">确认分队移动</button>
@@ -33139,6 +33177,8 @@ async def web_app_keeper_scene_transition(
                 source_player_action_ids=(
                     _selected_player_turn_resolution_source_ids(form)
                 ),
+                accompanying_npc_ids=_selected_accompanying_npc_ids(form),
+                npc_travel_confirmed=form.get("npc_travel_confirmed") == "true",
                 transition_confirmed=(
                     _normalize_form_text(form.get("transition_confirmed")) == "true"
                 ),
@@ -33183,6 +33223,8 @@ async def web_app_keeper_investigator_movement(
                 public_title=_normalize_form_text(form.get("public_title")) or None,
                 public_summary=_normalize_form_text(form.get("public_summary")) or None,
                 source_player_action_ids=_selected_player_turn_resolution_source_ids(form),
+                accompanying_npc_ids=_selected_accompanying_npc_ids(form),
+                npc_travel_confirmed=form.get("npc_travel_confirmed") == "true",
                 transition_confirmed=form.get("transition_confirmed") == "true",
                 keeper_override_confirmed=form.get("keeper_override_confirmed") == "true",
             ),

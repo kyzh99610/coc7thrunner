@@ -6765,6 +6765,10 @@ class KeeperSceneTransitionRequest(BaseModel):
     public_title: str | None = Field(default=None, min_length=1, max_length=120)
     public_summary: str | None = Field(default=None, min_length=1, max_length=600)
     source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
+    accompanying_npc_ids: list[str] = Field(
+        default_factory=list, max_length=16, exclude_if=lambda value: not value,
+    )
+    npc_travel_confirmed: bool = Field(default=False, exclude_if=lambda value: not value)
     transition_confirmed: bool
     keeper_override_confirmed: bool = False
     language_preference: LanguagePreference | None = None
@@ -6789,6 +6793,16 @@ class KeeperSceneTransitionRequest(BaseModel):
             )
         if len(normalized) != len(set(normalized)):
             raise ValueError("scene transition source action IDs must be unique")
+        return normalized
+
+    @field_validator("accompanying_npc_ids")
+    @classmethod
+    def normalize_accompanying_npc_ids(cls, value: list[str]) -> list[str]:
+        normalized = [item.strip() for item in value]
+        if any(not item or len(item) > 160 for item in normalized):
+            raise ValueError("accompanying NPC IDs must be 1-160 characters")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("accompanying NPC IDs must be unique")
         return normalized
 
 
