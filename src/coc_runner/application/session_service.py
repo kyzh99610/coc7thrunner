@@ -26311,8 +26311,10 @@ class SessionService:
         self._authorize_operator(
             session, operator_id=request.operator_id, language=language
         )
-        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只有进行中或已暂停的会话才能登记 NPC。")
+        if session.status == SessionStatus.COMPLETED:
+            raise ValueError("已结束的会话不能登记 NPC。")
+        if session.status == SessionStatus.PLANNED and request.introduce_now:
+            raise ValueError("尚未开场，请先隐藏准备 NPC；开场后再向所在地的调查员介绍。")
         if not request.registration_confirmed:
             raise ValueError("请先确认由 Keeper 登记这个 NPC。")
         expected_version = self._resolve_mutation_expected_version(
@@ -26326,18 +26328,18 @@ class SessionService:
             raise ValueError("同名 NPC 已存在；请更新其状态或更换名称。")
         scene = self._find_scenario_scene(
             session.scenario.scenes,
-            scene_id=session.current_scene.scene_id,
+            scene_id=request.target_scene_id or session.current_scene.scene_id,
             scene_title=None,
         )
         if scene is None:
-            raise ValueError("当前场景未登记，不能为其添加 NPC。")
+            raise ValueError("目标地点未登记，不能为其添加 NPC。")
         event_audience = (
-            scene_event_audience(session)
+            scene_event_audience(session, scene_id=scene.scene_id)
             if request.introduce_now
             else {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
         )
         if request.introduce_now and event_audience["visibility_scope"] == VisibilityScope.KP_ONLY:
-            raise ValueError("当前场景没有调查员，不能介绍 NPC。")
+            raise ValueError("所选地点没有调查员，不能介绍 NPC；可先隐藏准备。")
 
         current_time = datetime.now(timezone.utc)
         npc = ScenarioNPC(
@@ -26370,6 +26372,7 @@ class SessionService:
             if request.introduce_now
             else "NPC 已登记，仅 Keeper 可见。"
         )
+        message += f"所在地点：{scene.title}。"
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -26410,6 +26413,7 @@ class SessionService:
             current_time=current_time,
             details={
                 "control_type": "keeper_npc_registered",
+                "scene_id": scene.scene_id,
                 "introduced_to_investigators": request.introduce_now,
             },
         )

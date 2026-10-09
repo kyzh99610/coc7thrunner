@@ -15137,6 +15137,15 @@ def _render_keeper_npc_state_controls(
             if present
             else '<span class="tag">当前场景不在场</span>'
         )
+        registered_scene = next(
+            (scene for scene in scenario.get("scenes") or []
+             if isinstance(scene, dict) and scene.get("scene_id") == runtime.get("active_scene_id")),
+            None,
+        )
+        location_copy = (
+            f'<p class="meta-line">在场地点：{escape(str(registered_scene.get("title") or registered_scene["scene_id"]))}</p>'
+            if runtime.get("present_in_scene") and registered_scene else ""
+        )
         keeper_note_count = sum(
             1
             for note in npc.get("keeper_notes") or []
@@ -15179,6 +15188,7 @@ def _render_keeper_npc_state_controls(
             <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
               <div class="list-head"><h4>{escape(name)}</h4><span>{visibility_badge}{presence_badge}</span></div>
               <p>{escape(role)} · 当前态度：<strong>{escape(stance)}</strong></p>
+              {location_copy}
               {f'<p class="meta-line">已知调查员：{escape("、".join(known_to))}。其他调查员尚不知道此 NPC。</p>' if locally_known else ''}
               <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
               {controls}
@@ -15187,22 +15197,35 @@ def _render_keeper_npc_state_controls(
         )
     cards_html = "".join(cards) or '<p class="empty">当前模组没有登记 NPC。</p>'
     registration_controls = ""
-    if session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+    if session_status != SessionStatus.COMPLETED.value:
+        preparation_scene_options = "".join(
+            f'<option value="{escape(str(scene["scene_id"]), quote=True)}"'
+            f'{" selected" if scene["scene_id"] == current_scene_id else ""}>'
+            f'{escape(str(scene.get("title") or scene["scene_id"]))}'
+            f'{" · 当前主持地点" if scene["scene_id"] == current_scene_id else ""}'
+            f'{" · 尚未公开" if not scene.get("revealed") else ""}</option>'
+            for scene in scenario.get("scenes") or []
+            if isinstance(scene, dict) and scene.get("scene_id")
+        )
+        introduction_disabled = ' disabled' if session_status == SessionStatus.PLANNED.value else ''
         registration_controls = f"""
           <details id="keeper-create-npc" class="web-shell-advanced">
-            <summary>登记即兴 NPC</summary>
+            <summary>准备地点 NPC / 登记即兴 NPC</summary>
+            <p class="helper">可提前为已登记地点准备角色，不会切换主持视角、移动调查员或公开地点。默认仅 Keeper 可见；开场后如立即介绍，只告知所选地点的调查员。</p>
+            <a href="#keeper-create-scene">先登记临时调查地点</a>
             <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs">
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+              <label>NPC 所在地点<select name="target_scene_id" required>{preparation_scene_options}</select></label>
               <label>姓名<input name="name" maxlength="80" required /></label>
               <label>对玩家可见的身份<input name="role" maxlength="120" required /></label>
               <label>初始态度<input name="initial_attitude" maxlength="120" value="戒备" required /></label>
               <label>Keeper-only 动机<textarea name="keeper_motivation" maxlength="300" rows="2" required></textarea></label>
               <label>Keeper-only 顾虑（可选）<textarea name="keeper_fear" maxlength="300" rows="2"></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true" /> 登记时向当前场景的调查员介绍此 NPC</label>
-              <label>若立即介绍，填写公开安全说明<textarea name="public_note" maxlength="300" rows="2" placeholder="只写玩家此刻能听见或看见的内容；不要写私密动机。"></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" /> 我另行确认向调查员公开姓名、身份、态度和上述说明</label>
-              <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> Keeper 确认在当前场景登记 NPC</label>
+              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true"{introduction_disabled} /> 登记时仅向所选地点的调查员介绍此 NPC（开场后可用）</label>
+              <label>若立即介绍，填写公开安全说明<textarea name="public_note" maxlength="300" rows="2" placeholder="只写玩家此刻能听见或看见的内容；不要写私密动机。"{introduction_disabled}></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true"{introduction_disabled} /> 我另行确认向所选地点的调查员公开姓名、身份、态度和上述说明</label>
+              <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> Keeper 确认在所选地点登记 NPC</label>
               <button class="button-button secondary" type="submit">登记 NPC</button>
             </form>
           </details>
@@ -33735,6 +33758,7 @@ async def web_app_keeper_create_npc(
             KeeperNpcCreateRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
+                target_scene_id=_normalize_form_text(form.get("target_scene_id")) or None,
                 name=_normalize_form_text(form.get("name")) or "",
                 role=_normalize_form_text(form.get("role")) or "",
                 initial_attitude=_normalize_form_text(form.get("initial_attitude")) or "",

@@ -53,9 +53,11 @@ def player_declaration_audience(
     }
 
 
-def scene_event_audience(session: SessionState) -> SceneEventAudience:
-    """Freeze local witnesses when recording a conflict, not when reading history."""
-    witnesses = list(investigators_at_scene(session))
+def scene_event_audience(
+    session: SessionState, *, scene_id: str | None = None,
+) -> SceneEventAudience:
+    """Freeze witnesses at the selected place, never recompute historical audiences."""
+    witnesses = list(investigators_at_scene(session, scene_id))
     if not witnesses:
         return {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
     if len(witnesses) == len(session.participants):

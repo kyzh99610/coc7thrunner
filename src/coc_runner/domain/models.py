@@ -7676,6 +7676,7 @@ class KeeperClueDiscoveryResolutionResponse(BaseModel):
 class KeeperNpcCreateRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
+    target_scene_id: str | None = Field(default=None, min_length=1, max_length=160)
     name: str = Field(min_length=1, max_length=80)
     role: str = Field(min_length=1, max_length=120)
     initial_attitude: str = Field(min_length=1, max_length=120)
@@ -7686,6 +7687,16 @@ class KeeperNpcCreateRequest(BaseModel):
     public_note: str | None = Field(default=None, max_length=300)
     registration_confirmed: bool
     language_preference: LanguagePreference | None = None
+
+    @field_validator("target_scene_id")
+    @classmethod
+    def normalize_target_scene_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("NPC 所在地点不能留空。")
+        return normalized
 
     @field_validator(
         "name", "role", "initial_attitude", "keeper_motivation", "keeper_fear", "public_note"
