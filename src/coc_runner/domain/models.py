@@ -6716,6 +6716,7 @@ class KeeperSceneCreateResponse(BaseModel):
 class KeeperClueCreateRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
+    target_scene_id: str | None = Field(default=None, min_length=1, max_length=160)
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=600)
     core_clue_flag: bool = False
@@ -6723,6 +6724,16 @@ class KeeperClueCreateRequest(BaseModel):
     fail_forward_text: str | None = Field(default=None, max_length=400)
     registration_confirmed: bool
     language_preference: LanguagePreference | None = None
+
+    @field_validator("target_scene_id")
+    @classmethod
+    def normalize_target_scene_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("target scene must not be blank")
+        return normalized
 
     @field_validator("title", "text", "fail_forward_text")
     @classmethod

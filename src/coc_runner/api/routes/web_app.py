@@ -14374,12 +14374,24 @@ def _render_keeper_clue_reveal_controls(
     )
     registration_controls = ""
     if session_status != SessionStatus.COMPLETED.value:
+        preparation_scene_options = "".join(
+            f'<option value="{escape(str(scene["scene_id"]), quote=True)}"'
+            f'{" selected" if scene["scene_id"] == current_scene_id else ""}>'
+            f'{escape(str(scene.get("title") or scene["scene_id"]))}'
+            f'{" · 当前主持地点" if scene["scene_id"] == current_scene_id else ""}'
+            f'{" · 尚未公开" if not scene.get("revealed") else ""}</option>'
+            for scene in scenario.get("scenes") or []
+            if isinstance(scene, dict) and scene.get("scene_id")
+        )
         registration_controls = f"""
           <details id="keeper-create-clue" class="web-shell-advanced">
-            <summary>在当前场景登记即兴线索</summary>
+            <summary>准备地点线索 / 登记即兴线索</summary>
+            <p class="helper">可为已登记但尚未进入的地点准备线索，或给另一支调查小组所在地点补充证据；不会改变主持地点、移动调查员、解锁地点或公开线索。</p>
+            <a href="#keeper-create-scene">先登记临时调查地点</a>
             <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/clues">
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+              <label>线索所在地点<select name="target_scene_id" required>{preparation_scene_options}</select></label>
               <label>线索标题<input name="title" maxlength="120" required /></label>
               <label>调查员发现后可阅读的正文<textarea name="text" maxlength="600" rows="3" required></textarea></label>
               <label class="checkbox-row"><input type="checkbox" name="core_clue_flag" value="true" /> 这是核心线索（须填写替代路径或失败保底）</label>
@@ -33096,6 +33108,7 @@ async def web_app_keeper_create_clue(
             KeeperClueCreateRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
+                target_scene_id=_normalize_form_text(form.get("target_scene_id")) or None,
                 title=_normalize_form_text(form.get("title")) or "",
                 text=_normalize_form_text(form.get("text")) or "",
                 core_clue_flag=(

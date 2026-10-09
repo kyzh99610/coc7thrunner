@@ -19694,11 +19694,11 @@ class SessionService:
             raise ValueError("核心线索必须提供替代发现路径或失败后的保底信息。")
         scene = self._find_scenario_scene(
             session.scenario.scenes,
-            scene_id=session.current_scene.scene_id,
+            scene_id=request.target_scene_id or session.current_scene.scene_id,
             scene_title=None,
         )
         if scene is None:
-            raise ValueError("当前场景未登记，不能为其添加线索。")
+            raise ValueError("目标地点未登记，不能为其添加线索。")
 
         current_time = datetime.now(timezone.utc)
         clue = ScenarioClue(
@@ -19719,9 +19719,9 @@ class SessionService:
             session=session, current_time=current_time
         )
         message = (
-            "线索已登记，尚未向调查员公开。"
+            f"线索已登记，尚未向调查员公开。所在地点：{scene.title}。"
             if language == LanguagePreference.ZH_CN
-            else "The clue is registered but not revealed to investigators."
+            else f"The clue is registered but not revealed to investigators. Location: {scene.title}."
         )
         session.timeline.append(
             SessionEvent(
@@ -19745,7 +19745,7 @@ class SessionService:
             actor_id=request.operator_id,
             subject_id=clue.clue_id,
             current_time=current_time,
-            details={"control_type": "keeper_clue_created"},
+            details={"control_type": "keeper_clue_created", "scene_id": scene.scene_id},
         )
         session.state_version += 1
         session.updated_at = current_time
