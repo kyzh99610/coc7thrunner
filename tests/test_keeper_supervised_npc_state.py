@@ -253,6 +253,8 @@ def test_public_npc_update_reaches_every_investigator_without_keeper_only_state(
                 "known_to_investigators": True,
                 "present_in_scene": True,
                 "active_scene_id": OPENING_SCENE_ID,
+                "last_seen_scene_title": "雾港码头",
+                "last_seen_at": after["updated_at"],
                 "stance": "谨慎合作",
                 "state_tags": [],
             }

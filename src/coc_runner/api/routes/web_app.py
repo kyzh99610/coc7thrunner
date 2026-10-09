@@ -24682,6 +24682,13 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
         role = str(npc.get("role") or "身份尚未确认")
         stance = str(npc.get("stance") or "态度尚不明确")
         presence = "当前场景在场" if npc.get("present_in_scene") else "当前场景不在场"
+        last_seen_title = npc.get("last_seen_scene_title")
+        last_seen = (
+            f'<p class="meta-line">你上次见于：{escape(str(last_seen_title))}。'
+            '这是你的见面记录，不是人物的实时位置。</p>'
+            if not npc.get("present_in_scene") and last_seen_title
+            else ""
+        )
         combat_condition = (
             f'<p class="meta-line">可见战斗状态：{escape(_npc_combat_status_label(npc.get("combat_status")))}</p>'
             if npc.get("combat_capable")
@@ -24720,6 +24727,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
               <div class="list-head"><h4>{escape(name)}</h4><span class="tag">{escape(presence)}</span></div>
               <p>{escape(role)}</p>
               <p class="meta-line">当前可感知态度：{escape(stance)}</p>
+              {last_seen}
               {combat_condition}
               {maneuver_condition}
             </article>

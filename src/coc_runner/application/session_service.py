@@ -22,6 +22,7 @@ from coc_runner.domain.investigator_location import (
     scene_event_audience,
 )
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs
+from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_known_actor_ids,
     is_npc_known_to_investigator,
@@ -1191,6 +1192,7 @@ class SessionService:
             session=session,
             current_time=current_time,
         )
+        session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
         try:
             self.repository.create(session, reason="session_started")
         except ConflictError:
@@ -1492,6 +1494,7 @@ class SessionService:
                 session=session,
                 current_time=current_time,
             )
+            session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
             try:
                 self.repository.create(
                     session,
@@ -19532,7 +19535,7 @@ class SessionService:
         session.updated_at = current_time
         self._save_session(
             session, expected_version=expected_version,
-            reason="keeper_investigator_scene_assignment", language=language,
+            reason="keeper_investigator_scene_assignment", language=language, observe_npcs=True,
         )
         return event
 
@@ -20027,6 +20030,7 @@ class SessionService:
             expected_version=expected_version,
             reason="keeper_scene_transition",
             language=effective_language,
+            observe_npcs=True,
         )
         return KeeperSceneTransitionResponse(
             message=event_text,
@@ -22247,6 +22251,7 @@ class SessionService:
                 expected_version=expected_version,
                 reason="manual_action",
                 language=effective_language,
+                observe_npcs=bool(resolved_effects.npc_state_effects or resolved_effects.scene_transitions),
             )
         except LookupError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -26005,7 +26010,7 @@ class SessionService:
         session.updated_at = current_time
         self._save_session(
             session, expected_version=expected_version,
-            reason="keeper_campaign_npc_recalled", language=language,
+            reason="keeper_campaign_npc_recalled", language=language, observe_npcs=True,
         )
         return KeeperNpcStateResponse(
             message=message, session_id=session_id, state_version=session.state_version,
@@ -26415,6 +26420,7 @@ class SessionService:
             expected_version=expected_version,
             reason="keeper_npc_registered",
             language=language,
+            observe_npcs=True,
         )
         return KeeperNpcCreateResponse(
             message=message,
@@ -26748,6 +26754,7 @@ class SessionService:
                     else "keeper_npc_state_updated"
                 ),
                 language=effective_language,
+                observe_npcs=True,
             )
         except LookupError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -28036,6 +28043,10 @@ class SessionService:
                     expected_version=expected_version,
                     reason=f"draft_review_{reviewed_action.review_status.value}",
                     language=effective_language,
+                    observe_npcs=bool(
+                        authoritative_action.effects.npc_state_effects
+                        or authoritative_action.effects.scene_transitions
+                    ),
                 )
                 return ReviewDraftResponse(
                     message=self._message(
@@ -33579,7 +33590,10 @@ class SessionService:
         expected_version: int,
         reason: str,
         language: LanguagePreference,
+        observe_npcs: bool = False,
     ) -> None:
+        if observe_npcs and session.canonical_state is not None:
+            session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
         try:
             self.repository.save(
                 session,

@@ -2496,6 +2496,7 @@ class SessionProjectionService:
                 not runtime.present_in_scene
                 or runtime.active_scene_id != canonical_state.active_scene_id
             )
+            last_seen = canonical_state.npc_last_seen_by_actor.get(viewer_id or "", {}).get(npc_id)
             npc_projections.append(
                 CanonicalNpcProjection(
                     npc_id=npc_id,
@@ -2504,6 +2505,8 @@ class SessionProjectionService:
                     known_to_investigators=runtime.known_to_investigators,
                     present_in_scene=runtime.present_in_scene and not remote_npc,
                     active_scene_id=None if remote_npc else project_scene_ref(runtime.active_scene_id),
+                    last_seen_scene_title=last_seen.scene_title if last_seen is not None else None,
+                    last_seen_at=last_seen.observed_at if last_seen is not None else None,
                     stance="当前地点尚未确认" if remote_npc else runtime.stance,
                     state_tags=(
                         list(runtime.state_tags)

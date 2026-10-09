@@ -3465,7 +3465,7 @@ def test_manual_action_state_conflict_returns_structured_409_without_mutating_se
     session_id = start_response.json()["session_id"]
     snapshot_before_manual = _get_snapshot(client, session_id)
 
-    def _conflicting_save_session(session, *, expected_version, reason, language):
+    def _conflicting_save_session(session, *, expected_version, reason, language, observe_npcs: bool = False):
         raise ConflictError("会话状态版本冲突，请重新加载后再试")
 
     client.app.state.session_service._save_session = _conflicting_save_session

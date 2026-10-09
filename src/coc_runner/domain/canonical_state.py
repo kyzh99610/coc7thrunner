@@ -750,6 +750,11 @@ class ObjectiveRuntimeState(BaseModel):
     last_changed_at: datetime | None = None
 
 
+class NpcLastSeenState(BaseModel):
+    scene_title: str = Field(min_length=1)
+    observed_at: datetime
+
+
 class CanonicalWorldState(BaseModel):
     schema_version: int = Field(default=1, ge=1)
     active_scene_id: str | None = None
@@ -772,6 +777,9 @@ class CanonicalWorldState(BaseModel):
     objective_runtime: dict[str, ObjectiveRuntimeState] = Field(default_factory=dict)
     clue_runtime: dict[str, ClueRuntimeState] = Field(default_factory=dict)
     npc_runtime: dict[str, NpcRuntimeState] = Field(default_factory=dict)
+    npc_last_seen_by_actor: dict[str, dict[str, NpcLastSeenState]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value,
+    )
 
 
 class CanonicalSceneProjection(BaseModel):
@@ -881,6 +889,8 @@ class CanonicalNpcProjection(BaseModel):
     known_to_investigators: bool = False
     present_in_scene: bool = False
     active_scene_id: str | None = None
+    last_seen_scene_title: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    last_seen_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     stance: str = Field(default="neutral", min_length=1)
     state_tags: list[str] = Field(default_factory=list)
     combat_capable: bool = Field(default=False, exclude_if=lambda value: not value)
