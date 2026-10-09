@@ -1162,6 +1162,9 @@ class ScenarioConclusion(BaseModel):
     required_completed_beat_ids: list[str] = Field(default_factory=list)
     required_discovered_clue_ids: list[str] = Field(default_factory=list)
     required_current_scene_ids: list[str] = Field(default_factory=list)
+    required_clock_outcome: Literal["timely", "late"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     @field_validator(
         "public_epilogue",
@@ -1190,6 +1193,29 @@ class ScenarioConclusion(BaseModel):
         if len(set(normalized)) != len(normalized):
             raise ValueError("scenario conclusion lists must contain unique values")
         return normalized
+
+
+class ScenarioPressureClock(BaseModel):
+    clock_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=120)
+    resolution_beat_id: str = Field(min_length=1, max_length=120)
+    deadline_minutes: int = Field(default=180, ge=2, le=10080)
+    warning_remaining_minutes: int = Field(default=30, ge=1)
+    urgent_guidance: str = Field(min_length=1, max_length=600)
+    overdue_guidance: str = Field(min_length=1, max_length=600)
+
+    @model_validator(mode="after")
+    def validate_warning(self) -> "ScenarioPressureClock":
+        if self.warning_remaining_minutes >= self.deadline_minutes:
+            raise ValueError("warning must precede the scenario clock deadline")
+        return self
+
+
+class ScenarioPressureClockState(BaseModel):
+    clock_id: str = Field(min_length=1, max_length=120)
+    started_at_elapsed_minutes: int = Field(ge=0)
+    deadline_minutes: int = Field(ge=2, le=10080)
+    start_event_id: str = Field(min_length=1)
 
 
 class ScenarioBeatTransitionRecord(BaseModel):
@@ -3183,6 +3209,9 @@ class ScenarioScaffold(BaseModel):
     authoring_source: ScenarioAuthoringDraft | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    pressure_clock: ScenarioPressureClock | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     @model_validator(mode="after")
     def validate_beats(self) -> "ScenarioScaffold":
@@ -3633,7 +3662,13 @@ class ScenarioScaffold(BaseModel):
                     f"{impossible_complete_reason}"
                 )
 
+        if self.pressure_clock is not None:
+            clock_beat = next((beat for beat in self.beats if beat.beat_id == self.pressure_clock.resolution_beat_id), None)
+            if clock_beat is None or not clock_beat.keeper_confirmation_required:
+                raise ValueError("scenario pressure clock requires a Keeper-confirmed resolution beat")
         for conclusion in self.conclusions:
+            if conclusion.required_clock_outcome is not None and self.pressure_clock is None:
+                raise ValueError("scenario conclusion clock outcome requires a pressure clock")
             for beat_id in conclusion.required_completed_beat_ids:
                 if beat_id not in beat_id_set:
                     raise ValueError(
@@ -4068,6 +4103,9 @@ class SessionState(BaseModel):
     allow_test_mode_self_review: bool = False
     status: SessionStatus = SessionStatus.PLANNED
     scenario: ScenarioScaffold
+    scenario_pressure_clock: ScenarioPressureClockState | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     current_scene: SceneState
     participants: list[SessionParticipant]
     investigator_scenes: dict[str, SceneState] = Field(
@@ -6598,6 +6636,22 @@ class KeeperWorldTimeAdvanceRequest(BaseModel):
         return normalized
 
 
+class KeeperScenarioClockStartRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    deadline_minutes: int = Field(ge=2, le=10080)
+    reason: str = Field(min_length=1, max_length=200)
+    clock_start_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("scenario clock reason must not be blank")
+        return value.strip()
+
+
 class KeeperCampaignWorldTimeAdoptRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
@@ -6845,6 +6899,8 @@ class KeeperNarrationRequest(BaseModel):
     audience_expansion_confirmed: bool = False
     confirmed_beat_id: str | None = Field(default=None, min_length=1, max_length=120)
     beat_outcome_confirmed: bool = False
+    beat_outcome_override_confirmed: bool = False
+    beat_outcome_override_reason: str | None = Field(default=None, min_length=1, max_length=600)
     language_preference: LanguagePreference | None = None
 
     @field_validator("narration_text", "recipient_actor_id")
@@ -6871,6 +6927,12 @@ class KeeperNarrationRequest(BaseModel):
     def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
         if bool(self.confirmed_beat_id) != self.beat_outcome_confirmed:
             raise ValueError("选择剧情节点后必须单独确认实际结果；不能只勾选确认而未选择节点。")
+        if self.beat_outcome_override_reason is not None:
+            self.beat_outcome_override_reason = self.beat_outcome_override_reason.strip()
+        if bool(self.beat_outcome_override_reason) != self.beat_outcome_override_confirmed:
+            raise ValueError("逾时补救必须同时确认并填写实际补救与代价说明。")
+        if self.beat_outcome_override_confirmed and self.confirmed_beat_id is None:
+            raise ValueError("逾时补救必须选择要确认的剧情结果。")
         allowed_scopes = {
             VisibilityScope.PUBLIC,
             VisibilityScope.INVESTIGATOR_PRIVATE,

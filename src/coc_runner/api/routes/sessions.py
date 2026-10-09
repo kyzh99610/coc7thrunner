@@ -73,6 +73,8 @@ from coc_runner.domain.models import (
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
+    KeeperScenarioClockStartRequest,
+    SessionEvent,
     KeeperWorldTimeResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
@@ -719,6 +721,18 @@ def initialize_keeper_world_time(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=extract_error_detail(exc),
         ) from exc
+
+
+@router.post("/{session_id}/keeper/scenario-clock/start", response_model=SessionEvent, status_code=201)
+def start_keeper_scenario_clock(
+    session_id: str, request: KeeperScenarioClockStartRequest,
+    service: SessionService = Depends(get_session_service),
+) -> SessionEvent:
+    try:
+        return service.start_keeper_scenario_clock(session_id, request)
+    except (LookupError, PermissionError, ConflictError, ValueError) as exc:
+        code = 404 if isinstance(exc, LookupError) else 403 if isinstance(exc, PermissionError) else 409 if isinstance(exc, ConflictError) else 400
+        raise HTTPException(status_code=code, detail=extract_error_detail(exc)) from exc
 
 
 @router.post(

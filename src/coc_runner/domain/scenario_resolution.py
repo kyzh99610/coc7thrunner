@@ -17,6 +17,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
     requires_keeper_outcome,
 )
+from coc_runner.domain.scenario_pressure import clock_outcome_allowed
 
 
 KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE = "keeper_supervised_scenario_resolution"
@@ -34,6 +35,7 @@ class ScenarioConclusionAssessment:
     current_scene_allowed: bool
     blocker_codes: tuple[str, ...]
     missing_keeper_confirmed_beat_ids: tuple[str, ...] = ()
+    clock_outcome_allowed: bool = True
 
 
 def find_scenario_conclusion(
@@ -88,7 +90,9 @@ def assess_scenario_conclusion(
         and requires_keeper_outcome(session, beat)
         and beat.beat_id not in confirmed_ids
     )
+    clock_allowed = clock_outcome_allowed(session, conclusion.required_clock_outcome)
     blocker_codes = (
+        *((f"scenario_clock_outcome:{conclusion.required_clock_outcome}",) if not clock_allowed else ()),
         *(f"missing_completed_beat:{beat_id}" for beat_id in missing_beat_ids),
         *(f"missing_keeper_beat_outcome:{beat_id}" for beat_id in missing_confirmation_ids),
         *(f"missing_discovered_clue:{clue_id}" for clue_id in missing_clue_ids),
@@ -106,6 +110,7 @@ def assess_scenario_conclusion(
         current_scene_allowed=current_scene_allowed,
         blocker_codes=tuple(blocker_codes),
         missing_keeper_confirmed_beat_ids=missing_confirmation_ids,
+        clock_outcome_allowed=clock_allowed,
     )
 
 

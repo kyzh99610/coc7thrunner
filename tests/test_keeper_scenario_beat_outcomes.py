@@ -246,6 +246,9 @@ def test_legacy_completed_rescue_needs_attestation_without_rewriting_history(cli
     sid, keeper, _ = _setup(client, count=6)
     service = client.app.state.session_service
     legacy = service.repository.get(sid)
+    legacy.scenario.pressure_clock = None
+    for conclusion in legacy.scenario.conclusions:
+        conclusion.required_clock_outcome = None
     for beat in legacy.scenario.beats:
         beat.keeper_confirmation_required = False
     legacy.progress_state.completed_beats += [RESCUE, "beat.fog_harbor_smuggling_evidence"]

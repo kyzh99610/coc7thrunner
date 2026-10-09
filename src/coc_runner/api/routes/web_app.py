@@ -445,6 +445,7 @@ from coc_runner.domain.models import (
     KeeperSceneFocusRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
+    KeeperScenarioClockStartRequest,
     KeeperPurchaseRequest,
     KeeperParticipantAttendanceRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
@@ -490,6 +491,7 @@ from coc_runner.domain.scenario_resolution import (
     assess_scenario_conclusion,
 )
 from coc_runner.api.web_keeper_beat_outcomes import render_keeper_beat_outcome_fields
+from coc_runner.api.web_keeper_scenario_pressure import render_keeper_scenario_pressure
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
 from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
@@ -13644,6 +13646,9 @@ def _render_keeper_world_time_controls(
     current_label = _world_time_label(world_time)
     total_elapsed = int(world_time.get("elapsed_minutes_total") or 0)
     last_reason = str(world_time.get("last_advance_reason") or "尚无推进说明")
+    pressure_html = ""
+    if (snapshot.get("scenario") or {}).get("pressure_clock"):
+        pressure_html = render_keeper_scenario_pressure(SessionState.model_validate(snapshot))
     campaign_history = [
         memory
         for memory in snapshot.get("campaign_world_memory_history") or []
@@ -13719,6 +13724,7 @@ def _render_keeper_world_time_controls(
         <p class="helper">时钟只在 Keeper 明确确认后推进；公开说明会展示给全桌，请勿填写 Keeper-only 真相。时钟不会自动切换场景，也不会自动修改 HP、MP、SAN、Luck 或状态。</p>
         {form_html}
       </article>
+      {pressure_html}
     """
 
 
@@ -16379,6 +16385,14 @@ def _render_keeper_scenario_resolution_controls(
             "重大结果尚未经 Keeper 确认：" + beat_title_by_id.get(beat_id, beat_id)
             for beat_id in assessment.missing_keeper_confirmed_beat_ids
         )
+        if not assessment.clock_outcome_allowed:
+            missing_labels.append(
+                "救援计时结果不符合此结局：" + (
+                    "尚无已确认的逾时补救结果；未启用计时或及时救援不能直接采用此结局。"
+                    if conclusion.required_clock_outcome == "late" else
+                    "请先确认实际救援结果；若已确认逾时补救，请选择对应迟到结局或显式改写结局。"
+                )
+            )
         if not assessment.current_scene_allowed:
             missing_labels.append("当前位置不符合该结局条件")
         readiness_html = (
@@ -32933,6 +32947,29 @@ async def web_app_keeper_campaign_world_time_adopt(
         )
 
 
+@router.post("/sessions/{session_id}/keeper/scenario-clock/start", response_class=HTMLResponse)
+async def web_app_keeper_scenario_clock_start(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        service.start_keeper_scenario_clock(session_id, KeeperScenarioClockStartRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            deadline_minutes=int(form.get("deadline_minutes") or 0),
+            reason=_normalize_form_text(form.get("reason")) or "",
+            clock_start_confirmed=form.get("clock_start_confirmed") == "true",
+        ))
+        return RedirectResponse(url=f"/app/sessions/{session_id}/keeper#keeper-scenario-pressure", status_code=303)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
 @router.post(
     "/sessions/{session_id}/keeper/world-time/advance",
     response_class=HTMLResponse,
@@ -33280,6 +33317,8 @@ async def web_app_keeper_narration(
                 ),
                 confirmed_beat_id=_normalize_form_text(form.get("confirmed_beat_id")) or None,
                 beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
+                beat_outcome_override_confirmed=(form.get("beat_outcome_override_confirmed") == "true"),
+                beat_outcome_override_reason=_normalize_form_text(form.get("beat_outcome_override_reason")) or None,
             ),
         )
         return _demo_loop_redirect(

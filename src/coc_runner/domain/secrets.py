@@ -40,6 +40,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
 )
+from coc_runner.domain.scenario_pressure import PRESSURE_OUTCOME_KEYS
 
 
 PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
@@ -348,6 +349,7 @@ def _sanitize_event_for_investigator(
         for key in (
             KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY,
             "applied_beat_transitions", "applied_effects", "execution_summary",
+            *PRESSURE_OUTCOME_KEYS,
         ):
             sanitized_event.structured_payload.pop(key, None)
     if sanitized_event.event_type != EventType.REVIEWED_ACTION:
@@ -389,6 +391,8 @@ def _sanitize_beat_outcome_action(action: AuthoritativeAction) -> AuthoritativeA
     safe = action.model_copy(deep=True)
     safe.structured_action.pop(KEEPER_CONFIRMED_BEAT_KEY, None)
     safe.structured_action.pop(BEAT_OUTCOME_CONFIRMED_KEY, None)
+    for key in PRESSURE_OUTCOME_KEYS:
+        safe.structured_action.pop(key, None)
     safe.applied_beat_transitions = []
     safe.applied_effects = []
     safe.execution_summary = None
@@ -687,6 +691,7 @@ def filter_session_for_viewer(
         language_preference=session.language_preference,
         scenario=session.scenario.model_copy(
             update={
+                "pressure_clock": session.scenario.pressure_clock if viewer_role == ViewerRole.KEEPER else None,
                 "authoring_source": session.scenario.authoring_source if viewer_role == ViewerRole.KEEPER else None,
                 "clues": visible_clues,
                 "beats": session.scenario.beats if viewer_role == ViewerRole.KEEPER else [],

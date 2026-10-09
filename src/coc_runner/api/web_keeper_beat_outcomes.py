@@ -7,6 +7,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
     requires_keeper_outcome,
 )
+from coc_runner.domain.scenario_pressure import scenario_pressure
 
 
 def render_keeper_beat_outcome_fields(session: SessionState) -> str:
@@ -43,6 +44,13 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
           </label>
           <label class="checkbox-row"><input type="checkbox" name="beat_outcome_confirmed" value="true" /> 我已核对实际行动与结果，确认所选节点已经完成，而不只是发现相关线索</label>
         """
+        pressure = scenario_pressure(session)
+        if pressure is not None and pressure.expired and pressure.outcome_timing is None:
+            controls += """
+              <p class="helper">救援窗口已过：不能把求救线索或原有方案当作及时救援。请在叙事中记录真实补救结果。</p>
+              <label>逾时补救与代价说明（仅 Keeper 可见）<textarea name="beat_outcome_override_reason" maxlength="600"></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="beat_outcome_override_confirmed" value="true" /> 我确认已实际完成逾时补救，且在叙事中说明经过与代价；不是自动无代价成功</label>
+            """
     return f"""
       <fieldset id="keeper-beat-outcomes">
         <legend>重大剧情结果确认</legend>

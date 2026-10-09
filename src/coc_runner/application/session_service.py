@@ -442,6 +442,8 @@ from coc_runner.domain.models import (
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
+    KeeperScenarioClockStartRequest,
+    ScenarioPressureClockState,
     KeeperWorldTimeResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
@@ -732,6 +734,10 @@ from coc_runner.domain.scenario_beat_outcome import (
     action_confirms_beat,
     keeper_confirmed_beat_ids,
     requires_keeper_outcome,
+)
+from coc_runner.domain.scenario_pressure import (
+    CLOCK_ELAPSED_KEY, CLOCK_START_KEY, OUTCOME_OVERRIDE_KEY, PRESSURE_OUTCOME_KEYS,
+    scenario_pressure,
 )
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
@@ -19044,6 +19050,55 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def start_keeper_scenario_clock(
+        self, session_id: str, request: KeeperScenarioClockStartRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._validate_keeper_world_time_mutation(session, language=language)
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        spec = session.scenario.pressure_clock
+        if not request.clock_start_confirmed:
+            raise ValueError("请由 Keeper 明确确认开始模组计时。")
+        if spec is None:
+            raise ValueError("本模组未配置危机时钟。")
+        if session.scenario_pressure_clock is not None:
+            raise ConflictError("模组计时已开始，不能重复启用或重置期限。")
+        if spec.resolution_beat_id in keeper_confirmed_beat_ids(session):
+            raise ConflictError("该重大结果已经确认，不能事后开始计时。")
+        world = session.canonical_state.world_time_state if session.canonical_state else None
+        if world is None or not world.clock_configured:
+            raise ValueError("请先设置游戏内时钟，再开始模组计时。")
+        if request.deadline_minutes <= spec.warning_remaining_minutes:
+            raise ValueError("救援窗口必须长于预警剩余时间。")
+        if collect_scenario_resolution_runtime_blockers(session):
+            raise ConflictError("请先处理当前待裁定行动，再开始模组计时。")
+        now = datetime.now(timezone.utc)
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
+            text=f"Keeper 启用{spec.title}：窗口 {request.deadline_minutes} 分钟。{request.reason}",
+            structured_payload={"control_type": "keeper_scenario_clock_started", "clock_id": spec.clock_id,
+                                "deadline_minutes": request.deadline_minutes, "reason": request.reason},
+            is_authoritative=True, language_preference=language, created_at=now,
+        )
+        session.scenario_pressure_clock = ScenarioPressureClockState(
+            clock_id=spec.clock_id, started_at_elapsed_minutes=world.elapsed_minutes_total,
+            deadline_minutes=request.deadline_minutes, start_event_id=event.event_id,
+        )
+        session.timeline.append(event)
+        self._append_keeper_world_time_audit(
+            session=session, operator_id=request.operator_id, expected_version=expected,
+            control_type="keeper_scenario_clock_started", current_time=now,
+            details=event.structured_payload,
+        )
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_scenario_clock_started", language=language)
+        return event
+
     def adopt_keeper_campaign_world_time(
         self,
         session_id: str,
@@ -20068,6 +20123,13 @@ class SessionService:
             self._validate_keeper_beat_outcome(session, request, effective_language)
             structured_action[KEEPER_CONFIRMED_BEAT_KEY] = request.confirmed_beat_id
             structured_action[BEAT_OUTCOME_CONFIRMED_KEY] = True
+            pressure = scenario_pressure(session)
+            spec = session.scenario.pressure_clock
+            if pressure is not None and spec is not None and spec.resolution_beat_id == request.confirmed_beat_id:
+                structured_action[CLOCK_ELAPSED_KEY] = pressure.elapsed_minutes
+                structured_action[CLOCK_START_KEY] = session.scenario_pressure_clock.start_event_id
+                if request.beat_outcome_override_confirmed:
+                    structured_action[OUTCOME_OVERRIDE_KEY] = request.beat_outcome_override_reason
 
         response = self.submit_manual_action(
             session_id,
@@ -20113,6 +20175,13 @@ class SessionService:
             raise ValueError("该剧情节点不使用重大结果确认流程。")
         if beat.beat_id in keeper_confirmed_beat_ids(session):
             raise ConflictError("该剧情结果已由 Keeper 确认；请勿重复提交。")
+        pressure = scenario_pressure(session)
+        spec = session.scenario.pressure_clock
+        late = pressure is not None and pressure.expired and spec.resolution_beat_id == beat.beat_id
+        if late and not request.beat_outcome_override_confirmed:
+            raise ConflictError("救援窗口已过；请明确说明实际补救行动与代价，并单独确认逾时补救，或选择撤离。")
+        if not late and request.beat_outcome_override_confirmed:
+            raise ValueError("当前结果并非逾时补救，不应使用逾时确认。")
         blockers = set(collect_scenario_resolution_runtime_blockers(session))
         pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
         if pending_ids <= set(request.source_player_action_ids):
@@ -22018,7 +22087,7 @@ class SessionService:
         )
         try:
             if (
-                {KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY}
+                {KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, *PRESSURE_OUTCOME_KEYS}
                 & request.structured_action.keys()
                 and not _validated_beat_outcome
             ):

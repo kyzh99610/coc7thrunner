@@ -14,6 +14,7 @@ from coc_runner.domain.models import (
     ScenarioBeat,
     ScenarioClue,
     ScenarioConclusion,
+    ScenarioPressureClock,
     ScenarioConclusionOutcome,
     ScenarioNPC,
     ScenarioNpcCombatProfile,
@@ -1439,6 +1440,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
         conclusions=[
             ScenarioConclusion(
                 conclusion_id="conclusion.fog_harbor_resolved",
+                required_clock_outcome="timely",
                 title="钟声止于退潮",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
                 public_epilogue=(
@@ -1460,6 +1462,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.fog_harbor_partial",
+                required_clock_outcome="timely",
                 title="人已归来，钟声未解",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
                 public_epilogue=(
@@ -1471,6 +1474,19 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 required_completed_beat_ids=["beat.fog_harbor_rescue"],
                 required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
                 required_current_scene_ids=["scene.fog_harbor_tide_cave"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.fog_harbor_late_rescue",
+                title="潮后归来",
+                outcome=ScenarioConclusionOutcome.PARTIAL,
+                public_epilogue=(
+                    "原定救援窗口已经错过，调查员通过另行准备与补救带回了林守潮。"
+                    "这不是无代价的及时救援，实际经过与后续影响以 Keeper 本次确认的记录为准。"
+                ),
+                public_follow_up_hook="本次补救的实际代价与仍未解决的问题，可由 Keeper 根据记录继续追踪。",
+                required_completed_beat_ids=["beat.fog_harbor_rescue"],
+                required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
+                required_clock_outcome="late",
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.fog_harbor_withdrawal",
@@ -1485,6 +1501,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 required_completed_beat_ids=["beat.fog_harbor_arrival"],
             ),
         ],
+        pressure_clock=ScenarioPressureClock(
+            clock_id="clock.fog_harbor_tide", title="涨潮救援窗口",
+            resolution_beat_id="beat.fog_harbor_rescue", deadline_minutes=180,
+            warning_remaining_minutes=30,
+            urgent_guidance="潮路即将受阻；提示调查员权衡继续取证或优先救援。核心线索仍可通过替代路径取得。",
+            overdue_guidance="原定潮路已不宜按原方案使用；请裁定等待退潮、追加准备或撤离。不得自动判定 NPC 死亡或删除线索。",
+        ),
         language_preference=LanguagePreference.ZH_CN,
     )
 

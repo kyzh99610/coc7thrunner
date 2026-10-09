@@ -224,7 +224,7 @@ def test_fog_harbor_scenario_is_structured_for_fail_forward_play() -> None:
         "beat.fog_harbor_rescue",
         "beat.fog_harbor_smuggling_evidence",
     ]
-    assert len(scenario.conclusions) == 3
+    assert len(scenario.conclusions) == 4
     assert all(clue.core_clue_flag for clue in scenario.clues)
     assert all(clue.alternate_paths and clue.fail_forward_text for clue in scenario.clues)
     assert all(clue.visibility_scope.value == "kp_only" for clue in scenario.clues)
