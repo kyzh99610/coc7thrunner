@@ -11959,14 +11959,21 @@ class SessionService:
         public_payload = {
             "control_type": "keeper_npc_melee_defense",
             "attacker_actor_id": attacker.actor_id,
+            "attacker_actor_name": attacker.display_name,
             "target_npc_id": npc.npc_id,
+            "target_npc_name": npc.name,
             "weapon_id": pending.weapon_id,
             "weapon_name": pending.weapon_name,
             "attack_label": pending.attack_label,
+            "attack_target_value": pending.attack_target_value,
             "defense_mode": request.defense_mode.value,
             "defense_label": defense_label,
+            "defense_target_value": defense_target_value,
+            "roll": {"total": dice_result.roll.total, "outcome": dice_result.roll.outcome.value},
+            "defender_roll": {"total": dice_result.opposed_roll.total, "outcome": dice_result.opposed_roll.outcome.value},
             "attack_resolution": attack_resolution.value,
             "damage_target_id": damage_target_id,
+            "damage_target_name": damage_target_name,
             "damage_expression": damage_expression,
             "damage_bonus_mode": pending.damage_bonus_mode.value,
             "impaling": pending.impaling,
@@ -12022,6 +12029,7 @@ class SessionService:
         return KeeperNpcMeleeDefenseResponse(
             message=event_text,
             session_id=session.session_id,
+            receipt_event_id=session.timeline[-1].event_id,
             state_version=session.state_version,
             language_preference=effective_language,
             attacker_actor_id=attacker.actor_id,
@@ -13952,7 +13960,10 @@ class SessionService:
                 structured_payload={
                     "control_type": "keeper_npc_attack_declaration",
                     "npc_id": npc.npc_id,
+                    "npc_display_name": npc.name,
                     "target_actor_id": target.actor_id,
+                    "target_display_name": target.display_name,
+                    "attack_label": attack_label,
                     "attack_mode": request.attack_mode.value,
                     "weapon_id": weapon_id,
                     "distance_feet": distance_feet,
@@ -14017,6 +14028,7 @@ class SessionService:
         return KeeperNpcAttackDeclarationResponse(
             message=event_text,
             session_id=session.session_id,
+            receipt_event_id=session.timeline[-1].event_id,
             state_version=session.state_version,
             language_preference=effective_language,
             pending_attack=pending,
@@ -15195,6 +15207,7 @@ class SessionService:
                 structured_payload={
                     "control_type": "investigator_npc_defense",
                     "npc_id": npc.npc_id,
+                    "npc_name": npc.name,
                     "target_actor_id": defender.actor_id,
                     "defense_mode": request.defense_mode.value,
                     "defense_label": defense_label,
@@ -15208,8 +15221,11 @@ class SessionService:
                     "counterattack_damage_expression": (
                         counterattack_damage_expression
                     ),
+                    "roll": {"total": dice_result.roll.total, "outcome": dice_result.roll.outcome.value},
+                    "defender_roll": {"total": dice_result.opposed_roll.total, "outcome": dice_result.opposed_roll.outcome.value},
                     "attack_resolution": attack_resolution.value,
                     "damage_target_id": damage_target_id,
+                    "damage_target_name": damage_target_name,
                     "damage_expression": damage_expression,
                     "damage_bonus_mode": (
                         damage_bonus_mode.value
@@ -15222,6 +15238,7 @@ class SessionService:
                         impaling_extra_damage_applied
                     ),
                     "final_damage": final_damage,
+                    "target_condition_label": target_condition_label,
                     "npc_existing_disadvantage_penalty_used": npc_effect_penalty,
                     "investigator_existing_disadvantage_penalty_used": (
                         defender_effect_penalty
@@ -15300,6 +15317,7 @@ class SessionService:
         return InvestigatorNpcDefenseResponse(
             message=event_text,
             session_id=session.session_id,
+            receipt_event_id=session.timeline[-1].event_id,
             viewer_id=defender.actor_id,
             state_version=session.state_version,
             language_preference=effective_language,

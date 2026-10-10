@@ -5450,6 +5450,7 @@ class KeeperNpcMeleeDefenseRequest(BaseModel):
 class KeeperNpcMeleeDefenseResponse(BaseModel):
     message: str
     session_id: str
+    receipt_event_id: str | None = None
     state_version: int
     language_preference: LanguagePreference
     attacker_actor_id: str
@@ -5744,6 +5745,7 @@ class KeeperNpcAttackDeclarationRequest(BaseModel):
 class KeeperNpcAttackDeclarationResponse(BaseModel):
     message: str
     session_id: str
+    receipt_event_id: str | None = None
     state_version: int
     language_preference: LanguagePreference
     pending_attack: PendingNpcAttack
@@ -5925,6 +5927,7 @@ class InvestigatorNpcDefenseRequest(BaseModel):
 class InvestigatorNpcDefenseResponse(BaseModel):
     message: str
     session_id: str
+    receipt_event_id: str | None = None
     viewer_id: str
     state_version: int
     language_preference: LanguagePreference

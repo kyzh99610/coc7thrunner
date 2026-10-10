@@ -564,6 +564,11 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     ),
 }
 
+KEEPER_COMBAT_RECEIPTS = {
+    "npc-attack-declared": "npc_attack_declaration",
+    "npc-melee-defense-resolved": "npc_melee_defense",
+}
+
 KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
     "checkpoint-created": "命名存档已创建；当前会话状态没有被推进。",
     "checkpoint-imported": "备份文件已导入为新的命名存档；当前会话状态没有被推进。",
@@ -851,6 +856,52 @@ def _saved_attack_declaration_receipt(
     }}
 
 
+def _saved_combat_receipt(
+    events: list[dict[str, Any]], *, event_id: str, result: str,
+    actor_id: str | None = None,
+) -> dict[str, Any] | None:
+    expected = {
+        "npc-attack-declared": ("keeper", "keeper_npc_attack_declaration", "npc_attack_declaration"),
+        "npc-melee-defense-resolved": ("keeper", "keeper_npc_melee_defense", "npc_melee_defense"),
+        "npc-defense-resolved": ("investigator", "investigator_npc_defense", "npc_defense"),
+    }.get(result)
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (expected is None or event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != expected[0] or not event.get("is_authoritative")
+            or (expected[0] == "investigator" and (not actor_id or event.get("actor_id") != actor_id))):
+        return None
+    saved = event.get("structured_payload") or {}
+    if saved.get("control_type") != expected[1]:
+        return None
+    # Only saved public combat facts: never today's HP, NPC profile, or pending attack.
+    payload = {key: saved.get(key) for key in {
+        "attacker_actor_name", "target_npc_name", "npc_name", "weapon_name", "attack_label",
+        "attack_target_value", "defense_mode", "defense_label", "defense_target_value",
+        "attack_resolution", "final_damage", "damage_target_name", "target_condition_label",
+        "counterattack_weapon_name", "counterattack_damage_expression",
+        "damage_bonus_mode", "extreme_damage_applied", "impaling_extra_damage_applied",
+    }}
+    for key in ("roll", "defender_roll"):
+        roll = saved.get(key) or {}
+        if not isinstance(roll, dict):
+            return None
+        payload[key] = {field: roll.get(field) for field in ("total", "outcome")}
+    payload.update(message=event.get("text"), historical_receipt=True)
+    if expected[2] == "npc_attack_declaration":
+        payload["pending_attack"] = {key: saved.get(key) for key in {
+            "npc_display_name", "target_display_name", "attack_mode", "attack_label",
+        }}
+    return {"kind": expected[2], "payload": payload}
+
+
+def _saved_npc_defense_receipt(
+    events: list[dict[str, Any]], *, event_id: str, actor_id: str,
+) -> dict[str, Any] | None:
+    return _saved_combat_receipt(
+        events, event_id=event_id, result="npc-defense-resolved", actor_id=actor_id,
+    )
+
+
 def _saved_first_aid_receipt(
     events: list[dict[str, Any]], *, event_id: str, actor_id: str,
 ) -> dict[str, Any] | None:
@@ -875,6 +926,7 @@ def _saved_first_aid_receipt(
 _INVESTIGATOR_EVENT_RECEIPTS = {
     "attack-declared": _saved_attack_declaration_receipt,
     "first-aid-recorded": _saved_first_aid_receipt,
+    "npc-defense-resolved": _saved_npc_defense_receipt,
 }
 
 
@@ -15944,7 +15996,8 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 str(payload.get("message") or ""),
                 f"NPC：{pending.get('npc_display_name') or '—'}",
                 f"目标：{pending.get('target_display_name') or '—'}",
-                "等待目标调查员本人选择闪避或反击；尚未结算伤害。",
+                ("这是当时的攻击声明，不表示现在仍待防御；当前待办以战斗区为准。"
+                 if payload.get("historical_receipt") else "等待目标调查员本人选择闪避或反击；尚未结算伤害。"),
             ],
         )
     if kind == "npc_fighting_maneuver_declaration":
@@ -15972,6 +16025,8 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         return _render_feedback_panel(
             title="NPC 近战防御已由 Keeper 结算",
             lines=[
+                *(["这是已保存的近战结算回执；刷新不会重掷或重复伤害，当前状态以战斗区为准。"]
+                  if payload.get("historical_receipt") else []),
                 str(payload.get("message") or ""),
                 f"调查员：{payload.get('attacker_actor_name') or '—'}",
                 f"NPC：{payload.get('target_npc_name') or '—'}",
@@ -22552,6 +22607,8 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return _render_feedback_panel(
             title="NPC 攻击回应已结算",
             lines=[
+                *(["这是已保存的近战结算回执；刷新不会重掷或重复伤害，当前状态以战斗区为准。"]
+                  if payload.get("historical_receipt") else []),
                 str(payload.get("message") or ""),
                 f"NPC：{payload.get('npc_name') or '—'}",
                 f"你的选择：{_defense_mode_label(payload.get('defense_mode'))} / {payload.get('defense_target_value') or '—'}",
@@ -26793,7 +26850,11 @@ def _render_app_keeper_from_service(
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if receipt_event_id is not None:
         events = [event.model_dump(mode="json") for event in keeper_view.visible_events]
-        if receipt_event_kind in KEEPER_CONTROL_RECEIPTS:
+        if receipt_event_kind in KEEPER_COMBAT_RECEIPTS:
+            action_result = _saved_combat_receipt(
+                events, event_id=receipt_event_id, result=receipt_event_kind,
+            )
+        elif receipt_event_kind in KEEPER_CONTROL_RECEIPTS:
             action_result = _saved_keeper_control_receipt(
                 events, event_id=receipt_event_id, result=receipt_event_kind,
             )
@@ -28519,8 +28580,8 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
-        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded", *KEEPER_CONTROL_RECEIPTS} else None,
-        receipt_event_kind=(demo_result if demo_result in KEEPER_CONTROL_RECEIPTS else
+        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded", *KEEPER_CONTROL_RECEIPTS, *KEEPER_COMBAT_RECEIPTS} else None,
+        receipt_event_kind=(demo_result if demo_result in {*KEEPER_CONTROL_RECEIPTS, *KEEPER_COMBAT_RECEIPTS} else
                             "wound_treatment" if demo_result == "wound-treatment-recorded" else
                             "conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition"),
     )
@@ -31950,7 +32011,7 @@ async def web_app_keeper_npc_attack_declare(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -31988,15 +32049,9 @@ async def web_app_keeper_npc_attack_declare(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "npc_attack_declaration",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-attack-declared",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -32210,7 +32265,7 @@ async def web_app_keeper_npc_melee_defense(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -32234,15 +32289,9 @@ async def web_app_keeper_npc_melee_defense(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "npc_melee_defense",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-melee-defense-resolved",
+            fragment="keeper-live-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -35434,7 +35483,7 @@ async def web_app_investigator_npc_defense(
     viewer_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -35458,15 +35507,9 @@ async def web_app_investigator_npc_defense(
                 or 0,
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "npc_defense",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="npc-defense-resolved",
+            fragment="investigator-combat-controls", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
