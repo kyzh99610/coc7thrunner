@@ -541,7 +541,27 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；刷新当前页面不会重复执行，也没有调用 AI。",
+    "keeper-npc-state-recorded": "NPC 状态已保存；刷新不会重复提交，请以下方当前状态为准。",
+    "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
+    "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
+    "keeper-clue-discovery-recorded": "调查行动与线索裁定已保存；刷新不会重复裁定。",
+    "keeper-clue-revealed": "线索已由 Keeper 公开；相关 beat、场景门槛与 Keeper prompt 已按模组确定性规则重新计算。",
+    "keeper-location-state-recorded": "地点状况已保存；没有移动调查员或自动公开幕后信息。",
+    "keeper-investigators-moved": "所选调查员的位置已保存；留守调查员与主持人全桌场景没有移动。",
+    "keeper-scene-focused": "已切换主持分组；调查员的位置和待裁定声明保持不变。",
     "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
+}
+
+KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-npc-state-recorded": (
+        frozenset({"update_npc_state", "adopt_campaign_npc_memory"}), "NPC 状态已由 Keeper 更新",
+    ),
+    "keeper-clue-discovery-recorded": (
+        frozenset({"resolve_clue_discovery"}), "调查行动与线索已由 Keeper 裁定",
+    ),
+    "keeper-location-state-recorded": (
+        frozenset({"update_location_state", "adopt_campaign_location_memory"}), "地点状况已由 Keeper 更新",
+    ),
 }
 
 KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
@@ -769,6 +789,33 @@ def _saved_scene_transition_receipt(
             or (event.get("structured_payload") or {}).get("type") != KEEPER_SCENE_TRANSITION_ACTION_TYPE):
         return None
     return {"kind": "saved_scene_transition", "payload": {"message": event.get("text")}}
+
+
+def _saved_keeper_control_receipt(
+    events: list[dict[str, Any]], *, event_id: str, result: str,
+) -> dict[str, Any] | None:
+    expected = KEEPER_CONTROL_RECEIPTS.get(result)
+    event = next((item for item in events if item.get("event_id") == event_id), None)
+    if (expected is None or event is None or event.get("event_type") != "manual_action"
+            or event.get("actor_type") != "keeper" or not event.get("is_authoritative")):
+        return None
+    payload = event.get("structured_payload") or {}
+    if payload.get("control_type") not in expected[0]:
+        return None
+    # Re-read this exact saved event, never reconstruct an old ruling from current state.
+    lines = [str(event.get("text") or "")]
+    if payload.get("control_type") == "adopt_campaign_npc_memory":
+        lines.append("已采用当时确认的前案 NPC 基线；NPC 不会自动出现在当前场景。")
+    elif payload.get("control_type") == "adopt_campaign_location_memory":
+        lines.append("已采用当时确认的前案地点状况；没有复制旧备注、进入次数或场景状态。")
+    if result == "keeper-clue-discovery-recorded":
+        lines.extend([
+            f"最终回执：{payload.get('check_label') or '检定'} "
+            f"{payload.get('effective_roll_total') or '—'} · "
+            f"{_roll_outcome_label(payload.get('effective_outcome'))}",
+            f"Keeper 裁定：{_clue_discovery_outcome_label(payload.get('outcome'))}",
+        ])
+    return {"kind": "saved_keeper_control", "payload": {"title": expected[1], "lines": lines}}
 
 
 def _saved_attack_declaration_receipt(
@@ -16114,6 +16161,12 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 ),
             ],
         )
+    if kind == "saved_keeper_control":
+        return _render_feedback_panel(
+            title=str(payload.get("title") or "Keeper 裁定已保存"),
+            lines=["已保存的裁定回执：以下是当时记录；当前状态以下方工作区为准，刷新不会再次执行。",
+                   *payload.get("lines", [])],
+        )
     if kind == "keeper_clue_discovery":
         clue_state = payload.get("clue_state") or {}
         return _render_feedback_panel(
@@ -26739,12 +26792,15 @@ def _render_app_keeper_from_service(
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if receipt_event_id is not None:
-        receipt_builder = (_saved_wound_treatment_receipt if receipt_event_kind == "wound_treatment" else _saved_conflict_control_receipt
-                           if receipt_event_kind == "conflict_control" else _saved_scene_transition_receipt)
-        action_result = receipt_builder(
-            [event.model_dump(mode="json") for event in keeper_view.visible_events],
-            event_id=receipt_event_id,
-        )
+        events = [event.model_dump(mode="json") for event in keeper_view.visible_events]
+        if receipt_event_kind in KEEPER_CONTROL_RECEIPTS:
+            action_result = _saved_keeper_control_receipt(
+                events, event_id=receipt_event_id, result=receipt_event_kind,
+            )
+        else:
+            receipt_builder = (_saved_wound_treatment_receipt if receipt_event_kind == "wound_treatment" else _saved_conflict_control_receipt
+                               if receipt_event_kind == "conflict_control" else _saved_scene_transition_receipt)
+            action_result = receipt_builder(events, event_id=receipt_event_id)
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if session.status == SessionStatus.COMPLETED and service.knowledge_repository is not None:
@@ -28463,8 +28519,10 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
-        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded"} else None,
-        receipt_event_kind="wound_treatment" if demo_result == "wound-treatment-recorded" else "conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition",
+        receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded", *KEEPER_CONTROL_RECEIPTS} else None,
+        receipt_event_kind=(demo_result if demo_result in KEEPER_CONTROL_RECEIPTS else
+                            "wound_treatment" if demo_result == "wound-treatment-recorded" else
+                            "conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition"),
     )
 
 
@@ -33309,7 +33367,7 @@ async def web_app_keeper_investigator_movement(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.move_keeper_investigators(
@@ -33330,9 +33388,9 @@ async def web_app_keeper_investigator_movement(
                 keeper_override_confirmed=form.get("keeper_override_confirmed") == "true",
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="所选调查员的位置已保存；留守调查员与主持人全桌场景没有移动。",
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-investigators-moved",
+            fragment="keeper-split-movement",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33347,7 +33405,7 @@ async def web_app_keeper_scene_focus(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.focus_keeper_investigator_scene(session_id, KeeperSceneFocusRequest(
@@ -33356,9 +33414,9 @@ async def web_app_keeper_scene_focus(
             actor_id=_normalize_form_text(form.get("actor_id")) or "",
             focus_confirmed=form.get("focus_confirmed") == "true",
         ))
-        return _render_app_keeper_from_service(
-            service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="已切换主持分组；调查员的位置和待裁定声明保持不变。",
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-scene-focused",
+            fragment="keeper-split-movement",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33505,10 +33563,10 @@ async def web_app_keeper_reveal_clue(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
-        response = service.reveal_keeper_clue(
+        service.reveal_keeper_clue(
             session_id,
             clue_id,
             KeeperClueRevealRequest(
@@ -33519,15 +33577,9 @@ async def web_app_keeper_reveal_clue(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "keeper_clue_reveal",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-clue-revealed",
+            fragment="keeper-clue-reveal-control",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33549,7 +33601,7 @@ async def web_app_keeper_resolve_clue_discovery(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.resolve_keeper_clue_discovery(
@@ -33577,15 +33629,9 @@ async def web_app_keeper_resolve_clue_discovery(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "keeper_clue_discovery",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-clue-discovery-recorded",
+            fragment="keeper-clue-discovery-resolution", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -33733,7 +33779,7 @@ async def web_app_keeper_update_location_state(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.update_keeper_location_state(
@@ -33770,15 +33816,9 @@ async def web_app_keeper_update_location_state(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "keeper_location_state",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-location-state-recorded",
+            fragment="keeper-location-state-control", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -34026,10 +34066,10 @@ async def web_app_keeper_relocate_npc(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
-        response = service.relocate_keeper_npc(session_id, npc_id, KeeperNpcRelocationRequest(
+        service.relocate_keeper_npc(session_id, npc_id, KeeperNpcRelocationRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
@@ -34039,8 +34079,10 @@ async def web_app_keeper_relocate_npc(
             witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
             relocation_confirmed=form.get("relocation_confirmed") == "true",
         ))
-        return _render_app_keeper_from_service(service=service, session_id=session_id,
-            local_llm_service=local_llm_service, notice=response.message)
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-npc-relocated",
+            fragment="keeper-npc-state-control",
+        )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, detail=extract_error_detail(exc),
@@ -34057,10 +34099,10 @@ async def web_app_keeper_adjust_npc_attitude(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
-        response = service.adjust_keeper_npc_attitude(session_id, npc_id, KeeperNpcAttitudeRequest(
+        service.adjust_keeper_npc_attitude(session_id, npc_id, KeeperNpcAttitudeRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             stance=_normalize_form_text(form.get("stance")) or "",
@@ -34069,8 +34111,10 @@ async def web_app_keeper_adjust_npc_attitude(
             witness_note_confirmed=form.get("witness_note_confirmed") == "true",
             adjustment_confirmed=form.get("adjustment_confirmed") == "true",
         ))
-        return _render_app_keeper_from_service(service=service, session_id=session_id,
-            local_llm_service=local_llm_service, notice=response.message)
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-npc-attitude-recorded",
+            fragment="keeper-npc-state-control",
+        )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, detail=extract_error_detail(exc),
@@ -34087,7 +34131,7 @@ async def web_app_keeper_update_npc_state(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.update_keeper_npc_state(
@@ -34121,15 +34165,9 @@ async def web_app_keeper_update_npc_state(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "keeper_npc_state",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-npc-state-recorded",
+            fragment="keeper-npc-state-control", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

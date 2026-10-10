@@ -637,7 +637,8 @@ def test_keeper_workspace_form_submits_discovery_and_closes_source_action(
     assert response.status_code == 200, response.text
     assert "调查行动与线索已由 Keeper 裁定" in response.text
     assert "Keeper 裁定：完整发现并公开给全桌 · shared_with_party" in response.text
-    assert "线索状态：已与全桌共享 · shared_with_party" in response.text
+    assert "已保存的裁定回执：以下是当时记录" in response.text
+    assert _clue(_snapshot(client, session_id), CORE_CLUE_ID)["status"] == "shared_with_party"
     assert narration in response.text
     assert source["action_id"] not in _pending_action_ids(client, session_id)
     player_page = client.get(
