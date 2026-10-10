@@ -65,6 +65,8 @@ from coc_runner.domain.models import (
     KeeperNarrationRequest,
     KeeperLocationStateRequest,
     KeeperLocationStateResponse,
+    KeeperNpcRelocationRequest,
+    KeeperNpcRelocationResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcSocialResolutionRequest,
@@ -1106,6 +1108,29 @@ def update_keeper_location_state(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=extract_error_detail(exc),
         ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/npcs/{npc_id}/location",
+    response_model=KeeperNpcRelocationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def relocate_keeper_npc(
+    session_id: str,
+    npc_id: str,
+    request: KeeperNpcRelocationRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperNpcRelocationResponse:
+    try:
+        return service.relocate_keeper_npc(session_id, npc_id, request)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=extract_error_detail(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=extract_error_detail(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=extract_error_detail(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=extract_error_detail(exc)) from exc
 
 
 @router.post(

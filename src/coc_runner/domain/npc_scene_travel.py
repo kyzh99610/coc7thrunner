@@ -1,9 +1,72 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from coc_runner.domain.canonical_state import NpcRuntimeState
+from coc_runner.domain.chase import ChaseStatus
+from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.investigator_location import present_investigators_at_scene
-from coc_runner.domain.models import SessionState
+from coc_runner.domain.models import SessionState, SessionStatus
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
+
+
+@dataclass(frozen=True)
+class NpcRelocationPlan:
+    runtime: NpcRuntimeState
+    origin_scene_id: str | None
+    departure_witnesses: tuple[str, ...]
+    arrival_witnesses: tuple[str, ...]
+
+
+def plan_npc_relocation(
+    session: SessionState,
+    *,
+    npc_id: str,
+    target_scene_id: str,
+    departure_note: str | None = None,
+    arrival_note: str | None = None,
+) -> NpcRelocationPlan:
+    """Place an NPC independently, without changing knowledge or physical condition."""
+    if session.status == SessionStatus.COMPLETED:
+        raise ValueError("已结束的会话不能调度 NPC。")
+    if session.status == SessionStatus.PLANNED and (departure_note or arrival_note):
+        raise ValueError("尚未开场，只能调整幕后位置；开场后再记录目击说明。")
+    if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+        raise ValueError("战斗尚未结束，请先完成战斗裁定，不能用地点调度脱离战斗。")
+    if session.chase_context is not None and session.chase_context.status in {
+        ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+    }:
+        raise ValueError("追逐尚未结束，请先完成追逐裁定，不能用地点调度改变追逐位置。")
+    if any(state.pending_damage_context is not None for state in session.character_states.values()):
+        raise ValueError("尚有伤害待结算，请先完成裁定再调度 NPC。")
+    scene_ids = {scene.scene_id for scene in session.scenario.scenes}
+    if target_scene_id not in scene_ids:
+        raise ValueError("NPC 目的地必须是本局已登记地点。")
+    runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
+    if npc_id not in {npc.npc_id for npc in session.scenario.npcs} or runtime is None:
+        raise LookupError("所选 NPC 不存在，请刷新后重选。")
+    origin = (runtime.active_scene_id or session.current_scene.scene_id) if runtime.present_in_scene else None
+    if origin is not None and origin not in scene_ids:
+        raise ValueError("NPC 原地点无效，请先检查存档，不能猜测其出发位置。")
+    if origin == target_scene_id:
+        raise ValueError("NPC 已在所选地点，无需重复调度。")
+
+    def witnesses(scene_id: str | None) -> tuple[str, ...]:
+        if scene_id is None:
+            return ()
+        return tuple(actor for actor in present_investigators_at_scene(session, scene_id)
+                     if is_npc_known_to_investigator(runtime, actor))
+
+    departure = witnesses(origin)
+    arrival = witnesses(target_scene_id)
+    if departure_note and not departure:
+        raise ValueError("出发地点没有已认识此 NPC 的在场调查员，请留空离场说明。")
+    if arrival_note and not arrival:
+        raise ValueError("目的地没有已认识此 NPC 的在场调查员，请留空到场说明；介绍新人物须另行确认。")
+    updated = runtime.model_copy(deep=True)
+    updated.active_scene_id = target_scene_id
+    updated.present_in_scene = True
+    return NpcRelocationPlan(updated, origin, departure, arrival)
 
 
 def plan_accompanying_npcs(

@@ -21,7 +21,7 @@ from coc_runner.domain.investigator_location import (
     present_investigators_at_scene,
     scene_event_audience,
 )
-from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs
+from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_known_actor_ids,
@@ -405,6 +405,8 @@ from coc_runner.domain.models import (
     KeeperNpcConversationRequest,
     KeeperNpcConversationFollowUpRequest,
     KeeperNpcCreateResponse,
+    KeeperNpcRelocationRequest,
+    KeeperNpcRelocationResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
@@ -26435,6 +26437,73 @@ class SessionService:
             name=npc.name,
             introduced_to_investigators=request.introduce_now,
             language_preference=language,
+        )
+
+    def relocate_keeper_npc(
+        self, session_id: str, npc_id: str, request: KeeperNpcRelocationRequest,
+    ) -> KeeperNpcRelocationResponse:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        if not request.relocation_confirmed:
+            raise ValueError("请确认由 Keeper 安排 NPC 地点，不会移动调查员。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        plan = plan_npc_relocation(
+            session, npc_id=npc_id, target_scene_id=request.target_scene_id,
+            departure_note=request.departure_note, arrival_note=request.arrival_note,
+        )
+        npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
+        target = next(scene for scene in session.scenario.scenes if scene.scene_id == request.target_scene_id)
+        current_time = datetime.now(timezone.utc)
+        message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
+        session.canonical_state.npc_runtime[npc_id] = plan.runtime
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
+            text=f"{message} 幕后原因：{request.reason}", is_authoritative=True,
+            structured_payload={
+                "type": "keeper_npc_relocation", "npc_id": npc_id,
+                "origin_scene_id": plan.origin_scene_id, "target_scene_id": request.target_scene_id,
+                "reason": request.reason,
+            },
+            language_preference=language, created_at=current_time,
+        ))
+        # The two audiences are frozen separately; neither learns the other endpoint.
+        for kind, note, witnesses in (
+            ("departure", request.departure_note, plan.departure_witnesses),
+            ("arrival", request.arrival_note, plan.arrival_witnesses),
+        ):
+            if note is not None:
+                session.timeline.append(SessionEvent(
+                    event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+                    actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.SHARED_SUBSET,
+                    visible_to=list(witnesses), text=f"{npc.name}：{note}", is_authoritative=True,
+                    structured_payload={"type": "keeper_npc_location_witness", "npc_id": npc_id,
+                                        "npc_name": npc.name, "kind": kind, "public_note": note},
+                    language_preference=language, created_at=current_time,
+                ))
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=npc_id, current_time=current_time,
+            details={"control_type": "keeper_npc_relocation", "origin_scene_id": plan.origin_scene_id,
+                     "target_scene_id": request.target_scene_id,
+                     "departure_witnesses": list(plan.departure_witnesses) if request.departure_note else [],
+                     "arrival_witnesses": list(plan.arrival_witnesses) if request.arrival_note else []},
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        if session.status != SessionStatus.PLANNED:
+            session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(
+                session, npc_ids=frozenset({npc_id}),
+            )
+        self._save_session(session, expected_version=expected_version, reason="keeper_npc_relocated",
+                           language=language)
+        return KeeperNpcRelocationResponse(
+            message=message, session_id=session_id, state_version=session.state_version,
+            npc_id=npc_id, npc_state=plan.runtime, language_preference=language,
         )
 
     def update_keeper_npc_state(

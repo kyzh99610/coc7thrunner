@@ -415,6 +415,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperLocationStateRequest,
     KeeperNpcCreateRequest,
+    KeeperNpcRelocationRequest,
     KeeperCampaignNpcRecallRequest,
     KeeperNpcConversationRequest,
     KeeperNpcConversationFollowUpRequest,
@@ -15183,6 +15184,35 @@ def _render_keeper_npc_state_controls(
                 <button class="button-button secondary" type="submit">确认 NPC 状态</button>
               </form>
             """
+        relocation_controls = ""
+        if session_status != SessionStatus.COMPLETED.value:
+            relocation_options = "".join(
+                f'<option value="{escape(str(scene["scene_id"]), quote=True)}"'
+                f'{" selected" if scene["scene_id"] == runtime.get("active_scene_id") else ""}>'
+                f'{escape(str(scene.get("title") or scene["scene_id"]))}'
+                f'{" · 尚未公开" if not scene.get("revealed") else ""}</option>'
+                for scene in scenario.get("scenes") or []
+                if isinstance(scene, dict) and scene.get("scene_id")
+            )
+            witness_disabled = ' disabled' if session_status == SessionStatus.PLANNED.value else ''
+            relocation_controls = f"""
+              <details class="web-shell-advanced keeper-npc-relocation">
+                <summary>安排 NPC 去向</summary>
+                <p class="helper">只调整此 NPC 的地点，不移动调查员、不切换主持视角、不推进时间，也不改变人物健康或态度。隐藏人物不会自动被介绍；未目击的调查员仍只保留上次见闻。</p>
+                <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/location">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{state_version}" />
+                  <label>NPC 目的地<select name="target_scene_id" required>{relocation_options}</select></label>
+                  <label>幕后原因（仅 Keeper）<textarea name="reason" maxlength="300" rows="2" required></textarea></label>
+                  <label>离场目击说明（可选，不写目的地秘密）<textarea name="departure_note" maxlength="300" rows="2"{witness_disabled}></textarea></label>
+                  <label>到场目击说明（可选，不写出发地点秘密）<textarea name="arrival_note" maxlength="300" rows="2"{witness_disabled}></textarea></label>
+                  <p class="helper">两份说明分别只给出发地或目的地在场且已认识此人物的调查员；没有相应目击者时请留空。战斗、追逐或伤害待结算时不能调度。</p>
+                  <label class="checkbox-row"><input type="checkbox" name="witness_notes_confirmed" value="true"{witness_disabled} /> 我单独确认将所填说明告知相应目击者（没有说明时不勾选）</label>
+                  <label class="checkbox-row"><input type="checkbox" name="relocation_confirmed" value="true" required /> Keeper 确认 NPC 去向及移动方式</label>
+                  <button class="button-button secondary" type="submit">确认 NPC 去向</button>
+                </form>
+              </details>
+            """
         cards.append(
             f"""
             <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
@@ -15192,6 +15222,7 @@ def _render_keeper_npc_state_controls(
               {f'<p class="meta-line">已知调查员：{escape("、".join(known_to))}。其他调查员尚不知道此 NPC。</p>' if locally_known else ''}
               <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
               {controls}
+              {relocation_controls}
             </article>
             """
         )
@@ -33965,6 +33996,37 @@ async def web_app_keeper_npc_conversation_share_decision(
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/location",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_relocate_npc(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.relocate_keeper_npc(session_id, npc_id, KeeperNpcRelocationRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
+            reason=_normalize_form_text(form.get("reason")) or "",
+            departure_note=_normalize_form_text(form.get("departure_note")) or None,
+            arrival_note=_normalize_form_text(form.get("arrival_note")) or None,
+            witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
+            relocation_confirmed=form.get("relocation_confirmed") == "true",
+        ))
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, notice=response.message)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc))
 
 
 @router.post(
