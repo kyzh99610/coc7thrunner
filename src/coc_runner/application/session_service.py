@@ -23899,7 +23899,12 @@ class SessionService:
                 raise LookupError(
                     self._message("clue_not_found", effective_language, clue_ref=clue_id)
                 )
-            if not clue_discovery_available(clue.status.value):
+            if not clue_discovery_available(
+                clue.status.value,
+                actor_id=source_action.actor_id,
+                visibility_scope=clue.visibility_scope.value,
+                visible_to=clue.visible_to,
+            ):
                 raise ValueError(
                     self._message(
                         "keeper_clue_discovery_clue_unavailable",
@@ -24013,6 +24018,10 @@ class SessionService:
             discovered_via = (
                 f"keeper_clue_discovery:{source_action.action_id}:{check_label}"
             )
+            prior_private_discovery = clue.status == ClueProgressState.PRIVATE_TO_ACTOR
+            if prior_private_discovery:
+                # Keep the first provenance; this ruling has its own audited source.
+                discovered_via = clue.discovered_via or discovered_via
             clue_effects: list[ClueStateEffect] = []
             if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
                 clue_effects.append(
@@ -24034,11 +24043,17 @@ class SessionService:
                         status=ClueProgressState.PRIVATE_TO_ACTOR,
                         add_discovered_by=[source_action.actor_id],
                         add_owner_actor_ids=list(audience["visible_to"]),
-                        private_to_actor_ids=list(audience["visible_to"]),
+                        private_to_actor_ids=list(dict.fromkeys([
+                            *(clue.visible_to if prior_private_discovery else []),
+                            *audience["visible_to"],
+                        ])),
                         discovered_via=discovered_via,
                     )
                 )
-            elif request.outcome == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD:
+            elif (
+                request.outcome == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD
+                and not prior_private_discovery
+            ):
                 clue_effects.append(
                     ClueStateEffect(
                         clue_id=clue.clue_id,

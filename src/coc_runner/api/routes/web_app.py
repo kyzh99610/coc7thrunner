@@ -14651,7 +14651,12 @@ def _render_keeper_clue_discovery_resolution_controls(
                 clue for clue in scenario.get("clues") or []
                 if isinstance(clue, dict)
                 and str(clue.get("clue_id") or "") in actor_scene_clue_ids
-                and clue_discovery_available(str(clue.get("status") or "undiscovered"))
+                and clue_discovery_available(
+                    str(clue.get("status") or "undiscovered"),
+                    actor_id=actor_id,
+                    visibility_scope=clue.get("visibility_scope"),
+                    visible_to=clue.get("visible_to") or [],
+                )
             ),
             key=lambda clue: (
                 not bool(clue.get("core_clue_flag")),
@@ -14761,6 +14766,14 @@ def _render_keeper_clue_discovery_resolution_controls(
                 badges += '<span class="tag warn">失败不能彻底锁死</span>'
             if clue.get("status") == "partially_understood":
                 badges += '<span class="tag">部分理解 · 本次继续追查</span>'
+            independent_guidance = ""
+            if clue.get("status") == "private_to_actor":
+                badges += '<span class="tag">独立查证 · 本人尚未知晓</span>'
+                independent_guidance = (
+                    '<p class="helper">其他调查员已定向发现这条线索，本人仍可凭本次行动独立查证。'
+                    '完整发现会保留原持有者；部分或无新信息不会撤回他人的知识，'
+                    '本次叙事也不会公开原小组的历史。</p>'
+                )
             guidance_items = "".join(
                 f"<li>{escape(path)}</li>" for path in alternate_paths[:4]
             )
@@ -14784,6 +14797,7 @@ def _render_keeper_clue_discovery_resolution_controls(
                   <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt_action_id, quote=True)}" />
                   <div class="list-head"><h5>候选线索：{escape(clue_title)}</h5><span>{badges}</span></div>
                   <p>{escape(clue_text)}</p>
+                  {independent_guidance}
                   {guidance}
                   <label>Keeper 线索裁定
                     <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''), original_group_available=original_group_available)}</select>
@@ -14801,7 +14815,7 @@ def _render_keeper_clue_discovery_resolution_controls(
         target_html = (
             "".join(target_forms)
             if target_forms
-            else '<p class="empty">行动者当前地点没有尚未完整发现的关联线索；可使用 Keeper 正式叙事关闭行动。</p>'
+            else '<p class="empty">行动者当前地点没有本人尚未完整发现的关联线索；可使用 Keeper 正式叙事关闭行动。</p>'
         )
         cards.append(
             f"""

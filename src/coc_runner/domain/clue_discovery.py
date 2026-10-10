@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from coc_runner.compat import StrEnum
 
 
@@ -21,9 +23,22 @@ class ClueDiscoveryOutcomeKind(StrEnum):
     NO_NEW_INFORMATION = "no_new_information"
 
 
-def clue_discovery_available(status: str) -> bool:
-    """Incomplete evidence remains investigable through a new reviewed action."""
-    return status in {"undiscovered", "partially_understood"}
+def clue_discovery_available(
+    status: str,
+    *,
+    actor_id: str | None = None,
+    visibility_scope: str | None = None,
+    visible_to: Iterable[str] = (),
+) -> bool:
+    """Private discovery by one group does not close another's investigation."""
+    if status in {"undiscovered", "partially_understood"}:
+        return True
+    return (
+        status == "private_to_actor"
+        and visibility_scope in {"investigator_private", "shared_subset"}
+        and bool(actor_id)
+        and actor_id not in visible_to
+    )
 
 
 def clue_discovery_outcome_allowed(
