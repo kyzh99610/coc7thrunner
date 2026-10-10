@@ -78,6 +78,15 @@ def clue_discovery_audience(
         return {"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []}
     if outcome == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR:
         return {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "visible_to": [source_action.actor_id]}
+    if outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP:
+        witnesses = list(dict.fromkeys(source_action.visible_to))
+        if (
+            source_action.visibility_scope != VisibilityScope.SHARED_SUBSET
+            or len(witnesses) < 2
+            or source_action.actor_id not in witnesses
+        ):
+            raise ValueError("clue_discovery_original_group_required")
+        return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": witnesses}
     return {
         "visibility_scope": source_action.visibility_scope,
         "visible_to": list(source_action.visible_to),

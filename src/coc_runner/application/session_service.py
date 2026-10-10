@@ -23830,7 +23830,12 @@ class SessionService:
                 )
             except ValueError as exc:
                 raise ValueError(
-                    self._message("keeper_clue_discovery_audience_expansion_unconfirmed", effective_language)
+                    self._message(
+                        "keeper_clue_discovery_original_group_required"
+                        if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP
+                        else "keeper_clue_discovery_audience_expansion_unconfirmed",
+                        effective_language,
+                    )
                 ) from exc
             if request.source_player_action_id in set(
                 turn_batch.pending_draft_source_ids
@@ -24019,14 +24024,17 @@ class SessionService:
                         share_with_party=True,
                     )
                 )
-            elif request.outcome == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR:
+            elif request.outcome in {
+                ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
+                ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP,
+            }:
                 clue_effects.append(
                     ClueStateEffect(
                         clue_id=clue.clue_id,
                         status=ClueProgressState.PRIVATE_TO_ACTOR,
                         add_discovered_by=[source_action.actor_id],
-                        add_owner_actor_ids=[source_action.actor_id],
-                        private_to_actor_ids=[source_action.actor_id],
+                        add_owner_actor_ids=list(audience["visible_to"]),
+                        private_to_actor_ids=list(audience["visible_to"]),
                         discovered_via=discovered_via,
                     )
                 )
@@ -24140,6 +24148,7 @@ class SessionService:
             if request.outcome in {
                 ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
                 ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
+                ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP,
             }:
                 visible_payload.update(
                     {
@@ -34279,6 +34288,7 @@ class SessionService:
             "keeper_clue_discovery_already_resolved": "这条调查员声明已经完成线索裁定，不能重复应用。",
             "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
             "keeper_clue_discovery_source_not_public": "线索裁定只能绑定调查员的公开、小组或本人私密声明。",
+            "keeper_clue_discovery_original_group_required": "本次声明没有包含行动者的多人原小组；请选择仅行动者发现，或单独确认公开给全桌。",
             "keeper_clue_discovery_audience_expansion_unconfirmed": "这条声明只在局部小组或本人可见；公开线索结果前，请单独明确确认扩大到全桌。",
             "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
@@ -34853,6 +34863,7 @@ class SessionService:
             "keeper_clue_discovery_already_resolved": "This investigator declaration already has a clue ruling and cannot be applied twice.",
             "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
             "keeper_clue_discovery_source_not_public": "Clue rulings require public, group or self-private investigator declarations.",
+            "keeper_clue_discovery_original_group_required": "This declaration has no original multi-investigator group including its author; choose private discovery or explicitly publish to the party.",
             "keeper_clue_discovery_audience_expansion_unconfirmed": "This declaration is group-scoped or private; separately confirm publishing the clue result to the whole table.",
             "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",

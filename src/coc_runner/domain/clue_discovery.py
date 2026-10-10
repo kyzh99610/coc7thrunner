@@ -15,6 +15,7 @@ KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
 
 class ClueDiscoveryOutcomeKind(StrEnum):
     SHARED_WITH_PARTY = "shared_with_party"
+    SHARED_WITH_ORIGINAL_GROUP = "shared_with_original_group"
     PRIVATE_TO_INVESTIGATOR = "private_to_investigator"
     PARTIAL_FAIL_FORWARD = "partial_fail_forward"
     NO_NEW_INFORMATION = "no_new_information"

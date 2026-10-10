@@ -1262,6 +1262,7 @@ def _player_turn_status_payload(
                 "actor_id": action.actor_id,
                 "text": action.text,
                 "visibility_scope": action.visibility_scope.value,
+                **({"visible_to": list(action.visible_to)} if viewer_id is None else {}),
                 **npc_conversation_reference_payload(action.structured_action),
             }
             for action in visible_actions
@@ -14519,10 +14520,12 @@ def _clue_discovery_outcome_options(
     clue: dict[str, Any],
     check_succeeded: bool,
     selected_outcome: str = "",
+    original_group_available: bool = False,
 ) -> str:
     labels = {
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY: "完整发现并公开给全桌",
         ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR: "完整发现，仅行动者可见",
+        ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP: "完整发现，仅原行动小组可见",
         ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD: "部分信息 / fail-forward",
         ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION: "暂无新信息（线索仍保留）",
     }
@@ -14530,6 +14533,8 @@ def _clue_discovery_outcome_options(
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
         ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
     ]
+    if original_group_available:
+        outcomes.append(ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP)
     if clue.get("fail_forward_text") or clue.get("alternate_paths"):
         outcomes.append(ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD)
     if not (bool(clue.get("core_clue_flag")) and not check_succeeded):
@@ -14547,6 +14552,7 @@ def _clue_discovery_outcome_label(value: Any) -> str:
     labels = {
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY.value: "完整发现并公开给全桌",
         ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR.value: "完整发现，仅行动者可见",
+        ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP.value: "完整发现，仅原行动小组可见",
         ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD.value: "部分信息 / fail-forward",
         ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION.value: "暂无新信息，线索仍保留",
     }
@@ -14560,7 +14566,7 @@ def _clue_discovery_state_label(value: Any) -> str:
         "undiscovered": "尚未发现",
         "partially_understood": "部分理解",
         "discovered": "已发现但未全桌公开",
-        "private_to_actor": "仅行动者可见",
+        "private_to_actor": "定向发现（个人或小组）",
         "shared_with_party": "已与全桌共享",
     }
     label = labels.get(normalized, "未改变")
@@ -14661,6 +14667,23 @@ def _render_keeper_clue_discovery_resolution_controls(
             '<p class="helper">原声明仅行动者与 Keeper 可见；私密发现和部分结果仍保留这个范围。'
             '完整线索可由调查员另行请求向指定队友分享，Keeper 批准前不会公开。</p>'
             if source_action.get("visibility_scope") == "investigator_private" else ""
+        )
+        original_group_ids = list(dict.fromkeys(source_action.get("visible_to") or []))
+        original_group_available = (
+            source_action.get("visibility_scope") == "shared_subset"
+            and len(original_group_ids) >= 2
+            and actor_id in original_group_ids
+            and all(member in participant_by_id for member in original_group_ids)
+        )
+        original_group_names = "、".join(
+            str((participant_by_id.get(member) or {}).get("display_name") or member)
+            for member in original_group_ids
+        )
+        group_guidance = (
+            f'<p class="helper">原行动小组：{escape(original_group_names)}。'
+            '仅原小组发现会同时加入这些调查员的已知线索；范围按声明时固定，'
+            '不按当前所在地重新计算，晚到者不会自动获知。</p>'
+            if original_group_available else ""
         )
         receipt_action_id = str(receipt.get("action_id") or "")
         base_receipt_action_id = str(
@@ -14763,7 +14786,7 @@ def _render_keeper_clue_discovery_resolution_controls(
                   <p>{escape(clue_text)}</p>
                   {guidance}
                   <label>Keeper 线索裁定
-                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''))}</select>
+                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''), original_group_available=original_group_available)}</select>
                   </label>
                   <label>本次可见结果叙事
                     <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写调查员此刻真正获得或观察到的信息；部分 fail-forward 不要复制完整隐藏线索正文。" required>{escape(preserved.get('result_narration', '')[:600])}</textarea>
@@ -14787,6 +14810,7 @@ def _render_keeper_clue_discovery_resolution_controls(
               <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
               <p class="meta-line">行动者地点：{escape(str(actor_scene.get('title') or actor_scene_id))}</p>
               {private_guidance}
+              {group_guidance}
               <p class="helper">检定决定信息质量与代价，不会自动公开线索。核心线索失败时必须保留部分信息或替代路径。</p>
               <div class="card-list">{target_html}</div>
             </article>
@@ -14802,7 +14826,7 @@ def _render_keeper_clue_discovery_resolution_controls(
     return f"""
       <article id="keeper-clue-discovery-resolution" class="list-card">
         <div class="list-head"><h3>调查行动与线索裁定</h3><span class="tag">Keeper 明确确认</span></div>
-        <p>把调查声明、最终确定性检定回执与行动者所在地的一条线索绑定，由 Keeper 明确选择全桌、私密、部分 fail-forward 或暂无新信息的结果。私密或小组声明要公开结果时，须另行确认扩大可见范围。</p>
+        <p>把调查声明、最终确定性检定回执与行动者所在地的一条线索绑定，由 Keeper 明确选择全桌、原行动小组、私密、部分 fail-forward 或暂无新信息的结果。私密或小组声明要公开结果时，须另行确认扩大可见范围。</p>
         <p class="helper">规则锚点：{escape(COC7_CLUE_DISCOVERY_RULE_REFERENCE)}；{escape(COC7_CLUE_DISCOVERY_SHEET_REFERENCE)}；{escape(CLUE_DISCOVERY_HOUSE_RULE_REFERENCE)}。</p>
         <p class="meta-line">不会调用 AI、推进游戏内时钟或修改角色数值；完整发现可能按模组确定性规则完成 beat 或解锁后续场景。部分 fail-forward 只公开 Keeper 填写的安全叙事，不泄漏完整隐藏线索正文。</p>
         <div class="card-list">{cards_html}</div>
