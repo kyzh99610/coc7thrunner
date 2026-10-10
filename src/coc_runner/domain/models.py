@@ -7757,6 +7757,32 @@ class KeeperNpcRelocationResponse(BaseModel):
     language_preference: LanguagePreference
 
 
+class KeeperNpcAttitudeRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    stance: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=1, max_length=300)
+    adjustment_confirmed: bool
+    public_note: str | None = Field(default=None, min_length=1, max_length=300)
+    witness_note_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_witness_note(self) -> "KeeperNpcAttitudeRequest":
+        if (self.public_note is not None) != self.witness_note_confirmed:
+            raise ValueError("现场说明须单独确认；没有说明时不要勾选公开确认。")
+        return self
+
+
+class KeeperNpcAttitudeResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    npc_id: str
+    npc_state: NpcRuntimeState
+    language_preference: LanguagePreference
+
+
 class KeeperNpcStateRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     stance: str = Field(min_length=1, max_length=120)

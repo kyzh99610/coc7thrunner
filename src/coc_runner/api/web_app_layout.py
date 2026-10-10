@@ -8727,6 +8727,18 @@ a {
   margin: 0;
   font-size: 16px;
 }
+.keeper-npc-state-card > .list-head {
+  flex-wrap: wrap;
+}
+.keeper-npc-state-card > .list-head h4 {
+  margin: 0;
+  flex: 1 0 6em;
+}
+.keeper-npc-state-card > .list-head > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .list-card p {
   margin: 0;
   line-height: 1.55;

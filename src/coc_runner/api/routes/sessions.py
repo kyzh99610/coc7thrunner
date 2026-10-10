@@ -67,6 +67,8 @@ from coc_runner.domain.models import (
     KeeperLocationStateResponse,
     KeeperNpcRelocationRequest,
     KeeperNpcRelocationResponse,
+    KeeperNpcAttitudeRequest,
+    KeeperNpcAttitudeResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcSocialResolutionRequest,
@@ -1123,6 +1125,29 @@ def relocate_keeper_npc(
 ) -> KeeperNpcRelocationResponse:
     try:
         return service.relocate_keeper_npc(session_id, npc_id, request)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=extract_error_detail(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=extract_error_detail(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=extract_error_detail(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=extract_error_detail(exc)) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/npcs/{npc_id}/attitude",
+    response_model=KeeperNpcAttitudeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def adjust_keeper_npc_attitude(
+    session_id: str,
+    npc_id: str,
+    request: KeeperNpcAttitudeRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperNpcAttitudeResponse:
+    try:
+        return service.adjust_keeper_npc_attitude(session_id, npc_id, request)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=extract_error_detail(exc)) from exc
     except PermissionError as exc:

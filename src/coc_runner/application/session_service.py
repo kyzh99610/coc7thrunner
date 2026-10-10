@@ -22,6 +22,7 @@ from coc_runner.domain.investigator_location import (
     scene_event_audience,
 )
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation
+from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_known_actor_ids,
@@ -407,6 +408,8 @@ from coc_runner.domain.models import (
     KeeperNpcCreateResponse,
     KeeperNpcRelocationRequest,
     KeeperNpcRelocationResponse,
+    KeeperNpcAttitudeRequest,
+    KeeperNpcAttitudeResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
@@ -26502,6 +26505,66 @@ class SessionService:
         self._save_session(session, expected_version=expected_version, reason="keeper_npc_relocated",
                            language=language)
         return KeeperNpcRelocationResponse(
+            message=message, session_id=session_id, state_version=session.state_version,
+            npc_id=npc_id, npc_state=plan.runtime, language_preference=language,
+        )
+
+    def adjust_keeper_npc_attitude(
+        self, session_id: str, npc_id: str, request: KeeperNpcAttitudeRequest,
+    ) -> KeeperNpcAttitudeResponse:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        if not request.adjustment_confirmed:
+            raise ValueError("请确认只调整 NPC 态度，保留其所在地与身份可见范围。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        plan = plan_npc_attitude(
+            session, npc_id=npc_id, stance=request.stance, public_note=request.public_note,
+        )
+        npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
+        previous_stance = session.canonical_state.npc_runtime[npc_id].stance
+        current_time = datetime.now(timezone.utc)
+        message = f"已调整{npc.name}的态度；所在地、身份范围与人物健康未改变。"
+        session.canonical_state.npc_runtime[npc_id] = plan.runtime
+        session.progress_state.npc_attitudes[npc_id] = request.stance
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
+            text=f"{message} 原态度：{previous_stance}；新态度：{request.stance}；幕后原因：{request.reason}",
+            is_authoritative=True,
+            structured_payload={"type": "keeper_npc_attitude", "npc_id": npc_id,
+                                "previous_stance": previous_stance, "stance": request.stance,
+                                "reason": request.reason},
+            language_preference=language, created_at=current_time,
+        ))
+        if request.public_note is not None:
+            session.timeline.append(SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.SHARED_SUBSET,
+                visible_to=list(plan.witnesses), text=f"{npc.name}：{request.public_note}",
+                is_authoritative=True,
+                structured_payload={"type": "keeper_npc_attitude_witness", "npc_id": npc_id,
+                                    "npc_name": npc.name, "stance": request.stance,
+                                    "public_note": request.public_note},
+                language_preference=language, created_at=current_time,
+            ))
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=npc_id, current_time=current_time,
+            details={"control_type": "keeper_npc_attitude", "previous_stance": previous_stance,
+                     "stance": request.stance, "witnesses": list(plan.witnesses)},
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(
+            session, npc_ids=frozenset({npc_id}),
+        )
+        self._save_session(session, expected_version=expected_version, reason="keeper_npc_attitude_adjusted",
+                           language=language)
+        return KeeperNpcAttitudeResponse(
             message=message, session_id=session_id, state_version=session.state_version,
             npc_id=npc_id, npc_state=plan.runtime, language_preference=language,
         )

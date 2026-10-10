@@ -416,6 +416,7 @@ from coc_runner.domain.models import (
     KeeperLocationStateRequest,
     KeeperNpcCreateRequest,
     KeeperNpcRelocationRequest,
+    KeeperNpcAttitudeRequest,
     KeeperCampaignNpcRecallRequest,
     KeeperNpcConversationRequest,
     KeeperNpcConversationFollowUpRequest,
@@ -15182,6 +15183,23 @@ def _render_keeper_npc_state_controls(
                 </label>
                 <label class="checkbox-row"><input type="checkbox" name="update_confirmed" value="true" required /> Keeper 确认按上述状态更新该 NPC</label>
                 <button class="button-button secondary" type="submit">确认 NPC 状态</button>
+              </form>
+            """
+        if (session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
+                and runtime.get("present_in_scene") and not present):
+            controls = f"""
+              <form class="form-stack keeper-npc-attitude" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/attitude">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{state_version}" />
+                <h5>调整态度（保留所在地）</h5>
+                <p class="helper">此 NPC 在另一地点。这里只改态度，不使其离场、不拉回主持地点，也不介绍给新调查员。入场或身份介绍请先切到对应主持分组；移动请使用“安排 NPC 去向”。</p>
+                <label>当前态度 / stance<input name="stance" value="{escape(stance, quote=True)}" maxlength="120" required /></label>
+                <label>态度调整原因（仅 Keeper）<textarea name="reason" maxlength="300" rows="2" required></textarea></label>
+                <label>现场可见说明（有已认识此人的在场调查员时必填）<textarea name="public_note" maxlength="300" rows="2"></textarea></label>
+                <p class="helper">新态度在实际所在地可见；现场说明只给在场且已认识此人的调查员，不向主持焦点的另一组广播。没有这样的目击者时请留空说明。</p>
+                <label class="checkbox-row"><input type="checkbox" name="witness_note_confirmed" value="true" /> 我单独确认将现场说明告知所在地目击者（没有说明时不勾选）</label>
+                <label class="checkbox-row"><input type="checkbox" name="adjustment_confirmed" value="true" required /> Keeper 确认只调整态度，保留所在地</label>
+                <button class="button-button secondary" type="submit">确认态度调整</button>
               </form>
             """
         relocation_controls = ""
@@ -34020,6 +34038,36 @@ async def web_app_keeper_relocate_npc(
             arrival_note=_normalize_form_text(form.get("arrival_note")) or None,
             witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
             relocation_confirmed=form.get("relocation_confirmed") == "true",
+        ))
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, notice=response.message)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc))
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/attitude",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_adjust_npc_attitude(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.adjust_keeper_npc_attitude(session_id, npc_id, KeeperNpcAttitudeRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            stance=_normalize_form_text(form.get("stance")) or "",
+            reason=_normalize_form_text(form.get("reason")) or "",
+            public_note=_normalize_form_text(form.get("public_note")) or None,
+            witness_note_confirmed=form.get("witness_note_confirmed") == "true",
+            adjustment_confirmed=form.get("adjustment_confirmed") == "true",
         ))
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, notice=response.message)
