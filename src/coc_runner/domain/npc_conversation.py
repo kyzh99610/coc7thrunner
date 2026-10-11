@@ -87,6 +87,7 @@ class VisibleNpcConversation(BaseModel):
     follow_up_notes: list[str] = Field(default_factory=list)
     created_at: datetime
     relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class NpcConversationShare(BaseModel):
@@ -127,6 +128,9 @@ class NpcConversationRecord(BaseModel):
     source_session_id: str = Field(min_length=1, max_length=80)
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
+    reply_to_record_id: str | None = Field(
+        default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None
+    )
     heard_by_actor_ids: list[str] = Field(default_factory=list, max_length=8)
     status: NpcConversationStatus = NpcConversationStatus.OPEN
     follow_ups: list[NpcConversationFollowUp] = Field(default_factory=list, max_length=128)
@@ -139,6 +143,8 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.reply_to_record_id == self.record_id:
+            raise ValueError("NPC 回答不能引用自身作为旧证言。")
         if len(self.heard_by_actor_ids) != len(set(self.heard_by_actor_ids)) or any(
             not actor_id.strip() for actor_id in self.heard_by_actor_ids
         ):
@@ -156,6 +162,8 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
             snapshot = share.snapshot
+            if snapshot.reply_to_record_id is not None:
+                raise ValueError("转述副本不能夹带原证言关联；接收者需分别获知原记录。")
             if (snapshot.record_id, snapshot.npc_id, snapshot.npc_name, snapshot.kind, snapshot.text,
                     snapshot.source_session_id, snapshot.created_at) != (
                     self.record_id, self.npc_id, self.npc_name, self.kind, self.text,
@@ -219,7 +227,11 @@ def project_npc_conversations(
             ))
         elif viewer_id is not None and (known := _known_conversation(record, viewer_id)):
             projected.append(known[0])
-    return projected
+    visible_ids = {record.record_id for record in projected}
+    replies = {record.record_id: record.reply_to_record_id for record in records}
+    # A reply can be shared alone; its private parent must not appear even as an ID.
+    return [record.model_copy(update={"reply_to_record_id": replies[record.record_id]})
+            if replies[record.record_id] in visible_ids else record for record in projected]
 
 
 def prepare_npc_conversation_share(
@@ -289,7 +301,7 @@ def npc_conversation_reference_payload(structured_action: Mapping[str, Any]) -> 
     # Re-project imported metadata rather than forwarding arbitrary nested fields.
     projected = VisibleNpcConversation.model_validate(reference)
     return {"npc_conversation_reference": projected.model_copy(
-        update={"follow_up_notes": projected.follow_up_notes[-1:]}
+        update={"follow_up_notes": projected.follow_up_notes[-1:], "reply_to_record_id": None}
     ).model_dump(mode="json")}
 
 
@@ -307,6 +319,7 @@ def follow_up_npc_conversation(
 
 
 def npc_conversation_context_lines(records: list[VisibleNpcConversation], limit: int = 8) -> list[str]:
+    known = {record.record_id: record for record in records}
     prioritized = sorted(
         records, key=lambda record: (record.status != NpcConversationStatus.OPEN, -record.created_at.timestamp())
     )
@@ -315,5 +328,7 @@ def npc_conversation_context_lines(records: list[VisibleNpcConversation], limit:
         f"{STATUS_LABELS[record.status]} · {record.text[:240]}"
         + (f" · 队友 {record.relayed_by} 转述，非亲耳证言" if record.relayed_by else "")
         + (f" · 最新跟进：{record.follow_up_notes[-1][:160]}" if record.follow_up_notes else "")
+        + (f" · 接续已知证言：{known[record.reply_to_record_id].text[:120]}"
+           if record.reply_to_record_id in known else "")
         for record in prioritized[:limit]
     ]

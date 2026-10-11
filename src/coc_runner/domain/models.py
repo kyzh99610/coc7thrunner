@@ -4182,6 +4182,13 @@ class SessionState(BaseModel):
     ) -> list[NpcConversationRecord]:
         if len({record.record_id for record in records}) != len(records):
             raise ValueError("NPC 对话记录 ID 不可重复。")
+        earlier: dict[str, NpcConversationRecord] = {}
+        for record in records:
+            if record.reply_to_record_id is not None:
+                parent = earlier.get(record.reply_to_record_id)
+                if parent is None or parent.npc_id != record.npc_id or parent.created_at > record.created_at:
+                    raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
+            earlier[record.record_id] = record
         return records
 
     @field_validator("campaign_world_memory_history")

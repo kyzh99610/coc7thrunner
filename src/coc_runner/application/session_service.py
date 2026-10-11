@@ -26143,6 +26143,8 @@ class SessionService:
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         now = datetime.now(timezone.utc)
         record_id = f"npc-conversation-{uuid4().hex}"
+        reference = source.structured_action.get("npc_conversation_reference") or {}
+        reply_to_record_id = reference.get("record_id") if reference.get("npc_id") == npc_id else None
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
@@ -26165,6 +26167,7 @@ class SessionService:
             record_id=record_id, npc_id=npc_id, npc_name=npc.name, kind=request.kind, text=request.text,
             source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
+            reply_to_record_id=reply_to_record_id,
         ))
         self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
             actor_id=request.operator_id, subject_id=record_id, current_time=now,

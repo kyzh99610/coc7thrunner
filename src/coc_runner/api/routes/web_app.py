@@ -544,6 +544,11 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-npc-state-recorded": "NPC 状态已保存；刷新不会重复提交，请以下方当前状态为准。",
     "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
     "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
+    "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
+    "npc-dialogue-resolved": "NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。",
+    "npc-conversation-followed-up": "已记录对话跟进；原话与知情范围保持不变。",
+    "npc-conversation-share-requested": "转述申请已保存，等待 Keeper 确认；对象尚未收到记录。",
+    "npc-conversation-share-decided": "转述决定已保存；原听众不变，之后的跟进不会自动传给转述对象。",
     "keeper-clue-discovery-recorded": "调查行动与线索裁定已保存；刷新不会重复裁定。",
     "keeper-clue-revealed": "线索已由 Keeper 公开；相关 beat、场景门槛与 Keeper prompt 已按模组确定性规则重新计算。",
     "keeper-location-state-recorded": "地点状况已保存；没有移动调查员或自动公开幕后信息。",
@@ -34006,7 +34011,7 @@ async def web_app_keeper_record_npc_conversation(
     session_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.record_keeper_npc_conversation(
@@ -34019,9 +34024,9 @@ async def web_app_keeper_record_npc_conversation(
                 record_confirmed=form.get("record_confirmed") == "true",
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="已登记 NPC 对话；原听众已固定，内容仍需核验。",
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-conversation-recorded",
+            fragment="keeper-npc-conversations",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -34035,7 +34040,7 @@ async def web_app_keeper_resolve_npc_dialogue(
     session_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
@@ -34043,8 +34048,10 @@ async def web_app_keeper_resolve_npc_dialogue(
             source_player_action_id=form.get("source_player_action_id") or "",
             kind=form.get("kind") or "", text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
         ))
-        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。")
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-dialogue-resolved",
+            fragment="keeper-npc-conversations",
+        )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
@@ -34079,7 +34086,7 @@ async def web_app_keeper_follow_up_npc_conversation(
     session_id: str, record_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.follow_up_keeper_npc_conversation(
@@ -34091,9 +34098,9 @@ async def web_app_keeper_follow_up_npc_conversation(
                 follow_up_confirmed=form.get("follow_up_confirmed") == "true",
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="已记录对话跟进；原话与知情范围保持不变。",
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-conversation-followed-up",
+            fragment="keeper-npc-conversations",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -34106,7 +34113,7 @@ async def web_app_keeper_follow_up_npc_conversation(
 async def web_app_investigator_npc_conversation_share(
     session_id: str, viewer_id: str, record_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         service.request_npc_conversation_share(session_id, record_id, InvestigatorNpcConversationShareRequest(
@@ -34115,8 +34122,10 @@ async def web_app_investigator_npc_conversation_share(
                               if key.startswith("share_target__") and value == "true"],
             share_confirmed=form.get("share_confirmed") == "true",
         ))
-        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
-            notice="转述申请已保存，等待 Keeper 确认；对象尚未收到记录。")
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="npc-conversation-share-requested", fragment="investigator-known-information",
+        )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
@@ -34127,7 +34136,7 @@ async def web_app_keeper_npc_conversation_share_decision(
     session_id: str, record_id: str, share_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         if form.get("decision") not in {"approve", "reject"}:
@@ -34136,8 +34145,10 @@ async def web_app_keeper_npc_conversation_share_decision(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             approved=form.get("decision") == "approve", decision_confirmed=form.get("decision_confirmed") == "true",
         ))
-        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
-            notice="转述决定已保存；原听众不变，之后的跟进不会自动传给转述对象。")
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="npc-conversation-share-decided",
+            fragment="keeper-npc-conversations",
+        )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))

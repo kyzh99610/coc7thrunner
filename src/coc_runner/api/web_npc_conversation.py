@@ -33,8 +33,30 @@ def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -
     )
 
 
+def _conversation_connections(
+    record: NpcConversationRecord | VisibleNpcConversation,
+    known: dict[str, NpcConversationRecord] | dict[str, VisibleNpcConversation],
+) -> str:
+    links: list[str] = []
+    parent = known.get(record.reply_to_record_id or "")
+    if parent is not None:
+        links.append(
+            '<div class="npc-conversation-previous"><p class="meta-line">接续追问 · 回应的旧证言</p>'
+            f'<blockquote>{escape(parent.text)}</blockquote>'
+            f'<a href="#npc-conversation-{escape(parent.record_id, quote=True)}">回看原记录</a></div>'
+        )
+    children = [item for item in known.values() if item.reply_to_record_id == record.record_id]
+    if children:
+        links.append('<nav aria-label="这段对话的后续回答"><p class="meta-line">后续回答</p><ul>' + ''.join(
+            f'<li><a href="#npc-conversation-{escape(item.record_id, quote=True)}">{escape(item.text[:80])}</a></li>'
+            for item in children
+        ) + '</ul></nav>')
+    return ''.join(links)
+
+
 def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -> str:
     records = [NpcConversationRecord.model_validate(item) for item in snapshot.get("npc_conversations") or []]
+    known = {record.record_id: record for record in records}
     active = snapshot.get("status") in {"active", "paused"}
     version = int(snapshot.get("state_version") or 0)
     operator_id = str(snapshot.get("keeper_id") or "")
@@ -104,8 +126,9 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
                 f'{_conversation_body(share.snapshot)}<p class="helper">这是申请时的副本，不会升级成当前完整记录。</p>{decision_form}</article>'
             )
         cards.append(
-            f'<article class="list-card" data-conversation-id="{escape(record.record_id, quote=True)}">'
+            f'<article class="list-card" id="npc-conversation-{escape(record.record_id, quote=True)}" data-conversation-id="{escape(record.record_id, quote=True)}">'
             f'{_conversation_body(record)}<p class="meta-line">{provenance} · {escape(audience)}</p>'
+            f'{_conversation_connections(record, known)}'
             f'{follow_up_form}{"".join(share_cards)}</article>'
         )
     return f"""
@@ -113,6 +136,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         <h3>NPC 证言与约定</h3>
         <p>记住谁说过什么、有哪些待兑现的约定。核验与矛盾由 Keeper 根据证据登记；不自动揭示线索、改变人物态度或抹除动机。</p>
         <p class="helper">原听众固定保存，晚到或另处行动的调查员不会自动获得旧对话。跨场次继续时保留记录与跟进历史。</p>
+        <p class="helper">引用旧证言后由同一 NPC 回答，会保留接续关系；新回答不自动改写旧话或核验状态。</p>
         {render_keeper_npc_dialogue(session_id, snapshot)}
         {creation_form}
         <div class="card-list">{''.join(cards) or '<p class="empty">尚无登记的 NPC 对话。</p>'}</div>
@@ -175,14 +199,15 @@ def render_visible_npc_conversations(
     if not records:
         return ""
     view = view or {}
+    projected = [VisibleNpcConversation.model_validate(item) for item in records]
+    known = {record.record_id: record for record in projected}
     targets = set(view.get("npc_conversation_share_targets") or [])
     target_options = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="share_target__{escape(str(actor["actor_id"]), quote=True)}" value="true" /> {escape(str(actor["display_name"]))}</label>'
         for actor in view.get("participants") or [] if actor["actor_id"] in targets
     )
     cards: list[str] = []
-    for item in reversed(records):
-        record = VisibleNpcConversation.model_validate(item)
+    for record in reversed(projected):
         share_form = ""
         if view.get("session_status") == "active" and target_options:
             share_form = f"""
@@ -195,10 +220,14 @@ def render_visible_npc_conversations(
                 </form>
               </details>
             """
-        cards.append(f'<article class="list-card">{_conversation_body(record)}{share_form}</article>')
+        cards.append(
+            f'<article class="list-card" id="npc-conversation-{escape(record.record_id, quote=True)}">'
+            f'{_conversation_body(record)}{_conversation_connections(record, known)}{share_form}</article>'
+        )
     return (
         '<section class="investigator-npc-conversations"><h4>你记得的 NPC 证言与约定</h4>'
         '<p class="helper">这里只记录你已知的人物说法，不等同已经核实的事实。</p>'
+        '<p class="helper">接续追问只连接你已知的记录；新回答不自动核实或否定旧证言。</p>'
         '<p class="helper">面对面转述需先会合；提交申请不立即分享。Keeper 批准后，只有指定对象收到副本。</p>'
         f'<div class="card-list">{"".join(cards)}</div></section>'
     )
