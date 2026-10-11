@@ -89,6 +89,7 @@ from coc_runner.domain.chase import (
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
+    ChaseDirection,
     ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
@@ -106,6 +107,7 @@ from coc_runner.domain.chase import (
     resolve_chase_gap_delta,
     speed_check_movement_adjustment,
 )
+from coc_runner.domain.chase_escape import validate_escape_chase
 from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
     COC7_COMBAT_SHEET_REFERENCE,
@@ -7740,7 +7742,7 @@ class SessionService:
             context_key = "combat_context"
         else:
             saved_context = context.model_dump(mode="json", include={
-                "quarry_name": True, "current_gap": True, "escape_threshold": True, "round_number": True,
+                "quarry_name": True, "direction": True, "current_gap": True, "escape_threshold": True, "round_number": True,
                 "status": True, "rules_profile": True, "quarry_position": True, "quarry_adjusted_movement_rate": True,
                 "current_turn_actor_id": True, "obstacle_label": True, "difficulty": True,
                 "stage_history": {-1: {"public_goal", "risk_node_label", "stage_number"}},
@@ -8421,6 +8423,10 @@ class SessionService:
                     )
                 ):
                     raise ValueError("被追逐的 NPC 不在主持人当前场景。")
+            if request.direction == ChaseDirection.ESCAPE:
+                validate_escape_chase(
+                    session, actor_ids=request.pursuer_actor_ids, opponent_id=request.quarry_id,
+                )
             quarry_name = (
                 quarry_participant.display_name
                 if quarry_participant is not None
@@ -8483,6 +8489,7 @@ class SessionService:
                 else []
             )
             session.chase_context = ChaseContext(
+                direction=request.direction,
                 observer_actor_ids=list(investigators_at_scene(session)) if session.investigator_scenes else None,
                 rules_profile=request.rules_profile,
                 quarry_id=request.quarry_id,
@@ -8776,6 +8783,8 @@ class SessionService:
             )
             if pursuer is None:
                 raise PermissionError(self._message("chase_actor_not_pursuer", effective_language))
+            if chase.direction == ChaseDirection.ESCAPE:
+                validate_escape_chase(session, actor_ids=[request.actor_id], opponent_id=chase.quarry_id)
             if (
                 chase.status == ChaseStatus.ACTIVE
                 and request.actor_id in chase.acted_actor_ids
@@ -8825,6 +8834,7 @@ class SessionService:
             action_round = chase.round_number
             gap_before = chase.current_gap
             gap_resolution = resolve_chase_gap_delta(
+                direction=chase.direction,
                 outcome=dice_result.roll.outcome,
                 difficulty=chase.difficulty,
                 pursuer_movement_rate=pursuer.movement_rate,
@@ -8844,7 +8854,11 @@ class SessionService:
             elif len(chase.acted_actor_ids) == len(chase.pursuers):
                 if chase.round_number >= chase.max_rounds:
                     chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
-                    chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                    chase.outcome_candidate = (
+                        ChaseOutcomeCandidate.UNRESOLVED
+                        if chase.direction == ChaseDirection.ESCAPE
+                        else ChaseOutcomeCandidate.ESCAPED
+                    )
                     chase.outcome_reason = "round_limit"
                 else:
                     chase.round_number += 1
@@ -8865,6 +8879,7 @@ class SessionService:
                     receipt_action_type=DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
                     structured_action_updates={
                         "chase_id": chase.chase_id,
+                        "chase_direction": chase.direction.value,
                         "chase_round": action_round,
                         "stage_number": (
                             chase.stage_history[-1].stage_number
@@ -9911,7 +9926,7 @@ class SessionService:
                     if request.decision == KeeperChaseDecision.CONFIRM_CAUGHT
                     else ChaseOutcomeCandidate.ESCAPED
                 )
-                if chase.outcome_candidate != expected_candidate:
+                if chase.outcome_candidate not in {expected_candidate, ChaseOutcomeCandidate.UNRESOLVED}:
                     raise ValueError(self._message("chase_decision_mismatch", effective_language))
                 chase.status = (
                     ChaseStatus.CAUGHT

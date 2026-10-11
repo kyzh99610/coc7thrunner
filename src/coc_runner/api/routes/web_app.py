@@ -290,6 +290,7 @@ from coc_runner.domain.chase import (
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
     ChaseDifficulty,
+    ChaseDirection,
     ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseQuarryKind,
@@ -16235,13 +16236,14 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         )
     if kind in {"chase_start", "chase_stage", "chase_decision"}:
         chase = payload.get("chase_context") or {}
+        escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
         rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
         lines = [
             str(payload.get("message") or ""),
-            f"目标：{chase.get('quarry_name') or '—'}",
+            f"{'追兵' if escaping else '目标'}：{chase.get('quarry_name') or '—'}",
             f"距离：{chase.get('current_gap')} / {chase.get('escape_threshold')}",
             f"轮次：{chase.get('round_number') or '—'}",
-            f"状态：{chase.get('status') or '—'}",
+            f"状态：{_chase_result_label(chase)}",
         ]
         if rules_profile == ChaseRulesProfile.POSITIONED_COC7.value:
             lines.extend(
@@ -19015,6 +19017,15 @@ def _render_keeper_combat_controls(
     """
 
 
+def _chase_result_label(chase: dict[str, Any]) -> str:
+    status = str(chase.get("status") or "未建立")
+    if chase.get("direction") == ChaseDirection.ESCAPE.value:
+        return {"caught": "调查员被追上", "escaped": "调查员已脱身",
+                "aborted": "Keeper 已中止", "awaiting_keeper_resolution": "等待 Keeper 裁定",
+                "active": "脱身进行中"}.get(status, status)
+    return status
+
+
 def _render_keeper_chase_controls(
     *,
     session_id: str,
@@ -19028,6 +19039,7 @@ def _render_keeper_chase_controls(
     operator_id = _keeper_operator_id(snapshot)
     active_statuses = {"setup", "active", "awaiting_keeper_resolution"}
     chase_status = str(chase.get("status") or "")
+    escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
     pending_chase_melee = (
         chase.get("pending_investigator_npc_melee_attack") or {}
     )
@@ -19070,6 +19082,15 @@ def _render_keeper_chase_controls(
         f'<option value="{escape(candidate_id)}">{escape(label)}</option>'
         for candidate_id, label in candidate_options
     )
+    investigator_choices = "".join(
+        f'<label><input type="checkbox" name="chase_actor_{escape(str(item["actor_id"]), quote=True)}" '
+        f'value="true" checked />{escape(str(item.get("display_name") or item["actor_id"]))}</label>'
+        for item in snapshot.get("participants") or []
+        if item.get("kind") == "human" and str(
+            ((snapshot.get("investigator_scenes") or {}).get(item["actor_id"])
+             or snapshot.get("current_scene") or {}).get("scene_id") or ""
+        ) == str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    )
     start_disabled_reason = ""
     if session_status != SessionStatus.ACTIVE.value:
         start_disabled_reason = "只有进行中的会话才能开始追逐。"
@@ -19082,6 +19103,12 @@ def _render_keeper_chase_controls(
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label>追逐方向
+            <select name="direction">
+              <option value="pursuit">调查员追赶目标</option>
+              <option value="escape">调查员摆脱 NPC 追兵（简化模式）</option>
+            </select>
+          </label>
           <label>追逐规则
             <select name="rules_profile">
               <option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>简化追逐（房规默认：阶段目标 / 风险节点 / 关键检定）</option>
@@ -19089,6 +19116,9 @@ def _render_keeper_chase_controls(
             </select>
           </label>
           <label>追逐目标<select name="quarry_id">{option_html}</select></label>
+          <p class="helper">脱身模式中，上方选择的是追兵，只能使用同场景、身份已公开且仍能行动的 NPC；系统不会公开隐藏身份。</p>
+          <input type="hidden" name="participant_selection" value="explicit" />
+          <fieldset><legend>参与调查员（只勾选已决定参与的人）</legend>{investigator_choices}</fieldset>
           <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
           <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
           <label>逃脱边界<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
@@ -19122,6 +19152,8 @@ def _render_keeper_chase_controls(
           <p class="helper">房规默认简化追逐：Keeper 先说明阶段目标与风险节点；每名追逐者每轮选择一次关键技能检定，系统记录距离变化，追上或逃脱仍由 Keeper 确认。阶段切换由 Keeper 主持，不会自动改写当前障碍；此模式不使用 CON 速度检定、DEX 顺序或行动点。</p>
           <p class="helper">如本场需要完整追逐，请明确选择定位式规则并展开专用设置；真人调查员随后进行 CON 速度检定，系统分配位置与行动点并按 DEX 排序。</p>
           <p class="helper">追逐检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
+          <p class="helper">脱身模式：成功与较高 MOV 有助于拉开距离，失败可能让追兵逼近；轮数上限只暂停等待 Keeper 裁定。不会自动造成伤害、拘捕或移动地点。</p>
+          <p class="helper">简化模式中，所选调查员作为一组共用距离；这不是逐人位置模拟。Keeper 确认结局后，仍需按玩家意愿单独处理移动或汇合。</p>
           <p class="helper">规则口径：house_rules.md §8.2（默认简化）；完整模式参照 {escape(COC7_CHASE_RULE_REFERENCE)}；人物字段：{escape(COC7_CHASE_SHEET_REFERENCE)}。</p>
           <button class="button-button secondary" type="submit">开始追逐</button>
         </form>
@@ -19132,7 +19164,7 @@ def _render_keeper_chase_controls(
     if not chase or chase_status not in active_statuses:
         previous_result = (
             f'<p class="meta-line">上一场追逐：{escape(str(chase.get("quarry_name") or "—"))} / '
-            f'{escape(chase_status or "未建立")}</p>'
+            f'{escape(_chase_result_label(chase))}</p>'
             if chase
             else ""
         )
@@ -19390,10 +19422,26 @@ def _render_keeper_chase_controls(
         else:
             candidate = str(chase.get("outcome_candidate") or "")
             confirm_value = "confirm_caught" if candidate == "caught" else "confirm_escaped"
-            confirm_label = "确认已经追上" if candidate == "caught" else "确认目标逃脱"
+            confirm_label = (
+                ("确认调查员被追上" if candidate == "caught" else "确认调查员已脱身")
+                if escaping else "确认已经追上" if candidate == "caught" else "确认目标逃脱"
+            )
+            unresolved_controls = (
+                f'''<form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="expected_state_version" value="{state_version}" />
+                  <input type="hidden" name="decision" value="confirm_caught" />
+                  <button class="button-button secondary" type="submit">裁定调查员被追上</button>
+                </form>'''
+                if candidate == "unresolved" else ""
+            )
+            if candidate == "unresolved":
+                confirm_label = "裁定调查员已脱身"
             decision_controls = f"""
               <p class="helper">确定性候选：<strong>{escape(candidate)}</strong>。系统不会自动结束追逐。</p>
+              {('<p class="helper">已到轮数上限，结局未定。请根据桌面事实裁定，或继续／中止；上限本身不等于逃脱。</p>' if candidate == 'unresolved' else '')}
               <div class="toolbar">
+                {unresolved_controls}
                 <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
                   <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -19441,7 +19489,8 @@ def _render_keeper_chase_controls(
         rules_reference = COC7_CHASE_RULE_REFERENCE
     else:
         target_summary = f"MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}"
-        turn_summary = "<li>每名追逐者每轮一次关键检定；不使用 DEX 顺序或行动点。</li>"
+        turn_summary = ("<li>每名脱身者每轮一次关键检定；全组共用距离，不使用 DEX 顺序或行动点。</li>"
+                        if escaping else "<li>每名追逐者每轮一次关键检定；不使用 DEX 顺序或行动点。</li>")
         rules_reference = "house_rules.md §8.2（简化追逐）"
     stage_controls = ""
     if not positioned:
@@ -19500,11 +19549,12 @@ def _render_keeper_chase_controls(
         </div>
         <ul class="meta-list">
           <li>规则模式：{escape(rules_profile)}（{mode_label}）</li>
-          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（{target_summary}）</li>
+          <li>{'追兵' if escaping else '目标'}：{escape(str(chase.get('quarry_name') or '—'))}（{target_summary}）</li>
+          {('<li>调查员方向：摆脱追兵；距离增大对调查员有利。</li>' if escaping else '')}
           <li>当前距离：{escape(str(chase.get('current_gap') or 0))} / 逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</li>
           <li>场地要素：{escape(obstacle_summary)}</li>
           {turn_summary}
-          <li>状态：{escape(chase_status)}</li>
+          <li>状态：{escape(_chase_result_label(chase))}</li>
           <li>规则来源：{escape(rules_reference)}</li>
           <li>人物卡来源：{escape(COC7_CHASE_SHEET_REFERENCE)}</li>
         </ul>
@@ -19531,6 +19581,7 @@ def _render_investigator_chase_controls(
     if not chase:
         return ""
     chase_status = str(chase.get("status") or "")
+    escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
     rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
     positioned = rules_profile == ChaseRulesProfile.POSITIONED_COC7.value
     pursuer = next(
@@ -19828,9 +19879,10 @@ def _render_investigator_chase_controls(
     elif chase_status == "awaiting_keeper_resolution":
         action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
     elif chase_status in {"caught", "escaped", "aborted"}:
-        action_html = f'<p class="empty">追逐已结束：{escape(chase_status)}</p>'
+        action_html = f'<p class="empty">追逐已结束：{escape(_chase_result_label(chase))}</p>'
     elif pursuer is None:
-        action_html = '<p class="empty">你不是这场追逐的追逐者，可以观察公开进展。</p>'
+        action_html = ('<p class="empty">你没有参与本场脱身，可以观察同场景进展。</p>' if escaping
+                       else '<p class="empty">你不是这场追逐的追逐者，可以观察公开进展。</p>')
     elif acted:
         action_html = '<p class="empty">你本轮已经行动，正在等待其他调查员或 Keeper。</p>'
     else:
@@ -19863,13 +19915,24 @@ def _render_investigator_chase_controls(
         rules_reference = COC7_CHASE_RULE_REFERENCE
     else:
         chase_intro = "房规简化追逐：按 Keeper 说明的阶段目标与风险节点，每轮选择一次关键技能检定；追上、逃脱及伤害由 Keeper 最终确认。"
+        if escaping:
+            chase_intro = (
+                "你正在摆脱追兵：成功有助于拉开距离，失败可能让追兵逼近。每轮由你选择一次技能；上限只暂停，结局仍由 Keeper 裁定，不自动移动地点或造成伤害。"
+                if pursuer is not None else
+                "同场景的调查员正在摆脱追兵。你只旁观，不会消耗你的行动；结局由 Keeper 裁定，不会自动移动你或造成伤害。"
+            )
+            if chase_status in {"caught", "escaped", "aborted"}:
+                chase_intro = "本场脱身追逐已由 Keeper 结束；伤害、移动或其他后果仍需单独确认。"
         target_detail = f"MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}"
         own_status = "旁观" if pursuer is None else "已行动" if acted else "等待行动"
+        if escaping and pursuer is not None and chase_status in {"caught", "escaped", "aborted"}:
+            own_status = _chase_result_label(chase)
         own_detail = (
             f"MOV {escape(str(pursuer.get('movement_rate') or '—'))} · 本轮一次关键检定"
-            if pursuer is not None else "你不是本场追逐者"
+            if pursuer is not None else "你不是本场脱身者" if escaping else "你不是本场追逐者"
         )
-        turn_detail = "每名追逐者每轮一次检定；不使用 DEX 顺序或行动点"
+        turn_detail = ("每名脱身者每轮一次检定；全组共用距离，不使用 DEX 顺序或行动点" if escaping
+                       else "每名追逐者每轮一次检定；不使用 DEX 顺序或行动点")
         rules_reference = "house_rules.md §8.2（简化追逐）"
     stages = [
         item for item in chase.get("stage_history") or []
@@ -19888,7 +19951,7 @@ def _render_investigator_chase_controls(
           <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
         </div>
         <div class="metric-grid">
-          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>{target_detail}</span></article>
+          <article class="metric"><p class="metric-label">{'追兵' if escaping else '目标'}</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>{target_detail}</span></article>
           <article class="metric"><p class="metric-label">当前距离</p><strong>{escape(str(chase.get('current_gap') or 0))}</strong><span>逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</span></article>
           <article class="metric"><p class="metric-label">你的追逐状态</p><strong>{own_status}</strong><span>{own_detail}</span></article>
         </div>
@@ -32893,9 +32956,15 @@ async def web_app_keeper_chase_start(
             if participant.kind.value == "human" and participant.actor_id != quarry_id
             and participant.actor_id in investigators_at_scene(session)
         ]
+        if form.get("participant_selection") == "explicit":
+            pursuer_actor_ids = [actor_id for actor_id in pursuer_actor_ids
+                                 if form.get(f"chase_actor_{actor_id}") == "true"]
+            if not pursuer_actor_ids:
+                raise ValueError("请至少勾选一名当前场景的参与调查员。")
         response = service.start_chase_context(
             session_id,
             StartChaseRequest(
+                direction=_normalize_form_text(form.get("direction")) or ChaseDirection.PURSUIT.value,
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 quarry_id=quarry_id,
                 quarry_movement_rate=form.get("quarry_movement_rate") or "",
@@ -34552,11 +34621,14 @@ async def web_app_investigator_chase_action(
             fragment="investigator-action-tools", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        detail = extract_error_detail(exc)
+        if _demo_loop_error_code(exc) == "stale-state":
+            detail = "本局状态已更新，本次追逐检定没有执行。请核对最新进度后再选择行动。"
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
             viewer_id=viewer_id,
-            detail=extract_error_detail(exc),
+            detail=detail,
             status_code=_exception_status_code(exc),
         )
 

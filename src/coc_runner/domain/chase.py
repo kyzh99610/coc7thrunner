@@ -36,6 +36,11 @@ class ChaseRulesProfile(StrEnum):
     POSITIONED_COC7 = "positioned_coc7"
 
 
+class ChaseDirection(StrEnum):
+    PURSUIT = "pursuit"
+    ESCAPE = "escape"
+
+
 class ChaseQuarryKind(StrEnum):
     NPC = "npc"
     INVESTIGATOR = "investigator"
@@ -67,6 +72,7 @@ class ChaseDifficulty(StrEnum):
 class ChaseOutcomeCandidate(StrEnum):
     CAUGHT = "caught"
     ESCAPED = "escaped"
+    UNRESOLVED = "unresolved"
 
 
 class ChaseStatus(StrEnum):
@@ -235,6 +241,7 @@ def resolve_chase_gap_delta(
     difficulty: ChaseDifficulty,
     pursuer_movement_rate: int,
     quarry_movement_rate: int,
+    direction: ChaseDirection = ChaseDirection.PURSUIT,
 ) -> ChaseGapResolution:
     if not 1 <= pursuer_movement_rate <= 12:
         raise ValueError("pursuer movement rate must be between 1 and 12")
@@ -255,8 +262,11 @@ def resolve_chase_gap_delta(
         }[outcome]
     else:
         base_delta = 2 if outcome == RollOutcome.FUMBLE else 1
+    # Legacy names describe the human side and its opponent. In escape mode,
+    # successful human checks and superior human MOV both increase separation.
+    pursuit_delta = base_delta - pace_adjustment
     return ChaseGapResolution(
-        gap_delta=base_delta - pace_adjustment,
+        gap_delta=-pursuit_delta if direction == ChaseDirection.ESCAPE else pursuit_delta,
         effective_success=effective_success,
     )
 

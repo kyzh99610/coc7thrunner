@@ -32,6 +32,7 @@ from coc_runner.domain.canonical_state import (
 from coc_runner.domain.chase import (
     ChaseActionType,
     ChaseDifficulty,
+    ChaseDirection,
     ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
@@ -2806,6 +2807,11 @@ class ChaseFirearmConflictRecord(BaseModel):
 
 
 class ChaseContext(BaseModel):
+    # Preserve legacy save/API keys: pursuers are the controlled investigators,
+    # quarry is their opponent; direction defines which side is fleeing.
+    direction: ChaseDirection = Field(
+        default=ChaseDirection.PURSUIT, exclude_if=lambda value: value == ChaseDirection.PURSUIT,
+    )
     observer_actor_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
@@ -2876,6 +2882,18 @@ class ChaseContext(BaseModel):
 
     @model_validator(mode="after")
     def validate_chase_context(self) -> "ChaseContext":
+        if self.direction == ChaseDirection.ESCAPE and (
+            self.rules_profile != ChaseRulesProfile.LEGACY_GAP
+            or self.quarry_kind != ChaseQuarryKind.NPC
+        ):
+            raise ValueError("脱身模式目前只支持房规简化追逐，由 NPC 追赶调查员。")
+        unresolved = (
+            self.direction == ChaseDirection.ESCAPE
+            and self.outcome_reason == "round_limit"
+            and self.outcome_candidate == ChaseOutcomeCandidate.UNRESOLVED
+        )
+        if self.outcome_candidate == ChaseOutcomeCandidate.UNRESOLVED and not unresolved:
+            raise ValueError("未定结局只用于脱身追逐的轮数上限。")
         if self.quarry_adjusted_movement_rate is None:
             self.quarry_adjusted_movement_rate = self.quarry_movement_rate
         actor_ids = [entry.actor_id for entry in self.pursuers]
@@ -3140,7 +3158,7 @@ class ChaseContext(BaseModel):
                 else ChaseOutcomeCandidate.ESCAPED
             )
             if (
-                self.outcome_candidate != expected_candidate
+                (self.outcome_candidate != expected_candidate and not unresolved)
                 or self.outcome_reason is None
                 or self.resolved_at is None
                 or not self.resolved_by_operator_id
@@ -3169,10 +3187,13 @@ class ChaseContext(BaseModel):
             if self.current_gap != expected_gap:
                 raise ValueError("gap-threshold chase outcome must match the current gap")
         if self.outcome_reason == "round_limit" and (
-            self.outcome_candidate != ChaseOutcomeCandidate.ESCAPED
+            (not unresolved and (
+                self.direction == ChaseDirection.ESCAPE
+                or self.outcome_candidate != ChaseOutcomeCandidate.ESCAPED
+            ))
             or self.round_number < self.max_rounds
         ):
-            raise ValueError("round-limit chase outcome must be an escaped candidate")
+            raise ValueError("round-limit outcome must match the chase direction")
         if self.outcome_reason == "speed_gap" and (
             self.outcome_candidate != ChaseOutcomeCandidate.ESCAPED
             or any(entry.qualified for entry in self.pursuers)
@@ -6252,6 +6273,7 @@ class EndCombatContextResponse(BaseModel):
 
 
 class StartChaseRequest(BaseModel):
+    direction: ChaseDirection = ChaseDirection.PURSUIT
     operator_id: str = Field(min_length=1, max_length=80)
     quarry_id: str = Field(min_length=1, max_length=120)
     quarry_movement_rate: int = Field(ge=1, le=12)
@@ -6271,6 +6293,8 @@ class StartChaseRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_chase_start(self) -> "StartChaseRequest":
+        if self.direction == ChaseDirection.ESCAPE and self.rules_profile != ChaseRulesProfile.LEGACY_GAP:
+            raise ValueError("脱身模式目前只支持房规简化追逐。")
         normalized_actor_ids = [actor_id.strip() for actor_id in self.pursuer_actor_ids]
         if any(not actor_id for actor_id in normalized_actor_ids):
             raise ValueError("chase pursuer actor_ids must not be blank")
@@ -6282,6 +6306,8 @@ class StartChaseRequest(BaseModel):
         self.quarry_id = self.quarry_id.strip()
         self.obstacle_label = self.obstacle_label.strip()
         self.public_stage_goal = self.public_stage_goal.strip()
+        if self.direction == ChaseDirection.ESCAPE and self.public_stage_goal == "追上目标":
+            self.public_stage_goal = "摆脱追兵"
         if not self.obstacle_label or not self.public_stage_goal:
             raise ValueError("chase risk node and public stage goal must not be blank")
         return self
