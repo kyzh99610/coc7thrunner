@@ -8,6 +8,8 @@ from coc_runner.domain.wound_treatment import (
 )
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.domain.check_difficulty import CheckDifficulty
+from coc_runner.domain.combat_withdrawal import COC7_WITHDRAWAL_RULE_REFERENCE, plan_combat_withdrawal
+from coc_runner.domain.models import KeeperCombatWithdrawalRequest
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.application.clue_discovery_without_check import clue_discovery_without_check_block_reason
@@ -19476,29 +19478,8 @@ class SessionService:
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
-        batch = inspect_player_turn(session)
-        pending = {action.action_id: action for action in batch.source_actions}
+        pending = self._validate_investigator_movement_sources(session, request)
         selected_sources = set(request.source_player_action_ids)
-        if any(
-            source not in pending or pending[source].actor_id not in request.actor_ids
-            for source in selected_sources
-        ):
-            raise ValueError("只能绑定所选调查员仍待裁定的声明。")
-        moving_sources = {
-            source for source, action in pending.items() if action.actor_id in request.actor_ids
-        }
-        if moving_sources - selected_sources:
-            raise ConflictError("移动者还有未裁定声明：请先处理，或明确勾选随本次移动收束；旧地点的声明不能带到新地点裁定。")
-        if moving_sources.intersection(batch.pending_draft_source_ids):
-            raise ConflictError("所选调查员仍有待审草稿，请先处理草稿。")
-        for receipt in batch.rule_check_receipts:
-            payload = receipt.structured_action
-            if payload.get("source_player_action_id") in moving_sources:
-                receipt_id = str(payload.get("rule_check_receipt_action_id") or receipt.action_id)
-                if self._rule_check_receipt_has_open_push_workflow(
-                    session, base_receipt_action_id=receipt_id,
-                ):
-                    raise ConflictError("所选调查员仍有孤注一掷待处理，不能移动。")
         locations = plan_investigator_locations(
             session, actor_ids=tuple(request.actor_ids), target_scene_id=request.target_scene_id,
             visible_title=request.public_title, visible_summary=request.public_summary,
@@ -19560,6 +19541,132 @@ class SessionService:
         self._save_session(
             session, expected_version=expected_version,
             reason="keeper_investigator_scene_assignment", language=language, observe_npcs=True,
+        )
+        return event
+
+    def _validate_investigator_movement_sources(
+        self, session: SessionState, request: KeeperInvestigatorSceneRequest,
+    ) -> dict[str, AuthoritativeAction]:
+        batch = inspect_player_turn(session)
+        pending = {action.action_id: action for action in batch.source_actions}
+        selected_sources = set(request.source_player_action_ids)
+        if any(
+            source not in pending or pending[source].actor_id not in request.actor_ids
+            for source in selected_sources
+        ):
+            raise ValueError("只能绑定所选调查员仍待裁定的声明。")
+        moving_sources = {
+            source for source, action in pending.items() if action.actor_id in request.actor_ids
+        }
+        if moving_sources - selected_sources:
+            raise ConflictError("移动者还有未裁定声明：请先处理，或明确勾选随本次移动收束；旧地点的声明不能带到新地点裁定。")
+        if moving_sources.intersection(batch.pending_draft_source_ids):
+            raise ConflictError("所选调查员仍有待审草稿，请先处理草稿。")
+        for receipt in batch.rule_check_receipts:
+            payload = receipt.structured_action
+            if payload.get("source_player_action_id") in moving_sources:
+                receipt_id = str(payload.get("rule_check_receipt_action_id") or receipt.action_id)
+                if self._rule_check_receipt_has_open_push_workflow(
+                    session, base_receipt_action_id=receipt_id,
+                ):
+                    raise ConflictError("所选调查员仍有孤注一掷待处理，不能移动。")
+        return pending
+
+    def withdraw_keeper_combat_investigator(
+        self, session_id: str, request: KeeperCombatWithdrawalRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以裁定撤离。")
+        self._require_no_active_development_phase(session, language)
+        if not request.transition_confirmed:
+            raise ValueError("请先确认玩家撤离意愿与风险已裁定。")
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        actor_id = request.actor_ids[0]
+        actor = self._get_participant(session, actor_id, language=language)
+        if actor.kind != ParticipantKind.HUMAN:
+            raise ValueError("这条撤离路径只处理人类调查员的明确选择。")
+        if request.target_scene_id == investigator_scene(session, actor_id).scene_id:
+            raise ValueError("撤离目的地必须不同于战斗地点。")
+        pending = self._validate_investigator_movement_sources(session, request)
+        current_time = datetime.now(timezone.utc)
+        combat, skipped = plan_combat_withdrawal(
+            session, actor_id=actor_id, operator_id=request.operator_id, current_time=current_time,
+        )
+        locations = plan_investigator_locations(
+            session, actor_ids=(actor_id,), target_scene_id=request.target_scene_id,
+            visible_title=request.public_title, visible_summary=request.public_summary,
+            keeper_override_confirmed=request.keeper_override_confirmed,
+        )
+        destination = locations[actor_id]
+        departure = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            **scene_event_audience(session),
+            text=f"Keeper 确认{actor.display_name}使用本次完整行动撤离战斗。",
+            structured_payload={"control_type": "combat_investigator_withdrawal", "actor_id": actor_id,
+                                "round_number": session.combat_context.round_number,
+                                "rules_reference": COC7_WITHDRAWAL_RULE_REFERENCE},
+            is_authoritative=True, language_preference=language, created_at=current_time,
+        )
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[actor_id],
+            text=(f"你已撤离战斗，抵达{destination.title}。{destination.summary} {request.reason}"
+                  + (" 当前战斗已收尾。" if combat.status == CombatStatus.RESOLVED else "")),
+            structured_payload={
+                "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+                "control_type": "combat_withdrawal_arrival",
+                "resolves_player_actions": bool(request.source_player_action_ids),
+                "source_player_action_ids": list(request.source_player_action_ids),
+                "source_actor_ids": [pending[source].actor_id for source in request.source_player_action_ids],
+                "current_scene_title": destination.title,
+                "reason": request.reason,
+            },
+            is_authoritative=True,
+            language_preference=language,
+            created_at=current_time,
+        )
+        session.investigator_scenes = locations
+        session.combat_context = combat
+        self._clear_character_firearm_aim(session.character_states[actor_id])
+        for npc in session.canonical_state.npc_runtime.values():
+            if npc.firearm_aimed_target_actor_id == actor_id or combat.status == CombatStatus.RESOLVED:
+                self._clear_npc_firearm_aim(npc)
+        session.timeline.extend([departure, event])
+        if skipped:
+            session.timeline.append(SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                **scene_event_audience(session), text="先前卧倒寻找掩护所欠的行动已按顺序跳过。",
+                structured_payload={"control_type": "combat_forfeited_action_consumed", "actor_ids": skipped},
+                is_authoritative=True, language_preference=language, created_at=current_time,
+            ))
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=request.target_scene_id,
+            current_time=current_time,
+            details={
+                "control_type": "combat_investigator_withdrawal",
+                "actor_ids": list(request.actor_ids),
+                "target_scene_id": request.target_scene_id,
+                "source_player_action_ids": list(request.source_player_action_ids),
+                "keeper_override_confirmed": request.keeper_override_confirmed,
+                "combat_resolved": combat.status == CombatStatus.RESOLVED,
+                "forfeited_action_actor_ids_skipped": skipped,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session, expected_version=expected_version,
+            reason="keeper_combat_investigator_withdrawal", language=language, observe_npcs=True,
         )
         return event
 

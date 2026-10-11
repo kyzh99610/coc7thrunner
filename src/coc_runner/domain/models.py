@@ -6848,6 +6848,16 @@ class KeeperSceneFocusRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class KeeperCombatWithdrawalRequest(KeeperInvestigatorSceneRequest):
+    actor_ids: list[str] = Field(min_length=1, max_length=1)
+
+    @model_validator(mode="after")
+    def no_implicit_npc_travel(self) -> "KeeperCombatWithdrawalRequest":
+        if self.accompanying_npc_ids or self.npc_travel_confirmed:
+            raise ValueError("个人撤离不能顺带移动 NPC。")
+        return self
+
+
 class KeeperSceneTransitionResponse(BaseModel):
     message: str
     session_id: str
