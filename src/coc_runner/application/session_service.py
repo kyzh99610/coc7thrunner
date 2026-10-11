@@ -10,6 +10,7 @@ from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.domain.check_difficulty import CheckDifficulty
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
+from coc_runner.application.clue_discovery_without_check import clue_discovery_without_check_block_reason
 from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, withdrawn_player_action_ids,
     declaration_attendance_block_reason,
@@ -23846,6 +23847,10 @@ class SessionService:
                         effective_language,
                     )
                 )
+            if request.no_check_required_confirmed:
+                blocked = clue_discovery_without_check_block_reason(session, source_action)
+                if blocked:
+                    raise ConflictError(blocked)
             receipt = next(
                 (
                     action
@@ -23858,16 +23863,16 @@ class SessionService:
                 ),
                 None,
             )
-            if receipt is None:
+            if receipt is None and not request.no_check_required_confirmed:
                 raise ValueError(
                     self._message(
                         "keeper_clue_discovery_receipt_not_current",
                         effective_language,
                     )
                 )
-            receipt_payload = receipt.structured_action
-            check_kind = str(receipt_payload.get("check_kind") or "")
-            if check_kind not in {
+            receipt_payload = receipt.structured_action if receipt is not None else {}
+            check_kind = str(receipt_payload.get("check_kind") or "no_check")
+            if receipt is not None and check_kind not in {
                 DiceCheckKind.SKILL.value,
                 DiceCheckKind.ATTRIBUTE.value,
                 DiceCheckKind.COMBINED_SKILL.value,
@@ -23878,12 +23883,15 @@ class SessionService:
                         effective_language,
                     )
                 )
-            check_label = str(receipt_payload.get("check_label") or "").strip()
+            check_label = (
+                str(receipt_payload.get("check_label") or "").strip()
+                if receipt is not None else "无需检定（Keeper 明确裁定）"
+            )
             base_receipt_action_id = str(
                 receipt_payload.get("rule_check_receipt_action_id")
-                or receipt.action_id
+                or (receipt.action_id if receipt is not None else "")
             )
-            if self._rule_check_receipt_has_open_push_workflow(
+            if receipt is not None and self._rule_check_receipt_has_open_push_workflow(
                 session,
                 base_receipt_action_id=base_receipt_action_id,
             ):
@@ -23933,14 +23941,14 @@ class SessionService:
                 receipt_payload.get("effective_roll_total")
                 or roll.get("total")
                 or 0
-            )
+            ) if receipt is not None else None
             effective_outcome = str(
                 receipt_payload.get("effective_outcome")
                 or roll.get("outcome")
-                or ""
+                or ("not_rolled" if receipt is None else "")
             )
-            target_value = int(receipt_payload.get("target_value") or 0)
-            if (
+            target_value = int(receipt_payload.get("target_value") or 0) if receipt is not None else None
+            if receipt is not None and (
                 not check_label
                 or not 1 <= effective_roll_total <= 100
                 or target_value <= 0
@@ -23988,7 +23996,7 @@ class SessionService:
                     "single_roll_reused": True,
                     "roll_count": 1,
                 }
-            success = bool(receipt_payload.get("success"))
+            success = bool(receipt_payload.get("success")) if receipt is not None else None
             fail_forward_supported = bool(
                 clue.fail_forward_text or clue.alternate_paths
             )
@@ -24004,7 +24012,7 @@ class SessionService:
                         request.outcome
                         == ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION
                         and clue.core_clue_flag
-                        and not success
+                        and success is False
                     )
                     else "keeper_clue_discovery_partial_unsupported"
                 )
@@ -24065,6 +24073,16 @@ class SessionService:
                 )
 
             current_time = datetime.now(timezone.utc)
+            check_context: dict[str, Any] = (
+                {"no_check_required_confirmed": True, "check_kind": "no_check", "check_label": check_label}
+                if receipt is None else {
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "check_kind": check_kind, "check_label": check_label,
+                    "target_value": target_value, "effective_roll_total": effective_roll_total,
+                    "effective_outcome": effective_outcome, "success": success,
+                    **combined_skill_context,
+                }
+            )
             event_text = (
                 f"{participant.display_name} 的调查由 Keeper 裁定："
                 f"{request.result_narration}"
@@ -24087,18 +24105,12 @@ class SessionService:
                     "resolves_player_actions": True,
                     "audience_expansion_confirmed": request.audience_expansion_confirmed,
                     "source_player_action_ids": [source_action.action_id],
-                    "rule_check_receipt_action_id": receipt.action_id,
                     "source_actor_id": source_action.actor_id,
                     "clue_id": clue.clue_id,
                     "clue_title": clue.title,
                     "core_clue_flag": clue.core_clue_flag,
-                    "check_kind": check_kind,
-                    "check_label": check_label,
-                    "target_value": target_value,
-                    "effective_roll_total": effective_roll_total,
-                    "effective_outcome": effective_outcome,
-                    "success": success,
-                    **combined_skill_context,
+                    **check_context,
+                    **({"no_check_reason": request.no_check_reason} if receipt is None else {}),
                     "outcome": request.outcome.value,
                     "result_narration": request.result_narration,
                     "keeper_decided": True,
@@ -24119,6 +24131,8 @@ class SessionService:
                 effect_contract_origin=EffectContractOrigin.EXPLICIT,
                 rules_grounding=None,
                 review_summary=(
+                    "Keeper confirmed the investigation needs no roll and recorded the visible result."
+                    if receipt is None else
                     "Keeper explicitly interpreted the final deterministic check and "
                     "confirmed the visible investigation result. No automatic clue "
                     "outcome or AI draft was applied."
@@ -24143,14 +24157,7 @@ class SessionService:
                 "source_player_action_ids": [source_action.action_id],
                 "source_actor_id": source_action.actor_id,
                 "source_actor_name": participant.display_name,
-                "rule_check_receipt_action_id": receipt.action_id,
-                "check_kind": check_kind,
-                "check_label": check_label,
-                "target_value": target_value,
-                "effective_roll_total": effective_roll_total,
-                "effective_outcome": effective_outcome,
-                "success": success,
-                **combined_skill_context,
+                **check_context,
                 "outcome": request.outcome.value,
                 "result_narration": request.result_narration,
                 "keeper_decided": True,
@@ -24189,7 +24196,8 @@ class SessionService:
                     "control_type": "resolve_clue_discovery",
                     "source_actor_id": source_action.actor_id,
                     "source_player_action_id": source_action.action_id,
-                    "rule_check_receipt_action_id": receipt.action_id,
+                    "rule_check_receipt_action_id": receipt.action_id if receipt is not None else None,
+                    **({"no_check_reason": request.no_check_reason} if receipt is None else {}),
                     "check_kind": check_kind,
                     "check_label": check_label,
                     "outcome": request.outcome.value,

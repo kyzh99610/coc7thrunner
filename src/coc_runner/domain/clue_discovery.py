@@ -45,7 +45,7 @@ def clue_discovery_outcome_allowed(
     *,
     outcome: ClueDiscoveryOutcomeKind,
     core_clue: bool,
-    check_succeeded: bool,
+    check_succeeded: bool | None,
     fail_forward_supported: bool,
 ) -> bool:
     if outcome == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD:
@@ -53,7 +53,19 @@ def clue_discovery_outcome_allowed(
     if (
         outcome == ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION
         and core_clue
-        and not check_succeeded
+        and check_succeeded is False
     ):
         return False
     return True
+
+
+def no_check_discovery_block_reason(
+    *, has_rule_evidence: bool, check_requested: bool, under_review: bool,
+) -> str | None:
+    if has_rule_evidence:
+        return "这条行动已经检定，必须保留最终骰点裁定，不能改为无需检定。"
+    if check_requested:
+        return "仍有待执行的检定请求；请先执行或由 Keeper 取消，不能直接免除。"
+    if under_review:
+        return "关联草稿仍在审查；请先审阅或退回，不能绕过审查。"
+    return None

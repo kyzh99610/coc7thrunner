@@ -91,6 +91,40 @@ def test_unknown_private_or_guessed_record_ids_fail_identically_without_mutation
     assert 'name="npc_conversation_record_id"' not in outsider_page.text
 
 
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+@pytest.mark.parametrize("empty_choice", ["", "   "])
+def test_known_npc_does_not_force_reference_on_unrelated_action(
+    client: TestClient, count: int, empty_choice: str,
+) -> None:
+    _prepare(client, count)
+    actor = "investigator-1" if count == 1 else "investigator-2"
+    text = "我暂不追问证言，先检查眼前的普通维修标记。"
+    before = _snapshot(client)
+    response = _question(client, empty_choice, actor_id=actor, action_text=text,
+                         keep_action_draft="true")
+    assert response.status_code == 200, response.text
+    source = inspect_player_turn(_session(client)).source_actions[0]
+    assert source.text == text and source.actor_id == actor
+    assert "npc_conversation_reference" not in source.structured_action
+    after = _snapshot(client)
+    assert after["state_version"] == before["state_version"] + 1
+    for key in ("npc_conversations", "scenario", "canonical_state", "character_states",
+                "progress_state", "draft_actions", "reviewed_actions", "behavior_memory"):
+        assert after[key] == before[key]
+
+
+def test_stale_non_reference_action_keeps_text_without_executing(client: TestClient) -> None:
+    _prepare(client)
+    before = _snapshot(client)
+    text = '我检查窗边的 <刻线>，还没有行动。'
+    response = _question(client, "", action_text=text, expected_state_version="1",
+                         keep_action_draft="true")
+    assert response.status_code == 409
+    assert "我检查窗边的 &lt;刻线&gt;，还没有行动。" in response.text
+    assert 'aria-label="未提交的行动文字"' in response.text
+    assert _snapshot(client) == before
+
+
 def test_reference_visibility_cannot_expand_when_party_rejoins_or_splits(client: TestClient) -> None:
     record_id = _prepare(client)
     _move(client, "investigator-1", "scene.fog_harbor_dock")

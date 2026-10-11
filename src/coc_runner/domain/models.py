@@ -7645,7 +7645,9 @@ class KeeperClueRevealRequest(KeeperLiveControlRequest):
 class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     source_player_action_id: str = Field(min_length=1, max_length=120)
-    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    rule_check_receipt_action_id: str | None = Field(default=None, min_length=1, max_length=120)
+    no_check_required_confirmed: bool = Field(default=False, strict=True)
+    no_check_reason: str | None = Field(default=None, min_length=1, max_length=300)
     outcome: ClueDiscoveryOutcomeKind
     result_narration: str = Field(min_length=1, max_length=600)
     resolution_confirmed: bool
@@ -7654,14 +7656,26 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
     @field_validator(
         "source_player_action_id",
         "rule_check_receipt_action_id",
+        "no_check_reason",
         "result_narration",
     )
     @classmethod
-    def normalize_keeper_clue_discovery_text(cls, value: str) -> str:
+    def normalize_keeper_clue_discovery_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         normalized = value.strip()
         if not normalized:
             raise ValueError("clue discovery resolution text must not be blank")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_discovery_evidence(self) -> "KeeperClueDiscoveryResolutionRequest":
+        if self.no_check_required_confirmed:
+            if self.rule_check_receipt_action_id is not None or self.no_check_reason is None:
+                raise ValueError("无需检定必须填写 Keeper 理由，且不能附带检定回执。")
+        elif self.rule_check_receipt_action_id is None or self.no_check_reason is not None:
+            raise ValueError("请提供最终检定回执，或明确确认无需检定并填写理由。")
+        return self
 
 
 class KeeperClueDiscoveryResolutionResponse(BaseModel):
@@ -7675,9 +7689,9 @@ class KeeperClueDiscoveryResolutionResponse(BaseModel):
     source_actor_name: str
     check_kind: str
     check_label: str
-    effective_roll_total: int = Field(ge=1, le=100)
+    effective_roll_total: int | None = Field(default=None, ge=1, le=100)
     effective_outcome: str
-    success: bool
+    success: bool | None
     outcome: ClueDiscoveryOutcomeKind
     clue_state: ScenarioClue
     authoritative_event: SessionEvent
