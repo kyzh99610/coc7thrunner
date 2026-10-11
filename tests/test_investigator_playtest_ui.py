@@ -35,6 +35,8 @@ from tests.test_session_import import (
 
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "dice_subprocess"
+# Real Windows interpreter startup is not the behavior under test here.
+REAL_SUBPROCESS_TIMEOUT_SECONDS = 5.0
 BRIDGE_SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "src"
@@ -529,6 +531,7 @@ def test_investigator_playtest_page_skill_check_can_use_optional_dice_backend_br
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -558,6 +561,7 @@ def test_investigator_playtest_page_skill_check_can_use_bonus_die_with_real_dice
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -583,6 +587,7 @@ def test_investigator_playtest_page_skill_check_can_mark_pushed_semantics_withou
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -607,6 +612,7 @@ def test_investigator_playtest_page_skill_check_can_use_penalty_die_with_real_di
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -632,6 +638,7 @@ def test_investigator_playtest_page_attribute_check_can_use_optional_dice_backen
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -661,6 +668,7 @@ def test_investigator_playtest_page_attribute_check_can_mark_pushed_semantics_wi
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -685,6 +693,7 @@ def test_investigator_playtest_page_attribute_check_can_use_bonus_die_with_real_
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -710,6 +719,7 @@ def test_investigator_playtest_page_attribute_check_can_use_penalty_die_with_rea
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -735,6 +745,7 @@ def test_investigator_playtest_page_opposed_check_can_use_real_dice_provider_wit
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -775,6 +786,7 @@ def test_investigator_playtest_page_melee_attack_hit_can_open_damage_resolution_
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -860,6 +872,7 @@ def test_investigator_damage_resolution_prefers_dying_state_over_auto_death(
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -947,6 +960,7 @@ def test_investigator_first_aid_success_stabilizes_dying_target_without_auto_dea
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -1048,6 +1062,7 @@ def test_investigator_first_aid_failure_keeps_dying_state_without_mechanical_aut
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -1128,6 +1143,7 @@ def test_investigator_playtest_page_melee_attack_distinguishes_counterattack_exe
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -1162,6 +1178,7 @@ def test_investigator_playtest_page_ranged_attack_supports_aim_bonus_and_hurried
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -1250,6 +1267,7 @@ def test_investigator_playtest_page_damage_resolution_supports_kp_hit_location_s
 
     dice_client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=dice_client
@@ -1381,6 +1399,7 @@ def test_investigator_san_check_keeps_authoritative_state_when_dice_bridge_falls
     client.app.state.session_service.dice_execution_backend = DiceStyleExecutionBackend(
         client=DiceStyleSubprocessClient(
             command=_bridge_command("scripted_dice_provider.py"),
+            timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
         ),
         fallback_backend=fallback_backend,
     )
