@@ -19608,22 +19608,36 @@ class SessionService:
             raise ValueError("这条撤离路径只处理人类调查员的明确选择。")
         if request.target_scene_id == investigator_scene(session, actor_id).scene_id:
             raise ValueError("撤离目的地必须不同于战斗地点。")
-        pending = self._validate_investigator_movement_sources(session, request)
+        moving_ids = [actor_id]
+        if request.assisted_actor_id is not None:
+            if not request.rescue_confirmed:
+                raise ValueError("请确认同伴救援意愿、搬运条件与风险已裁定。")
+            moving_ids.append(request.assisted_actor_id)
+        movement_request = KeeperInvestigatorSceneRequest.model_validate({
+            **request.model_dump(), "actor_ids": moving_ids,
+        })
+        pending = self._validate_investigator_movement_sources(session, movement_request)
         current_time = datetime.now(timezone.utc)
         combat, skipped = plan_combat_withdrawal(
             session, actor_id=actor_id, operator_id=request.operator_id, current_time=current_time,
+            assisted_actor_id=request.assisted_actor_id,
         )
         locations = plan_investigator_locations(
-            session, actor_ids=(actor_id,), target_scene_id=request.target_scene_id,
+            session, actor_ids=tuple(moving_ids), target_scene_id=request.target_scene_id,
             visible_title=request.public_title, visible_summary=request.public_summary,
             keeper_override_confirmed=request.keeper_override_confirmed,
         )
         destination = locations[actor_id]
+        companion = (self._get_participant(session, request.assisted_actor_id, language=language)
+                     if request.assisted_actor_id is not None else None)
+        control_type = "combat_investigator_rescue" if companion else "combat_investigator_withdrawal"
         departure = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             **scene_event_audience(session),
-            text=f"Keeper 确认{actor.display_name}使用本次完整行动撤离战斗。",
-            structured_payload={"control_type": "combat_investigator_withdrawal", "actor_id": actor_id,
+            text=(f"Keeper 确认{actor.display_name}使用本次完整行动"
+                  + (f"协助{companion.display_name}撤离战斗。" if companion else "撤离战斗。")),
+            structured_payload={"control_type": control_type, "actor_id": actor_id,
+                                **({"assisted_actor_id": companion.actor_id} if companion else {}),
                                 "round_number": session.combat_context.round_number,
                                 "rules_reference": COC7_WITHDRAWAL_RULE_REFERENCE},
             is_authoritative=True, language_preference=language, created_at=current_time,
@@ -19632,13 +19646,15 @@ class SessionService:
             event_type=EventType.MANUAL_ACTION,
             actor_id=request.operator_id,
             actor_type=ActorType.KEEPER,
-            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
-            visible_to=[actor_id],
-            text=(f"你已撤离战斗，抵达{destination.title}。{destination.summary} {request.reason}"
+            visibility_scope=VisibilityScope.SHARED_SUBSET if companion else VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=moving_ids,
+            text=((f"{actor.display_name}已协助{companion.display_name}撤离战斗，" if companion else "你已撤离战斗，")
+                  + f"抵达{destination.title}。{destination.summary} {request.reason}"
+                  + (" 救援只改变位置，伤势与昏迷、濒死状态仍需另行处理。" if companion else "")
                   + (" 当前战斗已收尾。" if combat.status == CombatStatus.RESOLVED else "")),
             structured_payload={
                 "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
-                "control_type": "combat_withdrawal_arrival",
+                "control_type": "combat_rescue_arrival" if companion else "combat_withdrawal_arrival",
                 "resolves_player_actions": bool(request.source_player_action_ids),
                 "source_player_action_ids": list(request.source_player_action_ids),
                 "source_actor_ids": [pending[source].actor_id for source in request.source_player_action_ids],
@@ -19651,9 +19667,10 @@ class SessionService:
         )
         session.investigator_scenes = locations
         session.combat_context = combat
-        self._clear_character_firearm_aim(session.character_states[actor_id])
+        for moving_id in moving_ids:
+            self._clear_character_firearm_aim(session.character_states[moving_id])
         for npc in session.canonical_state.npc_runtime.values():
-            if npc.firearm_aimed_target_actor_id == actor_id or combat.status == CombatStatus.RESOLVED:
+            if npc.firearm_aimed_target_actor_id in moving_ids or combat.status == CombatStatus.RESOLVED:
                 self._clear_npc_firearm_aim(npc)
         session.timeline.extend([departure, event])
         if skipped:
@@ -19668,8 +19685,9 @@ class SessionService:
             actor_id=request.operator_id, subject_id=request.target_scene_id,
             current_time=current_time,
             details={
-                "control_type": "combat_investigator_withdrawal",
-                "actor_ids": list(request.actor_ids),
+                "control_type": control_type,
+                "actor_ids": moving_ids,
+                "rescue_confirmed": request.rescue_confirmed,
                 "target_scene_id": request.target_scene_id,
                 "source_player_action_ids": list(request.source_player_action_ids),
                 "keeper_override_confirmed": request.keeper_override_confirmed,
@@ -19681,7 +19699,7 @@ class SessionService:
         session.updated_at = current_time
         self._save_session(
             session, expected_version=expected_version,
-            reason="keeper_combat_investigator_withdrawal", language=language, observe_npcs=True,
+            reason=f"keeper_{control_type}", language=language, observe_npcs=True,
         )
         return event
 

@@ -6876,11 +6876,22 @@ class KeeperSceneFocusRequest(BaseModel):
 
 class KeeperCombatWithdrawalRequest(KeeperInvestigatorSceneRequest):
     actor_ids: list[str] = Field(min_length=1, max_length=1)
+    assisted_actor_id: str | None = Field(
+        default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None,
+    )
+    rescue_confirmed: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def no_implicit_npc_travel(self) -> "KeeperCombatWithdrawalRequest":
         if self.accompanying_npc_ids or self.npc_travel_confirmed:
             raise ValueError("个人撤离不能顺带移动 NPC。")
+        if self.assisted_actor_id is not None:
+            if not self.assisted_actor_id.strip() or self.assisted_actor_id in self.actor_ids:
+                raise ValueError("请选择另一名需要协助的调查员。")
+            if not self.rescue_confirmed:
+                raise ValueError("请确认同伴救援意愿、搬运条件与风险已裁定。")
+        elif self.rescue_confirmed:
+            raise ValueError("请先选择需要协助的同伴。")
         return self
 
 

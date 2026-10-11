@@ -4,7 +4,9 @@ from datetime import datetime
 
 from coc_runner.domain.combat import CombatActorKind, CombatEndReason, CombatStatus, FightingManeuverEffect
 from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene
-from coc_runner.domain.models import CombatContext, SessionState
+from coc_runner.domain.models import (
+    CombatContext, ParticipantAttendanceStatus, ParticipantKind, SessionState,
+)
 
 
 COC7_WITHDRAWAL_RULE_REFERENCE = "COC7th核心规则书v1.2.1 PDF p85、p91（行动轮与脱离近身战斗）"
@@ -12,6 +14,7 @@ COC7_WITHDRAWAL_RULE_REFERENCE = "COC7th核心规则书v1.2.1 PDF p85、p91（�
 
 def plan_combat_withdrawal(
     session: SessionState, *, actor_id: str, operator_id: str, current_time: datetime,
+    assisted_actor_id: str | None = None,
 ) -> tuple[CombatContext, list[str]]:
     """Consume a Keeper-adjudicated retreat, without rolling or deciding its success."""
     combat = session.combat_context
@@ -38,15 +41,23 @@ def plan_combat_withdrawal(
     if any(state.pending_damage_context is not None for state in session.character_states.values()):
         raise ValueError("请先结算待处理伤害，再裁定撤离。")
     state = session.character_states[actor_id]
-    if state.is_unconscious or state.death_confirmed or state.is_dying:
+    if state.current_hit_points == 0 or state.is_unconscious or state.death_confirmed or state.is_dying:
         raise ValueError("失去行动能力的调查员不能自行撤离；请由 Keeper 另行处理救援。")
+    attendance = session.participant_attendance.get(actor_id)
+    if attendance is not None and attendance.status != ParticipantAttendanceStatus.PRESENT:
+        raise ValueError("缺席的调查员不能执行撤离或救援。")
     if any(effect.effect in {FightingManeuverEffect.RESTRAIN, FightingManeuverEffect.KNOCK_DOWN}
            for effect in state.fighting_maneuver_effects):
         raise ValueError("请先处理束缚或倒地状态，再裁定撤离。")
     if combat.forfeited_action_counts.get(actor_id, 0):
         raise ValueError("该调查员的行动仍需跳过，不能用于撤离。")
 
-    remaining = [item for item in combat.turn_order if item.actor_id != actor_id]
+    departing_ids = {actor_id}
+    if assisted_actor_id is not None:
+        if assisted_actor_id not in combat_rescue_candidates(session, actor_id):
+            raise ValueError("只能救援同一战斗地点中在场、受伤或失能且未被束缚的真人同伴；不能移动健康同伴或已确认死亡者。")
+        departing_ids.add(assisted_actor_id)
+    remaining = [item for item in combat.turn_order if item.actor_id not in departing_ids]
     remaining_ids = {item.actor_id for item in remaining}
     data = combat.model_dump()
     data.update(
@@ -55,17 +66,17 @@ def plan_combat_withdrawal(
         observer_actor_ids=[actor for actor in (
             combat.observer_actor_ids if combat.observer_actor_ids is not None
             else investigators_at_scene(session)
-        ) if actor != actor_id],
+        ) if actor not in departing_ids],
         participant_npc_distance_feet={
             actor: distances for actor, distances in combat.participant_npc_distance_feet.items()
-            if actor != actor_id
+            if actor not in departing_ids
         },
         sweep_transition_facts=[fact.model_dump() for fact in combat.sweep_transition_facts
-                                if actor_id not in (fact.shooter_actor_id,
-                                                    fact.first_target_actor_id,
-                                                    fact.second_target_actor_id)],
+                                if departing_ids.isdisjoint((fact.shooter_actor_id,
+                                                             fact.first_target_actor_id,
+                                                             fact.second_target_actor_id))],
         forfeited_action_counts={actor: count for actor, count in combat.forfeited_action_counts.items()
-                                 if actor != actor_id},
+                                 if actor not in departing_ids},
         current_turn_action_recorded=False,
         manual_tie_break_required=len({item.dexterity for item in remaining}) != len(remaining),
     )
@@ -90,7 +101,8 @@ def plan_combat_withdrawal(
                 continue
         else:
             candidate_state = session.character_states[candidate.actor_id]
-            if candidate_state.is_unconscious or candidate_state.death_confirmed:
+            if (candidate_state.current_hit_points == 0 or candidate_state.is_unconscious
+                    or candidate_state.death_confirmed or candidate_state.is_dying):
                 continue
             if forfeits.get(candidate.actor_id, 0):
                 skipped.append(candidate.actor_id)
@@ -104,3 +116,30 @@ def plan_combat_withdrawal(
                     round_number=combat.round_number + absolute // count)
         return CombatContext.model_validate(data), skipped
     raise ValueError("战斗中没有仍可行动的角色；请由 Keeper 处理战斗收尾。")
+
+
+def combat_rescue_candidates(session: SessionState, rescuer_id: str) -> tuple[str, ...]:
+    """List eligible companions; this does not adjudicate carrying capacity or success."""
+    combat = session.combat_context
+    if combat is None or combat.status != CombatStatus.ACTIVE:
+        return ()
+    on_site = set(investigators_at_scene(session))
+    combat_ids = {entry.actor_id for entry in combat.turn_order
+                  if entry.actor_kind == CombatActorKind.INVESTIGATOR}
+    candidates: list[str] = []
+    for participant in session.participants:
+        actor_id = participant.actor_id
+        if (actor_id == rescuer_id or participant.kind != ParticipantKind.HUMAN
+                or actor_id not in on_site or actor_id not in combat_ids):
+            continue
+        attendance = session.participant_attendance.get(actor_id)
+        state = session.character_states[actor_id]
+        if (state.death_confirmed
+                or (attendance is not None and attendance.status != ParticipantAttendanceStatus.PRESENT)
+                or any(effect.effect == FightingManeuverEffect.RESTRAIN
+                       for effect in state.fighting_maneuver_effects)):
+            continue
+        if (state.current_hit_points < participant.character.max_hit_points
+                or state.heavy_wound_active or state.is_unconscious or state.is_dying):
+            candidates.append(actor_id)
+    return tuple(candidates)

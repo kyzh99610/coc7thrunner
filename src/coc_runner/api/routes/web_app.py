@@ -28,6 +28,7 @@ from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
 from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
+from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
@@ -17888,29 +17889,45 @@ def _render_keeper_combat_withdrawal(
     )
     if not options:
         return '<p class="helper">个人撤离需要另一个目的地；可先登记退路，或明确结束整场战斗。</p>'
+    candidates = set(snapshot.get("combat_rescue_actor_ids") or [])
+    participant_names = {participant["actor_id"]: participant["display_name"]
+                         for participant in snapshot.get("participants") or []}
+    rescue_options = "".join(
+        f'<option value="{escape(str(participant["actor_id"]), quote=True)}">{escape(str(participant["display_name"]))}</option>'
+        for participant in snapshot.get("participants") or []
+        if participant.get("actor_id") in candidates
+    )
+    rescue_fields = f"""
+          <fieldset><legend>协助受伤或失能同伴撤离（可选）</legend>
+            <label>需要救援的同伴<select name="assisted_actor_id"><option value="">只处理个人撤离</option>{rescue_options}</select></label>
+            <p class="helper">仅列出同场战斗中在场的受伤或失能真人同伴。Keeper 先裁定搬运条件、退路及风险；清醒同伴须同意。不会自动检定、治疗、唤醒或稳定濒死状态。</p>
+            <label class="checkbox-row"><input type="checkbox" name="rescue_confirmed" value="true" />所选同伴的救援意愿与搬运风险已裁定；同伴失能时已由 Keeper 明确裁定救援</label>
+          </fieldset>
+    """ if rescue_options else ""
     sources = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="resolve_player_action__{escape(str(action["action_id"]), quote=True)}" value="true" />'
-        f'{escape(str(action.get("text") or "声明"))}</label>'
+        f'{escape(str(participant_names.get(action.get("actor_id"), "调查员")))}：{escape(str(action.get("text") or "声明"))}</label>'
         for action in (snapshot.get("player_turn_status") or {}).get("pending_actions") or []
-        if action.get("actor_id") == actor_id
+        if action.get("actor_id") in {actor_id, *candidates}
     )
     return f"""
       <details id="keeper-combat-withdrawal">
-        <summary>裁定 {escape(actor_name)} 个人撤离</summary>
-        <p>仅处理当前调查员。先询问玩家，确认有足够退路且未被压制；若另有风险，先完成必要裁定，再确认撤离。系统不会自动判定逃跑成功，也不会替其他人撤退。</p>
+        <summary>裁定 {escape(actor_name)} 个人撤离{' / 救援同伴' if rescue_options else ''}</summary>
+        <p>由当前调查员使用本次行动。先询问玩家，确认有足够退路且未被压制；若另有风险，先完成必要裁定，再确认撤离。系统不会自动判定逃跑成功，也不会替其他人撤退。</p>
         <p class="helper">消耗本次完整行动并推进顺序；留守者继续战斗，最后一名调查员撤离时收尾。未结算伤害、攻击回应或待审草稿不能绕过。</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/withdraw">
           <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
           <input type="hidden" name="actor_id" value="{escape(actor_id, quote=True)}" />
+          {rescue_fields}
           <label>撤离目的地<select name="target_scene_id" required>{options}</select></label>
-          <fieldset><legend>同时收束该调查员的撤离声明（若有请勾选）</legend>{sources}</fieldset>
+          <fieldset><legend>同时收束撤离者及所选同伴的声明（只勾选本次移动者；若有请勾选）</legend>{sources}</fieldset>
           <label>撤离者可见的地点名称（隐藏地点必填）<input name="public_title" maxlength="120" /></label>
           <label>撤离者可见的环境（隐藏地点必填）<textarea name="public_summary" maxlength="600" rows="3"></textarea></label>
           <label>撤离结果（仅撤离者可见）<textarea name="reason" maxlength="200" required rows="2"></textarea></label>
           <label class="checkbox-row"><input type="checkbox" name="keeper_override_confirmed" value="true" />确认进入尚未开放的地点</label>
           <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required />玩家选择撤离，风险已裁定，确认消耗本次完整行动</label>
-          <button class="button-button secondary" type="submit">确认个人撤离</button>
+          <button class="button-button secondary" type="submit">{'确认撤离 / 救援同伴' if rescue_options else '确认个人撤离'}</button>
         </form>
       </details>
     """
@@ -27027,6 +27044,9 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    snapshot["combat_rescue_actor_ids"] = list(combat_rescue_candidates(
+        session, session.combat_context.current_actor_id or "",
+    )) if session.combat_context is not None else []
     if receipt_action_id is not None:
         action_result = _saved_gameplay_receipt(
             [action.model_dump(mode="json") for action in keeper_view.visible_authoritative_actions],
@@ -32905,6 +32925,8 @@ async def web_app_keeper_combat_withdraw(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 actor_ids=[_normalize_form_text(form.get("actor_id")) or ""],
+                assisted_actor_id=_normalize_form_text(form.get("assisted_actor_id")) or None,
+                rescue_confirmed=form.get("rescue_confirmed") == "true",
                 target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
                 reason=_normalize_form_text(form.get("reason")) or "",
                 public_title=_normalize_form_text(form.get("public_title")) or None,
