@@ -12,6 +12,8 @@ from coc_runner.domain.models import (
     CombatContext,
     EventType,
     InvestigatorView,
+    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
     KeeperPromptStatus,
     KeeperPromptPriority,
     KeeperWorkflowSummary,
@@ -45,6 +47,10 @@ from coc_runner.domain.narration_npc_outcome import NARRATION_NPC_OUTCOME_KEY
 
 
 PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
+_CLUE_SHARE_DECISIONS = (
+    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
+)
 
 
 def _project_clue_for_investigator(clue: ScenarioClue) -> ScenarioClue:
@@ -71,6 +77,8 @@ def _is_visible_to_viewer(
         return False
     if viewer_role == ViewerRole.KEEPER:
         return True
+    if visibility_scope == VisibilityScope.KP_ONLY:
+        return False
     if visibility_scope == VisibilityScope.PUBLIC:
         return True
     if viewer_id is None:
@@ -90,6 +98,16 @@ def is_visible_to_viewer(
         visible_to=visible_to,
         viewer_id=viewer_id,
         viewer_role=viewer_role,
+    )
+
+
+def is_clue_known_to_investigator(clue: ScenarioClue, *, actor_id: str | None) -> bool:
+    """Shared knowledge does not require independent discovery or ownership."""
+    return clue.status != ClueProgressState.UNDISCOVERED and _is_visible_to_viewer(
+        visibility_scope=clue.visibility_scope,
+        visible_to=clue.visible_to,
+        viewer_id=actor_id,
+        viewer_role=ViewerRole.INVESTIGATOR,
     )
 
 
@@ -346,6 +364,8 @@ def _sanitize_event_for_investigator(
     event: SessionEvent,
 ) -> SessionEvent:
     sanitized_event = event.model_copy(deep=True)
+    if sanitized_event.structured_payload.get("type") in _CLUE_SHARE_DECISIONS:
+        sanitized_event.structured_payload.pop("keeper_note", None)
     sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
     if KEEPER_CONFIRMED_BEAT_KEY in sanitized_event.structured_payload:
         for key in (
@@ -387,10 +407,19 @@ def _sanitize_event_for_investigator(
     return sanitized_event
 
 
-def _sanitize_beat_outcome_action(action: AuthoritativeAction) -> AuthoritativeAction:
-    if KEEPER_CONFIRMED_BEAT_KEY not in action.structured_action and NARRATION_NPC_OUTCOME_KEY not in action.structured_action:
+def _sanitize_action_for_investigator(action: AuthoritativeAction) -> AuthoritativeAction:
+    has_private_outcome = (
+        KEEPER_CONFIRMED_BEAT_KEY in action.structured_action
+        or NARRATION_NPC_OUTCOME_KEY in action.structured_action
+    )
+    is_clue_share_decision = action.structured_action.get("type") in _CLUE_SHARE_DECISIONS
+    if not has_private_outcome and not is_clue_share_decision:
         return action
     safe = action.model_copy(deep=True)
+    if is_clue_share_decision:
+        safe.structured_action.pop("keeper_note", None)
+    if not has_private_outcome:
+        return safe
     safe.structured_action.pop(NARRATION_NPC_OUTCOME_KEY, None)
     safe.structured_action.pop(KEEPER_CONFIRMED_BEAT_KEY, None)
     safe.structured_action.pop(BEAT_OUTCOME_CONFIRMED_KEY, None)
@@ -496,7 +525,7 @@ def filter_session_for_viewer(
         visible_draft_actions = []
         visible_reviewed_actions = []
         visible_authoritative_actions = [
-            _sanitize_beat_outcome_action(action)
+            _sanitize_action_for_investigator(action)
             for action in session.authoritative_actions
             if action.review_id is None
             and action.draft_id is None
@@ -510,12 +539,15 @@ def filter_session_for_viewer(
     visible_clues = [
         clue if viewer_role == ViewerRole.KEEPER else _project_clue_for_investigator(clue)
         for clue in session.scenario.clues
-        if (viewer_role == ViewerRole.KEEPER or clue.status != ClueProgressState.UNDISCOVERED)
-        and _is_visible_to_viewer(
-            visibility_scope=clue.visibility_scope,
-            visible_to=clue.visible_to,
-            viewer_id=viewer_id,
-            viewer_role=viewer_role,
+        if (
+            _is_visible_to_viewer(
+                visibility_scope=clue.visibility_scope,
+                visible_to=clue.visible_to,
+                viewer_id=viewer_id,
+                viewer_role=viewer_role,
+            )
+            if viewer_role == ViewerRole.KEEPER
+            else is_clue_known_to_investigator(clue, actor_id=viewer_id)
         )
     ]
     visible_clue_ids = {clue.clue_id for clue in visible_clues}

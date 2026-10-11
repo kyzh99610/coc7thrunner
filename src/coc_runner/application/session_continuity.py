@@ -32,10 +32,9 @@ from coc_runner.domain.models import (
     SessionParticipant,
     SessionState,
     SessionStatus,
-    ViewerRole,
     VisibilityScope,
 )
-from coc_runner.domain.secrets import is_visible_to_viewer
+from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
 
 
@@ -219,19 +218,9 @@ def build_investigator_case_memory(
     source_state = source_session.character_states.get(actor_id)
     if source_state is None:
         raise ValueError(f"character_state_missing:{actor_id}")
-    owned_clue_ids = set(source_state.clue_ids)
     known_clues: list[ArchivedClueMemory] = []
     for clue in source_session.scenario.clues:
-        if (
-            clue.clue_id not in owned_clue_ids
-            or clue.status == ClueProgressState.UNDISCOVERED
-            or not is_visible_to_viewer(
-                visibility_scope=clue.visibility_scope,
-                visible_to=clue.visible_to,
-                viewer_id=actor_id,
-                viewer_role=ViewerRole.INVESTIGATOR,
-            )
-        ):
+        if not is_clue_known_to_investigator(clue, actor_id=actor_id):
             continue
         normalized_text = " ".join(clue.text.split())
         summary = (
