@@ -572,7 +572,9 @@ def filter_session_for_viewer(
                 participant.character
                 if viewer_role == ViewerRole.KEEPER
                 or participant.actor_id == viewer_id
-                else participant.character.model_copy(update={"notes": None})
+                else participant.character.model_copy(update={
+                    "notes": None, "weapons": [], "melee_weapons": [],
+                })
             ),
         )
         for participant in session.participants

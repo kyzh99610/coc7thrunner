@@ -7628,6 +7628,35 @@ class KeeperInventoryAdjustmentRequest(KeeperLiveControlRequest):
         return normalized
 
 
+class KeeperWeaponTransferRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    weapon_kind: Literal["firearm", "melee"]
+    weapon_id: str = Field(min_length=1, max_length=120)
+    destination_actor_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=5, max_length=300)
+    transfer_confirmed: bool
+
+    @field_validator("weapon_id", "destination_actor_id", "reason", mode="before")
+    @classmethod
+    def normalize_transfer_text(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class KeeperWeaponTransferResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    source_actor_id: str
+    destination_actor_id: str
+    weapon_kind: Literal["firearm", "melee"]
+    source_weapon_id: str
+    destination_weapon_id: str
+    weapon_name: str
+    destination_skill_value: int
+    weapon_state: SessionWeaponState | None = None
+    authoritative_event: SessionEvent
+
+
 class KeeperInventorySnapshot(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)

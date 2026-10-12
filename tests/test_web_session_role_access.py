@@ -58,6 +58,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
         page = keeper.get(f"/app/sessions/{legacy_id}/access")
         assert page.status_code == 200
         assert page.headers["cache-control"] == "no-store"
+        assert page.headers["referrer-policy"] == "same-origin"
         assert "旧团尚未启用角色隔离" in page.text
         assert "原团仍保留且不受角色码保护" in page.text
         assert "创建受保护副本" in page.text
@@ -87,6 +88,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
         assert stranger.get(f"/app/sessions/{legacy_id}/keeper").status_code == 200
         new_page = keeper.get(copied.headers["location"])
         assert new_page.status_code == 200
+        assert new_page.headers["referrer-policy"] == "same-origin"
         assert "已创建受保护副本" in new_page.text
         assert "旧链接仍可被本机其他浏览器访问" in new_page.text
         player_code_match = re.search(

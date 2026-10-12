@@ -177,6 +177,13 @@ _ERA_SPECIFIC_OR_ALIAS_SKILLS = frozenset(
 )
 
 
+def _effective_skill_key(skill_name: str) -> str:
+    key = _skill_key(skill_name)
+    if key.startswith(("射击（", "格斗（")) and key.endswith("）"):
+        key = key[3:-1]
+    return "手枪" if key == "handgun" else key
+
+
 def effective_investigator_skill_scores(
     *,
     attributes: CharacterAttributes | None,
@@ -196,9 +203,14 @@ def effective_investigator_skill_scores(
     if attributes is not None:
         scores["闪避"] = attributes.dexterity // 2
         scores["母语"] = attributes.education
-    scores.update({name: int(value) for name, value in listed_skills.items()})
-    if current_skills is not None:
-        scores.update({name: int(value) for name, value in current_skills.items()})
+    for source in (listed_skills, current_skills or {}):
+        for name, value in source.items():
+            # A differently punctuated card label still replaces the same base skill.
+            key = _effective_skill_key(name)
+            for previous in tuple(scores):
+                if _effective_skill_key(previous) == key:
+                    del scores[previous]
+            scores[name] = int(value)
     return scores
 
 _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {

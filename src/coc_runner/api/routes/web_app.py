@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from coc_runner.api.web_weapon_transfer import render_keeper_weapon_transfers, render_weapon_inventory
+from coc_runner.domain.models import KeeperWeaponTransferRequest
+
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_action
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
@@ -7355,6 +7358,7 @@ def _character_snapshot(
       {latest_recovery_html}
       {treatment_summary(state)}
       {latest_mp_recovery_html}
+      {render_weapon_inventory(character, state)}
     """
 
 
@@ -21391,6 +21395,7 @@ def _render_keeper_workspace_page(
             {render_keeper_notebooks(session_id, snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
+            {render_keeper_weapon_transfers(session_id, snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -28743,7 +28748,7 @@ def web_app_session_access(
         body_html=body,
     )
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
     return response
 
 
@@ -28829,7 +28834,7 @@ def _render_legacy_session_access_page(
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
     )
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
     return response
 
 
@@ -34205,6 +34210,37 @@ async def web_app_keeper_adjust_inventory(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/investigators/{actor_id}/weapon-transfer",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_transfer_weapon(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        result = service.transfer_keeper_weapon(session_id, actor_id, KeeperWeaponTransferRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            weapon_kind=_normalize_form_text(form.get("weapon_kind")) or "",
+            weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+            destination_actor_id=_normalize_form_text(form.get("destination_actor_id")) or "",
+            reason=_normalize_form_text(form.get("reason")) or "",
+            transfer_confirmed=_normalize_form_text(form.get("transfer_confirmed")) == "true",
+        ))
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            notice=result.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

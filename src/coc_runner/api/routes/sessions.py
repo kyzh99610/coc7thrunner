@@ -52,6 +52,8 @@ from coc_runner.domain.models import (
     KeeperFollowUpSessionResponse,
     KeeperInventoryAdjustmentRequest,
     KeeperInventoryAdjustmentResponse,
+    KeeperWeaponTransferRequest,
+    KeeperWeaponTransferResponse,
     KeeperScenarioResolutionRequest,
     KeeperScenarioResolutionResponse,
     KeeperClueDiscoveryResolutionRequest,
@@ -1014,6 +1016,22 @@ def adjust_keeper_inventory(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=extract_error_detail(exc),
         ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/investigators/{actor_id}/weapon-transfer",
+    response_model=KeeperWeaponTransferResponse, status_code=status.HTTP_201_CREATED,
+)
+def transfer_keeper_weapon(
+    session_id: str, actor_id: str, request: KeeperWeaponTransferRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperWeaponTransferResponse:
+    try:
+        return service.transfer_keeper_weapon(session_id, actor_id, request)
+    except (LookupError, PermissionError, ConflictError, ValueError) as exc:
+        code = (404 if isinstance(exc, LookupError) else 403 if isinstance(exc, PermissionError)
+                else 409 if isinstance(exc, ConflictError) else 400)
+        raise HTTPException(status_code=code, detail=extract_error_detail(exc)) from exc
 
 
 @router.post(
