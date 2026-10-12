@@ -16640,6 +16640,11 @@ def _render_keeper_scenario_resolution_controls(
     existing_resolution = snapshot.get("scenario_resolution")
     if isinstance(existing_resolution, dict):
         follow_up = str(existing_resolution.get("public_follow_up_hook") or "").strip()
+        closure_guidance = (
+            "下一场已创建，本局人物卡与正式历史保持只读；后续成长请在下一场处理。"
+            if snapshot.get("follow_up_sessions") else
+            "本局 authoritative history 已收束。接下来由 Keeper 决定是否开启幕间成长；系统不会自动修改人物卡。"
+        )
         return f"""
           <article id="keeper-scenario-resolution" class="list-card">
             <div class="list-head">
@@ -16654,7 +16659,7 @@ def _render_keeper_scenario_resolution_controls(
               <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
               <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
             </ul>
-            <p class="helper">本局 authoritative history 已收束。接下来由 Keeper 决定是否开启幕间成长；系统不会自动修改人物卡。</p>
+            <p class="helper">{escape(closure_guidance)}</p>
           </article>
         """
 
@@ -16810,6 +16815,20 @@ def _render_keeper_follow_up_session_controls(
     resolution = snapshot.get("scenario_resolution")
     if not isinstance(resolution, dict):
         return ""
+    follow_ups = snapshot.get("follow_up_sessions") or []
+    if follow_ups:
+        links = "".join(
+            f'<a class="button-link secondary" href="/app/sessions/{quote(str(item["session_id"]), safe="")}/keeper">继续下一场：{escape(str(item["title"]))}</a>'
+            for item in follow_ups
+        )
+        return f"""
+          <article id="keeper-follow-up-session" class="list-card">
+            <div class="list-head"><h3>下一场已建立，旧场只读</h3><span class="tag">跨场调查员连续性</span></div>
+            <p>人物卡已交接到下一场。本场不能再开启成长、修改人物状态或回滚，以免形成两个不同版本的队伍。</p>
+            {links}
+            <p class="helper">仍可查看历史与创建命名存档；需要重开旧案时，恢复为独立副本，不会覆盖已经开始的连续团。</p>
+          </article>
+        """
     try:
         session = SessionState.model_validate(snapshot)
     except ValidationError:
@@ -17110,6 +17129,13 @@ def _render_keeper_purchase_controls(
 
 
 def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
+    if snapshot.get("follow_up_sessions"):
+        return """
+          <article id="keeper-development-phase" class="list-card">
+            <div class="list-head"><h3>幕间成长</h3><span class="tag">本场只读</span></div>
+            <p>下一场已创建；本场人物卡已冻结。请在下一场的合适幕间处理成长，不会追改已经交接的人物状态。</p>
+          </article>
+        """
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
     phase = snapshot.get("active_development_phase")
@@ -20127,6 +20153,12 @@ def _render_keeper_first_turn_human_surface(
             "当前不能推进回合", "请先在会话控制中核对本局状态。",
             "#keeper-live-controls", "查看会话控制",
         ))
+        if snapshot.get("follow_up_sessions"):
+            heading, guidance, target, label = (
+                "下一场已建立，旧场只读",
+                "本局结局与人物卡已冻结。前往下一场继续；这里仍可查看历史和保存独立恢复节点。",
+                "#keeper-follow-up-session", "继续下一场",
+            )
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
             <div><p class="eyebrow">下一步建议</p>
@@ -27073,6 +27105,11 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    if session.status == SessionStatus.COMPLETED:
+        snapshot["follow_up_sessions"] = [
+            {"session_id": child.session_id, "title": child.scenario.title}
+            for child in service.list_follow_up_sessions(session_id)
+        ]
     snapshot["combat_rescue_actor_ids"] = list(combat_rescue_candidates(
         session, session.combat_context.current_actor_id or "",
     )) if session.combat_context is not None else []

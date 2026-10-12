@@ -141,6 +141,13 @@ class SqlAlchemySessionRepository:
             records = db.execute(statement).scalars().all()
             return [SessionState.model_validate_json(record.session_json) for record in records]
 
+    @staticmethod
+    def _require_no_follow_up(db: Session, session_id: str) -> None:
+        for serialized in db.execute(select(SessionRecord.session_json)).scalars():
+            continuity = json.loads(serialized).get("continuity") or {}
+            if continuity.get("previous_session_id") == session_id:
+                raise ConflictError("follow_up_source_read_only")
+
     def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
         if session.state_version != expected_version + 1:
             raise ValueError(
@@ -175,6 +182,9 @@ class SqlAlchemySessionRepository:
                     raise ConflictError(
                         f"expected session version {expected_version}, found {current_version}"
                     )
+                # The UPDATE holds the same parent lock used by follow-up creation.
+                # Reject before commit so a concurrent continuation cannot fork the sheet.
+                self._require_no_follow_up(db, session.session_id)
                 db.add(
                     self._build_snapshot_record(
                         session,
@@ -188,9 +198,20 @@ class SqlAlchemySessionRepository:
 
     def rollback(self, session_id: str, *, target_version: int, event_text: str) -> SessionState:
         with self.session_factory.begin() as db:
-            record = db.get(SessionRecord, session_id)
+            try:
+                if db.get_bind().dialect.name == "sqlite":
+                    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                record = db.execute(
+                    select(SessionRecord)
+                    .where(SessionRecord.session_id == session_id)
+                    .with_for_update()
+                ).scalar_one_or_none()
+            except OperationalError as exc:
+                self._raise_if_sqlite_busy(exc)
+                raise
             if record is None:
                 raise LookupError(f"session {session_id} was not found")
+            self._require_no_follow_up(db, session_id)
             current_session = SessionState.model_validate_json(record.session_json)
 
             snapshot_statement = (

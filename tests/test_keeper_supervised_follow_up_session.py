@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Barrier
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from coc_runner.application.session_continuity import (
     FOLLOW_UP_CHARACTER_SHEET_REFERENCE,
@@ -12,12 +16,15 @@ from coc_runner.application.session_continuity import (
 )
 from coc_runner.domain.models import (
     ClueProgressState,
+    KeeperFollowUpSessionRequest,
     SessionContinuityRecord,
     SessionStatus,
     UpdateSessionLifecycleRequest,
     ViewerRole,
     VisibilityScope,
 )
+from coc_runner.domain.errors import ConflictError
+from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
 from coc_runner.domain.scenario_examples import (
     blackout_clinic_payload,
     build_fog_harbor_bells_scenario,
@@ -370,18 +377,18 @@ def test_follow_up_is_idempotent_and_conflicting_scenario_is_rejected(
     parent_version = parent.state_version
     parent.state_version += 1
     parent.updated_at = datetime.now(timezone.utc)
-    service.repository.save(
-        parent,
-        reason="test_parent_changed_after_follow_up_creation",
-        expected_version=parent_version,
-    )
-    changed_parent = service.snapshot_session(source_id)
+    with pytest.raises(ConflictError, match="follow_up_source_read_only"):
+        service.repository.save(
+            parent,
+            reason="test_parent_changed_after_follow_up_creation",
+            expected_version=parent_version,
+        )
+    assert service.snapshot_session(source_id) == source
     duplicate_branch = client.post(
         f"/sessions/{source_id}/keeper/follow-up",
-        json=_follow_up_payload(changed_parent),
+        json={**payload, "expected_state_version": parent.state_version},
     )
     assert duplicate_branch.status_code == 409
-    assert "follow_up_session_already_exists" in duplicate_branch.text
     assert len(service.list_sessions()) == 2
 
 
@@ -670,3 +677,189 @@ def test_keeper_workspace_rejects_missing_confirmation_without_creating_child(
     assert response.status_code == 400
     assert "follow_up_session_carryover_unconfirmed" in response.text
     assert len(client.app.state.session_service.list_sessions()) == 1
+
+
+def _source_with_child(client: TestClient) -> tuple[dict, dict]:
+    source = _resolve_source(client, _create_source(client, include_ai=False))
+    created = client.post(
+        f"/sessions/{source['session_id']}/keeper/follow-up", json=_follow_up_payload(source),
+    )
+    assert created.status_code == 201, created.text
+    child = client.app.state.session_service.snapshot_session(created.json()["session_id"])
+    return source, child
+
+
+def _persisted_rows(client: TestClient) -> tuple[list, list]:
+    repository = client.app.state.session_service.repository
+    with repository.session_factory() as db:
+        return (
+            list(db.execute(select(SessionRecord.__table__).order_by(SessionRecord.session_id)).tuples()),
+            list(db.execute(select(SessionSnapshotRecord.__table__).order_by(SessionSnapshotRecord.snapshot_id)).tuples()),
+        )
+
+
+def test_continued_source_shows_next_session_instead_of_growth_or_new_fork(client: TestClient) -> None:
+    source, child = _source_with_child(client)
+    page = client.get(f"/app/sessions/{source['session_id']}/keeper")
+    assert page.status_code == 200
+    assert "下一场已建立，旧场只读" in page.text
+    assert f'/app/sessions/{child["session_id"]}/keeper' in page.text
+    assert "继续下一场：雨夜档案馆" in page.text
+    assert "开启幕间成长" not in page.text
+    assert 'name="carryover_confirmed"' not in page.text
+    assert "创建命名存档" in page.text
+    assert "恢复为独立副本" in page.text
+    assert client.app.state.session_service.snapshot_session(source['session_id']) == source
+
+
+@pytest.mark.parametrize("operation", ["growth", "rollback"])
+def test_continued_source_rejects_stale_tab_writes_without_changing_either_session(
+    client: TestClient, operation: str,
+) -> None:
+    source, child = _source_with_child(client)
+    sid = source['session_id']
+    before = _persisted_rows(client)
+    if operation == "growth":
+        response = client.post(f"/app/sessions/{sid}/keeper/development/open", data={
+            "operator_id": KEEPER_ID, "expected_state_version": source['state_version'],
+            "interval_label": "旧标签页的成长", "interval_confirmed": "true", "luck_recovery_enabled": "true",
+        })
+    else:
+        response = client.post(f"/sessions/{sid}/rollback", json={"target_version": 1})
+    assert response.status_code == 409, response.text
+    assert "下一场已创建" in response.text
+    assert _persisted_rows(client) == before
+    service = client.app.state.session_service
+    assert service.snapshot_session(sid) == source
+    assert service.snapshot_session(child['session_id']) == child
+
+
+@pytest.mark.parametrize("operation", ["save", "rollback"])
+def test_repository_enforces_continued_source_freeze_atomically(client: TestClient, operation: str) -> None:
+    source, child = _source_with_child(client)
+    repository = client.app.state.session_service.repository
+    before = _persisted_rows(client)
+    with pytest.raises(ConflictError, match="follow_up_source_read_only"):
+        if operation == "save":
+            session = repository.get(source['session_id'])
+            session.character_states['investigator-1'].current_luck = 1
+            session.state_version += 1
+            repository.save(session, reason="stale_parent_writer", expected_version=source['state_version'])
+        else:
+            repository.rollback(source['session_id'], target_version=1, event_text="过期窗口回滚")
+    assert _persisted_rows(client) == before
+    # A rejected parent transaction must release its lock and leave the child usable.
+    service = client.app.state.session_service
+    service.update_keeper_session_lifecycle(child['session_id'], UpdateSessionLifecycleRequest(
+        operator_id=KEEPER_ID, target_status=SessionStatus.ACTIVE, expected_state_version=child['state_version'],
+    ))
+    assert service.snapshot_session(child['session_id'])['status'] == 'active'
+    assert service.snapshot_session(source['session_id']) == source
+
+
+def test_follow_up_created_after_growth_preflight_still_blocks_parent_commit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _resolve_source(client, _create_source(client, include_ai=False))
+    service = client.app.state.session_service
+    repository = service.repository
+    save = repository.save
+    child_ids: list[str] = []
+    def create_child_then_save(*args, **kwargs) -> None:
+        child = service.start_follow_up_session(source['session_id'], KeeperFollowUpSessionRequest.model_validate(_follow_up_payload(source)))
+        child_ids.append(child.session_id)
+        save(*args, **kwargs)
+    monkeypatch.setattr(repository, 'save', create_child_then_save)
+    response = client.post(f"/app/sessions/{source['session_id']}/keeper/development/open", data={
+        "operator_id": KEEPER_ID, "interval_label": "并发旧窗口", "interval_confirmed": "true",
+        "expected_state_version": source['state_version'],
+    })
+    assert response.status_code == 409 and "下一场已创建" in response.text
+    assert len(child_ids) == 1
+    assert service.snapshot_session(source['session_id']) == source
+    assert service.snapshot_session(child_ids[0])['continuity']['previous_session_version'] == source['state_version']
+
+
+@pytest.mark.parametrize("parent_operation", ["save", "rollback"])
+def test_concurrent_follow_up_and_parent_write_cannot_create_divergent_campaign(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, parent_operation: str,
+) -> None:
+    source = _resolve_source(client, _create_source(client, include_ai=False))
+    service = client.app.state.session_service
+    repository = service.repository
+    captured = []
+    def capture_child(session, *, reason: str) -> None:
+        captured.append(session.model_copy(deep=True))
+        raise RuntimeError('capture without creating')
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, 'create', capture_child)
+        with pytest.raises(RuntimeError, match='capture without creating'):
+            service.start_follow_up_session(source['session_id'], KeeperFollowUpSessionRequest.model_validate(_follow_up_payload(source)))
+    assert len(captured) == 1
+    parent = repository.get(source['session_id'])
+    parent.character_states['investigator-1'].current_luck = 1
+    parent.state_version += 1
+    barrier = Barrier(2)
+    def run(operation: str) -> tuple[str, bool]:
+        barrier.wait(timeout=10)
+        try:
+            if operation == 'child':
+                repository.create(captured[0], reason='keeper_follow_up_session_started')
+            elif parent_operation == 'save':
+                repository.save(parent, reason='concurrent_parent_write', expected_version=source['state_version'])
+            else:
+                repository.rollback(parent.session_id, target_version=1, event_text='并发回滚')
+            return operation, True
+        except ConflictError:
+            return operation, False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = dict(pool.map(run, ['child', 'parent']))
+    assert sum(results.values()) == 1, results
+    if results['child']:
+        assert service.snapshot_session(source['session_id']) == source
+        assert repository.get(captured[0].session_id) is not None
+    else:
+        assert repository.get(captured[0].session_id) is None
+        assert service.snapshot_session(source['session_id'])['state_version'] == source['state_version'] + 1
+    with repository.session_factory() as db:
+        assert db.scalar(select(func.count()).select_from(SessionSnapshotRecord)) == source['state_version'] + 1
+
+
+def test_completed_source_without_follow_up_still_supports_growth(client: TestClient) -> None:
+    source = _resolve_source(client, _create_source(client, include_ai=False))
+    response = client.post(f"/app/sessions/{source['session_id']}/keeper/development/open", data={
+        "operator_id": KEEPER_ID, "interval_label": "续团前成长", "interval_confirmed": "true",
+        "expected_state_version": source['state_version'],
+    })
+    assert response.status_code == 200, response.text
+    assert client.app.state.session_service.snapshot_session(source['session_id'])['active_development_phase']['status'] == 'open'
+
+
+def test_continued_source_allows_checkpoint_and_independent_restore_not_in_place_rollback(
+    client: TestClient,
+) -> None:
+    sid = _create_source(client, include_ai=False)
+    service = client.app.state.session_service
+    created = client.post(f'/app/sessions/{sid}/keeper/checkpoints/create', data={'label': '结案前'})
+    assert created.status_code == 200
+    checkpoint = client.get(f'/sessions/{sid}/checkpoints').json()['checkpoints'][0]
+    source = _resolve_source(client, sid)
+    child_response = client.post(f'/sessions/{sid}/keeper/follow-up', json=_follow_up_payload(source))
+    child_id = child_response.json()['session_id']
+    child = service.snapshot_session(child_id)
+    # Archival writes do not change a session's character state or authoritative history.
+    assert client.post(f'/app/sessions/{sid}/keeper/checkpoints/create', data={'label': '续团后的只读档案'}).status_code == 200
+    restored = client.post(
+        f'/app/sessions/{sid}/keeper/checkpoints/{checkpoint["checkpoint_id"]}/restore',
+        data={'restore_as_new_session_confirmed': 'true'}, follow_redirects=False,
+    )
+    assert restored.status_code == 303, restored.text
+    restored_id = restored.headers['location'].split('/sessions/', 1)[1].split('/', 1)[0]
+    assert restored_id not in {sid, child_id}
+    assert service.snapshot_session(restored_id)['status'] == 'active'
+    action = client.post(f'/sessions/{restored_id}/player-action', json={
+        'actor_id': 'investigator-1', 'action_text': '我在独立恢复副本中继续调查。',
+    })
+    assert action.status_code == 202
+    assert service.snapshot_session(sid) == source
+    assert service.snapshot_session(child_id) == child

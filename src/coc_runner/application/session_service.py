@@ -1287,6 +1287,7 @@ class SessionService:
                 source,
                 request.expected_state_version,
                 language=effective_language,
+                allow_follow_up_source=True,
             )
             historical_actor_ids = {p.actor_id for p in source.participants}
             if request.new_participants:
@@ -1846,6 +1847,13 @@ class SessionService:
 
     def list_sessions(self) -> list[SessionState]:
         return self.repository.list_sessions()
+
+    def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
+        return [
+            session for session in self.repository.list_sessions()
+            if session.continuity is not None
+            and session.continuity.previous_session_id == source_session_id
+        ]
 
     def get_keeper_workspace(
         self,
@@ -20966,13 +20974,16 @@ class SessionService:
                 phase=phase,
             )
         except ConflictError as exc:
+            message = self._message(
+                str(exc) if str(exc) == "development_phase_already_open" else "state_conflict",
+                effective_language,
+            )
+            if str(exc) == self._message("follow_up_source_read_only", effective_language):
+                message = str(exc)
             raise ConflictError(
                 build_session_action_error_detail(
                     code="development_phase_state_conflict",
-                    message=self._message(
-                        str(exc) if str(exc) == "development_phase_already_open" else "state_conflict",
-                        effective_language,
-                    ),
+                    message=message,
                     scope="development_phase_state",
                     session_id=session.session_id,
                 )
@@ -28821,6 +28832,8 @@ class SessionService:
                 "state_conflict",
                 effective_language,
             )
+            if message == "follow_up_source_read_only":
+                message = self._message("follow_up_source_read_only", effective_language)
             raise ConflictError(
                 build_session_action_error_detail(
                     code="rollback_state_conflict",
@@ -34096,8 +34109,8 @@ class SessionService:
             )
         except ConflictError as exc:
             message_key = (
-                "database_temporarily_busy"
-                if str(exc) == "database_temporarily_busy"
+                str(exc)
+                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only"}
                 else "state_conflict"
             )
             raise ConflictError(self._message(message_key, language)) from exc
@@ -34108,7 +34121,14 @@ class SessionService:
         requested_version: int | None,
         *,
         language: LanguagePreference,
+        allow_follow_up_source: bool = False,
     ) -> int:
+        if (
+            not allow_follow_up_source
+            and session.status == SessionStatus.COMPLETED
+            and self.list_follow_up_sessions(session.session_id)
+        ):
+            raise ConflictError(self._message("follow_up_source_read_only", language))
         if requested_version is None:
             return session.state_version
         if requested_version != session.state_version:
@@ -34742,6 +34762,7 @@ class SessionService:
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
+            "follow_up_source_read_only": "下一场已创建，旧场次保持只读，不能再修改人物状态或回滚。请进入下一场继续；如需重开旧案，请从命名存档恢复独立副本。",
             "draft_stale": "草稿 {draft_id} 已过期，当前版本 {current_version} 与草稿版本 {created_at_version} 差距过大",
             "draft_superseded": "草稿 {draft_id} 已被后续草稿取代，不能再生成权威结果",
             "execution_handoff_mismatch": "执行要求的确定性交接主题 {expected_topic} 与当前规则主题 {actual_topic} 不一致",
@@ -35318,6 +35339,7 @@ class SessionService:
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
             "database_temporarily_busy": "The local database is busy; reload and try again",
+            "follow_up_source_read_only": "A follow-up session already exists. This session is read-only and cannot change character state or roll back. Continue in the next session, or restore a named checkpoint as an independent copy.",
             "draft_stale": "Draft {draft_id} is stale because current version {current_version} is too far from draft version {created_at_version}",
             "draft_superseded": "Draft {draft_id} was superseded and cannot create another canonical outcome",
             "execution_handoff_mismatch": "Execution required deterministic handoff topic {expected_topic}, but current rules topic is {actual_topic}",
