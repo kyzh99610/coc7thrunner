@@ -7642,6 +7642,18 @@ class KeeperWeaponTransferRequest(KeeperLiveControlRequest):
         return value.strip() if isinstance(value, str) else value
 
 
+class KeeperCombatWeaponTransferRequest(KeeperWeaponTransferRequest):
+    source_actor_id: str = Field(min_length=1, max_length=80)
+    combat_action_actor_id: str = Field(min_length=1, max_length=80)
+    reach_confirmed: bool
+    full_action_confirmed: bool
+
+    @field_validator("source_actor_id", "combat_action_actor_id", mode="before")
+    @classmethod
+    def normalize_combat_transfer_actor(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
 class KeeperWeaponTransferResponse(BaseModel):
     message: str
     session_id: str
@@ -7655,6 +7667,9 @@ class KeeperWeaponTransferResponse(BaseModel):
     destination_skill_value: int
     weapon_state: SessionWeaponState | None = None
     authoritative_event: SessionEvent
+    combat_action_consumed: bool = False
+    combat_action_actor_id: str | None = None
+    combat_round_number: int | None = None
 
 
 class KeeperInventorySnapshot(BaseModel):

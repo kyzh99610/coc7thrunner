@@ -1,7 +1,12 @@
 from __future__ import annotations
 
-from coc_runner.domain.weapon_transfer import WEAPON_TRANSFER, plan_weapon_transfer
-from coc_runner.domain.models import KeeperWeaponTransferRequest, KeeperWeaponTransferResponse
+from coc_runner.domain.weapon_transfer import (
+    WEAPON_TRANSFER, COMBAT_WEAPON_TRANSFER_REFERENCE, WeaponTransferPlan,
+    plan_weapon_transfer, plan_combat_weapon_transfer,
+)
+from coc_runner.domain.models import (
+    KeeperWeaponTransferRequest, KeeperWeaponTransferResponse, KeeperCombatWeaponTransferRequest,
+)
 
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, FIRST_AID_RULE_REFERENCE, validate_emergency_first_aid
 from coc_runner.application.wound_treatment import current_game_minute, record_keeper_wound_treatment
@@ -25476,6 +25481,31 @@ class SessionService:
             destination_actor_id=request.destination_actor_id,
             weapon_kind=request.weapon_kind, weapon_id=request.weapon_id,
         )
+        return self._commit_keeper_weapon_transfer(session, request, plan, expected, language)
+
+    def transfer_keeper_combat_weapon(
+        self, session_id: str, request: KeeperCombatWeaponTransferRequest,
+    ) -> KeeperWeaponTransferResponse:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        expected = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if not request.transfer_confirmed:
+            raise ValueError("Keeper 必须确认双方的武器交接及原因。")
+        plan = plan_combat_weapon_transfer(
+            session, source_actor_id=request.source_actor_id,
+            destination_actor_id=request.destination_actor_id, weapon_kind=request.weapon_kind,
+            weapon_id=request.weapon_id, combat_action_actor_id=request.combat_action_actor_id,
+            reach_confirmed=request.reach_confirmed, full_action_confirmed=request.full_action_confirmed,
+        )
+        return self._commit_keeper_weapon_transfer(session, request, plan, expected, language)
+
+    def _commit_keeper_weapon_transfer(
+        self, session: SessionState, request: KeeperWeaponTransferRequest,
+        plan: WeaponTransferPlan, expected: int, language: LanguagePreference,
+    ) -> KeeperWeaponTransferResponse:
+        source_actor_id = plan.source.actor_id
+        session_id = session.session_id
         now = datetime.now(timezone.utc)
         # Weapon IDs are card-local: identical starting templates may share an ID.
         destination_weapon_id = f"weapon-transfer-{uuid4().hex}"
@@ -25500,6 +25530,13 @@ class SessionService:
             destination_state.weapon_states[destination_weapon_id] = transferred_state
         source_state.last_updated_at = now
         destination_state.last_updated_at = now
+        combat_action_consumed = plan.combat_action_actor_id is not None
+        if combat_action_consumed:
+            assert session.combat_context is not None
+            session.combat_context.current_turn_action_recorded = True
+            acting_state = session.character_states[plan.combat_action_actor_id]
+            self._clear_character_firearm_aim(acting_state)
+            acting_state.last_updated_at = now
         payload = {
             "type": WEAPON_TRANSFER, "control_type": "transfer_weapon",
             "source_actor_id": source_actor_id,
@@ -25511,12 +25548,28 @@ class SessionService:
             "weapon_state": transferred_state.model_dump(mode="json") if transferred_state else None,
             "reason": request.reason, "manual_operator_confirmed": True,
         }
+        action_suffix = ""
+        if combat_action_consumed:
+            payload.update({
+                "combat_action_consumed": True,
+                "combat_action_actor_id": plan.combat_action_actor_id,
+                "combat_round_number": plan.combat_round_number,
+                "reach_confirmed": True, "full_action_confirmed": True,
+                "rules_reference": COMBAT_WEAPON_TRANSFER_REFERENCE,
+            })
+            acting_name = (plan.source if plan.combat_action_actor_id == source_actor_id else plan.destination).display_name
+            action_suffix = f" {acting_name} 已占用第 {plan.combat_round_number} 轮完整行动，等待 Keeper 推进顺序。"
+        transfer_description = (
+            f"{plan.destination.display_name} 从 {plan.source.display_name} 处取用{plan.weapon.name}"
+            if plan.combat_action_actor_id == request.destination_actor_id else
+            f"{plan.source.display_name} 将{plan.weapon.name}交给 {plan.destination.display_name}"
+        )
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.SHARED_SUBSET,
             visible_to=[source_actor_id, request.destination_actor_id],
-            text=f"Keeper 确认 {plan.source.display_name} 将{plan.weapon.name}交给 {plan.destination.display_name}。原因：{request.reason}",
+            text=f"Keeper 确认 {transfer_description}。原因：{request.reason}" + action_suffix,
             structured_action=payload, effects=ActionEffects(),
             effect_contract_origin=EffectContractOrigin.EXPLICIT, rules_grounding=None,
             review_summary="Keeper confirmed weapon custody; recipient skills and existing ammunition are preserved.",
@@ -25534,13 +25587,16 @@ class SessionService:
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="keeper_weapon_transferred", language=language)
         return KeeperWeaponTransferResponse(
-            message=f"已将{plan.weapon.name}交给 {plan.destination.display_name}；原持有者不再持有。",
+            message=f"已将{plan.weapon.name}交给 {plan.destination.display_name}；原持有者不再持有。" + action_suffix,
             session_id=session_id, state_version=session.state_version,
             source_actor_id=source_actor_id, destination_actor_id=request.destination_actor_id,
             weapon_kind=request.weapon_kind, source_weapon_id=request.weapon_id,
             destination_weapon_id=destination_weapon_id, weapon_name=plan.weapon.name,
             destination_skill_value=plan.destination_skill_value, weapon_state=transferred_state,
             authoritative_event=event,
+            combat_action_consumed=combat_action_consumed,
+            combat_action_actor_id=plan.combat_action_actor_id,
+            combat_round_number=plan.combat_round_number,
         )
 
     def _require_latest_campaign_thread_memory(
