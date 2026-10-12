@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from coc_runner.domain.first_aid import FIRST_AID_RECEIPT
+from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_action
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
@@ -27,7 +27,7 @@ from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityT
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
-from coc_runner.domain.investigator_location import investigators_at_scene, player_declaration_audience
+from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene, player_declaration_audience
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
@@ -935,6 +935,7 @@ def _saved_first_aid_receipt(
             "target_actor_name", "skill_name", "skill_value", "roll", "success",
             "before_state_label", "after_state_label",
             "hp_before", "hp_after", "temporary_hit_point", "needs_medical_care",
+            "combat_action_consumed", "combat_round_number",
         }},
         "historical_receipt": True, "message": "这次紧急急救结果已保存。",
     }}
@@ -22855,6 +22856,8 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"状态：{payload.get('before_state_label') or '—'} -> {payload.get('after_state_label') or '—'}",
                 f"HP：{payload.get('hp_before', '—')} → {payload.get('hp_after', '—')}；{'临时稳定，仍需医学' if payload.get('temporary_hit_point') else '以当前伤势为准'}",
+                *([f"已占用第 {payload.get('combat_round_number')} 轮完整行动；等待 Keeper 推进战斗顺序。"]
+                  if payload.get("combat_action_consumed") is True else []),
                 "这是当时的处理结果，不代表当前伤势；刷新不会再次掷骰。伤势后续仍需 Keeper 裁定。",
             ],
         )
@@ -24433,11 +24436,16 @@ def _render_investigator_first_aid_form(
     skill_options: list[tuple[str, int]],
     session_status: str,
     state_version: int,
+    combat_action: dict[str, Any] | None = None,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的紧急急救。</p>'
     if not skill_options:
         return '<p class="empty">当前角色没有急救或医学技能可用于紧急急救。</p>'
+    if combat_action and combat_action.get("blocked_reason"):
+        return f'<p class="helper">{escape(str(combat_action["blocked_reason"]))}</p>'
+    if not target_options:
+        return '<p class="empty">当前地点没有可由你施救的同伴；紧急抢救不能救助自己或跨地点进行。</p>'
     target_html = "".join(
         f'<option value="{escape(actor_id)}">{escape(display_name)}</option>'
         for actor_id, display_name in target_options
@@ -24459,7 +24467,7 @@ def _render_investigator_first_aid_form(
             <select name="first_aid_skill_name" required><option value="" selected disabled>请选择急救技能</option>{skill_html}</select>
           </label>
         </div>
-        <p class="helper">救助者须能行动并与目标处于同一地点。濒死时先用急救稳定伤势；医学不能替代抢救。长期治疗和伤势后续仍由 Keeper 裁定。</p>
+        <p class="helper">救助者须能行动并与目标处于同一地点。濒死时先用急救稳定伤势；医学不能替代抢救。战斗现场的急救，无论成功或失败都消耗本次完整行动，再由 Keeper 推进顺序。撤离到别处后的抢救不消耗留守者的行动。长期治疗和伤势后续仍由 Keeper 裁定。</p>
         <button class="button-button secondary" type="submit">紧急急救</button>
       </form>
     """
@@ -25446,6 +25454,9 @@ def _render_investigator_workspace_page(
     ]
     attribute_options = _investigator_attribute_options(participant)
     first_aid_target_options = _investigator_target_options(participants)
+    if "first_aid_target_actor_ids" in view:
+        first_aid_target_options = [(actor_id, name) for actor_id, name in first_aid_target_options
+                                    if actor_id in view["first_aid_target_actor_ids"]]
     first_aid_skill_options = _investigator_first_aid_skill_options(
         participant,
         own_character_state,
@@ -25779,7 +25790,7 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>紧急急救</h3>
-                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status, state_version=view["state_version"])}
+                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status, state_version=view["state_version"], combat_action=view.get("first_aid_combat_action"))}
                 </article>
               </div>
               <div class="toolbar">
@@ -27845,6 +27856,21 @@ def _load_investigator_web_view(service: SessionService, session_id: str, viewer
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
     view["player_turn_status"] = _player_turn_status_payload(session, viewer_id=viewer_id)
+    view["first_aid_target_actor_ids"] = [
+        participant.actor_id for participant in session.participants
+        if participant.actor_id != viewer_id and investigator_scene(session, participant.actor_id).scene_id
+        == investigator_scene(session, viewer_id).scene_id
+    ]
+    try:
+        view["first_aid_combat_action"] = {"required": first_aid_combat_action(session, viewer_id)}
+    except ValueError as exc:
+        view["first_aid_combat_action"] = {"blocked_reason": str(exc)}
+    own_state = session.character_states.get(viewer_id)
+    if own_state is None:
+        view["first_aid_combat_action"] = {"blocked_reason": "当前伤势记录缺失，请先由 Keeper 检查存档。"}
+    elif (own_state.current_hit_points == 0 or own_state.is_unconscious
+            or own_state.is_dying or own_state.death_confirmed):
+        view["first_aid_combat_action"] = {"blocked_reason": "当前无法行动，不能施救；请等待 Keeper 处理伤势。"}
     if (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
         round_batch = inspect_fog_harbor_demo_round(session)
         view["demo_round_status"] = {

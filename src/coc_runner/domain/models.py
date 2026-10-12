@@ -5197,6 +5197,8 @@ class InvestigatorFirstAidResponse(BaseModel):
     is_stable: bool = False
     rescue_window_open: bool = False
     death_confirmed: bool = False
+    combat_action_consumed: bool = False
+    combat_round_number: int | None = Field(default=None, ge=1)
 
 
 class StartCombatContextRequest(BaseModel):

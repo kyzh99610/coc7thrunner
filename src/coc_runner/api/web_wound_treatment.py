@@ -47,6 +47,7 @@ def keeper_treatment_form(
         <h4>伤势治疗 · 急救 / 医学</h4>
         {treatment_summary(state)}{due}
         <p class="helper">急救在受伤一小时内成功恢复 1 HP（濒死抢救例外）；医学完整治疗至少一小时，成功恢复 1D3 HP，非受伤当天开始须困难成功。每次伤势各只能成功治疗一次；新伤害才开启新的治疗记录。HP 达到上限一半后解除重伤。</p>
+        <p class="helper">战斗现场的急救只能在治疗者尚未使用的行动位结算；成功或失败均消耗本次完整行动。先处理待回应的攻击与伤害。撤离到别处后的急救不消耗留守者行动；医学仍须先结束战斗并完成疗程。</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/treat">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="expected_state_version" value="{state_version}" />

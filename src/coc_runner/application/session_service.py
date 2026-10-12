@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, validate_emergency_first_aid
+from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, FIRST_AID_RULE_REFERENCE, validate_emergency_first_aid
 from coc_runner.application.wound_treatment import current_game_minute, record_keeper_wound_treatment
 from coc_runner.domain.wound_treatment import (
     TreatmentPlan, WoundTreatmentRecord, WoundTreatmentState, append_treatment,
@@ -17852,11 +17852,13 @@ class SessionService:
                 session, request.expected_state_version, language=effective_language,
             )
             try:
-                validate_emergency_first_aid(
+                combat_action_consumed = validate_emergency_first_aid(
                     session, healer=healer, target=target, skill_name=request.skill_name.strip(),
                 )
             except ValueError as exc:
-                raise ValueError(self._message(str(exc), effective_language)) from exc
+                detail = str(exc)
+                raise ValueError(self._message(detail, effective_language)
+                                 if detail.startswith("first_aid_") else detail) from exc
 
             skill_name = request.skill_name.strip()
             if skill_name not in {"急救", "医学"}:
@@ -17990,6 +17992,11 @@ class SessionService:
                 )
             target_state.last_updated_at = current_time
             after_state_label = self._render_wound_state_label(target_state)
+            combat_round_number = None
+            if combat_action_consumed:
+                session.combat_context.current_turn_action_recorded = True
+                combat_round_number = session.combat_context.round_number
+                self._clear_character_firearm_aim(healer_state)
             event = SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
                 actor_id=healer.actor_id,
@@ -18001,7 +18008,8 @@ class SessionService:
                     target_name=target.display_name, skill_name=skill_name,
                     total=dice_result.roll.total, skill_value=skill_value,
                     before=before_state_label, after=after_state_label,
-                ),
+                ) + (f" 本次急救已占用第 {combat_round_number} 轮完整行动，等待 Keeper 推进战斗顺序。"
+                     if combat_action_consumed else ""),
                 structured_payload={
                     "control_type": FIRST_AID_RECEIPT,
                     "target_actor_id": target.actor_id, "target_actor_name": target.display_name,
@@ -18014,6 +18022,9 @@ class SessionService:
                     "hp_before": treatment_record.hp_before, "hp_after": treatment_record.hp_after,
                     "temporary_hit_point": treatment_result.temporary_hit_point,
                     "needs_medical_care": treatment_result.needs_medical_care,
+                    "combat_action_consumed": combat_action_consumed,
+                    "combat_round_number": combat_round_number,
+                    "rules_reference": FIRST_AID_RULE_REFERENCE,
                 },
                 language_preference=effective_language,
                 created_at=current_time,
@@ -18047,6 +18058,8 @@ class SessionService:
                 is_stable=target_state.is_stable,
                 rescue_window_open=target_state.rescue_window_open,
                 death_confirmed=target_state.death_confirmed,
+                combat_action_consumed=combat_action_consumed,
+                combat_round_number=combat_round_number,
             )
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
