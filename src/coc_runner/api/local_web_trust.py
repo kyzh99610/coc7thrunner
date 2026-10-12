@@ -88,13 +88,24 @@ def set_session_role_cookie(
     response: Response,
     *,
     access: SessionRoleAccessService,
+    request: Request,
     session_id: str,
     role: str,
     secure: bool,
+    issued_code: str | None = None,
 ) -> Response:
+    if issued_code is None:
+        old_role, _, old_code = request.cookies.get(
+            session_role_cookie_name(session_id), "",
+        ).rpartition(".")
+        # Ordinary responses cannot grant a credential issued by a later rotation.
+        issued_code = (
+            old_code if old_role == role and re.fullmatch(r"[0-9a-f]{64}", old_code)
+            else access.initial_code_for(session_id, role)
+        )
     response.set_cookie(
         session_role_cookie_name(session_id),
-        f"{role}.{access.code_for(session_id, role)}",
+        f"{role}.{issued_code}",
         max_age=SESSION_ROLE_COOKIE_MAX_AGE_SECONDS,
         httponly=True,
         secure=secure,
@@ -205,6 +216,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             response = set_session_role_cookie(
                 response,
                 access=request.app.state.session_role_access,
+                request=request,
                 session_id=created_session_id,
                 role="keeper",
                 secure=request.url.scheme == "https",

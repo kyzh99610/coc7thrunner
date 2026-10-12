@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from coc_runner.infrastructure.database import Base
@@ -35,6 +35,20 @@ class SessionRoleAccessRecord(Base):
     secret_hex: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class SessionRoleCredentialRecord(Base):
+    __tablename__ = "session_role_credentials"
+
+    session_id: Mapped[str] = mapped_column(
+        String(80), ForeignKey("session_role_access.session_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(String(80), primary_key=True)
+    secret_hex: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now,
     )
 
 

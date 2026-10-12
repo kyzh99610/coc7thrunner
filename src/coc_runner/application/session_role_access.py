@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
+import secrets
 from collections.abc import Iterable
 from typing import Protocol
+
+
+logger = logging.getLogger(__name__)
 
 
 class SessionRoleAccessRepository(Protocol):
@@ -12,6 +17,12 @@ class SessionRoleAccessRepository(Protocol):
     def secret_for(self, session_id: str) -> bytes | None: ...
 
     def protected_session_ids(self) -> list[str]: ...
+
+    def credential_secret_for(self, session_id: str, role: str) -> bytes | None: ...
+
+    def replace_credential_secret(
+        self, session_id: str, role: str, expected: bytes, replacement: bytes,
+    ) -> bool: ...
 
 
 class SessionRoleAccessService:
@@ -28,14 +39,36 @@ class SessionRoleAccessService:
         return self._repository.protected_session_ids()
 
     def code_for(self, session_id: str, role: str) -> str:
+        secret = self._repository.credential_secret_for(session_id, role)
+        if secret is None:
+            raise LookupError("会话尚未启用角色访问。")
+        return self._code(secret, session_id, role)
+
+    def initial_code_for(self, session_id: str, role: str) -> str:
         secret = self._repository.secret_for(session_id)
         if secret is None:
             raise LookupError("会话尚未启用角色访问。")
+        return self._code(secret, session_id, role)
+
+    @staticmethod
+    def _code(secret: bytes, session_id: str, role: str) -> str:
         return hmac.new(
             secret,
             f"session-role-v1:{session_id}:{role}".encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
+
+    def rotate_code(self, session_id: str, role: str, expected_code: str) -> str:
+        secret = self._repository.credential_secret_for(session_id, role)
+        if secret is None:
+            raise LookupError("会话尚未启用角色访问。")
+        if len(expected_code) != 64 or any(char not in "0123456789abcdef" for char in expected_code) or not hmac.compare_digest(self._code(secret, session_id, role), expected_code):
+            raise ValueError("加入码已变化；请刷新邀请页后核对，不要重复提交旧页面。")
+        replacement = secrets.token_bytes(32)
+        if not self._repository.replace_credential_secret(session_id, role, secret, replacement):
+            raise ValueError("加入码已变化；请刷新邀请页后核对，不要重复提交旧页面。")
+        logger.info("Session role credential rotated", extra={"session_id": session_id, "role": role})
+        return self._code(replacement, session_id, role)
 
     def verify_code(self, session_id: str, role: str, code: str) -> bool:
         if len(code) != 64 or any(char not in "0123456789abcdef" for char in code):

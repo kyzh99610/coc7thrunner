@@ -42,6 +42,7 @@ class Database:
             SessionCheckpointRecord,
             SessionRecord,
             SessionRoleAccessRecord,
+            SessionRoleCredentialRecord,
             SessionSnapshotRecord,
         )
 
@@ -50,6 +51,7 @@ class Database:
             tables=[
                 SessionRecord.__table__,
                 SessionRoleAccessRecord.__table__,
+                SessionRoleCredentialRecord.__table__,
                 SessionSnapshotRecord.__table__,
                 SessionCheckpointRecord.__table__,
                 KnowledgeSourceRecord.__table__,

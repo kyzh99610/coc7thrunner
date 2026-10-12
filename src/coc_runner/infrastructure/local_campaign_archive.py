@@ -42,6 +42,8 @@ class CampaignRestore:
 class _DatabaseCheck:
     schema_signature: str
     session_count: int
+    schema_without_credentials: str
+    credential_table_sql: str | None
 
 
 def _campaign_paths(project_root: Path) -> tuple[Path, Path]:
@@ -85,10 +87,16 @@ def _check_database(path: Path) -> _DatabaseCheck:
             if not REQUIRED_TABLES.issubset({name for name, _ in rows}):
                 raise CampaignArchiveError("invalid_database")
             schema = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
+            without_credentials = json.dumps(
+                [(name, sql) for name, sql in rows if name != "session_role_credentials"],
+                ensure_ascii=True, separators=(",", ":"),
+            )
             count = int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
             return _DatabaseCheck(
                 schema_signature=hashlib.sha256(schema.encode("utf-8")).hexdigest(),
                 session_count=count,
+                schema_without_credentials=hashlib.sha256(without_credentials.encode("utf-8")).hexdigest(),
+                credential_table_sql=next((sql for name, sql in rows if name == "session_role_credentials"), None),
             )
     except sqlite3.DatabaseError as exc:
         raise CampaignArchiveError("invalid_database") from exc
@@ -222,14 +230,16 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
         if Path(f"{campaign_db}{suffix}").exists():
             raise CampaignArchiveError("pending_sqlite_journal")
     current_check: _DatabaseCheck | None = None
+    current_sha: str | None = None
     if campaign_db.exists():
         if campaign_db.is_symlink():
             raise CampaignArchiveError("unsafe_campaign_path")
+        current_sha = _sha256(campaign_db)
         try:
             current_check = _check_database(campaign_db)
         except CampaignArchiveError:
             pass
-        if current_check and current_check.schema_signature != backup_check.schema_signature:
+        if current_check and not _restore_schemas_compatible(current_check, backup_check):
             raise CampaignArchiveError("incompatible_schema")
     stage_path = campaign_db.with_name(f".campaigns-restore-{uuid4().hex}.sqlite")
     previous_path: Path | None = None
@@ -239,23 +249,71 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
                 source.backup(destination)
         if _check_database(stage_path) != backup_check:
             raise CampaignArchiveError("backup_changed_during_copy")
+        if current_check:
+            _preserve_current_role_revocations(campaign_db, stage_path, current_check, backup_check)
+        restored_check = _check_database(stage_path)
         if campaign_db.exists():
             previous_path = backups_dir / _archive_name(
                 "campaigns" if current_check else "quarantine"
             )
-            before_sha = _sha256(campaign_db)
+            before_sha = current_sha
             shutil.copyfile(campaign_db, previous_path)
             if before_sha != _sha256(campaign_db) or before_sha != _sha256(previous_path):
                 raise CampaignArchiveError("campaign_changed_during_copy")
             _write_manifest(previous_path, current_check)
         os.replace(stage_path, campaign_db)
-        if _check_database(campaign_db) != backup_check:
+        if _check_database(campaign_db) != restored_check:
             raise CampaignArchiveError("restored_database_invalid")
         return CampaignRestore(campaign_db, previous_path, backup_check.session_count)
     except (sqlite3.DatabaseError, OSError) as exc:
         raise CampaignArchiveError("restore_failed") from exc
     finally:
         stage_path.unlink(missing_ok=True)
+
+
+def _credential_table_sql() -> str:
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateTable
+    from coc_runner.infrastructure.models import SessionRoleCredentialRecord
+
+    return str(CreateTable(SessionRoleCredentialRecord.__table__).compile(dialect=dialect())).strip()
+
+
+def _restore_schemas_compatible(current: _DatabaseCheck, backup: _DatabaseCheck) -> bool:
+    if current.schema_signature == backup.schema_signature:
+        return True
+    if current.schema_without_credentials != backup.schema_without_credentials:
+        return False
+    expected = _credential_table_sql()
+    return all(sql is None or sql.strip() == expected for sql in (
+        current.credential_table_sql, backup.credential_table_sql,
+    ))
+
+
+def _preserve_current_role_revocations(
+    current_path: Path, stage_path: Path, current: _DatabaseCheck, backup: _DatabaseCheck,
+) -> None:
+    if current.credential_table_sql is None:
+        return
+    if current.credential_table_sql.strip() != _credential_table_sql():
+        raise CampaignArchiveError("incompatible_schema")
+    with closing(sqlite3.connect(f"{current_path.as_uri()}?mode=ro", uri=True)) as source:
+        credentials = source.execute(
+            "SELECT r.session_id, r.role, r.secret_hex, r.updated_at, a.secret_hex "
+            "FROM session_role_credentials r JOIN session_role_access a ON a.session_id=r.session_id"
+        ).fetchall()
+    with closing(sqlite3.connect(stage_path)) as stage, stage:
+        if backup.credential_table_sql is None:
+            stage.execute(_credential_table_sql())
+        # Restoring gameplay must not resurrect credentials already revoked on this device.
+        for sid, role, secret, updated, parent_secret in credentials:
+            if stage.execute("SELECT secret_hex FROM session_role_access WHERE session_id=?", (sid,)).fetchone() != (parent_secret,):
+                continue
+            stage.execute(
+                "INSERT INTO session_role_credentials (session_id, role, secret_hex, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(session_id,role) DO UPDATE SET secret_hex=excluded.secret_hex, updated_at=excluded.updated_at",
+                (sid, role, secret, updated),
+            )
 
 
 def export_campaign_bundle(project_root: Path, destination: Path) -> Path:

@@ -473,6 +473,7 @@ def start_session(
             set_session_role_cookie(
                 response,
                 access=http_request.app.state.session_role_access,
+                request=http_request,
                 session_id=result.session_id,
                 role="keeper",
                 secure=http_request.url.scheme == "https",
@@ -529,6 +530,7 @@ def start_follow_up_session(
         set_session_role_cookie(
             response,
             access=access,
+            request=http_request,
             session_id=result.session_id,
             role="keeper",
             secure=http_request.url.scheme == "https",
@@ -2003,6 +2005,7 @@ def restore_checkpoint(
         set_session_role_cookie(
             response,
             access=http_request.app.state.session_role_access,
+            request=http_request,
             session_id=result.new_session_id,
             role="keeper",
             secure=http_request.url.scheme == "https",
@@ -2080,6 +2083,7 @@ def import_session(
         set_session_role_cookie(
             response,
             access=request.app.state.session_role_access,
+            request=request,
             session_id=result.new_session_id,
             role="keeper",
             secure=request.url.scheme == "https",

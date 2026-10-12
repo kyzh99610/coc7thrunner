@@ -53,6 +53,8 @@ from coc_runner.api.web_investigator_next_action import render_active_investigat
 from coc_runner.api.web_investigator_places import render_investigator_places
 
 import json
+import hashlib
+import hmac
 import os
 import re
 from secrets import randbelow
@@ -86,6 +88,7 @@ from coc_runner.api.local_web_trust import (
     session_role_from_request,
     has_local_keeper_access,
     set_session_role_cookie,
+    session_role_cookie_name,
 )
 from coc_runner.api.session_role_start import (
     prepare_session_role_start,
@@ -21247,6 +21250,7 @@ def _render_keeper_workspace_page(
         ("会话总览", f"/app/sessions/{session_id}", "ghost"),
         ("本团主持手册", f"/app/sessions/{session_id}/keeper/module", "secondary"),
         ("角色加入码", f"/app/sessions/{session_id}/access", "ghost"),
+        ("切换或退出角色", f"/app/sessions/{session_id}/join", "ghost"),
         ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
         ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
         ("高级主持人详情", f"/playtest/sessions/{session_id}/keeper", ""),
@@ -28196,6 +28200,7 @@ async def web_app_create_session(
             set_session_role_cookie(
                 page,
                 access=role_access,
+                request=request,
                 session_id=response.session_id,
                 role="keeper",
                 secure=request.url.scheme == "https",
@@ -28534,8 +28539,32 @@ def _render_session_join_page(
     session_id: str,
     *,
     invalid_code: bool = False,
+    current_role: str | None = None,
+    login_marker: str = "",
+    left: bool = False,
 ) -> HTMLResponse:
     join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
+    current_access = ""
+    if current_role:
+        destination = (
+            f"/app/sessions/{quote(session_id, safe='')}/keeper"
+            if current_role == "keeper"
+            else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(current_role, safe='')}"
+        )
+        current_access = f"""
+          <section class="surface" id="current-session-role">
+            <h2>当前已加入：{escape('主持人' if current_role == 'keeper' else current_role)}</h2>
+            <a class="button-link" href="{escape(destination, quote=True)}">返回我的工作区</a>
+            <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
+              <input type="hidden" name="intent" value="logout" />
+              <input type="hidden" name="expected_role" value="{escape(current_role, quote=True)}" />
+              <input type="hidden" name="login_marker" value="{escape(login_marker, quote=True)}" />
+              <button class="button-button secondary" type="submit">退出此团角色</button>
+            </form>
+            <p>仅退出这个浏览器的此团角色，不删除存档，也不退出其他浏览器或其他团。
+            仍可用有效加入码重新进入。误发加入码时，请由主持人在邀请页换码。</p>
+          </section>
+        """
     body = (
         _page_head(
             eyebrow="会话角色访问",
@@ -28548,6 +28577,8 @@ def _render_session_join_page(
             if invalid_code
             else ""
         )
+        + ('<p class="notice">已退出此团角色；存档和其他浏览器保持不变。</p>' if left else "")
+        + current_access
         + f"""
         <section class="surface">
           <h2>会话 {escape(session_id)}</h2>
@@ -28576,10 +28607,14 @@ def _render_session_join_page(
 def web_app_session_join(
     session_id: str,
     request: Request,
+    left: str | None = None,
 ) -> HTMLResponse:
-    if not request.app.state.session_role_access.is_protected(session_id):
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
-    return _render_session_join_page(session_id)
+    role = session_role_from_request(request, access, session_id)
+    marker = hashlib.sha256(request.cookies.get(session_role_cookie_name(session_id), "").encode()).hexdigest()
+    return _render_session_join_page(session_id, current_role=role, login_marker=marker, left=left == "1")
 
 
 @router.post("/sessions/{session_id}/join", response_class=HTMLResponse)
@@ -28592,6 +28627,19 @@ async def web_app_session_join_submit(
     if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
     form = await _read_form_payload(request)
+    if form.get("intent") == "logout":
+        role = session_role_from_request(request, access, session_id)
+        marker = hashlib.sha256(request.cookies.get(session_role_cookie_name(session_id), "").encode()).hexdigest()
+        submitted_marker = str(form.get("login_marker") or "")
+        if not role or form.get("expected_role") != role or not re.fullmatch(r"[0-9a-f]{64}", submitted_marker) or not hmac.compare_digest(marker, submitted_marker):
+            return HTMLResponse("当前角色已变化或凭证已失效，未退出新角色。请刷新加入页。", status_code=409,
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/join?left=1", status_code=303)
+        response.delete_cookie(session_role_cookie_name(session_id), path="/", httponly=True,
+                               samesite="strict", secure=request.url.scheme == "https")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
     code = str(form.get("code") or "")[:129].strip()
     try:
         snapshot = service.snapshot_session(session_id)
@@ -28613,9 +28661,11 @@ async def web_app_session_join_submit(
     return set_session_role_cookie(
         RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER),
         access=access,
+        request=request,
         session_id=session_id,
         role=role,
         secure=request.url.scheme == "https",
+        issued_code=code,
     )
 
 
@@ -28624,6 +28674,7 @@ def web_app_session_access(
     session_id: str,
     request: Request,
     protected_copy: str | None = None,
+    access_updated: str | None = None,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     access = request.app.state.session_role_access
@@ -28642,12 +28693,24 @@ def web_app_session_access(
         for participant in snapshot.get("participants") or []
         if participant.get("kind") == "human"
     )
+    role_codes = {role: access.code_for(session_id, role) for role, _ in roles}
     cards = "".join(
         f"""
         <article class="list-card">
           <h3>{escape(name)}{' · 主持人恢复码' if role == 'keeper' else ' · 调查员加入码'}</h3>
           <p>角色 ID：{escape(role)}</p>
-          <code class="role-code" data-actor-id="{escape(role, quote=True)}">{access.code_for(session_id, role)}</code>
+          <p style="overflow-wrap:anywhere"><code class="role-code" data-actor-id="{escape(role, quote=True)}">{role_codes[role]}</code></p>
+          <details><summary>撤销旧凭证并换码</summary>
+            <form method="post" action="/app/sessions/{quote(session_id, safe='')}/access/rotate" class="form-stack">
+              <input type="hidden" name="role" value="{escape(role, quote=True)}" />
+              <input type="hidden" name="expected_code" value="{role_codes[role]}" />
+              <label class="checkbox-line"><input type="checkbox" name="revoke_confirmed" value="true" required />
+                <span>确认撤销此角色的旧加入码及所有旧登录；其他角色与游戏记录保持不变。</span></label>
+              <button class="button-button secondary" type="submit">为{escape(name)}换码</button>
+            </form>
+            <p>旧浏览器的下一次请求将被拒绝；已看过或保存的内容无法撤回。
+            {'你会保留当前浏览器的主持人访问权限；请私下保存新的恢复码。' if role == 'keeper' else '请将新加入码私下交给本人。'}</p>
+          </details>
         </article>
         """
         for role, name in roles
@@ -28664,6 +28727,7 @@ def web_app_session_access(
             if protected_copy == "1"
             else ""
         )
+        + ('<p class="notice">角色加入码已更新；旧凭证已撤销，游戏记录没有变化。</p>' if access_updated == "1" else "")
         + f"""
         <section class="surface" id="session-role-access">
           <h2>会话 {escape(session_id)}</h2>
@@ -28680,6 +28744,39 @@ def web_app_session_access(
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.post("/sessions/{session_id}/access/rotate", response_class=HTMLResponse)
+async def web_app_rotate_session_role(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    if session_role_from_request(request, access, session_id) != "keeper":
+        return HTMLResponse("只有此团主持人可以撤销角色凭证。", status_code=403, headers=headers)
+    form = await _read_form_payload(request)
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except LookupError:
+        return HTMLResponse("会话不存在。", status_code=404, headers=headers)
+    roles = {"keeper", *(str(p.get("actor_id")) for p in snapshot.get("participants") or [] if p.get("kind") == "human")}
+    role = form.get("role") or ""
+    expected = form.get("expected_code") or ""
+    if role not in roles or form.get("revoke_confirmed") != "true" or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return HTMLResponse("请从邀请页选择有效角色并确认撤销；未修改任何凭证。", status_code=400, headers=headers)
+    try:
+        replacement = await run_in_threadpool(access.rotate_code, session_id, role, expected)
+    except ValueError:
+        return HTMLResponse(
+            f'加入码已变化，未重复换码。<a href="/app/sessions/{quote(session_id, safe="")}/access">刷新邀请页后核对</a>。',
+            status_code=409, headers=headers,
+        )
+    response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/access?access_updated=1", status_code=303, headers=headers)
+    if role == "keeper":
+        set_session_role_cookie(response, access=access, request=request, session_id=session_id, role=role,
+                                secure=request.url.scheme == "https", issued_code=replacement)
     return response
 
 
@@ -28779,6 +28876,7 @@ async def web_app_legacy_session_protected_copy(
             status_code=status.HTTP_303_SEE_OTHER,
         ),
         access=access,
+        request=request,
         session_id=copied.new_session_id,
         role="keeper",
         secure=request.url.scheme == "https",
@@ -29092,6 +29190,7 @@ async def web_app_keeper_restore_checkpoint(
                 status_code=status.HTTP_303_SEE_OTHER,
             ),
             access=request.app.state.session_role_access,
+            request=request,
             session_id=response.new_session_id,
             role="keeper",
             secure=request.url.scheme == "https",
@@ -31061,6 +31160,7 @@ async def web_app_keeper_follow_up_session(
                 status_code=status.HTTP_303_SEE_OTHER,
             ),
             access=access,
+            request=request,
             session_id=response.session_id,
             role="keeper",
             secure=request.url.scheme == "https",

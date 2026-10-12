@@ -3,10 +3,12 @@ from __future__ import annotations
 import secrets
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from coc_runner.infrastructure.models import SessionRecord, SessionRoleAccessRecord
+from coc_runner.infrastructure.models import (
+    SessionRecord, SessionRoleAccessRecord, SessionRoleCredentialRecord,
+)
 
 
 class SqlAlchemySessionRoleAccessRepository:
@@ -46,3 +48,45 @@ class SqlAlchemySessionRoleAccessRepository:
                     )
                 )
             )
+
+    def credential_secret_for(self, session_id: str, role: str) -> bytes | None:
+        with self._session_factory() as db:
+            value = db.execute(
+                select(SessionRoleAccessRecord.secret_hex, SessionRoleCredentialRecord.secret_hex)
+                .outerjoin(SessionRoleCredentialRecord, (
+                    (SessionRoleCredentialRecord.session_id == SessionRoleAccessRecord.session_id)
+                    & (SessionRoleCredentialRecord.role == role)
+                ))
+                .where(SessionRoleAccessRecord.session_id == session_id)
+            ).first()
+            return bytes.fromhex(value[1] or value[0]) if value is not None else None
+
+    def replace_credential_secret(
+        self, session_id: str, role: str, expected: bytes, replacement: bytes,
+    ) -> bool:
+        try:
+            with self._session_factory.begin() as db:
+                # A conditional write prevents a second stale tab from rotating again.
+                result = db.execute(
+                    update(SessionRoleCredentialRecord)
+                    .where(
+                        SessionRoleCredentialRecord.session_id == session_id,
+                        SessionRoleCredentialRecord.role == role,
+                        SessionRoleCredentialRecord.secret_hex == expected.hex(),
+                    )
+                    .values(secret_hex=replacement.hex())
+                )
+                if result.rowcount == 1:
+                    return True
+                if db.get(SessionRoleCredentialRecord, (session_id, role)) is not None:
+                    return False
+                parent = db.get(SessionRoleAccessRecord, session_id)
+                if parent is None or parent.secret_hex != expected.hex():
+                    return False
+                db.add(SessionRoleCredentialRecord(
+                    session_id=session_id, role=role, secret_hex=replacement.hex(),
+                ))
+                db.flush()
+                return True
+        except IntegrityError:
+            return False

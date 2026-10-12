@@ -6382,6 +6382,7 @@ def restore_checkpoint_via_ui(
                 status_code=status.HTTP_200_OK,
             ),
             access=request.app.state.session_role_access,
+            request=request,
             session_id=restore_response.new_session_id,
             role="keeper",
             secure=request.url.scheme == "https",

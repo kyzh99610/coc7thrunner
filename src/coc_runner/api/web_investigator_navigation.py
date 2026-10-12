@@ -27,6 +27,7 @@ def render_investigator_sidebar(
         ("往期案件", workspace + "/case-history", "case-history"),
         ("已知线索", workspace + "/recap#investigator-recap-clues", "clues"),
         ("已知地点", workspace + "#investigator-known-places", "places"),
+        ("切换或退出角色", f"/app/sessions/{quote(session_id, safe='')}/join", "access"),
     ]
     nav = "".join(
         f'<a class="nav-link{" active" if key == active_section else ""}" '

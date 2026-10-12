@@ -730,6 +730,7 @@ async def create_playtest_session(
             set_session_role_cookie(
                 page,
                 access=request.app.state.session_role_access,
+                request=request,
                 session_id=session_id,
                 role="keeper",
                 secure=request.url.scheme == "https",

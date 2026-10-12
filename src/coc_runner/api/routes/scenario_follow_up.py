@@ -131,7 +131,7 @@ async def create_follow_up(
         return set_session_role_cookie(
             RedirectResponse(f"/app/sessions/{quote(result.session_id, safe='')}/keeper?follow_up_created=true",
                              status_code=303, headers=NO_STORE),
-            access=access, session_id=result.session_id, role="keeper", secure=request.url.scheme == "https",
+            access=access, request=request, session_id=result.session_id, role="keeper", secure=request.url.scheme == "https",
         )
     except (ValidationError, ValueError, LookupError, PermissionError, ConflictError) as exc:
         code = 409 if isinstance(exc, ConflictError) else 403 if isinstance(exc, PermissionError) else 400

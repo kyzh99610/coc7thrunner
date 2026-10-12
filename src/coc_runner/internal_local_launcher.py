@@ -2092,6 +2092,7 @@ def run_launcher_window(
         if not messagebox.askyesno(
             "确认恢复本地团",
             "恢复会替换当前本地团存档；原存档会先保留在备份目录。\n"
+            "同一团在本机已经换过的角色凭证不会因恢复旧进度而重新启用。\n"
             f"选择的文件：{Path(selected).name}\n\n确定继续吗？",
             parent=root,
         ):

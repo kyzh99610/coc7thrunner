@@ -327,7 +327,7 @@ async def create_scenario_session(
         result = service.start_session(start)
         page = RedirectResponse(f"/app/sessions/{result.session_id}/keeper", status_code=303, headers=NO_STORE)
         return set_session_role_cookie(page, access=request.app.state.session_role_access, session_id=result.session_id,
-                                       role="keeper", secure=request.url.scheme == "https") if protected else page
+                                       request=request, role="keeper", secure=request.url.scheme == "https") if protected else page
     except (ValidationError, ValueError, ConflictError, LookupError) as exc:
         return render_editor(values, _list_playtest_imported_character_options(knowledge), error=error_copy(exc),
                              status=409 if isinstance(exc, ConflictError) else 400)
