@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from coc_runner.application.investigator_card_export import build_investigator_card_export
+from coc_runner.api.web_investigator_card import render_investigator_card
+
 from coc_runner.api.web_weapon_transfer import (
     render_keeper_weapon_transfers, render_weapon_inventory, render_keeper_combat_weapon_transfers,
 )
@@ -15623,6 +15626,7 @@ def _render_keeper_character_state_adjustment_controls(
               <div class="list-head"><h4>{escape(str(participant.get('display_name') or actor_id))}</h4><span class="tag">目标私密</span></div>
               <p><strong>HP {escape(str(current_hit_points))}/{escape(str(max_hit_points))}</strong> · SAN {escape(str(current_sanity))}/{escape(str(maximum_sanity))} · MP {escape(str(current_magic_points))}/{escape(str(max_magic_points))} · Luck {escape(str(current_luck))}</p>
               <p class="meta-line">{escape(state_copy)}</p>
+              <a href="{escape(investigator_href(session_id, actor_id), quote=True)}/character-card">下载 / 打印此调查员人物卡</a>
               {workflow_note}
               {controls}
             </article>
@@ -25595,6 +25599,7 @@ def _render_investigator_workspace_page(
             summary="你当前只会看到此调查员可见的信息。Keeper-only 内容不会在这里公开。",
             actions=[
                 ("我的调查回顾", investigator_href(session_id, viewer_id) + "/recap", "ghost"),
+                ("下载 / 打印人物卡", investigator_href(session_id, viewer_id) + "/character-card", "secondary"),
                 ("高级调查员详情", legacy_href, ""),
                 ("已知线索", investigator_href(session_id, viewer_id) + "/recap#investigator-recap-clues", "secondary"),
             ],
@@ -30749,6 +30754,33 @@ def web_app_investigator_workspace(
         receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
     )
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/character-card")
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/character-card.json")
+def web_app_investigator_character_card(
+    request: Request, session_id: str, viewer_id: str,
+    download: bool = False,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    headers = {
+        "Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    }
+    try:
+        view = service.get_session_view(session_id, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR)
+        card = build_investigator_card_export(view)
+    except (LookupError, ValueError, PermissionError) as exc:
+        return HTMLResponse("无法打开此人物卡，请从自己的调查员入口重新进入。",
+                            status_code=_exception_status_code(exc), headers=headers)
+    file_key = hashlib.sha256(f"{session_id}:{viewer_id}".encode()).hexdigest()[:16]
+    if request.url.path.endswith(".json"):
+        headers["Content-Disposition"] = f'attachment; filename="investigator-{file_key}.json"'
+        return Response(card.model_dump_json(indent=2), media_type="application/json", headers=headers)
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="investigator-{file_key}.html"'
+    return HTMLResponse(render_investigator_card(card, offline=download), headers=headers)
 
 
 def _history_archive_response(
