@@ -60,12 +60,16 @@ def assess_scenario_conclusion(
     conclusion: ScenarioConclusion,
 ) -> ScenarioConclusionAssessment:
     completed_beat_ids = set(session.progress_state.completed_beats)
+    # A fallback hint can unlock investigation without proving an ending's facts.
     ready_clue_ids = {
         clue.clue_id
         for clue in session.scenario.clues
-        if clue.status != ClueProgressState.UNDISCOVERED
+        if clue.status in {
+            ClueProgressState.DISCOVERED,
+            ClueProgressState.SHARED_WITH_PARTY,
+            ClueProgressState.PRIVATE_TO_ACTOR,
+        }
     }
-    ready_clue_ids.update(session.progress_state.activated_fail_forward_clues)
 
     missing_beat_ids = tuple(
         beat_id

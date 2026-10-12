@@ -1039,6 +1039,14 @@ class SessionService:
             raise ValueError(f"development die result must be between 1 and {sides}")
         return value
 
+    def _require_gameplay_session_open(
+        self,
+        session: SessionState,
+        language: LanguagePreference,
+    ) -> None:
+        if session.status == SessionStatus.COMPLETED:
+            raise ConflictError(self._message("gameplay_session_completed", language))
+
     def _require_no_active_development_phase(
         self,
         session: SessionState,
@@ -3982,6 +3990,7 @@ class SessionService:
             request.language_preference, session.language_preference
         )
         try:
+            self._require_gameplay_session_open(session, effective_language)
             action_type = str(request.structured_action.get("type") or "").strip()
             if participant.kind == ParticipantKind.HUMAN and action_type == "free_text_action":
                 blocked = declaration_attendance_block_reason(session, request.actor_id)
@@ -22160,6 +22169,7 @@ class SessionService:
             "actor_id": session.keeper_id,
         }
         try:
+            self._require_gameplay_session_open(session, effective_language)
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=session.keeper_id,
@@ -22322,6 +22332,7 @@ class SessionService:
             ),
         )
         try:
+            self._require_gameplay_session_open(session, effective_language)
             if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
                 raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
             if (
@@ -28470,6 +28481,7 @@ class SessionService:
                 reviewer_id=request.reviewer_id,
                 language=effective_language,
             )
+            self._require_gameplay_session_open(session, effective_language)
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(
                 session,
@@ -34214,6 +34226,7 @@ class SessionService:
             "session_created_detail": "会话已创建：{title}",
             "session_start_invalid": "会话初始化校验失败",
             "player_action_recorded": "已记录玩家行动",
+            "gameplay_session_completed": "本局已结束，不能再追加行动、草稿或审查结果；请使用结团成长或新场次交接。",
             "player_action_server_managed_type": "该结构化行动类型只能由确定性规则服务创建。",
             "skill_check_recorded": "已完成技能检定",
             "skill_check_session_completed": "本局已结束，当前页面不再进行新的技能检定。",
@@ -34789,6 +34802,7 @@ class SessionService:
             "session_created_detail": "Session created: {title}",
             "session_start_invalid": "Session bootstrap validation failed",
             "player_action_recorded": "Player action recorded",
+            "gameplay_session_completed": "This session is completed and cannot accept more actions, drafts, or review decisions; use development or a follow-up session instead.",
             "player_action_server_managed_type": "This structured action type may only be created by the deterministic rules service.",
             "skill_check_recorded": "Skill check completed",
             "skill_check_session_completed": "This session is completed and no longer accepts new skill checks.",

@@ -3,7 +3,7 @@ from __future__ import annotations
 from coc_runner.api.web_weapon_transfer import (
     render_keeper_weapon_transfers, render_weapon_inventory, render_keeper_combat_weapon_transfers,
 )
-from coc_runner.domain.models import KeeperWeaponTransferRequest, KeeperCombatWeaponTransferRequest
+from coc_runner.domain.models import ClueProgressState, KeeperWeaponTransferRequest, KeeperCombatWeaponTransferRequest
 
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_action
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
@@ -16695,6 +16695,10 @@ def _render_keeper_scenario_resolution_controls(
         for clue in scenario.get("clues") or []
         if isinstance(clue, dict)
     }
+    partial_clue_ids = {
+        clue.clue_id for clue in session.scenario.clues
+        if clue.status == ClueProgressState.PARTIALLY_UNDERSTOOD
+    }
     conclusion_by_id = {
         conclusion.conclusion_id: conclusion
         for conclusion in session.scenario.conclusions
@@ -16711,7 +16715,8 @@ def _render_keeper_scenario_resolution_controls(
             for beat_id in assessment.missing_completed_beat_ids
         ]
         missing_labels.extend(
-            "未取得线索：" + clue_title_by_id.get(clue_id, clue_id)
+            ("线索仅部分理解，尚不能支持此结局：" if clue_id in partial_clue_ids else "未取得线索：")
+            + clue_title_by_id.get(clue_id, clue_id)
             for clue_id in assessment.missing_discovered_clue_ids
         )
         missing_labels.extend(
@@ -16788,6 +16793,7 @@ def _render_keeper_scenario_resolution_controls(
           <span class="tag">结构化收束</span>
         </div>
         <p>选择结局、核对公开尾声并显式确认。结局走向不会由 AI、倒计时或普通 lifecycle 自动决定。</p>
+        <p class="helper">部分线索可以继续推动调查，但不等同于结局所需的完整证据。可沿替代路径补全线索、选择条件已满足的部分结局，或由 Keeper 明确说明理由并改写尾声。</p>
         {runtime_notice}
         <div class="card-list">{''.join(cards)}</div>
       </article>
