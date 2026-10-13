@@ -12,6 +12,9 @@ from coc_runner.domain.models import (
     CombatContext,
     EventType,
     InvestigatorView,
+    InvestigatorFollowUpEntry,
+    ParticipantKind,
+    SessionStatus,
     KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
     KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
     KeeperPromptStatus,
@@ -51,6 +54,35 @@ _CLUE_SHARE_DECISIONS = (
     KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
     KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
 )
+
+
+def project_investigator_follow_up(
+    source: SessionState, child: SessionState, viewer_id: str,
+) -> InvestigatorFollowUpEntry | None:
+    """Expose a join destination, never credentials, only for the same carried character."""
+    continuity = child.continuity
+    resolution = source.scenario_resolution
+    if (
+        source.status != SessionStatus.COMPLETED or resolution is None or continuity is None
+        or child.keeper_id != source.keeper_id
+        or continuity.previous_session_id != source.session_id
+        or continuity.previous_resolution_id != resolution.resolution_id
+        or continuity.previous_session_version != source.state_version
+        or viewer_id not in continuity.carried_actor_ids
+    ):
+        return None
+    original = next((p for p in source.participants if p.actor_id == viewer_id), None)
+    continued = next((p for p in child.participants if p.actor_id == viewer_id), None)
+    if (
+        original is None or continued is None
+        or original.kind != ParticipantKind.HUMAN or continued.kind != ParticipantKind.HUMAN
+        or original.character.id != continued.character.id
+    ):
+        return None
+    return InvestigatorFollowUpEntry(
+        session_id=child.session_id, actor_id=viewer_id,
+        sequence_number=continuity.sequence_number,
+    )
 
 
 def _project_clue_for_investigator(clue: ScenarioClue) -> ScenarioClue:

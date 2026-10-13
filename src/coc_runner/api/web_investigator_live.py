@@ -76,7 +76,8 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   // Carry only an opaque saved-result selector, never draft text or role overrides.
   if (pageUrl.pathname === scopedPath.slice(0, -5) && receiptId && receiptId.length <= 96 &&
       ["action-submitted", "rule-check-recorded", "san-check-resolved", "chase-action-recorded",
-       "luck-spent", "push-check-requested", "push-check-resolved"].includes(receiptResult)) {
+       "luck-spent", "push-check-requested", "push-check-resolved",
+       "skill-development-recorded", "luck-recovery-recorded"].includes(receiptResult)) {
     endpoint.searchParams.set("demo_result", receiptResult);
     endpoint.searchParams.set("receipt_action_id", receiptId);
   }

@@ -74,8 +74,12 @@ def _start_session(
             },
             follow_redirects=False,
         )
-        assert activated.status_code == 200
-        assert "会话生命周期已更新" in activated.text
+        assert activated.status_code == 303
+        assert "receipt_event_id=" in activated.headers["location"]
+        saved = client.app.state.session_service.snapshot_session(session_id)
+        receipt = client.get(activated.headers["location"])
+        assert receipt.status_code == 200 and "会话生命周期已更新" in receipt.text
+        assert client.app.state.session_service.snapshot_session(session_id) == saved
     return session_id
 
 

@@ -65,7 +65,9 @@ def _create_active_session(
         assert started.status_code == 303
         assert "demo_result=lifecycle-updated" in started.headers["location"]
     else:
-        assert started.status_code == 200
+        assert started.status_code == 303
+        assert "demo_result=keeper-lifecycle-updated" in started.headers["location"]
+        assert "receipt_event_id=" in started.headers["location"]
     return session_id, keeper_id, actor_ids
 
 

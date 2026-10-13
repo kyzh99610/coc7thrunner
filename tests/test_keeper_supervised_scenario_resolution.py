@@ -435,7 +435,7 @@ def test_complete_six_round_run_resolves_and_rollback_restores_active_state(
         assert "幕间成长" in page.text
         assert "COC7th核心规则书v1.2.1.pdf" in page.text
         assert "COC七版规则空白卡.xlsx" in page.text
-    assert "等待 Keeper 开启幕间成长" in player_page.text
+    assert "本局已结束，等待 Keeper 安排" in player_page.text
     assert 'href="#investigator-action-tools">声明下一步行动</a>' not in player_page.text
 
     development = service.open_investigator_development_phase(

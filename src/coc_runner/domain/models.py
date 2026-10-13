@@ -4353,6 +4353,14 @@ class SessionParticipantSummary(BaseModel):
     character: Character
 
 
+class InvestigatorFollowUpEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session_id: str = Field(min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$")
+    actor_id: str = Field(min_length=1, max_length=80)
+    sequence_number: int = Field(ge=2)
+
+
 class InvestigatorView(BaseModel):
     session_id: str
     session_status: SessionStatus = SessionStatus.PLANNED
@@ -4397,6 +4405,9 @@ class InvestigatorView(BaseModel):
     combat_context: CombatContext | None = None
     chase_context: ChaseContext | None = None
     active_development_phase: InvestigatorDevelopmentPhase | None = None
+    own_follow_up_sessions: list[InvestigatorFollowUpEntry] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     scenario_resolution: ScenarioResolutionView | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -7105,6 +7116,7 @@ class DevelopmentPhaseResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     phase: InvestigatorDevelopmentPhase
+    receipt_event_id: str = Field(min_length=1, max_length=120)
 
 
 class InvestigatorSkillDevelopmentRequest(BaseModel):
@@ -8219,6 +8231,7 @@ class KeeperLiveControlResponse(BaseModel):
     language_preference: LanguagePreference
     target_id: str = Field(min_length=1)
     target_type: str = Field(min_length=1)
+    receipt_event_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
 
 
 class RollbackRequest(BaseModel):

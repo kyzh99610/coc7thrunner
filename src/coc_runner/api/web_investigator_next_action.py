@@ -3,6 +3,71 @@ from __future__ import annotations
 from collections.abc import Sequence
 from html import escape
 from typing import Any
+from urllib.parse import quote
+
+
+def render_investigator_lifecycle_next_action(
+    *, viewer_id: str, view: dict[str, Any], card_id: str = "investigator-next-action",
+) -> str:
+    """Show the actual non-playing stage without changing rules or role credentials."""
+    status = view.get("session_status") or view.get("status") or "planned"
+    if status == "active":
+        return ""
+    recap = (
+        f"/app/sessions/{quote(str(view.get('session_id') or ''), safe='')}"
+        f"/investigator/{quote(viewer_id, safe='')}/recap"
+    )
+    links = [("查看本局回顾", recap)]
+    phase = view.get("active_development_phase") or {}
+    own = view.get("own_character_state") or {}
+    targets = [entry for entry in view.get("own_follow_up_sessions") or [] if entry.get("actor_id") == viewer_id]
+    if status == "completed" and targets:
+        title = "下一场已准备好"
+        description = "你的人物卡已由 Keeper 携带到下一场。向 Keeper 领取该场的角色加入码，再进入加入页；旧场权限不会自动转移。"
+        links = [
+            (f"前往第 {entry['sequence_number']} 场加入页", f"/app/sessions/{quote(str(entry['session_id']), safe='')}/join")
+            for entry in targets
+        ] + links
+    elif phase.get("status") == "open" and status in {"paused", "completed"}:
+        if viewer_id not in (phase.get("eligible_actor_ids") or []):
+            title = "等待 Keeper 处理幕间阶段"
+            description = "本次成长阶段不包含你的角色；可以回看自己的记录，不提交新的调查行动。"
+        else:
+            marks = len(own.get("skill_development_marks") or [])
+            luck_pending = phase.get("luck_recovery_enabled") and viewer_id not in (phase.get("luck_recovery_completed_actor_ids") or [])
+            if marks or luck_pending:
+                title = "处理本次幕间成长"
+                description = f"你还有 {marks} 项技能成长待处理" + ("，以及本次幸运恢复。" if luck_pending else "。")
+                links.insert(0, ("查看我的成长事项", "#investigator-development-phase"))
+            else:
+                title = "你的幕间事项已完成"
+                description = "本阶段没有待你处理的成长或幸运检定；等待同伴与 Keeper 收束，不能重复掷骰。"
+                links.insert(0, ("查看幕间记录", "#investigator-development-phase"))
+    elif status == "completed":
+        title = "本局已结束，等待 Keeper 安排"
+        description = "当前不再接受新的调查行动；幕间成长和下一场由 Keeper 明确安排。"
+    elif status == "paused":
+        title = "本局已暂停，等待 Keeper 恢复本局"
+        description = "暂停期间可以回看已保存记录；恢复后再继续行动。"
+    else:
+        title = "等待 Keeper 开始本局"
+        description = "可以先阅读角色和公开场景；开局后再声明调查行动。"
+    is_status = card_id == "investigator-turn-status"
+    if is_status:
+        links = [("查看本局回顾", recap)]
+    card_class = "investigator-first-turn-card" + ("" if is_status else " investigator-next-action-card")
+    eyebrow = "本局状态" if is_status else "当前可以做什么"
+    navigation = "".join(
+        f'<a class="button-link" href="{escape(href, quote=True)}">{escape(label)}</a>'
+        for label, href in links
+    )
+    return f"""
+      <article id="{escape(card_id, quote=True)}" class="{card_class}">
+        <p class="eyebrow">{eyebrow}</p>
+        <h3>{escape(title)}</h3><p>{escape(description)}</p>
+        <div class="toolbar">{navigation}</div>
+      </article>
+    """
 
 
 def render_active_investigator_next_action(

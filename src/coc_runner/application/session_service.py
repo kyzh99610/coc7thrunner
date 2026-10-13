@@ -769,7 +769,9 @@ from coc_runner.error_details import (
     build_structured_error_detail,
     shape_validation_error_items,
 )
-from coc_runner.domain.secrets import filter_session_for_viewer, normalize_keeper_prompt_for_keeper
+from coc_runner.domain.secrets import (
+    filter_session_for_viewer, normalize_keeper_prompt_for_keeper, project_investigator_follow_up,
+)
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
 from coc_runner.infrastructure.repositories import SessionRepository
 from knowledge.retrieval import KnowledgeRetriever
@@ -1859,11 +1861,7 @@ class SessionService:
         return self.repository.list_sessions()
 
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
-        return [
-            session for session in self.repository.list_sessions()
-            if session.continuity is not None
-            and session.continuity.previous_session_id == source_session_id
-        ]
+        return self.repository.list_follow_up_sessions(source_session_id)
 
     def get_keeper_workspace(
         self,
@@ -1921,11 +1919,20 @@ class SessionService:
         viewer_role: ViewerRole,
     ) -> InvestigatorView:
         self._ensure_session_canonical_state(session)
-        return self.session_projection_service.build_view(
+        view = self.session_projection_service.build_view(
             session=session,
             viewer_id=viewer_id,
             viewer_role=viewer_role,
         )
+        if session.status == SessionStatus.COMPLETED and viewer_role == ViewerRole.INVESTIGATOR and viewer_id is not None:
+            targets = [
+                target for child in self.list_follow_up_sessions(session.session_id)
+                if (target := project_investigator_follow_up(session, child, viewer_id)) is not None
+            ]
+            view = view.model_copy(update={
+                "own_follow_up_sessions": sorted(targets, key=lambda target: (target.sequence_number, target.session_id)),
+            })
+        return view
 
     def _ensure_session_canonical_state(
         self,
@@ -20968,6 +20975,7 @@ class SessionService:
                     "eligible_actor_ids": eligible_actor_ids,
                 },
             )
+            receipt_event_id = session.timeline[-1].event_id
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -20982,6 +20990,7 @@ class SessionService:
                 state_version=session.state_version,
                 language_preference=effective_language,
                 phase=phase,
+                receipt_event_id=receipt_event_id,
             )
         except ConflictError as exc:
             message = self._message(
@@ -21118,6 +21127,7 @@ class SessionService:
                 "unresolved_luck_actor_ids": unresolved_luck_actor_ids,
             },
         )
+        receipt_event_id = session.timeline[-1].event_id
         session.state_version += 1
         session.updated_at = current_time
         self._save_session(
@@ -21132,6 +21142,7 @@ class SessionService:
             state_version=session.state_version,
             language_preference=effective_language,
             phase=closed_phase,
+            receipt_event_id=receipt_event_id,
         )
 
     def perform_investigator_skill_development(
@@ -28379,6 +28390,7 @@ class SessionService:
                     "result": "updated",
                 },
             )
+            receipt_event_id = session.timeline[-1].event_id
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -28426,6 +28438,7 @@ class SessionService:
             language_preference=effective_language,
             target_id=session.session_id,
             target_type="session_status",
+            receipt_event_id=receipt_event_id,
         )
 
     def review_draft_action(

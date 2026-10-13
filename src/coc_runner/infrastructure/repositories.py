@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,9 @@ class SessionRepository(Protocol):
         ...
 
     def list_sessions(self) -> list[SessionState]:
+        ...
+
+    def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         ...
 
     def get(self, session_id: str) -> SessionState | None:
@@ -140,6 +143,24 @@ class SqlAlchemySessionRepository:
             )
             records = db.execute(statement).scalars().all()
             return [SessionState.model_validate_json(record.session_json) for record in records]
+
+    def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
+        with self.session_factory() as db:
+            statement = select(SessionRecord.session_json).order_by(
+                SessionRecord.updated_at.desc(), SessionRecord.session_id.desc(),
+            )
+            if db.get_bind().dialect.name == "sqlite":
+                statement = statement.where(
+                    func.json_extract(SessionRecord.session_json, "$.continuity.previous_session_id")
+                    == source_session_id
+                )
+                serialized = db.execute(statement).scalars().all()
+            else:
+                serialized = [
+                    payload for payload in db.execute(statement).scalars()
+                    if (json.loads(payload).get("continuity") or {}).get("previous_session_id") == source_session_id
+                ]
+            return [SessionState.model_validate_json(payload) for payload in serialized]
 
     @staticmethod
     def _require_no_follow_up(db: Session, session_id: str) -> None:

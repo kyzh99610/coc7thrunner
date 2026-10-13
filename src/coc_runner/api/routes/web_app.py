@@ -57,7 +57,9 @@ from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPrompt
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
 )
-from coc_runner.api.web_investigator_next_action import render_active_investigator_next_action
+from coc_runner.api.web_investigator_next_action import (
+    render_active_investigator_next_action, render_investigator_lifecycle_next_action,
+)
 from coc_runner.api.web_investigator_places import render_investigator_places
 
 import json
@@ -376,6 +378,8 @@ from coc_runner.domain.models import (
     CreateCheckpointRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
@@ -580,6 +584,15 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-lifecycle-updated": (
+        frozenset({"session_lifecycle"}), "会话生命周期已更新",
+    ),
+    "keeper-development-opened": (
+        frozenset({"investigator_development_phase_opened"}), "幕间成长阶段已更新",
+    ),
+    "keeper-development-closed": (
+        frozenset({"investigator_development_phase_closed"}), "幕间成长阶段已更新",
+    ),
     "keeper-npc-state-recorded": (
         frozenset({"update_npc_state", "adopt_campaign_npc_memory"}), "NPC 状态已由 Keeper 更新",
     ),
@@ -703,6 +716,8 @@ _INVESTIGATOR_RECEIPT_KINDS = {
     "san-check-resolved": "san_check", "chase-action-recorded": "chase_action",
     "luck-spent": "luck_spend", "push-check-requested": "push_check_request",
     "push-check-resolved": "pushed_check",
+    "skill-development-recorded": "skill_development",
+    "luck-recovery-recorded": "luck_recovery",
 }
 
 
@@ -762,6 +777,23 @@ def _saved_gameplay_receipt(
         }[kind]
         return {"kind": kind, "payload": {
             **{key: structured.get(key) for key in keys}, "historical_receipt": True,
+        }}
+    elif kind in {"skill_development", "luck_recovery"}:
+        expected_type = (
+            DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE if kind == "skill_development"
+            else DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE
+        )
+        if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
+                or structured.get("type") != expected_type):
+            return None
+        keys = (
+            {"skill_name", "skill_before", "improvement_roll", "skill_after", "sanity_recovered"}
+            if kind == "skill_development" else
+            {"luck_before", "recovery_roll", "luck_after", "luck_recovered"}
+        )
+        return {"kind": kind, "payload": {
+            "record": {key: structured.get(key) for key in keys},
+            "message": str(action.get("text") or ""), "historical_receipt": True,
         }}
     elif kind == "san_check":
         if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
@@ -846,6 +878,11 @@ def _saved_keeper_control_receipt(
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
+    if result in {"keeper-development-opened", "keeper-development-closed"}:
+        phase_status = "open" if result == "keeper-development-opened" else "closed"
+        lines.append(f"阶段状态：{phase_status}")
+        if payload.get("interval_label"):
+            lines.append(f"成长时点：{payload['interval_label']}")
     if payload.get("control_type") == "adopt_campaign_npc_memory":
         lines.append("已采用当时确认的前案 NPC 基线；NPC 不会自动出现在当前场景。")
     elif payload.get("control_type") == "adopt_campaign_location_memory":
@@ -12674,10 +12711,7 @@ def _render_public_scenario_resolution(payload: object) -> str:
           <span class="tag success">{escape(outcome)}</span>
         </div>
         {f'<p class="meta-line">后续公开线索：{escape(follow_up)}</p>' if follow_up else ''}
-        <div class="callout">
-          <strong>下一步：由 Keeper 决定是否开启幕间成长</strong>
-          <p>成长检定与幸运恢复继续使用确定性规则，并由人物卡记录；本页不会自动修改角色。</p>
-        </div>
+        <p class="helper">这是 Keeper 已确认的本局结局。幕间成长与下一场需另行安排；回顾本页不会自动修改角色。</p>
         <details class="web-shell-advanced">
           <summary>规则与人物卡来源</summary>
           <ul class="meta-list">
@@ -24709,24 +24743,9 @@ def _render_investigator_turn_status(
 ) -> str:
     session_status = str(view.get("session_status") or view.get("status") or SessionStatus.PLANNED.value)
     if session_status != SessionStatus.ACTIVE.value:
-        heading, guidance = {
-            SessionStatus.PLANNED.value: (
-                "等待 Keeper 开始本局", "可以先熟悉自己的角色与公开场景；本局开始后再声明行动。",
-            ),
-            SessionStatus.PAUSED.value: (
-                "本局已暂停", "你的已保存记录仍可查看；等待 Keeper 恢复本局后再继续行动。",
-            ),
-            SessionStatus.COMPLETED.value: (
-                "本局已结束", "可以查看已确认的结局与本局回顾；成长和下一场安排由 Keeper 另行确认。",
-            ),
-        }.get(session_status, ("当前不能提交行动", "请等待 Keeper 确认本局状态。"))
-        return f"""
-          <article id="investigator-turn-status" class="investigator-first-turn-card">
-            <p class="eyebrow">本局状态</p><h3>{escape(heading)}</h3>
-            <p>{escape(guidance)}</p>
-            <a class="button-link secondary" href="{escape(investigator_href(str(view.get('session_id') or ''), viewer_id), quote=True)}/recap">查看本局回顾</a>
-          </article>
-        """
+        return render_investigator_lifecycle_next_action(
+            viewer_id=viewer_id, view=view, card_id="investigator-turn-status",
+        )
     events = [
         event
         for event in view.get("visible_events") or []
@@ -25248,36 +25267,8 @@ def _render_investigator_first_turn_human_surface(
         or view.get("status")
         or SessionStatus.PLANNED.value
     )
-    if session_status == SessionStatus.COMPLETED.value:
-        resolution = view.get("scenario_resolution") or {}
-        conclusion_title = str(
-            resolution.get("conclusion_title") or "本局已由 Keeper 收束"
-        )
-        next_action_card = f"""
-          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
-            <p class="eyebrow">本局已收束</p>
-            <h3>等待 Keeper 开启幕间成长</h3>
-            <p>{escape(conclusion_title)}已经写入公开结局；当前不再接受新的调查行动。</p>
-            <a class="button-link" href="{escape(investigator_href(session_id, viewer_id), quote=True)}/recap">查看本局回顾</a>
-            <p class="helper">成长检定与幸运恢复仍由 Keeper 明确开启，并按规则书和人物卡确定性处理。</p>
-          </article>
-        """
-    elif session_status != SessionStatus.ACTIVE.value:
-        heading, guidance = {
-            SessionStatus.PLANNED.value: (
-                "等待 Keeper 开始本局", "可以先阅读角色和公开场景；开局后再声明调查行动。",
-            ),
-            SessionStatus.PAUSED.value: (
-                "等待 Keeper 恢复本局", "暂停期间可以回看已保存记录；恢复后再继续行动。",
-            ),
-        }.get(session_status, ("等待 Keeper 确认本局状态", "当前只回看已保存记录，不推进新的调查行动。"))
-        next_action_card = f"""
-          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
-            <p class="eyebrow">当前可以做什么</p>
-            <h3>{escape(heading)}</h3><p>{escape(guidance)}</p>
-            <a class="button-link" href="{escape(investigator_href(session_id, viewer_id), quote=True)}/recap">查看本局回顾</a>
-          </article>
-        """
+    if session_status != SessionStatus.ACTIVE.value:
+        next_action_card = render_investigator_lifecycle_next_action(viewer_id=viewer_id, view=view)
     else:
         next_action_card = active_next_action or render_active_investigator_next_action(
             viewer_id=viewer_id,
@@ -31307,12 +31298,9 @@ async def web_app_keeper_lifecycle(
                 result="lifecycle-updated",
                 fragment="keeper-live-controls",
             )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "lifecycle", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-lifecycle-updated",
+            receipt_event_id=response.receipt_event_id, fragment="keeper-live-controls",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session:
@@ -31481,15 +31469,9 @@ async def web_app_keeper_open_development_phase(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "development_phase",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-development-opened",
+            receipt_event_id=response.receipt_event_id, fragment="keeper-development-phase",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -31531,15 +31513,9 @@ async def web_app_keeper_close_development_phase(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "development_phase",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-development-closed",
+            receipt_event_id=response.receipt_event_id, fragment="keeper-development-phase",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -35065,15 +35041,9 @@ async def web_app_investigator_skill_development(
                 ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "skill_development",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="skill-development-recorded",
+            receipt_action_id=response.authoritative_action.action_id, fragment="investigator-development-phase",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
@@ -35112,15 +35082,9 @@ async def web_app_investigator_luck_recovery(
                 ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={
-                "kind": "luck_recovery",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="luck-recovery-recorded",
+            receipt_action_id=response.authoritative_action.action_id, fragment="investigator-development-phase",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
