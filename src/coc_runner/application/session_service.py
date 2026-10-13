@@ -1153,6 +1153,7 @@ class SessionService:
                 keeper_id=keeper_id,
                 keeper_name=request.keeper_name,
                 playtest_group=request.playtest_group,
+                campaign_settings=request.campaign_settings,
                 language_preference=session_language,
                 allow_test_mode_self_review=request.allow_test_mode_self_review,
                 scenario=scenario,
@@ -1185,6 +1186,8 @@ class SessionService:
                         structured_payload={
                             "scenario_id": scenario.scenario_id,
                             "participant_count": len(request.participants),
+                            **({"campaign_settings": request.campaign_settings.model_dump(mode="json")}
+                               if request.campaign_settings is not None else {}),
                         },
                         language_preference=session_language,
                         created_at=current_time,
@@ -1213,6 +1216,7 @@ class SessionService:
             current_time=current_time,
             language=session_language,
         )
+        self._initialize_campaign_finances(session, current_time=current_time)
         self._sync_beat_statuses(session)
         self.canonical_state_service.initialize_for_session(
             session=session,
@@ -1405,6 +1409,7 @@ class SessionService:
                 keeper_id=source.keeper_id,
                 keeper_name=source.keeper_name,
                 playtest_group=source.playtest_group,
+                campaign_settings=source.campaign_settings,
                 language_preference=effective_language,
                 allow_test_mode_self_review=source.allow_test_mode_self_review,
                 scenario=scenario,
@@ -1514,6 +1519,10 @@ class SessionService:
             )
             self._initialize_imported_characters(
                 session, current_time=current_time, language=effective_language,
+                actor_ids={p.actor_id for p in request.new_participants},
+            )
+            self._initialize_campaign_finances(
+                session, current_time=current_time,
                 actor_ids={p.actor_id for p in request.new_participants},
             )
             self._sync_beat_statuses(session)
@@ -1660,6 +1669,7 @@ class SessionService:
             existing.keeper_id == (request.keeper_id or self.DEFAULT_KEEPER_ID)
             and existing.keeper_name == request.keeper_name
             and existing.playtest_group == request.playtest_group
+            and existing.campaign_settings == request.campaign_settings
             and existing.language_preference == language
             and existing.allow_test_mode_self_review
             == request.allow_test_mode_self_review
@@ -33341,6 +33351,8 @@ class SessionService:
                 financial_state=self._build_initial_financial_state(
                     participant,
                     current_time=current_time,
+                    era=(session.campaign_settings.financial_reference
+                         if session.campaign_settings else InvestigatorFinancialEra.NINETEEN_TWENTIES),
                 ),
                 weapon_states=self._build_initial_weapon_states(
                     participant,
@@ -33634,6 +33646,11 @@ class SessionService:
                 CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
                 CharacterImportSyncPolicy.FORCE_REPLACE,
             }:
+                if session.campaign_settings is not None:
+                    imported_financial_profile = calculate_investigator_financial_profile(
+                        credit_rating=imported_financial_profile.credit_rating,
+                        era=session.campaign_settings.financial_reference,
+                    )
                 character_state.financial_state = self._financial_state_from_profile(
                     imported_financial_profile,
                     current_time=current_time,
@@ -34036,15 +34053,36 @@ class SessionService:
         participant: SessionParticipant,
         *,
         current_time: datetime,
+        era: InvestigatorFinancialEra = InvestigatorFinancialEra.NINETEEN_TWENTIES,
     ) -> SessionInvestigatorFinancialState | None:
         credit_rating = participant.character.skills.get("信用评级")
         if not isinstance(credit_rating, int) or not 0 <= credit_rating <= 99:
             return None
         profile = calculate_investigator_financial_profile(
             credit_rating=credit_rating,
-            era=InvestigatorFinancialEra.NINETEEN_TWENTIES,
+            era=era,
         )
         return cls._financial_state_from_profile(profile, current_time=current_time)
+
+    def _initialize_campaign_finances(
+        self, session: SessionState, *, current_time: datetime,
+        actor_ids: set[str] | None = None,
+    ) -> None:
+        # Run after card imports, and only for new characters, never carried balances.
+        if session.campaign_settings is None:
+            return
+        for participant in session.participants:
+            if actor_ids is not None and participant.actor_id not in actor_ids:
+                continue
+            state = session.character_states[participant.actor_id]
+            credit = participant.character.skills.get("信用评级")
+            if not isinstance(credit, int) or not 0 <= credit <= 99:
+                continue
+            state.financial_state = self._financial_state_from_profile(
+                calculate_investigator_financial_profile(
+                    credit_rating=credit, era=session.campaign_settings.financial_reference,
+                ), current_time=current_time,
+            )
 
     @classmethod
     def _build_initial_character_states(

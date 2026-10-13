@@ -72,6 +72,7 @@ from coc_runner.domain.firearm_profiles import (
     validate_firearm_damage_bands,
 )
 from coc_runner.domain.recovery import RecoveryRestQuality, WoundRecoveryTrack
+from coc_runner.domain.campaign_settings import CampaignSettings
 from coc_runner.domain.investigator_finances import (
     InvestigatorFinancialEra,
     InvestigatorLivingStandard,
@@ -4120,6 +4121,9 @@ class SessionState(BaseModel):
     keeper_id: str = Field(min_length=1, max_length=80)
     keeper_name: str = Field(min_length=1, max_length=80)
     playtest_group: str | None = Field(default=None, max_length=80)
+    campaign_settings: CampaignSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     allow_test_mode_self_review: bool = False
     status: SessionStatus = SessionStatus.PLANNED
@@ -4353,6 +4357,9 @@ class InvestigatorView(BaseModel):
     session_id: str
     session_status: SessionStatus = SessionStatus.PLANNED
     playtest_group: str | None = None
+    campaign_settings: CampaignSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     viewer_id: str | None = None
     viewer_role: ViewerRole
     keeper_name: str
@@ -4426,6 +4433,9 @@ class SessionStartRequest(BaseModel):
     keeper_id: str | None = Field(default=None, min_length=1, max_length=80)
     keeper_name: str = Field(min_length=1, max_length=80)
     playtest_group: str | None = Field(default=None, max_length=80)
+    campaign_settings: CampaignSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     language_preference: LanguagePreference | None = None
     allow_test_mode_self_review: bool = False
     scenario: ScenarioScaffold

@@ -4,6 +4,7 @@ from html import escape
 from urllib.parse import quote
 
 from coc_runner.application.investigator_card_export import CardCheck, InvestigatorCardExport
+from coc_runner.api.web_campaign_settings import render_campaign_settings
 
 
 def _checks(checks: list[CardCheck], *, skills: bool = False) -> str:
@@ -55,7 +56,7 @@ def render_investigator_card(card: InvestigatorCardExport, *, offline: bool = Fa
     finance_html = (
         '<section><h2>资产</h2><dl class="stats">' + ''.join(
             f'<div><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label, value in (
-                ("财务规则时代", finance.era), ("生活水平", finance.living_standard),
+                ("财务参考表", finance.era), ("生活水平", finance.living_standard),
                 ("当前现金", finance.cash), ("其他资产", finance.other_assets),
                 ("消费水平", finance.spending_level),
             )) + '</dl></section>' if finance else ''
@@ -74,6 +75,7 @@ main{{max-width:1080px;margin:auto;padding:32px}}header{{border-top:6px solid va
 <h1>{escape(card.name)}</h1><p>{escape(card.occupation)} · {card.age} 岁</p>{navigation}
 <p class="print-help">打印或保存 PDF：使用浏览器菜单中的“打印”（Ctrl+P）。离线人物卡无需联网即可打开。</p>
 <p class="hint">这是当前已保存人物数值的只读副本，不是完整存档，不能用于导入恢复。私密笔记、线索、剧情记录与 Keeper 秘密不会打包在此卡中。</p></header>
+{render_campaign_settings(card.campaign_settings)}
 <section><h2>当前状态</h2><dl class="stats">{stats}</dl><p>伤势与状态：{escape('、'.join(card.conditions) or '未记录异常状态')}</p>
 <p>Keeper 确认的理智后续：{escape(card.sanity_condition or '暂无已确认的疯狂状态')}</p></section>
 <section><h2>属性与检定</h2>{_checks(card.attributes)}</section>

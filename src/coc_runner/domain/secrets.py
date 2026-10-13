@@ -726,6 +726,7 @@ def filter_session_for_viewer(
         viewer_role=viewer_role,
         keeper_name=session.keeper_name,
         language_preference=session.language_preference,
+        campaign_settings=session.campaign_settings,
         scenario=session.scenario.model_copy(
             update={
                 "pressure_clock": session.scenario.pressure_clock if viewer_role == ViewerRole.KEEPER else None,

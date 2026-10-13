@@ -137,6 +137,7 @@ from coc_runner.api.routes.playtest_setup import (
     _playtest_scenario_templates,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
+from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.web_app_layout import (
     build_bounded_sequence_keeper_review_fixture,
@@ -9373,6 +9374,7 @@ def _render_setup_page(
                 />
               </label>
             </div>
+            {render_campaign_settings_form(values)}
             <fieldset>
               <legend>原创场景</legend>
               <div class="radio-grid">{template_cards}</div>
@@ -10715,7 +10717,7 @@ def _render_manual_investigator_creation_page(
                 <label>年龄
                   <input type="number" name="age" min="15" max="99" value="{escape(str(values.get('age') or ''), quote=True)}" required />
                 </label>
-                <label>时代
+                <label>人物卡规则参考（财务 / 技能建议）
                   <select name="era">{financial_era_options}</select>
                 </label>
                 <label>性别 / 称谓（可选）
@@ -12870,6 +12872,7 @@ def _render_session_overview_human_surface(
           </article>
         </div>
       </section>
+      {render_campaign_settings(snapshot.get('campaign_settings'))}
       <section id="session-table-party" class="surface">
         <div class="surface-header">
           <div>
@@ -21317,6 +21320,7 @@ def _render_keeper_workspace_page(
             "仅本地 · AI 草稿需人工审查 · 不自动写入正式状态 · 不自动调用 provider"
             "</div>"
         )
+        + render_campaign_settings(snapshot.get("campaign_settings"))
         + _notice_block(notice)
         + _detail_block(detail, heading="审稿未执行" if review_submission_failed else "加载失败")
         + render_keeper_review_working_copy(
@@ -25611,6 +25615,7 @@ def _render_investigator_workspace_page(
             "</div>"
         )
         + '<div id="investigator-live-reading">'
+        + render_campaign_settings(view.get("campaign_settings"))
         + completed_notice
         + _render_investigator_attendance_status(viewer_id=viewer_id, view=view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"))

@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
+from coc_runner.domain.campaign_settings import CampaignSettings
 from coc_runner.domain.combat import (
     compute_combat_build,
     format_melee_damage_profile,
@@ -61,6 +62,7 @@ class InvestigatorCardExport(BaseModel):
     state_version: int
     saved_at: datetime
     language_preference: str
+    campaign_settings: CampaignSettings | None = None
     name: str
     occupation: str
     age: int
@@ -149,6 +151,7 @@ def build_investigator_card_export(view: InvestigatorView) -> InvestigatorCardEx
     return InvestigatorCardExport(
         session_id=view.session_id, actor_id=person.actor_id, state_version=view.state_version,
         saved_at=view.updated_at, language_preference=view.language_preference.value,
+        campaign_settings=view.campaign_settings,
         name=character.name, occupation=character.occupation, age=character.age,
         attributes=[_check(label, getattr(attributes, name)) for name, label in ATTRIBUTE_LABELS.items()],
         hit_points=state.current_hit_points, max_hit_points=character.max_hit_points,

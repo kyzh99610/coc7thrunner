@@ -10,6 +10,8 @@ from pydantic import ValidationError
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import prepare_session_role_start
+from coc_runner.api.web_campaign_settings import render_campaign_settings_form
+from coc_runner.domain.campaign_settings import CampaignSettings
 from coc_runner.api.routes.playtest_shared import (
     _normalize_form_text,
     _read_form_payload,
@@ -312,6 +314,10 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     values["start_request_id"] = form.get("start_request_id", "")
     values["keeper_name"] = form.get("keeper_name", "")
     values["playtest_group"] = form.get("playtest_group", "")
+    # A legacy request with no settings remains unconfigured, never guessed.
+    for key in ("campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"):
+        if key in form:
+            values[key] = form[key]
     values["scenario_template"] = form.get(
         "scenario_template",
         values["scenario_template"],
@@ -389,6 +395,22 @@ def _build_playtest_setup_character(
 def _build_playtest_setup_request(
     form_values: dict[str, Any], *, scenario: ScenarioScaffold | None = None,
 ) -> SessionStartRequest:
+    campaign_settings = None
+    if any(key in form_values for key in (
+        "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed",
+    )):
+        if (form_values.get("campaign_settings_version") != "1"
+                or not form_values.get("campaign_era")
+                or not form_values.get("financial_reference")
+                or form_values.get("campaign_era_review_confirmed") != "true"):
+            raise ValueError(_build_playtest_setup_error_detail(
+                message="请选择故事时代与财务参考表，并由 Keeper 确认场景、职业、装备和知识背景已适配。",
+            ))
+        campaign_settings = CampaignSettings.model_validate({
+            "era": form_values["campaign_era"],
+            "financial_reference": form_values["financial_reference"],
+            "keeper_review_confirmed": True,
+        })
     scenario_template = str(form_values.get("scenario_template") or "whispering_guesthouse")
     template = _get_playtest_scenario_template(scenario_template)
     if template is None:
@@ -514,6 +536,7 @@ def _build_playtest_setup_request(
             ),
             "scenario": scenario if scenario is not None else template["builder"](),
             "participants": participants,
+            "campaign_settings": campaign_settings,
         }
     )
 
@@ -645,6 +668,7 @@ def _render_playtest_session_create_page(
             <input type="text" name="playtest_group" value="{escape(str(values.get('playtest_group') or ''))}" placeholder="例如：旅店线压力测试" />
           </label>
           <p class="help">可用来标识同一轮测试、同一批 session 或同一主题实验。</p>
+          {render_campaign_settings_form(values)}
           <fieldset>
             <legend>scenario_template</legend>
             <div class="attention-grid">

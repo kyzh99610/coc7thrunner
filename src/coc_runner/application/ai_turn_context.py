@@ -111,6 +111,9 @@ class AiTurnContextBuilder:
             "operator_snapshot_digest": _keeper_snapshot_digest(keeper_snapshot),
         }
         _include_npc_context(context_payload, view_payload)
+        if view_payload.get("campaign_settings") is not None:
+            role_scoped_projection_payload["campaign_settings"] = view_payload["campaign_settings"]
+            context_payload["campaign_settings"] = view_payload["campaign_settings"]
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.KEEPER.value,
@@ -160,6 +163,9 @@ class AiTurnContextBuilder:
             "recent_visible_timeline": recent_visible_timeline,
         }
         _include_npc_context(context_payload, view_payload)
+        if view_payload.get("campaign_settings") is not None:
+            role_scoped_projection_payload["campaign_settings"] = view_payload["campaign_settings"]
+            context_payload["campaign_settings"] = view_payload["campaign_settings"]
         fingerprint = stable_fingerprint(
             {
                 "role": AiTableRole.PLAYER.value,
