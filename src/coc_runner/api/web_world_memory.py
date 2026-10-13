@@ -112,7 +112,7 @@ def render_world_memory_cards(history: list[dict[str, Any]], *, limit: int) -> s
                 memory.get("final_world_time_reason") or "未记录公开说明"
             )
             world_time_summary = (
-                f"世界时间：{escape(archived_world_time)} · 前案本场累计 "
+                f"世界时间：{escape(archived_world_time)} · 前案累计记录 "
                 f"{escape(format_elapsed_minutes(int(memory.get('elapsed_minutes_total') or 0)))}"
                 f" · {escape(archived_time_reason)}"
             )

@@ -1,11 +1,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+
+from coc_runner.domain.canonical_state import WorldTimeState
 
 
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 MAX_KEEPER_TIME_ADVANCE_MINUTES = 7 * MINUTES_PER_DAY
+
+
+def continue_confirmed_campaign_time(
+    *, previous: WorldTimeState, initial: WorldTimeState, recorded_at: datetime, reason: str,
+) -> WorldTimeState:
+    """Carry confirmed chronology, not scene state or an invented inter-session interval."""
+    if not previous.clock_configured:
+        return initial.model_copy(deep=True)
+    return WorldTimeState.model_validate({
+        **initial.model_dump(),
+        "clock_configured": True,
+        "game_day": previous.game_day,
+        "minute_of_day": previous.minute_of_day,
+        "elapsed_minutes_total": previous.elapsed_minutes_total,
+        "last_advance_minutes": 0,
+        "clock_last_changed_at": recorded_at,
+        "last_advance_reason": reason,
+    })
 
 
 @dataclass(frozen=True, slots=True)

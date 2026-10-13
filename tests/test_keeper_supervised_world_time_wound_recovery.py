@@ -21,7 +21,6 @@ from tests.test_keeper_supervised_campaign_world_memory import (
 )
 from tests.test_keeper_supervised_campaign_world_time import (
     _activate,
-    _adopt,
     _advance_clock as _advance_campaign_clock,
     _initialize_clock as _initialize_campaign_clock,
 )
@@ -376,7 +375,7 @@ def test_npc_combat_damage_anchors_recovery_after_preinjury_time(
     assert advanced["world_time_state"]["elapsed_minutes_total"] == 2880
 
 
-def test_follow_up_adopts_clock_and_starts_a_fresh_recovery_cursor(
+def test_follow_up_continues_clock_and_preserves_recovery_cursor(
     client: TestClient,
 ) -> None:
     source_id = _start_source(client, participant_count=2)
@@ -413,20 +412,18 @@ def test_follow_up_adopts_clock_and_starts_a_fresh_recovery_cursor(
         source_after_injury["character_states"]["investigator-1"]["current_hit_points"]
     )
     active = _activate(client, child_id)
-    adopted = _adopt(client, child_id, source_session_id=source_id)
-    after_adoption = client.app.state.session_service.snapshot_session(child_id)
-    assert adopted["world_time_state"]["elapsed_minutes_total"] == 0
+    assert active["canonical_state"]["world_time_state"]["elapsed_minutes_total"] == 720
     assert (
-        after_adoption["character_states"]["investigator-1"][
+        active["character_states"]["investigator-1"][
             "wound_recovery_accounted_through_elapsed_minutes"
         ]
-        == 0
+        == 720
     )
 
     advanced = _advance_campaign_clock(
         client,
         child_id,
-        expected_state_version=adopted["state_version"],
+        expected_state_version=active["state_version"],
         elapsed_minutes=24 * 60,
         reason="前案后休养一日",
     )
@@ -441,7 +438,7 @@ def test_follow_up_adopts_clock_and_starts_a_fresh_recovery_cursor(
             use_world_clock=True,
         ),
     )
-    assert recovered.recovery.world_time_accounted_from_elapsed_minute == 0
-    assert recovered.recovery.world_time_accounted_through_elapsed_minute == 1440
+    assert recovered.recovery.world_time_accounted_from_elapsed_minute == 720
+    assert recovered.recovery.world_time_accounted_through_elapsed_minute == 2160
     assert recovered.recovery.hp_recovered == 1
-    assert active["canonical_state"]["world_time_state"]["clock_configured"] is False
+    assert active["canonical_state"]["world_time_state"]["clock_configured"] is True

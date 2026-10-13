@@ -13,7 +13,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 from tests.test_keeper_supervised_campaign_world_memory import (
     KEEPER_ID,
-    _follow_up,
+    _follow_up as _create_current_follow_up,
     _resolve,
     _start_source,
 )
@@ -21,6 +21,30 @@ from tests.test_keeper_supervised_campaign_world_memory import (
 
 def _snapshot(client: TestClient, session_id: str) -> dict:
     return client.app.state.session_service.snapshot_session(session_id)
+
+
+def _legacy_time_storage(client: TestClient, session_id: str) -> dict:
+    """Simulate importing a pre-v2 follow-up; new creations now carry campaign time."""
+    service = client.app.state.session_service
+    session = service.repository.get(session_id)
+    version = session.state_version
+    clock = session.canonical_state.world_time_state
+    clock.clock_configured = False
+    clock.game_day, clock.minute_of_day, clock.elapsed_minutes_total = 1, 0, 0
+    clock.last_advance_minutes = 0
+    clock.clock_last_changed_at = clock.last_advance_reason = None
+    for state in session.character_states.values():
+        state.wound_recovery_accounted_through_elapsed_minutes = None
+        state.magic_point_recovery_accounted_through_elapsed_minutes = None
+    session.continuity.carryover_policy = 'keeper-confirmed-character-sheet-carryover-v1'
+    session.state_version += 1
+    service.repository.save(session, expected_version=version, reason='synthetic_legacy_time_import')
+    return _snapshot(client, session_id)
+
+
+def _follow_up(client: TestClient, source: dict) -> dict:
+    child = _create_current_follow_up(client, source)
+    return _legacy_time_storage(client, child['session_id'])
 
 
 def _activate(client: TestClient, session_id: str) -> dict:
@@ -140,7 +164,7 @@ def _start_follow_up_with_scenario(
         },
     )
     assert response.status_code == 201, response.text
-    return _snapshot(client, response.json()["session_id"])
+    return _legacy_time_storage(client, response.json()["session_id"])
 
 
 def _without_recovery_cursors(state: dict) -> dict:
@@ -163,7 +187,7 @@ def _without_world_time(canonical_state: dict) -> dict:
     }
 
 
-def test_configured_closing_time_requires_keeper_adoption_and_is_public_safe(
+def test_legacy_configured_closing_time_requires_keeper_adoption_and_is_public_safe(
     client: TestClient,
 ) -> None:
     source_id = _start_source(client, participant_count=4)

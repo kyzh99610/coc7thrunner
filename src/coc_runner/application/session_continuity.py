@@ -38,7 +38,7 @@ from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
 
 
-FOLLOW_UP_CARRYOVER_POLICY = "keeper-confirmed-character-sheet-carryover-v1"
+FOLLOW_UP_CARRYOVER_POLICY = "keeper-confirmed-character-sheet-carryover-v2"
 FOLLOW_UP_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1.pdf · 5.11 经验奖励与幕间成长（PDF p79 / 印刷页71）"
 )
@@ -69,6 +69,7 @@ FOLLOW_UP_CARRIED_FIELDS = (
     "session.campaign_world_memory_history",
     "session.development_phase_history",
     "session.investigator_notebooks",
+    "session.confirmed_campaign_clock_and_recovery_cursors",
 )
 FOLLOW_UP_RESET_FIELDS = (
     "scenario_progress_and_clue_ownership",
@@ -77,7 +78,7 @@ FOLLOW_UP_RESET_FIELDS = (
     "pending_reviews_checks_and_damage",
     "temporary_fighting_maneuver_effects",
     "weapon_aimed_targets",
-    "world_time_recovery_cursor",
+    "scenario_local_clock_phase_and_transition_count",
     "canonical_world_state_and_behavior_memory",
 )
 
@@ -624,8 +625,6 @@ def build_follow_up_character_states(
                     *source_state.case_memory_history,
                     case_memory,
                 ],
-                "wound_recovery_accounted_through_elapsed_minutes": None,
-                "magic_point_recovery_accounted_through_elapsed_minutes": None,
                 "last_updated_at": current_time,
             },
         )

@@ -29,7 +29,7 @@ from coc_runner.api.web_keeper_review_copy import (
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
-from coc_runner.api.web_campaign_roster import parse_follow_up_roster, render_follow_up_roster
+from coc_runner.api.web_campaign_roster import parse_follow_up_roster, render_follow_up_roster, render_follow_up_time_notice
 from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
@@ -13824,7 +13824,7 @@ def _render_keeper_world_time_controls(
             adoption_html = f"""
               <section class="subsection keeper-campaign-time-adoption">
                 <h4>沿用前案结案时间</h4>
-                <p class="meta-line">{escape(str(latest_memory.get('scenario_title') or '前案'))} · {escape(archived_label)} · 前案本场累计 {escape(format_elapsed_minutes(int(latest_memory.get('elapsed_minutes_total') or 0)))}</p>
+                <p class="meta-line">{escape(str(latest_memory.get('scenario_title') or '前案'))} · {escape(archived_label)} · 前案累计记录 {escape(format_elapsed_minutes(int(latest_memory.get('elapsed_minutes_total') or 0)))}</p>
                 <p class="helper">只采纳结案时钟位置；当前 session 的 MP 恢复记账从 0 重新开始，不重复结算前案累计时间。</p>
                 <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/adopt-campaign">
                   <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
@@ -16940,13 +16940,15 @@ def _render_keeper_follow_up_session_controls(
             <select name="scenario_template" required>{options_html}</select>
           </label>
           {render_follow_up_roster(session, imported_cards=snapshot.get('follow_up_character_options') or [])}
-          <label class="checkbox-row"><input type="checkbox" name="carryover_confirmed" value="true" required /> 我已核对人物当前 HP / MP / SAN / Luck、成长、财务、物品、武器与持续伤势，并确认创建下一场。</label>
+          {render_follow_up_time_notice(session)}
+          <label class="checkbox-row"><input type="checkbox" name="carryover_confirmed" value="true" required /> 我已核对人物当前 HP / MP / SAN / Luck、成长、财务、物品、武器与持续伤势，以及已确认的游戏时间与恢复进度，并确认创建下一场。</label>
           <button class="button-button" type="submit"{disabled}>创建连续团子场次</button>
         </form>
         <details class="web-shell-advanced">
           <summary>携带 / 重置边界与来源</summary>
           <ul class="meta-list">
             <li>携带：人物私密资料、当前四项资源、成长后技能、财务、物品、弹药、长期伤势与恢复历史。</li>
+            <li>前案已设置时钟时，携带已确认的时刻与未结算的休养进度；不会自动经过时间、回血或恢复 MP，新加入角色不享有入团前的休养时间。</li>
             <li>重置：旧场线索归属、secret refs、瞄准目标、待处理检定/伤害、战斗/追逐、canonical world 与 AI behavior memory。</li>
             <li>父场次：<code>{escape(session_id)}</code> · version {escape(str(snapshot.get('state_version') or 0))}</li>
             <li>{escape(FOLLOW_UP_RULE_REFERENCE)}</li>

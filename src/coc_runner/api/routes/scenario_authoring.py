@@ -14,7 +14,7 @@ from coc_runner.api.dependencies import get_knowledge_service, get_session_servi
 from coc_runner.api.multipart_file_upload import read_single_multipart_file
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import prepare_session_role_start
-from coc_runner.api.web_campaign_roster import render_follow_up_roster
+from coc_runner.api.web_campaign_roster import render_follow_up_roster, render_follow_up_time_notice
 from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request, _normalize_playtest_setup_form_values,
     _playtest_investigator_profiles, _list_playtest_imported_character_options,
@@ -231,9 +231,11 @@ def render_editor(
         party_html = ('<h2 id="authoring-party">沿用队伍与人物卡</h2>'
                       '<p>人物当前资源、成长后技能、物品与各自私密案件记忆沿用原团；不会重建人物卡或替玩家行动。</p>'
                       + render_follow_up_roster(follow_up_source, imported_cards=cards, form_values=values)
+                      + render_follow_up_time_notice(follow_up_source)
                       + '<label class="checkbox-line"><input type="checkbox" name="carryover_confirmed" value="true" '
                       + ('checked' if values.get("carryover_confirmed") == "true" else '')
-                      + ' />我已核对人物当前状态、成长和队伍名单，确认携带至下一场。</label>')
+                      + ' />我已核对人物当前状态、成长、队伍名单及已确认的游戏时间与恢复进度，确认携带至下一场。</label>'
+                      + '<p>前案已设置时钟时，沿用已确认的时刻与未结算休养进度；不会自动经过时间或恢复资源，新角色不享有入团前的休养时间。</p>')
         confirmation = '我已审阅此原创后续案件的公开内容、隐藏真相、NPC 动机与核心线索备用路径，确认创建连续团下一场。'
         submit_label = "确认原创剧本并创建下一场"
         context = (f'<section class="surface"><h2>为《{escape(follow_up_source.scenario.title)}》编写后续案件</h2>'

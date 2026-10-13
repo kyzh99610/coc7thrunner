@@ -230,6 +230,7 @@ from coc_runner.domain.magic_point_recovery import (
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
+    continue_confirmed_campaign_time,
     format_elapsed_minutes,
     format_world_time,
     resolve_world_time_advance,
@@ -1532,6 +1533,21 @@ class SessionService:
                 session=session,
                 current_time=current_time,
             )
+            if source.canonical_state is not None:
+                session.canonical_state.world_time_state = continue_confirmed_campaign_time(
+                    previous=source.canonical_state.world_time_state,
+                    initial=session.canonical_state.world_time_state,
+                    recorded_at=current_time,
+                    reason=("沿用 Keeper 已确认的连续团时刻；未自动经过时间。"
+                            if effective_language == LanguagePreference.ZH_CN else
+                            "Continued Keeper-confirmed campaign time; no time elapsed automatically."),
+                )
+                if session.canonical_state.world_time_state.clock_configured:
+                    elapsed = session.canonical_state.world_time_state.elapsed_minutes_total
+                    for newcomer in request.new_participants:
+                        state = session.character_states[newcomer.actor_id]
+                        state.wound_recovery_accounted_through_elapsed_minutes = elapsed
+                        state.magic_point_recovery_accounted_through_elapsed_minutes = elapsed
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
             try:
                 self.repository.create(
