@@ -189,6 +189,11 @@ from coc_runner.application.investigator_creation import (
     parse_manual_weapon_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
+from coc_runner.api.web_character_rolls import (
+    apply_standard_roll_to_form,
+    render_standard_roll_section,
+)
+from coc_runner.domain.character_rolls import StandardInvestigatorRoll
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
     LocalLLMAssistantResult,
@@ -9411,6 +9416,8 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "residence",
     "hometown",
     "starting_luck",
+    "standard_roll_receipt",
+    "roll_replace_confirmed",
     "age_strength_loss",
     "age_constitution_loss",
     "age_dexterity_loss",
@@ -9621,6 +9628,10 @@ def _manual_investigator_form_values_from_source(
         "residence": draft.residence or "",
         "hometown": draft.hometown or "",
         "starting_luck": str(draft.starting_luck),
+        "standard_roll_receipt": (
+            draft.standard_roll_receipt.model_dump_json()
+            if draft.standard_roll_receipt is not None else ""
+        ),
         "age_strength_loss": "0",
         "age_constitution_loss": "0",
         "age_dexterity_loss": "0",
@@ -9925,7 +9936,9 @@ def _roll_age_d6() -> int:
     return randbelow(6) + 1
 
 
-def _apply_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
+def _apply_manual_investigator_age_adjustment(
+    values: dict[str, str], *, roll: Callable[[int], int] | None = None,
+) -> str:
     if values.get("age_adjustment_applied") == "confirmed":
         raise ValueError("年龄补正不可重复应用；请重新选择人物卡起点。")
     age = _parse_manual_investigator_integer(
@@ -9965,9 +9978,9 @@ def _apply_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
         size_loss=_parse_manual_investigator_integer(
             values, field_name="age_size_loss", label="SIZ 减点", minimum=0, maximum=99
         ),
-        roll_percentile=_roll_age_percentile,
-        roll_d10=_roll_age_d10,
-        roll_d6=_roll_age_d6,
+        roll_percentile=(lambda: roll(100)) if roll is not None else _roll_age_percentile,
+        roll_d10=(lambda: roll(10)) if roll is not None else _roll_age_d10,
+        roll_d6=(lambda: roll(6)) if roll is not None else _roll_age_d6,
     )
     original_skills_text = values.get("skills_text") or ""
     updated_allocations = rebase_age_derived_skill_allocations(
@@ -10089,6 +10102,10 @@ def _build_manual_investigator_draft_from_form(
         residence=str(values.get("residence") or ""),
         hometown=str(values.get("hometown") or ""),
         attributes=attributes,
+        standard_roll_receipt=(
+            StandardInvestigatorRoll.model_validate_json(values["standard_roll_receipt"])
+            if values.get("standard_roll_receipt") else None
+        ),
         starting_luck=_parse_manual_investigator_integer(
             values,
             field_name="starting_luck",
@@ -10703,6 +10720,7 @@ def _render_manual_investigator_creation_page(
                 </label>
               </div>
             </fieldset>
+            {render_standard_roll_section(values, is_edit=is_edit)}
             {age_assistant_html}
             <fieldset>
               <legend>技能与装备</legend>
@@ -28030,8 +28048,33 @@ async def web_app_create_manual_investigator(
     values = _normalize_manual_investigator_form_values(raw_form)
     intent = _normalize_form_text(raw_form.get("intent")) or "preview"
     try:
+        if intent == "use_manual_attributes":
+            values["standard_roll_receipt"] = ""
+            values["keeper_review_confirmed"] = ""
+            return _render_manual_investigator_creation_page(
+                form_values=values, notice="已改为手工填写；当前数值保留，保存前须重新核对。",
+            )
+        if intent == "roll_standard_attributes":
+            if values.get("roll_replace_confirmed") != "confirmed":
+                raise ValueError("请先确认替换当前属性与幸运，并清空职业 / 兴趣加点。")
+            if values.get("age_adjustment_applied") == "confirmed":
+                raise ValueError("请先撤销年龄补正，再生成属性草案。")
+            receipt = request.app.state.investigator_rolls.for_draft(values["creation_request_id"])
+            apply_standard_roll_to_form(values, receipt)
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                notice="属性草案已生成，尚未保存。请应用年龄补正、重新分配技能，再由 Keeper 核对定稿。",
+            )
+        if values.get("standard_roll_receipt"):
+            request.app.state.investigator_rolls.verify(
+                values["creation_request_id"], values["standard_roll_receipt"],
+            )
         if intent == "apply_age_adjustment":
-            notice = _apply_manual_investigator_age_adjustment(values)
+            notice = _apply_manual_investigator_age_adjustment(
+                values,
+                roll=(request.app.state.investigator_rolls.age_dice(values["creation_request_id"])
+                      if values.get("standard_roll_receipt") else None),
+            )
             for key in tuple(values):
                 if key.startswith("skill_row_"):
                     del values[key]
@@ -28080,6 +28123,11 @@ async def web_app_create_manual_investigator(
                     message="未知的人物创建操作；没有保存人物卡。",
                     field_name="intent",
                 )
+            )
+        if draft.standard_roll_receipt is not None and values.get("age_adjustment_applied") != "confirmed":
+            raise ValueError(
+                "标准掷骰草案尚未应用年龄补正；请先应用，"
+                "或明确改为手工填写后由 Keeper 裁定最终数值。"
             )
         result = knowledge_service.create_manual_investigator(draft)
         return RedirectResponse(
@@ -36525,6 +36573,8 @@ async def web_app_update_manual_investigator(
                     source_id=source_id,
                 )
             )
+        original = manual_investigator_draft_from_source(source).standard_roll_receipt
+        values["standard_roll_receipt"] = original.model_dump_json() if original is not None else ""
         if intent == "add_skill_rows":
             values["skill_grid_row_count"] = str(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)

@@ -30,6 +30,7 @@ from coc_runner.domain.character_creation import (
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
 )
+from coc_runner.domain.character_rolls import StandardInvestigatorRoll
 from coc_runner.domain.investigator_occupation_templates import (
     OccupationTemplateReview,
     review_occupation_template,
@@ -108,6 +109,7 @@ class ManualInvestigatorDraft(BaseModel):
     hometown: str | None = Field(default=None, max_length=120)
     attributes: CharacterAttributes
     starting_luck: int = Field(ge=0, le=99)
+    standard_roll_receipt: StandardInvestigatorRoll | None = None
     occupation_point_formula: OccupationPointFormula
     occupation_bonus_attribute: OccupationBonusAttribute | None = None
     occupation_credit_rating_minimum: int = Field(ge=0, le=99)
@@ -862,6 +864,10 @@ def manual_investigator_draft_from_source(
         hometown=extraction.hometown,
         attributes=CharacterAttributes.model_validate(extraction.core_stats),
         starting_luck=starting_luck,
+        standard_roll_receipt=(
+            StandardInvestigatorRoll.model_validate_json(metadata["standard_roll_receipt_json"])
+            if metadata.get("standard_roll_receipt_json") else None
+        ),
         occupation_point_formula=formula,
         occupation_bonus_attribute=bonus_attribute,
         occupation_credit_rating_minimum=credit_minimum,
@@ -883,9 +889,12 @@ def manual_investigator_source_id(creation_request_id: str) -> str:
 
 
 def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
+    excluded = {"keeper_review_confirmed"}
+    if draft.standard_roll_receipt is None:
+        excluded.add("standard_roll_receipt")
     payload = draft.model_dump(
         mode="json",
-        exclude={"keeper_review_confirmed"},
+        exclude=excluded,
     )
     serialized = json.dumps(
         payload,
@@ -1130,6 +1139,8 @@ def build_manual_investigator_source(
             "creation_origin": "manual_web_builder",
             "creation_status": "keeper_confirmed",
             "creation_fingerprint": fingerprint,
+            **({"standard_roll_receipt_json": draft.standard_roll_receipt.model_dump_json()}
+               if draft.standard_roll_receipt is not None else {}),
             "rules_reference": MANUAL_INVESTIGATOR_RULE_REFERENCE,
             "skill_point_rules_reference": (
                 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE

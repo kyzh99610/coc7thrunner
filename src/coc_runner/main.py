@@ -24,6 +24,7 @@ from coc_runner.application.dice_execution import (
     build_default_dice_style_subprocess_command,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
+from coc_runner.application.investigator_rolls import InvestigatorRollService
 from coc_runner.application.local_llm_service import (
     build_local_llm_service_from_settings,
 )
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runtime_settings
         )
         app.state.experimental_autonomous_session_loop_store = {}
+        app.state.investigator_rolls = InvestigatorRollService()
         app.state.enable_internal_ai_table_loop_api = (
             runtime_settings.enable_internal_ai_table_loop_api
         )
