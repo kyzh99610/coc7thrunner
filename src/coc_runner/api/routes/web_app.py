@@ -138,6 +138,7 @@ from coc_runner.api.routes.playtest_setup import (
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
+from coc_runner.api.web_setup_scenario_picker import render_setup_scenario_picker
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.web_app_layout import (
     build_bounded_sequence_keeper_review_fixture,
@@ -9153,12 +9154,6 @@ def _render_setup_page(
     ) or uuid4().hex
     values["start_request_id"] = start_request_id
     selected_template = str(values.get("scenario_template") or "whispering_guesthouse")
-    selected_template_meta = _get_playtest_scenario_template(
-        selected_template
-    ) or _playtest_scenario_templates()[0]
-    selected_template_badge = (
-        str(selected_template_meta["template_id"]) if demo_boot else "已选场景"
-    )
     group_name = _normalize_form_text(str(values.get("playtest_group") or ""))
     actions: list[tuple[str, str, str]] = [
         ("返回会话列表", "/app/sessions", "ghost"),
@@ -9170,26 +9165,9 @@ def _render_setup_page(
         actions.insert(1, ("返回当前分组", f"/app/groups/{quote(group_name)}", "ghost"))
     if demo_boot:
         actions.insert(0, ("普通 Setup", "/app/setup", "ghost"))
-    template_cards = "".join(
-        f"""
-        <label class="radio-card">
-          <input
-            type="radio"
-            name="scenario_template"
-            value="{escape(str(template['template_id']))}"
-            {"checked" if template['template_id'] == selected_template else ""}
-          />
-          <div>
-            <strong>{escape(str(template['title']))}</strong>
-            <p>{escape(str(template['summary']))}</p>
-            <p class="meta-line">
-              {escape(str(template['experience_hint']))}
-              · {escape(str(template['recommended_party']))}
-            </p>
-          </div>
-        </label>
-        """
-        for template in _playtest_scenario_templates()
+    scenario_picker = render_setup_scenario_picker(
+        _playtest_scenario_templates(), selected_template=selected_template,
+        show_identifiers=demo_boot,
     )
     investigator_names = list(values.get("investigator_names") or ["", "", "", ""])
     investigator_luck = list(
@@ -9375,22 +9353,7 @@ def _render_setup_page(
               </label>
             </div>
             {render_campaign_settings_form(values)}
-            <fieldset>
-              <legend>原创场景</legend>
-              <div class="radio-grid">{template_cards}</div>
-            </fieldset>
-            <article class="list-card">
-              <div class="list-head">
-                <h3>当前选择</h3>
-                <span class="tag">{escape(selected_template_badge)}</span>
-              </div>
-              <p><strong>{escape(str(selected_template_meta['title']))}</strong></p>
-              <p>{escape(str(selected_template_meta['summary']))}</p>
-              <p class="meta-line">
-                {escape(str(selected_template_meta['experience_hint']))}
-                · {escape(str(selected_template_meta['recommended_party']))}
-              </p>
-            </article>
+            {scenario_picker}
             <fieldset>
               <legend>调查员编成（1-4 人）</legend>
               <p class="helper">
