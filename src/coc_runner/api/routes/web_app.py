@@ -52,7 +52,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
     KeeperNpcDialogueResolutionRequest,
 )
-from coc_runner.application.check_prompt_workflow import pending_check_prompts
+from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
@@ -1315,6 +1315,9 @@ def _player_turn_status_payload(
         action for action in batch.source_actions if action.actor_id == viewer_id
     )
     return {
+        "combat_investigation_pending": bool(
+            unresolved_combat_check_sources(session).intersection(visible_action_ids)
+        ),
         "turn_token": build_player_turn_token(session),
         "blocked_rule_check_receipt_ids": [
             action.action_id for action in session.authoritative_actions
@@ -19051,7 +19054,7 @@ def _render_keeper_combat_controls(
         npc_action_controls = '<p class="meta-line">当前由调查员本人在其工作区决定行动；Keeper 可以等待或明确跳过该行动位。</p>'
     advance_controls = (
         ""
-        if pending_attack
+        if pending_attack or (snapshot.get("player_turn_status") or {}).get("combat_investigation_pending")
         else f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/advance">
           <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
@@ -19062,7 +19065,7 @@ def _render_keeper_combat_controls(
     )
     end_controls = (
         ""
-        if pending_attack
+        if pending_attack or (snapshot.get("player_turn_status") or {}).get("combat_investigation_pending")
         else f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/end">
           <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
@@ -19093,6 +19096,7 @@ def _render_keeper_combat_controls(
         {investigator_effect_controls_html}
         {distance_controls}
         {npc_action_controls}
+        {'<p class="feedback-panel">战斗中的其他行动仍待检定或 Keeper 裁定后果。先在“指定普通检定”处理，或取消尚未掷骰的预留；已经掷骰的行动仍需明确收束。</p>' if (snapshot.get('player_turn_status') or {}).get('combat_investigation_pending') else ''}
         {_render_keeper_combat_withdrawal(session_id=session_id, snapshot=snapshot, actor_id=current_actor_id, actor_name=current_actor_name) if current_actor_kind == CombatActorKind.INVESTIGATOR.value and not pending_attack and not combat_context.get('current_turn_action_recorded') else ''}
         {advance_controls}
         {end_controls}
@@ -24019,7 +24023,13 @@ def _render_investigator_supervised_combat_controls(
         )
     elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
         if combat.get("current_turn_action_recorded"):
-            action_html = '<p class="empty">你本回合的战斗行动已经结算，请等待 Keeper 推进行动顺序。</p>'
+            action_html = (
+                '<p class="empty">预留本次完整行动，请执行 Keeper 指定的检定，或等待 Keeper 取消请求。</p>'
+                if any((p.get("structured_action") or {}).get("combat_action_context")
+                       and (p.get("structured_action") or {}).get("target_actor_id") == viewer_id
+                       for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or [])
+                else '<p class="empty">你本回合的战斗行动已经结算，请等待 Keeper 推进行动顺序。本次完整行动已使用，若有调查后果仍需 Keeper 明确裁定。</p>'
+            )
         else:
             canonical_npcs = {
                 str(npc.get("npc_id") or ""): npc
@@ -24632,6 +24642,9 @@ def _fog_harbor_investigator_rule_check_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    combat = view.get("combat_context") or {}
+    if combat.get("status") == "active" and viewer_id in (combat.get("participant_actor_ids") or []):
+        return "战斗中的调查或操作先声明意图，等 Keeper 在你的行动位指定检定；使用“执行指定检定”，不要自行重复掷骰。"
     if any(p["structured_action"].get("target_actor_id") == viewer_id
            for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []):
         return "Keeper 已锁定检定，请使用“执行指定检定”，不要重复掷骰。"

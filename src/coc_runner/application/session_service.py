@@ -64,13 +64,18 @@ from coc_runner.domain.investigator_notebook import (
 )
 
 from coc_runner.application.check_prompt_workflow import (
-    CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt,
+    CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt, unresolved_combat_check_sources,
+)
+from coc_runner.domain.combat_investigation import (
+    combat_action_context, is_active_combat_participant, ordinary_combat_action_slot,
+    reject_unbound_combat_check,
 )
 from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, difficulty_label, meets_difficulty
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 
 import re
 from dataclasses import dataclass, replace
+from threading import RLock
 from datetime import datetime, timezone
 from html import escape as html_escape
 from random import randint
@@ -965,6 +970,7 @@ class SessionService:
         development_die_roller: Callable[[int], int] | None = None,
     ) -> None:
         self.repository = repository
+        self._ordinary_check_lock = RLock()
         self.knowledge_repository = knowledge_repository
         self.dice_execution_backend = dice_execution_backend
         self.canonical_state_service = canonical_state_service or CanonicalStateService()
@@ -4282,6 +4288,12 @@ class SessionService:
     def request_investigator_check(
         self, session_id: str, request: KeeperCheckPromptRequest,
     ) -> AuthoritativeAction:
+        with self._ordinary_check_lock:
+            return self._request_investigator_check(session_id, request)
+
+    def _request_investigator_check(
+        self, session_id: str, request: KeeperCheckPromptRequest,
+    ) -> AuthoritativeAction:
         language = self._resolve_language(request.language_preference)
         session = self._load_session(session_id, language=language)
         language = self._resolve_language(request.language_preference, session.language_preference)
@@ -4313,6 +4325,7 @@ class SessionService:
         value = int(scores.get(name) or 0)
         if value < 1:
             raise ValueError("check_prompt_unknown_or_zero_score")
+        combat_slot = ordinary_combat_action_slot(session, request.target_actor_id)
         label = name if request.check_kind == "skill" else self._attribute_check_label(name)
         threshold = difficulty_target(value, request.difficulty)
         now = datetime.now(timezone.utc)
@@ -4333,17 +4346,26 @@ class SessionService:
                 "bonus_dice": request.bonus_dice, "penalty_dice": request.penalty_dice,
                 "player_parameters_locked": True, "single_roll_required": True,
                 "requested_at_state_version": session.state_version + 1,
+                **({"combat_action_context": combat_slot} if combat_slot is not None else {}),
             }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=now,
         )
         self._append_authoritative_fact(session=session, authoritative_action=action,
                                         event_type=EventType.MANUAL_ACTION, current_time=now)
+        if combat_slot is not None:
+            session.combat_context.current_turn_action_recorded = True
         session.state_version += 1
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="keeper_check_requested", language=language)
         return action
 
     def cancel_investigator_check(
+        self, session_id: str, prompt_id: str, request: KeeperCheckPromptCancelRequest,
+    ) -> AuthoritativeAction:
+        with self._ordinary_check_lock:
+            return self._cancel_investigator_check(session_id, prompt_id, request)
+
+    def _cancel_investigator_check(
         self, session_id: str, prompt_id: str, request: KeeperCheckPromptCancelRequest,
     ) -> AuthoritativeAction:
         session = self._load_session(session_id, language=LanguagePreference.ZH_CN)
@@ -4355,13 +4377,21 @@ class SessionService:
         prompt = next((p for p in pending_check_prompts(session) if p.action_id == prompt_id), None)
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
+        combat_slot = prompt.structured_action.get("combat_action_context")
+        if combat_slot is not None:
+            combat = session.combat_context
+            if (combat is None or combat.status != CombatStatus.ACTIVE
+                    or combat_action_context(combat) != combat_slot or not combat.current_turn_action_recorded):
+                raise ConflictError("战斗行动位已改变，不能释放旧检定预留。")
+            combat.current_turn_action_recorded = False
         now = datetime.now(timezone.utc)
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=prompt.visibility_scope, visible_to=list(prompt.visible_to),
             text="Keeper 已取消检定请求；行动仍待裁定。" if language == LanguagePreference.ZH_CN else "Keeper cancelled the check request; the action awaits adjudication.",
-            structured_action={"type": CHECK_CANCEL, "check_prompt_action_id": prompt_id},
+            structured_action={"type": CHECK_CANCEL, "check_prompt_action_id": prompt_id,
+                               **({"combat_action_released": True} if combat_slot is not None else {})},
             effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=now,
         )
@@ -4382,14 +4412,23 @@ class SessionService:
             bonus_dice=request.bonus_dice, penalty_dice=request.penalty_dice, pushed=request.pushed,
         )
         if prompt is None:
+            reject_unbound_combat_check(session, request.actor_id)
             return value, {}
         if session.status != SessionStatus.ACTIVE or request.expected_state_version is None:
             raise ValueError("check_prompt_active_version_required")
         payload = prompt.structured_action
         if value != int(payload["target_value"]):
             raise ConflictError("check_prompt_score_changed")
+        combat_metadata: dict[str, Any] = {}
+        if payload.get("combat_action_context") is not None:
+            slot = ordinary_combat_action_slot(session, request.actor_id, reserved=True)
+            if slot is None or slot != payload["combat_action_context"]:
+                raise ConflictError("旧检定不属于当前战斗行动位，不能重复执行。")
+            combat_metadata = {"combat_action_context": slot, "combat_action_consumed": True}
+        elif is_active_combat_participant(session, request.actor_id):
+            raise ConflictError("此检定未预留当前战斗行动，请由 Keeper 取消旧请求后重新指定。")
         return value, {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
-                       "required_target": payload["required_target"]}
+                       "required_target": payload["required_target"], **combat_metadata}
 
     @staticmethod
     def _difficulty_result(result: DiceExecutionResult, metadata: dict[str, Any]) -> DiceExecutionResult:
@@ -4401,6 +4440,12 @@ class SessionService:
         self,
         session_id: str,
         request: InvestigatorSkillCheckRequest,
+    ) -> InvestigatorSkillCheckResponse:
+        with self._ordinary_check_lock:
+            return self._perform_investigator_skill_check(session_id, request)
+
+    def _perform_investigator_skill_check(
+        self, session_id: str, request: InvestigatorSkillCheckRequest,
     ) -> InvestigatorSkillCheckResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -4607,6 +4652,7 @@ class SessionService:
         try:
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError("combined_skill_prompt_session_not_active")
+            reject_unbound_combat_check(session, request.target_actor_id)
             self._require_no_active_development_phase(session, effective_language)
             participant = self._get_participant(
                 session,
@@ -5036,6 +5082,7 @@ class SessionService:
                         effective_language,
                     )
                 )
+            reject_unbound_combat_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             current_time = datetime.now(timezone.utc)
             prompt_action = None
@@ -5394,6 +5441,12 @@ class SessionService:
         self,
         session_id: str,
         request: InvestigatorAttributeCheckRequest,
+    ) -> InvestigatorAttributeCheckResponse:
+        with self._ordinary_check_lock:
+            return self._perform_investigator_attribute_check(session_id, request)
+
+    def _perform_investigator_attribute_check(
+        self, session_id: str, request: InvestigatorAttributeCheckRequest,
     ) -> InvestigatorAttributeCheckResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -5799,6 +5852,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("push_check_session_completed")
+            reject_unbound_combat_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             expected_version = self._resolve_mutation_expected_version(
                 session,
@@ -6731,6 +6785,7 @@ class SessionService:
             self._require_no_active_development_phase(session, effective_language)
             if request.expected_state_version is None:
                 raise ValueError("push_check_expected_version_required")
+            reject_unbound_combat_check(session, request.actor_id)
             authorization = require_pending_push_check_authorization(
                 session.authoritative_actions,
                 authorization_action_id=request.push_authorization_action_id,
@@ -6929,6 +6984,7 @@ class SessionService:
         try:
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError("opposed_check_prompt_session_not_active")
+            reject_unbound_combat_check(session, request.target_actor_id)
             self._require_no_active_development_phase(session, effective_language)
             participant = self._get_participant(
                 session,
@@ -7349,6 +7405,7 @@ class SessionService:
                 raise ValueError("opposed_check_prompt_human_investigator_required")
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError("opposed_check_prompt_session_not_active")
+            reject_unbound_combat_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             prompt_action = require_pending_opposed_check_prompt(
                 session.authoritative_actions,
@@ -7733,7 +7790,7 @@ class SessionService:
             self._get_participant(session, request.actor_id, language=error_language)
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("opposed_check_session_completed", effective_language))
-
+            reject_unbound_combat_check(session, request.actor_id)
             actor_label = request.actor_label.strip()
             opponent_label = request.opponent_label.strip()
             dice_result = self._execute_dice_check(
@@ -8066,6 +8123,8 @@ class SessionService:
                 raise ValueError(self._message("combat_context_session_not_active", effective_language))
             if session.combat_context.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
+            if unresolved_combat_check_sources(session):
+                raise ConflictError("战斗中的其他行动仍待检定或 Keeper 裁定后果；请先处理，或取消尚未掷骰的请求。")
             if session.combat_context.pending_npc_attack is not None:
                 raise ValueError(
                     "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"
@@ -8266,6 +8325,8 @@ class SessionService:
                 raise ValueError(self._message("combat_context_missing", effective_language))
             if combat.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
+            if unresolved_combat_check_sources(session):
+                raise ConflictError("战斗中的其他行动仍待检定或 Keeper 裁定后果，不能直接收尾。")
             if combat.pending_npc_attack is not None:
                 raise ValueError(
                     "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"

@@ -23,6 +23,8 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     hidden = (f'<input type="hidden" name="operator_id" value="{escape(str(snapshot.get("keeper_id") or ""), quote=True)}">'
               f'<input type="hidden" name="expected_state_version" value="{int(snapshot.get("state_version") or 0)}">')
     forms: list[str] = []
+    combat = snapshot.get("combat_context") or {}
+    combat_active = combat.get("status") == "active"
     for prompt in prompts:
         forms.append(f'<article class="list-card"><p>{escape(prompt["text"])}</p>'
                      f'<form method="post" action="{url}/{escape(prompt["action_id"], quote=True)}/cancel">'
@@ -30,6 +32,10 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     if snapshot.get("status") == "active":
         for source in turn.get("pending_actions") or []:
             if source["action_id"] in occupied:
+                continue
+            if (combat_active and source["actor_id"] in (combat.get("participant_actor_ids") or [])
+                    and (source["actor_id"] != combat.get("current_actor_id")
+                         or combat.get("current_turn_action_recorded"))):
                 continue
             actor = participants.get(source["actor_id"], {})
             char = actor.get("character") or {}
@@ -57,6 +63,8 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
               <button type="submit">锁定检定并交给调查员</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
             '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
+            + ('<h4>战斗中的其他行动</h4><p>调查、撬锁或临场操作同样需要行动位。仅为当前行动者锁定单项检定，预留本次完整行动；掷骰后先裁定声明的后果，再推进战斗。未掷骰前可取消预留。</p>'
+               if combat_active else '')
             + (''.join(forms) or '<p>当前没有可指定的待处理行动。</p>') + '</article>')
 
 
@@ -71,6 +79,7 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
         disabled = '' if (view.get("session_status") or view.get("status")) == "active" else ' disabled'
         parts.append(f'''<article class="list-card"><h3>Keeper 指定的检定</h3>
           <p>{escape(prompt["text"])}</p>
+          {'<p>预留本次完整行动：掷骰后无论成功或失败，本行动位均已使用。先等待 Keeper 裁定后果，再进入下一行动位；不会自动解锁线索、开门或造成伤害。</p>' if payload.get('combat_action_context') else ''}
           <p>奖励骰 {int(payload["bonus_dice"])} / 惩罚骰 {int(payload["penalty_dice"])}；不可自行降低难度或换技能。</p>
           <form method="post" action="{url}">
             <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
