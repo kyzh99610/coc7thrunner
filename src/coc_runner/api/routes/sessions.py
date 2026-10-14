@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -878,6 +880,24 @@ def resolve_keeper_group_skill_check(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=extract_error_detail(exc),
         ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/chase/no-roll-action",
+    response_model=PlayerActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_chase_no_roll_action(
+    session_id: str, request: KeeperChaseNoRollActionRequest,
+    service: SessionService = Depends(get_session_service),
+) -> PlayerActionResponse:
+    try:
+        return service.record_chase_no_roll_action(session_id, request)
+    except (LookupError, PermissionError, ConflictError, ValueError) as exc:
+        code = (status.HTTP_404_NOT_FOUND if isinstance(exc, LookupError) else
+                status.HTTP_403_FORBIDDEN if isinstance(exc, PermissionError) else
+                status.HTTP_409_CONFLICT if isinstance(exc, ConflictError) else status.HTTP_400_BAD_REQUEST)
+        raise HTTPException(status_code=code, detail=extract_error_detail(exc)) from exc
 
 
 @router.post(

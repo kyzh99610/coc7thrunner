@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest
+
 from coc_runner.application.investigator_card_export import build_investigator_card_export
 from coc_runner.api.web_investigator_card import render_investigator_card
 
@@ -65,6 +67,7 @@ from coc_runner.api.web_chase_quarry import render_keeper_quarry_turn, render_in
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
+    no_roll_chase_cost_copy,
 )
 from coc_runner.api.web_investigator_next_action import (
     render_active_investigator_next_action, render_investigator_lifecycle_next_action,
@@ -16385,6 +16388,7 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             lines=[
                 str(payload.get("message") or ""),
                 f"可见范围：{audience}",
+                no_roll_chase_cost_copy(structured),
                 f"state_version：{payload.get('state_version') or '—'}",
                 (
                     "已按 Keeper 确认完成剧情节点；NPC 位置和人物数值仍需分别裁定，没有调用 AI。"
@@ -24735,7 +24739,7 @@ def _fog_harbor_investigator_rule_check_block_reason(
             and chase.get('status') in {'setup', 'active', 'awaiting_keeper_resolution'}
             and viewer_id not in (chase.get('withdrawn_actor_ids') or [])
             and (chase.get('quarry_id') == viewer_id or any(e.get('actor_id') == viewer_id for e in chase.get('pursuers') or []))):
-        return "追逐中的其他操作先声明意图，等 Keeper 在你的行动位指定单项检定并预留 AP；不要免费重复掷骰。"
+        return "追逐中的其他操作先声明意图，等 Keeper 在你的行动位核对 AP。需要掷骰时指定单项检定并预留 AP；无需检定时由 Keeper 确认无骰操作；不要免费重复掷骰。"
     if any(p["structured_action"].get("target_actor_id") == viewer_id
            for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []):
         return "Keeper 已锁定检定，请使用“执行指定检定”，不要重复掷骰。"
@@ -25117,7 +25121,7 @@ def _render_investigator_turn_status(
             <p class="eyebrow">本轮回顾</p>
             <h3>Keeper 已确认你的行动结果</h3>
             <p>{escape(_excerpt(latest_manual_resolution.get('text'), limit=260))}</p>
-            <p class="helper">这段结果已明确关联你的上一条声明；现在可以进入下一轮。数值与状态只会通过单独规则控件改变。</p>
+            <p class="helper">{escape(no_roll_chase_cost_copy(latest_manual_resolution.get('structured_payload') or {}) or '这段结果已明确关联你的上一条声明；现在可以进入下一轮。数值与状态只会通过单独规则控件改变。')}</p>
           </article>
         """
     if latest_player is not None and player_time > result_time:
@@ -34229,6 +34233,36 @@ async def web_app_keeper_group_skill_check_resolution(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/chase/no-roll-action", response_class=HTMLResponse)
+async def web_app_chase_no_roll_action(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        scope = _normalize_form_text(form.get("visibility_scope")) or "public"
+        result = service.record_chase_no_roll_action(session_id, KeeperChaseNoRollActionRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            chase_id=_normalize_form_text(form.get("chase_id")) or "",
+            chase_action_point_cost=int(form.get("chase_action_point_cost") or 0),
+            source_player_action_ids=[_normalize_form_text(form.get("source_player_action_id")) or ""],
+            narration_text=_normalize_form_text(form.get("narration_text")) or "",
+            narration_confirmed=form.get("narration_confirmed") == "true",
+            visibility_scope=scope,
+            recipient_actor_id=_normalize_form_text(form.get("recipient_actor_id")) or None,
+            recipient_actor_ids=[str(key).removeprefix("narration_recipient__") for key, value in form.items()
+                                 if str(key).startswith("narration_recipient__") and value == "true"],
+            audience_expansion_confirmed=form.get("audience_expansion_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="keeper-narration-recorded",
+            fragment="keeper-check-requests", receipt_action_id=result.authoritative_action.action_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post(
