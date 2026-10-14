@@ -74,9 +74,17 @@ from coc_runner.domain.combat_arrival import plan_combat_arrival, next_available
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.domain.chase_investigation import (
-    ordinary_chase_action_slot, validate_chase_action_reservation, is_positioned_chase_participant,
+    ordinary_chase_action_slot, validate_chase_action_reservation, is_positioned_chase_participant, is_positioned_chase_quarry,
 )
-from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal
+from coc_runner.domain.chase_course import (
+    KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal,
+    KeeperChaseObstaclePlacementRequest, plan_chase_obstacle_placement,
+)
+from coc_runner.domain.chase_quarry import (
+    KeeperQuarryChaseActionRequest, InvestigatorQuarryChaseActionRequest,
+    validate_quarry_action, resolve_quarry_movement,
+)
+from coc_runner.domain.models import ChaseQuarryTurn
 from coc_runner.application.check_prompt_workflow import require_no_unresolved_chase_task, require_chase_task_roll_before_closure
 from coc_runner.domain.chase_participation import (
     active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
@@ -4456,7 +4464,7 @@ class SessionService:
             validate_chase_investigator(session, request.actor_id)
             validate_chase_action_reservation(session, request.actor_id, payload['chase_action_context'])
             combat_metadata.update(chase_action_context=payload['chase_action_context'], chase_action_consumed=True)
-        elif is_positioned_chase_participant(session, request.actor_id):
+        elif is_positioned_chase_participant(session, request.actor_id) or is_positioned_chase_quarry(session, request.actor_id):
             raise ConflictError("此检定未预留当前追逐 AP，请由 Keeper 取消旧请求后重新指定。")
         return value, {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
                        "required_target": payload["required_target"], **combat_metadata}
@@ -9915,6 +9923,26 @@ class SessionService:
                 None,
             )
             if next_actor_id == chase.quarry_id:
+                if chase.quarry_turn is not None:
+                    chase.current_turn_actor_id = chase.quarry_id
+                    return
+                remaining, debt = reset_chase_action_points(
+                    movement_actions_per_round=chase.quarry_movement_actions_per_round,
+                    delayed_movement_actions=chase.quarry_delayed_movement_actions,
+                )
+                needs_control = (chase.quarry_kind == ChaseQuarryKind.INVESTIGATOR
+                    or chase.quarry_delayed_movement_actions > 0
+                    or any(not o.removed and chase.quarry_position < o.position <= chase.quarry_position + remaining
+                           for o in chase.obstacles))
+                chase.quarry_delayed_movement_actions = debt
+                if remaining == 0:
+                    chase.acted_actor_ids.append(chase.quarry_id)
+                    continue
+                if needs_control:
+                    chase.quarry_turn = ChaseQuarryTurn(round_number=chase.round_number,
+                        movement_actions_remaining=remaining)
+                    chase.current_turn_actor_id = chase.quarry_id
+                    return
                 position_before = chase.quarry_position
                 chase.quarry_position += chase.quarry_movement_actions_per_round
                 chase.acted_actor_ids.append(chase.quarry_id)
@@ -9959,6 +9987,146 @@ class SessionService:
                 )
                 if entry.movement_actions_remaining == 0:
                     chase.acted_actor_ids.append(entry.actor_id)
+
+    def place_keeper_chase_obstacle(
+        self, session_id: str, request: KeeperChaseObstaclePlacementRequest,
+    ) -> SessionEvent:
+        with self._ordinary_check_lock:
+            language = self._resolve_language(request.language_preference)
+            session = self._load_session(session_id, language=language)
+            language = self._resolve_language(request.language_preference, session.language_preference)
+            self._authorize_operator(session, operator_id=request.operator_id, language=language)
+            self._require_no_active_development_phase(session, language)
+            expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+            require_no_unresolved_chase_task(session)
+            obstacle = plan_chase_obstacle_placement(session, request)
+            session.chase_context.obstacles.append(obstacle)
+            now = datetime.now(timezone.utc)
+            event = SessionEvent(event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER, **scene_event_audience(session),
+                text=f'Keeper 在追逐前方位置 {obstacle.position} 布置“{obstacle.label}”。',
+                structured_payload={'control_type': 'chase_obstacle_placed', 'chase_id': request.chase_id,
+                                    'obstacle': obstacle.model_dump(mode='json')},
+                is_authoritative=True, language_preference=language, created_at=now)
+            session.timeline.append(event)
+            self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id, subject_id=obstacle.obstacle_id, current_time=now,
+                details={'chase_action': 'place_obstacle', 'position': obstacle.position})
+            session.state_version += 1
+            session.updated_at = now
+            self._save_session(session, expected_version=expected, reason='keeper_chase_obstacle_placed', language=language)
+            return event
+
+    def perform_quarry_chase_action(
+        self, session_id: str, request: KeeperQuarryChaseActionRequest | InvestigatorQuarryChaseActionRequest,
+    ) -> SessionEvent:
+        with self._ordinary_check_lock:
+            language = self._resolve_language(request.language_preference)
+            session = self._load_session(session_id, language=language)
+            language = self._resolve_language(request.language_preference, session.language_preference)
+            expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+            if session.status != SessionStatus.ACTIVE or session.chase_context is None:
+                raise ConflictError('请先恢复当前追逐会话。')
+            self._require_no_active_development_phase(session, language)
+            require_no_unresolved_chase_task(session)
+            chase = session.chase_context
+            is_keeper = isinstance(request, KeeperQuarryChaseActionRequest)
+            if is_keeper:
+                self._authorize_operator(session, operator_id=request.operator_id, language=language)
+                if chase.quarry_kind != ChaseQuarryKind.NPC:
+                    raise PermissionError('被追逐者是真人调查员，必须由本人决定行动。')
+                runtime = session.canonical_state.npc_runtime.get(chase.quarry_id)
+                if runtime is not None and runtime.combat_status == NpcCombatStatus.DEFEATED:
+                    raise ValueError('目标已失去行动能力，请先由 Keeper 裁定追逐结果。')
+            else:
+                if chase.quarry_kind != ChaseQuarryKind.INVESTIGATOR or request.actor_id != chase.quarry_id:
+                    raise PermissionError('只有被追逐的调查员本人可以执行此行动。')
+                validate_chase_investigator(session, request.actor_id)
+            if (chase.pending_investigator_npc_melee_attack or chase.pending_investigator_npc_firearm_attack
+                    or any(s.pending_damage_context for s in session.character_states.values())):
+                raise ConflictError('请先完成待结算的攻击或伤害。')
+            obstacle = validate_quarry_action(chase, request)
+            target = None
+            dice = None
+            if obstacle is not None:
+                if is_keeper:
+                    if not request.value_verified or request.verified_target_value is None:
+                        raise ValueError('请按模组资料核对 NPC 检定值并明确确认。')
+                    target = request.verified_target_value
+                else:
+                    participant = self._get_participant(session, request.actor_id, language=language)
+                    if request.check_kind == 'skill':
+                        scores = self._current_skill_scores(participant, session.character_states[request.actor_id])
+                        target = scores.get(request.check_name)
+                    else:
+                        if request.check_name not in type(participant.character.attributes).model_fields:
+                            raise ValueError('请选择人物卡中实际存在的属性。')
+                        target = getattr(participant.character.attributes, request.check_name)
+                    if not isinstance(target, int) or target < 1:
+                        raise ValueError('这项技能或属性当前不可用。')
+                dice = self._execute_dice_check(session_id=session_id, actor_id=chase.quarry_id,
+                    check_kind=DiceCheckKind.SKILL if request.check_kind == 'skill' else DiceCheckKind.ATTRIBUTE,
+                    label=request.check_name, target_value=target, language=language,
+                    bonus_dice=request.cautious_action_points)
+            delay = int(roll_damage_expression('1d3')) if dice is not None and not chase_outcome_meets_difficulty(
+                dice.roll.outcome, obstacle.difficulty) else 0
+            record, debt = resolve_quarry_movement(chase, request, receipt_id=f'action-{uuid4().hex}',
+                obstacle=obstacle, roll=dice.roll if dice else None, target=target, delay=delay)
+            chase.quarry_position = record.position_after
+            chase.quarry_turn.movement_actions_remaining = record.movement_actions_remaining
+            chase.quarry_delayed_movement_actions = debt
+            chase.quarry_action_history.append(record)
+            self._update_positioned_chase_gap(chase)
+            if chase.current_gap >= chase.escape_threshold:
+                chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                chase.outcome_reason = 'gap_threshold'
+                chase.current_turn_actor_id = None
+                chase.quarry_turn = None
+            elif request.action_type == 'end_turn' or record.movement_actions_remaining == 0:
+                chase.acted_actor_ids.append(chase.quarry_id)
+                chase.quarry_turn = None
+                self._advance_positioned_chase_turn(chase)
+            now = datetime.now(timezone.utc)
+            summary = (f'{chase.quarry_name}结束本轮追逐行动，放弃剩余 {record.movement_actions_forfeited} AP。'
+                if request.action_type == 'end_turn' else
+                f'{chase.quarry_name}在追逐中前进 {record.moved_positions} 处，消耗 {record.movement_actions_spent} AP。')
+            public_summary = summary
+            if record.roll is not None:
+                summary += f' {request.check_name}检定 {record.roll.total}/{target}：'
+                summary += '达到要求。' if record.effective_success else f'未达到要求，延迟 {delay} AP；伤害仍由 Keeper 另行裁定。'
+                public_summary += ' 越障达到要求。' if record.effective_success else f' 越障未达到要求，延迟 {delay} AP；后果由 Keeper 裁定。'
+            audience = ({'visibility_scope': VisibilityScope.KP_ONLY, 'visible_to': []}
+                        if is_keeper else scene_event_audience(session))
+            action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR if is_keeper else AuthoritativeActionSource.HUMAN_PLAYER,
+                actor_id=request.operator_id if is_keeper else request.actor_id,
+                actor_type=ActorType.KEEPER if is_keeper else ActorType.INVESTIGATOR,
+                **audience, text=summary,
+                structured_action={'type': 'deterministic_quarry_chase_movement_receipt',
+                    'chase_id': chase.chase_id, 'check_kind': request.check_kind,
+                    'npc_value_verified_by_keeper': is_keeper and obstacle is not None,
+                    'narrative_consequence_applied': False, **record.model_dump(mode='json')},
+                effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None, language_preference=language, created_at=now)
+            action.action_id = record.receipt_action_id
+            event = self._append_authoritative_fact(session=session, authoritative_action=action,
+                event_type=EventType.MANUAL_ACTION if is_keeper else EventType.PLAYER_ACTION, current_time=now)
+            if is_keeper:
+                session.timeline.append(SessionEvent(event_type=EventType.MANUAL_ACTION,
+                    actor_id=request.operator_id, actor_type=ActorType.KEEPER, **scene_event_audience(session),
+                    text=public_summary, structured_payload={'type': 'quarry_chase_public_result',
+                        'chase_id': chase.chase_id, 'position_after': record.position_after,
+                        'movement_actions_spent': record.movement_actions_spent, 'delay_actions': delay},
+                    is_authoritative=True, language_preference=language, created_at=now))
+            if not is_keeper and dice is not None and request.check_kind == 'skill':
+                self._record_skill_development_mark(session=session, actor_id=request.actor_id,
+                    skill_name=request.check_name, skill_value=target, check_succeeded=bool(record.effective_success),
+                    bonus_dice=request.cautious_action_points, source_check_id=action.action_id, current_time=now)
+            session.state_version += 1
+            session.updated_at = now
+            self._save_session(session, expected_version=expected, reason='quarry_chase_action', language=language)
+            return event
 
     def remove_keeper_chase_obstacle(
         self, session_id: str, request: KeeperChaseObstacleRemovalRequest,
@@ -10174,6 +10342,7 @@ class SessionService:
                     chase.contact_actor_id = None
                     chase.round_number += 1
                     chase.max_rounds = max(chase.max_rounds, chase.round_number)
+                    chase.quarry_turn = None
                     chase.acted_actor_ids = []
                     for entry in chase.pursuers:
                         if not entry.qualified or entry.actor_id in chase.withdrawn_actor_ids:

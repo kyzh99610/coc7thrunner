@@ -58,8 +58,10 @@ from coc_runner.domain.models import (
 )
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
 from coc_runner.application.check_prompt_workflow import unresolved_chase_check_sources
-from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest
+from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest, KeeperChaseObstaclePlacementRequest
+from coc_runner.domain.chase_quarry import KeeperQuarryChaseActionRequest, InvestigatorQuarryChaseActionRequest
 from coc_runner.api.web_chase_course import chase_obstacle_summary, render_keeper_chase_course
+from coc_runner.api.web_chase_quarry import render_keeper_quarry_turn, render_investigator_quarry_turn, quarry_form_parameters
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
@@ -812,6 +814,10 @@ def _saved_gameplay_receipt(
             "message": "这次理智检定已保存。",
         }}
     elif kind == "chase_action":
+        if (action.get('source_type') == 'human_player' and action.get('actor_id') == actor_id
+                and structured.get('type') == 'deterministic_quarry_chase_movement_receipt'):
+            return {'kind': 'quarry_chase_action', 'payload': _saved_quarry_receipt_payload(
+                structured, message=str(action.get('text') or ''))}
         if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
                 or structured.get("type") not in {
                     DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
@@ -1027,13 +1033,28 @@ def _saved_wound_treatment_receipt(events: list[dict[str, Any]], *, event_id: st
     }}
 
 
+def _saved_quarry_receipt_payload(saved: dict[str, Any], *, message: str) -> dict[str, Any]:
+    keys = {'position_before', 'position_after', 'movement_actions_spent', 'movement_actions_remaining',
+            'movement_actions_forfeited', 'delay_actions', 'barrier_blocked', 'roll', 'skill_name', 'skill_value'}
+    return {**{key: saved.get(key) for key in keys}, 'message': message, 'historical_receipt': True}
+
+
 def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: str) -> dict[str, Any] | None:
     event = next((item for item in events if item.get("event_id") == event_id), None)
     if (event is None or event.get("event_type") != "manual_action"
-            or event.get("actor_type") != "keeper" or not event.get("is_authoritative")
-            or event.get("visibility_scope") != "kp_only"):
+            or event.get("actor_type") != "keeper" or not event.get("is_authoritative")):
         return None
     saved = event.get("structured_payload") or {}
+    if saved.get('control_type') == 'chase_obstacle_placed':
+        obstacle = saved.get('obstacle') or {}
+        return {'kind': 'chase_course_placement', 'payload': {
+            'message': event.get('text'), 'position': obstacle.get('position'), 'historical_receipt': True}}
+    if (saved.get('type') == 'deterministic_quarry_chase_movement_receipt'
+            and saved.get('source_type') == 'manual_operator'):
+        return {'kind': 'quarry_chase_action', 'payload': _saved_quarry_receipt_payload(
+            saved, message=str(event.get('text') or ''))}
+    if event.get('visibility_scope') != 'kp_only':
+        return None
     kind = saved.get("kind")
     if (saved.get("type") != "keeper_conflict_control_receipt"
             or kind not in {"combat_start", "combat_advance", "combat_end", "chase_start", "chase_stage", "chase_decision"}):
@@ -16023,11 +16044,28 @@ def _render_keeper_narrative_scaffolding(
         }
       </section>
     """
+def _render_quarry_chase_receipt(payload: dict[str, Any]) -> str:
+    roll = payload.get('roll') or {}
+    return _render_feedback_panel(title='目标追逐行动已保存', lines=[
+        '这是当时的行动回执；刷新只读取记录，不会重复移动或掷骰。', str(payload.get('message') or ''),
+        f"位置：{payload.get('position_before')} → {payload.get('position_after')}",
+        f"消耗 {payload.get('movement_actions_spent') or 0} AP · 剩余 {payload.get('movement_actions_remaining') or 0} AP · 放弃 {payload.get('movement_actions_forfeited') or 0} AP",
+        f"检定：{payload.get('skill_name') or '无'} · {roll.get('total') or '—'}/{payload.get('skill_value') or '—'}",
+        f"延迟 {payload.get('delay_actions') or 0} AP · 仍被障碍阻挡：{_bool_label(payload.get('barrier_blocked'))}",
+        '伤害和剧情后果仍需 Keeper 另行确认。',
+    ])
+
+
 def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str:
     if not action_result:
         return ""
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
+    if kind == 'quarry_chase_action':
+        return _render_quarry_chase_receipt(payload)
+    if kind == 'chase_course_placement':
+        return _render_feedback_panel(title='追逐场地已布置', lines=[
+            str(payload.get('message') or ''), '这是已保存的布置记录；刷新不会重复添加场地要素。'])
     if kind == "saved_wound_treatment":
         record = payload.get("record") or {}
         return _render_feedback_panel(title="已保存的伤势治疗回执", lines=[
@@ -19650,7 +19688,8 @@ def _render_keeper_chase_controls(
         <ul class="meta-list">{pursuer_lines}</ul>
         {stage_controls}
         {render_keeper_chase_course(session_id, snapshot)}
-        {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
+        {render_keeper_quarry_turn(session_id, snapshot)}
+        {('<p class="helper">NPC 目标按 DEX 顺序沿开阔路线前进；遇到场地要素停下由 Keeper 操作，真人目标由本人决定移动。追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
         {render_keeper_chase_exits(session_id, snapshot)}
@@ -19691,6 +19730,8 @@ def _render_investigator_chase_controls(
     escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
     rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
     positioned = rules_profile == ChaseRulesProfile.POSITIONED_COC7.value
+    if positioned and chase.get('quarry_id') == viewer_id:
+        return render_investigator_quarry_turn(session_id, view, participant)
     if positioned and (view.get('player_turn_status') or {}).get('chase_investigation_pending'):
         prompt_waiting = any((p.get('structured_action') or {}).get('chase_action_context')
                              for p in (view.get('player_turn_status') or {}).get('ordinary_check_prompts') or [])
@@ -22358,6 +22399,8 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         return ""
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
+    if kind == 'quarry_chase_action':
+        return _render_quarry_chase_receipt(payload)
     roll = payload.get("roll") or {}
     history_lines = (
         ["已保存的历史检定回执：以下是当时的检定记录；当前处理进度以本轮状态卡为准，刷新不会再次掷骰。"]
@@ -24681,7 +24724,7 @@ def _fog_harbor_investigator_rule_check_block_reason(
     if (chase.get('rules_profile') == 'positioned_coc7'
             and chase.get('status') in {'setup', 'active', 'awaiting_keeper_resolution'}
             and viewer_id not in (chase.get('withdrawn_actor_ids') or [])
-            and any(e.get('actor_id') == viewer_id for e in chase.get('pursuers') or [])):
+            and (chase.get('quarry_id') == viewer_id or any(e.get('actor_id') == viewer_id for e in chase.get('pursuers') or []))):
         return "追逐中的其他操作先声明意图，等 Keeper 在你的行动位指定单项检定并预留 AP；不要免费重复掷骰。"
     if any(p["structured_action"].get("target_actor_id") == viewer_id
            for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []):
@@ -33353,6 +33396,62 @@ async def web_app_keeper_chase_stage(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post('/sessions/{session_id}/keeper/chase/obstacle/place', response_class=HTMLResponse)
+async def web_app_keeper_chase_obstacle_place(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        event = service.place_keeper_chase_obstacle(session_id, KeeperChaseObstaclePlacementRequest(
+            operator_id=str(form.get('operator_id') or ''), expected_state_version=int(form.get('expected_state_version') or 0),
+            chase_id=str(form.get('chase_id') or ''), label=str(form.get('label') or ''),
+            position=int(form.get('position') or 0), kind=str(form.get('kind') or 'hazard'),
+            difficulty=str(form.get('difficulty') or 'regular'), placement_confirmed=form.get('placement_confirmed') == 'true'))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='conflict-control-recorded',
+                                  fragment='keeper-chase-control', receipt_event_id=event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.post('/sessions/{session_id}/keeper/chase/quarry/action', response_class=HTMLResponse)
+async def web_app_keeper_quarry_chase_action(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        event = service.perform_quarry_chase_action(session_id, KeeperQuarryChaseActionRequest(
+            **quarry_form_parameters(form, keeper=True), operator_id=str(form.get('operator_id') or ''),
+            verified_target_value=int(form['verified_target_value']) if form.get('verified_target_value') else None,
+            value_verified=form.get('value_verified') == 'true'))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='conflict-control-recorded',
+                                  fragment='keeper-chase-control', receipt_event_id=event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.post('/sessions/{session_id}/investigator/{viewer_id}/chase/quarry-action', response_class=HTMLResponse)
+async def web_app_investigator_quarry_chase_action(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        access = request.app.state.session_role_access
+        role = session_role_from_request(request, access, session_id)
+        if access.is_protected(session_id) and role != viewer_id:
+            raise PermissionError('被追逐的调查员必须本人决定行动；Keeper 可查看，但不能代替玩家移动。')
+        event = service.perform_quarry_chase_action(session_id, InvestigatorQuarryChaseActionRequest(
+            **quarry_form_parameters(form, keeper=False), actor_id=viewer_id))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/investigator/{viewer_id}', result='chase-action-recorded',
+                                  fragment='investigator-action-tools', receipt_action_id=event.structured_payload['authoritative_action_id'])
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/chase/obstacle/remove", response_class=HTMLResponse)

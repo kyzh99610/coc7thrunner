@@ -2824,6 +2824,11 @@ class ChaseFirearmConflictRecord(BaseModel):
         return self
 
 
+class ChaseQuarryTurn(BaseModel):
+    round_number: int = Field(ge=1, le=100)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+
+
 class ChaseContext(BaseModel):
     # Preserve legacy save/API keys: pursuers are the controlled investigators,
     # quarry is their opponent; direction defines which side is fleeing.
@@ -2842,6 +2847,11 @@ class ChaseContext(BaseModel):
     quarry_dexterity: int = Field(default=50, ge=1, le=99)
     quarry_position: int = Field(default=0, ge=0, le=1000)
     quarry_movement_actions_per_round: int = Field(default=1, ge=1, le=12)
+    quarry_turn: ChaseQuarryTurn | None = Field(default=None, exclude_if=lambda value: value is None)
+    quarry_delayed_movement_actions: int = Field(default=0, ge=0, le=20, exclude_if=lambda value: value == 0)
+    quarry_action_history: list[ChaseMovementRecord] = Field(
+        default_factory=list, max_length=1000, exclude_if=lambda value: not value,
+    )
     pursuers: list[ChasePursuerState] = Field(min_length=1, max_length=4)
     withdrawn_actor_ids: list[str] = Field(
         default_factory=list, max_length=4, exclude_if=lambda value: not value,
@@ -3137,6 +3147,18 @@ class ChaseContext(BaseModel):
         ):
             raise ValueError("quarry movement history must use the quarry action budget")
         obstacle_ids = [entry.obstacle_id for entry in self.obstacles]
+        if self.quarry_turn is not None:
+            if (self.quarry_turn.round_number != self.round_number
+                    or self.quarry_turn.movement_actions_remaining > self.quarry_movement_actions_per_round
+                    or self.rules_profile != ChaseRulesProfile.POSITIONED_COC7
+                    or (self.status == ChaseStatus.ACTIVE and self.current_turn_actor_id != self.quarry_id)):
+                raise ValueError('目标追逐行动位与当前轮次、行动者或 AP 不一致。')
+        quarry_receipts = [entry.receipt_action_id for entry in self.quarry_action_history]
+        if (len(quarry_receipts) != len(set(quarry_receipts))
+                or any(entry.actor_id != self.quarry_id or entry.round_number > self.round_number
+                       or entry.movement_actions_before > self.quarry_movement_actions_per_round
+                       for entry in self.quarry_action_history)):
+            raise ValueError('目标追逐回执与目标身份、轮次或行动点不一致。')
         if len(obstacle_ids) != len(set(obstacle_ids)):
             raise ValueError("chase obstacle ids must be unique")
         obstacle_cleared_actor_ids = {

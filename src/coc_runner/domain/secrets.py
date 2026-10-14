@@ -504,6 +504,18 @@ def _project_combat_context_for_viewer(
     return projected
 
 
+def _project_chase_context_for_viewer(chase: ChaseContext | None, viewer_role: ViewerRole) -> ChaseContext | None:
+    if chase is None:
+        return None
+    projected = chase.model_copy(deep=True)
+    if viewer_role != ViewerRole.KEEPER and chase.quarry_kind == 'npc':
+        projected.quarry_action_history = [record.model_copy(update={
+            'obstacle_id': None, 'obstacle_kind': None, 'skill_name': None,
+            'skill_value': None, 'roll': None, 'effective_success': None})
+                                          for record in projected.quarry_action_history]
+    return projected
+
+
 def filter_session_for_viewer(
     session: SessionState,
     *,
@@ -849,7 +861,7 @@ def filter_session_for_viewer(
             viewer_id=viewer_id,
             viewer_role=viewer_role,
         ),
-        chase_context=session.chase_context.model_copy(deep=True)
+        chase_context=_project_chase_context_for_viewer(session.chase_context, viewer_role)
         if session.chase_context is not None and can_observe_conflict(session.chase_context)
         else None,
         active_development_phase=active_development_phase,

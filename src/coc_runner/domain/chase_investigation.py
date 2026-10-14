@@ -29,6 +29,8 @@ def is_positioned_chase_participant(session: SessionState, actor_id: str) -> boo
 def ordinary_chase_action_slot(
     session: SessionState, actor_id: str, *, cost: int = 1,
 ) -> ChaseActionContext | None:
+    if is_positioned_chase_quarry(session, actor_id):
+        raise ValueError('被追逐的调查员请使用本人的脱身行动，不能免费执行普通检定。')
     if not is_positioned_chase_participant(session, actor_id):
         if cost != 1:
             raise ValueError("AP 消耗只用于当前定位式追逐参与者。")
@@ -70,6 +72,13 @@ def validate_chase_action_reservation(
         raise ConflictError("预留操作的轮次、位置或 AP 已改变，请先核对存档。")
 
 
+def is_positioned_chase_quarry(session: SessionState, actor_id: str) -> bool:
+    chase = session.chase_context
+    return bool(chase and chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                and chase.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION}
+                and chase.quarry_id == actor_id)
+
+
 def reject_unbound_chase_check(session: SessionState, actor_id: str) -> None:
-    if is_positioned_chase_participant(session, actor_id):
+    if is_positioned_chase_participant(session, actor_id) or is_positioned_chase_quarry(session, actor_id):
         raise ValueError("追逐中的其他操作需由 Keeper 在你的行动位指定单项检定并预留 AP；不能免费掷骰。")

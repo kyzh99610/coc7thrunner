@@ -35,6 +35,8 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
         for source in turn.get("pending_actions") or []:
             if source["action_id"] in occupied:
                 continue
+            if positioned and chase.get('quarry_id') == source['actor_id']:
+                continue
             chase_entry = next((e for e in chase.get('pursuers') or []
                                 if e.get('actor_id') == source['actor_id']
                                 and source['actor_id'] not in (chase.get('withdrawn_actor_ids') or [])), None)
