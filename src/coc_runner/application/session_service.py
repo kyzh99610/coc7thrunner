@@ -75,6 +75,7 @@ from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.domain.chase_investigation import (
     ordinary_chase_action_slot, validate_chase_action_reservation, is_positioned_chase_participant, is_positioned_chase_quarry,
+    chase_action_point_pool,
 )
 from coc_runner.domain.chase_course import (
     KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal,
@@ -4378,7 +4379,7 @@ class SessionService:
         if combat_slot is not None:
             session.combat_context.current_turn_action_recorded = True
         if chase_slot is not None:
-            chase_actor = next(e for e in session.chase_context.pursuers if e.actor_id == request.target_actor_id)
+            chase_actor = chase_action_point_pool(session.chase_context, request.target_actor_id)
             chase_actor.movement_actions_remaining = chase_slot['action_points_after']
         session.state_version += 1
         session.updated_at = now
@@ -4408,7 +4409,7 @@ class SessionService:
         if chase_slot is not None:
             target = prompt.structured_action['target_actor_id']
             validate_chase_action_reservation(session, target, chase_slot)
-            chase_actor = next(e for e in session.chase_context.pursuers if e.actor_id == target)
+            chase_actor = chase_action_point_pool(session.chase_context, target)
             chase_actor.movement_actions_remaining = chase_slot['action_points_before']
         if combat_slot is not None:
             combat = session.combat_context

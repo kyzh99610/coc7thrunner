@@ -42,6 +42,21 @@ def _render_quarry_turn(session_id: str, snapshot: dict[str, Any], *, keeper: bo
         '<p>一次最多处理一个场地要素。失败按险境／障碍规则处理位置与 1D3 AP 延迟；伤害与剧情后果仍由 Keeper 另行确认。不能孤注一掷。</p>']
     if (snapshot.get('session_status') or snapshot.get('status')) != 'active':
         return ''.join(parts) + '<p>请先恢复进行中的会话。</p></section>'
+    if not keeper:
+        parts.append('<p>也可先声明调查、交涉或开锁，由 Keeper 指定检定并预留 AP；不会免费掷骰或自动开门。</p>'
+                     '<a href="#investigator-free-action">声明其他追逐操作</a>')
+        task = snapshot.get('player_turn_status') or {}
+        if task.get('chase_investigation_pending'):
+            waiting = any((p.get('structured_action') or {}).get('chase_action_context')
+                          for p in task.get('ordinary_check_prompts') or [])
+            parts.append('<p>操作已预留 AP，请执行指定检定，再等待 Keeper 裁定后果。</p><a href="#investigator-requested-checks">查看指定检定</a>'
+                         if waiting else '<p>检定已经完成，本次操作 AP 已消耗；等待 Keeper 裁定后果，不要重复掷骰。</p>')
+            return ''.join(parts) + '<p>确认前不能继续移动或结束本轮。</p></section>'
+    if remaining == 0:
+        return ''.join(parts) + (f'<p>本轮 AP 已用完；结束行动后才轮到下一位。</p>'
+            f'<form method="post" action="{escape(url, quote=True)}">{hidden}'
+            '<input type="hidden" name="action_type" value="end_turn"><input type="hidden" name="positions_to_move" value="0">'
+            '<button type="submit">完成操作，结束本轮追逐行动</button></form></section>')
     if obstacles:
         o = obstacles[0]
         parts.append(f'<p>前方：{escape(o["label"])} · 位置 {int(o["position"])} · {escape(o["kind"])} · {escape(o["difficulty"])}</p>')

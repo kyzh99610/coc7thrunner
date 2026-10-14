@@ -720,6 +720,12 @@ def _demo_loop_redirect(
     return RedirectResponse(url=location, status_code=status.HTTP_303_SEE_OTHER)
 
 
+def _require_investigator_self_role(request: Request, session_id: str, viewer_id: str) -> None:
+    access = request.app.state.session_role_access
+    if access.is_protected(session_id) and session_role_from_request(request, access, session_id) != viewer_id:
+        raise PermissionError('被追逐的调查员必须本人确认行动；Keeper 可指定检定，但不能代替玩家执行。')
+
+
 _INVESTIGATOR_RECEIPT_KINDS = {
     "action-submitted": "player_action", "rule-check-recorded": "rule_check",
     "san-check-resolved": "san_check", "chase-action-recorded": "chase_action",
@@ -768,6 +774,8 @@ def _saved_gameplay_receipt(
             f"{check_kind}_name": structured.get("check_label"),
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
+            **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed')
+               if key in structured},
         }}
     elif kind in {"luck_spend", "pushed_check", "push_check_request"}:
         expected_type = {
@@ -22426,6 +22434,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"成功：{_bool_label(payload.get('success'))}",
+                required_difficulty_copy(payload).lstrip('；'),
             ],
         )
     if kind == "combined_skill_check":
@@ -22520,6 +22529,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"属性：{payload.get('attribute_name') or '—'} / {payload.get('attribute_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"成功：{_bool_label(payload.get('success'))}",
+                required_difficulty_copy(payload).lstrip('；'),
             ],
         )
     if kind == "chase_action":
@@ -33441,10 +33451,7 @@ async def web_app_investigator_quarry_chase_action(
 ) -> Response:
     form = await _read_form_payload(request)
     try:
-        access = request.app.state.session_role_access
-        role = session_role_from_request(request, access, session_id)
-        if access.is_protected(session_id) and role != viewer_id:
-            raise PermissionError('被追逐的调查员必须本人决定行动；Keeper 可查看，但不能代替玩家移动。')
+        _require_investigator_self_role(request, session_id, viewer_id)
         event = service.perform_quarry_chase_action(session_id, InvestigatorQuarryChaseActionRequest(
             **quarry_form_parameters(form, keeper=False), actor_id=viewer_id))
         return _demo_loop_redirect(f'/app/sessions/{session_id}/investigator/{viewer_id}', result='chase-action-recorded',
@@ -35379,6 +35386,9 @@ async def web_app_investigator_requested_check(
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         payload = prompt.structured_action
+        if (payload.get('chase_action_context') and session.chase_context is not None
+                and session.chase_context.quarry_id == viewer_id):
+            _require_investigator_self_role(request, session_id, viewer_id)
         params = dict(actor_id=viewer_id, check_prompt_action_id=prompt.action_id,
                       source_player_action_id=payload["source_player_action_id"],
                       expected_state_version=session.state_version,
