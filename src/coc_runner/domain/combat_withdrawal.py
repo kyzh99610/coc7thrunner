@@ -4,6 +4,7 @@ from datetime import datetime
 
 from coc_runner.domain.combat import CombatActorKind, CombatEndReason, CombatStatus, FightingManeuverEffect
 from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene
+from coc_runner.domain.combat_arrival import next_available_combat_actor
 from coc_runner.domain.models import (
     CombatContext, ParticipantAttendanceStatus, ParticipantKind, SessionState,
 )
@@ -77,6 +78,11 @@ def plan_combat_withdrawal(
                                                              fact.second_target_actor_id))],
         forfeited_action_counts={actor: count for actor, count in combat.forfeited_action_counts.items()
                                  if actor not in departing_ids},
+        action_available_from_round={actor: number for actor, number in combat.action_available_from_round.items()
+                                     if actor not in departing_ids},
+        departed_action_debts={**combat.departed_action_debts,
+                              **{actor: combat.forfeited_action_counts[actor] for actor in departing_ids
+                                 if actor in combat.forfeited_action_counts}},
         current_turn_action_recorded=False,
         manual_tie_break_required=len({item.dexterity for item in remaining}) != len(remaining),
     )
@@ -95,6 +101,8 @@ def plan_combat_withdrawal(
         candidate = combat.turn_order[absolute % count]
         if candidate.actor_id not in remaining_ids:
             continue
+        if combat.round_number + absolute // count < combat.action_available_from_round.get(candidate.actor_id, 1):
+            continue
         if candidate.actor_kind == CombatActorKind.NPC:
             runtime = session.canonical_state.npc_runtime.get(candidate.actor_id) if session.canonical_state else None
             if runtime is None or runtime.combat_status.value == "defeated":
@@ -111,9 +119,10 @@ def plan_combat_withdrawal(
                     del forfeits[candidate.actor_id]
                 continue
         index = next(i for i, item in enumerate(remaining) if item.actor_id == candidate.actor_id)
+        round_number = combat.round_number + absolute // count
         data.update(current_turn_index=index, current_actor_id=candidate.actor_id,
-                    next_actor_id=remaining[(index + 1) % len(remaining)].actor_id if len(remaining) > 1 else None,
-                    round_number=combat.round_number + absolute // count)
+                    next_actor_id=next_available_combat_actor(remaining, index, round_number, data['action_available_from_round']),
+                    round_number=round_number)
         return CombatContext.model_validate(data), skipped
     raise ValueError("战斗中没有仍可行动的角色；请由 Keeper 处理战斗收尾。")
 

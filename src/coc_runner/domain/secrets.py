@@ -473,6 +473,8 @@ def _project_combat_context_for_viewer(
         return None
 
     projected = combat_context.model_copy(deep=True)
+    if viewer_role == ViewerRole.INVESTIGATOR:
+        projected.departed_action_debts = {}
     pending_attack = projected.pending_npc_attack
     if (
         viewer_role != ViewerRole.INVESTIGATOR
@@ -782,6 +784,12 @@ def filter_session_for_viewer(
                         )
                         for scene in visible_scenes
                     ]
+                ),
+                "start_scene_id": (
+                    session.scenario.start_scene_id
+                    if viewer_role == ViewerRole.KEEPER
+                    or session.scenario.start_scene_id in {scene.scene_id for scene in visible_scenes}
+                    else None
                 ),
                 "npcs": session.scenario.npcs if viewer_role == ViewerRole.KEEPER else [],
                 "conclusions": (

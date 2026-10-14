@@ -37,6 +37,8 @@ from coc_runner.api.web_san_int import render_investigator_san_int, render_keepe
 
 from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene, player_declaration_audience
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
+from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
+from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
@@ -19096,6 +19098,7 @@ def _render_keeper_combat_controls(
         {investigator_effect_controls_html}
         {distance_controls}
         {npc_action_controls}
+        {render_keeper_combat_arrivals(session_id, snapshot)}
         {'<p class="feedback-panel">战斗中的其他行动仍待检定或 Keeper 裁定后果。先在“指定普通检定”处理，或取消尚未掷骰的预留；已经掷骰的行动仍需明确收束。</p>' if (snapshot.get('player_turn_status') or {}).get('combat_investigation_pending') else ''}
         {_render_keeper_combat_withdrawal(session_id=session_id, snapshot=snapshot, actor_id=current_actor_id, actor_name=current_actor_name) if current_actor_kind == CombatActorKind.INVESTIGATOR.value and not pending_attack and not combat_context.get('current_turn_action_recorded') else ''}
         {advance_controls}
@@ -23671,6 +23674,9 @@ def _render_investigator_supervised_combat_controls(
         if own_effect_items
         else ""
     )
+    available_round = (combat.get("action_available_from_round") or {}).get(viewer_id, 1)
+    if combat_status == CombatStatus.ACTIVE.value and available_round > int(combat.get('round_number') or 1):
+        own_effects_html += f'<p class="feedback-panel">你已到达战斗现场；从第 {int(available_round)} 轮起按顺序行动。现在仍可在受到攻击时自行选择防御，不会补发离场期间的事件。</p>'
     if session_status == SessionStatus.COMPLETED.value:
         return (
             rules_copy
@@ -33170,6 +33176,38 @@ async def web_app_keeper_combat_withdraw(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=detail, status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/combat/arrive", response_class=HTMLResponse)
+async def web_app_keeper_combat_arrival(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        event = service.arrive_keeper_combat_investigator(session_id, KeeperCombatArrivalRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            actor_ids=[_normalize_form_text(form.get("actor_id")) or ""],
+            target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
+            reason=_normalize_form_text(form.get("reason")) or "",
+            arrival_timing=_normalize_form_text(form.get("arrival_timing")) or "next_round",
+            tie_order_confirmed=form.get("tie_order_confirmed") == "true",
+            tie_before_actor_id=_normalize_form_text(form.get("tie_before_actor_id")) or None,
+            npc_introductions_confirmed=form.get("npc_introductions_confirmed") == "true",
+            npc_distance_feet={key.removeprefix("arrival_npc_distance__"): int(value)
+                               for key, value in form.items() if key.startswith("arrival_npc_distance__")},
+            public_title=_normalize_form_text(form.get("public_title")) or None,
+            public_summary=_normalize_form_text(form.get("public_summary")) or None,
+            source_player_action_ids=_selected_player_turn_resolution_source_ids(form),
+            transition_confirmed=form.get("transition_confirmed") == "true",
+            keeper_override_confirmed=form.get("keeper_override_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="conflict-control-recorded",
+                                   fragment="keeper-combat-arrivals", receipt_event_id=event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/chase/start", response_class=HTMLResponse)

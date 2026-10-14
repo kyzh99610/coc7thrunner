@@ -70,6 +70,8 @@ from coc_runner.domain.combat_investigation import (
     combat_action_context, is_active_combat_participant, ordinary_combat_action_slot,
     reject_unbound_combat_check,
 )
+from coc_runner.domain.combat_arrival import plan_combat_arrival, next_available_combat_actor
+from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, difficulty_label, meets_difficulty
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 
@@ -8180,6 +8182,8 @@ class SessionService:
                 ),
                 sweep_transition_facts=current_context.sweep_transition_facts,
                 forfeited_action_counts=forfeited_action_counts,
+                action_available_from_round=current_context.action_available_from_round,
+                departed_action_debts=current_context.departed_action_debts,
             )
             if skipped_actor_ids:
                 skipped_names = [
@@ -19835,6 +19839,87 @@ class SessionService:
         )
         return event
 
+    def arrive_keeper_combat_investigator(
+        self, session_id: str, request: KeeperCombatArrivalRequest,
+    ) -> SessionEvent:
+        with self._ordinary_check_lock:
+            return self._arrive_keeper_combat_investigator(session_id, request)
+
+    def _arrive_keeper_combat_investigator(
+        self, session_id: str, request: KeeperCombatArrivalRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        language = self._resolve_language(request.language_preference, session.language_preference)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._require_no_active_development_phase(session, language)
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if unresolved_combat_check_sources(session):
+            raise ConflictError("当前战斗中的调查行动仍待裁定，请先收束再确认增援。")
+        pending = self._validate_investigator_movement_sources(session, request)
+        combat = plan_combat_arrival(session, request)
+        actor_id = request.actor_ids[0]
+        participant = self._get_participant(session, actor_id, language=language)
+        origin = investigator_scene(session, actor_id)
+        if origin.scene_id == request.target_scene_id:
+            locations = {p.actor_id: investigator_scene(session, p.actor_id) for p in session.participants}
+        else:
+            locations = plan_investigator_locations(
+                session, actor_ids=(actor_id,), target_scene_id=request.target_scene_id,
+                visible_title=request.public_title, visible_summary=request.public_summary,
+                keeper_override_confirmed=request.keeper_override_confirmed,
+            )
+        prior_witnesses = list(investigators_at_scene(session))
+        current_time = datetime.now(timezone.utc)
+        session.investigator_scenes = locations
+        session.combat_context = combat
+        self._clear_character_firearm_aim(session.character_states[actor_id])
+        if request.npc_introductions_confirmed:
+            for npc_id in combat.selected_npc_ids:
+                runtime = session.canonical_state.npc_runtime[npc_id]
+                if runtime.known_to_investigators and runtime.visibility_scope == CanonicalVisibilityScope.PUBLIC:
+                    continue
+                known = list(runtime.visible_to) if runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else prior_witnesses
+                runtime.known_to_investigators = True
+                runtime.visibility_scope = CanonicalVisibilityScope.SHARED_SUBSET
+                runtime.visible_to = list(dict.fromkeys([*known, actor_id]))
+        first_round = combat.action_available_from_round[actor_id]
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            **scene_event_audience(session),
+            text=f"Keeper 确认{participant.display_name}抵达现场并加入战斗；从第 {first_round} 轮的已确认行动位起行动。",
+            structured_payload={"control_type": "combat_investigator_arrival", "actor_id": actor_id,
+                                "round_number": combat.round_number, "first_action_round": first_round},
+            is_authoritative=True, language_preference=language, created_at=current_time,
+        ))
+        destination = locations[actor_id]
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
+            text=f"你已抵达{destination.title}。{destination.summary} {request.reason} 从第 {first_round} 轮起按确认的顺序参与战斗；不会补发离场期间的事件。",
+            structured_payload={"type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+                                "control_type": "combat_reinforcement_arrival",
+                                "actor_id": actor_id, "first_action_round": first_round,
+                                "resolves_player_actions": bool(request.source_player_action_ids),
+                                "source_player_action_ids": list(request.source_player_action_ids),
+                                "source_actor_ids": [pending[source].actor_id for source in request.source_player_action_ids]},
+            is_authoritative=True, language_preference=language, created_at=current_time,
+        )
+        session.timeline.append(event)
+        self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=actor_id, current_time=current_time,
+            details={"control_type": "combat_investigator_arrival", "actor_id": actor_id,
+                     "from_scene_id": origin.scene_id, "target_scene_id": request.target_scene_id,
+                     "first_action_round": first_round, "arrival_timing": request.arrival_timing,
+                     "tie_before_actor_id": request.tie_before_actor_id,
+                     "npc_introductions_confirmed": request.npc_introductions_confirmed,
+                     "source_player_action_ids": list(request.source_player_action_ids)})
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(session, expected_version=expected, reason="keeper_combat_investigator_arrival",
+                           language=language, observe_npcs=True)
+        return event
+
     def focus_keeper_investigator_scene(
         self, session_id: str, request: KeeperSceneFocusRequest,
     ) -> None:
@@ -29149,11 +29234,12 @@ class SessionService:
         participant_npc_distance_feet: dict[str, dict[str, int]] | None = None,
         sweep_transition_facts: list[CombatSweepTransitionFact] | None = None,
         forfeited_action_counts: dict[str, int] | None = None,
+        action_available_from_round: dict[str, int] | None = None,
+        departed_action_debts: dict[str, int] | None = None,
     ) -> CombatContext:
         if not turn_order:
             raise ValueError("combat turn order must not be empty")
         normalized_index = current_turn_index % len(turn_order)
-        next_index = (normalized_index + 1) % len(turn_order)
         dexterity_values = [entry.dexterity for entry in turn_order]
         manual_tie_break_required = len(dexterity_values) != len(set(dexterity_values))
         return CombatContext(
@@ -29174,10 +29260,12 @@ class SessionService:
             current_turn_index=normalized_index,
             round_number=round_number,
             current_actor_id=turn_order[normalized_index].actor_id,
-            next_actor_id=turn_order[next_index].actor_id if len(turn_order) > 1 else None,
+            next_actor_id=next_available_combat_actor(turn_order, normalized_index, round_number, action_available_from_round or {}),
             manual_tie_break_required=manual_tie_break_required,
             current_turn_action_recorded=False,
             forfeited_action_counts=dict(forfeited_action_counts or {}),
+            action_available_from_round=dict(action_available_from_round or {}),
+            departed_action_debts=dict(departed_action_debts or {}),
             started_at=started_at,
         )
 
@@ -29267,6 +29355,9 @@ class SessionService:
             absolute_index = combat_context.current_turn_index + offset
             candidate_index = absolute_index % count
             entry = combat_context.turn_order[candidate_index]
+            if (combat_context.round_number + absolute_index // count
+                    < combat_context.action_available_from_round.get(entry.actor_id, 1)):
+                continue
             if entry.actor_kind == CombatActorKind.NPC:
                 runtime = (
                     session.canonical_state.npc_runtime.get(entry.actor_id)

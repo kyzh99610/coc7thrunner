@@ -2338,6 +2338,12 @@ class CombatContext(BaseModel):
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
     current_turn_action_recorded: bool = False
+    action_available_from_round: dict[str, int] = Field(
+        default_factory=dict, max_length=8, exclude_if=lambda value: not value,
+    )
+    departed_action_debts: dict[str, int] = Field(
+        default_factory=dict, max_length=8, exclude_if=lambda value: not value,
+    )
     forfeited_action_counts: dict[str, int] = Field(
         default_factory=dict,
         exclude_if=lambda value: not value,
@@ -2432,6 +2438,16 @@ class CombatContext(BaseModel):
         ):
             raise ValueError("combat distances must be between 0 and 12000 feet")
         participant_ids = set(self.participant_actor_ids)
+        if any(not actor.strip() or actor in participant_ids or actor in self.selected_npc_ids
+               or not 1 <= count <= 20 for actor, count in self.departed_action_debts.items()):
+            raise ValueError("离场行动欠账只能引用尚未回到战斗顺序的调查员，次数须为 1–20。")
+        if any(actor not in participant_ids or actor in self.selected_npc_ids
+               or not 1 <= round_number <= self.round_number + 1
+               for actor, round_number in self.action_available_from_round.items()):
+            raise ValueError("增援行动轮必须引用调查员，且不能晚于下一轮。")
+        if (self.status == CombatStatus.ACTIVE and self.current_actor_id is not None
+                and self.action_available_from_round.get(self.current_actor_id, 1) > self.round_number):
+            raise ValueError("尚未到首次行动轮的增援不能成为当前行动者。")
         if any(
             fact.shooter_actor_id not in participant_ids
             or fact.first_target_actor_id not in participant_ids
@@ -6915,6 +6931,25 @@ class KeeperCombatWithdrawalRequest(KeeperInvestigatorSceneRequest):
                 raise ValueError("请确认同伴救援意愿、搬运条件与风险已裁定。")
         elif self.rescue_confirmed:
             raise ValueError("请先选择需要协助的同伴。")
+        return self
+
+
+class KeeperCombatArrivalRequest(KeeperInvestigatorSceneRequest):
+    model_config = ConfigDict(extra="forbid")
+    actor_ids: list[str] = Field(min_length=1, max_length=1)
+    arrival_timing: Literal["remaining_round", "next_round"]
+    tie_order_confirmed: bool = False
+    tie_before_actor_id: str | None = Field(default=None, min_length=1, max_length=160)
+    npc_introductions_confirmed: bool = False
+    npc_distance_feet: dict[str, int] = Field(default_factory=dict, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_arrival_fields(self) -> "KeeperCombatArrivalRequest":
+        if self.accompanying_npc_ids or self.npc_travel_confirmed:
+            raise ValueError("此入场入口只处理所选调查员，不会顺带移动 NPC。")
+        if any(not npc_id.strip() or not 0 <= distance <= 12000
+               for npc_id, distance in self.npc_distance_feet.items()):
+            raise ValueError("请为每名战斗 NPC 填写 0–12000 英尺的距离。")
         return self
 
 
