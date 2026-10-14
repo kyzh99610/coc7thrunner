@@ -58,6 +58,8 @@ from coc_runner.domain.models import (
 )
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
 from coc_runner.application.check_prompt_workflow import unresolved_chase_check_sources
+from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest
+from coc_runner.api.web_chase_course import chase_obstacle_summary, render_keeper_chase_course
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
@@ -19411,17 +19413,7 @@ def _render_keeper_chase_controls(
             if isinstance(item, dict)
         ) or '<li class="empty">尚无追逐动作。</li>'
 
-    obstacle = next(
-        (item for item in chase.get("obstacles") or [] if isinstance(item, dict)),
-        None,
-    )
-    obstacle_summary = (
-        f"{obstacle.get('label') or '—'} · {obstacle.get('kind') or 'hazard'} · "
-        f"位置 {obstacle.get('position') if obstacle.get('position') is not None else '—'} · "
-        f"难度 {obstacle.get('difficulty') or 'regular'}"
-        if obstacle is not None
-        else f"{chase.get('obstacle_label') or '—'} · {chase.get('difficulty') or 'regular'}"
-    )
+    obstacle_summary = chase_obstacle_summary(chase)
     decision_controls = ""
     if pending_chase_firearm:
         pending_npc_id = escape(
@@ -19657,6 +19649,7 @@ def _render_keeper_chase_controls(
         </ul>
         <ul class="meta-list">{pursuer_lines}</ul>
         {stage_controls}
+        {render_keeper_chase_course(session_id, snapshot)}
         {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
@@ -19726,7 +19719,7 @@ def _render_investigator_chase_controls(
         if score > 0
     )
     obstacle = next(
-        (item for item in chase.get("obstacles") or [] if isinstance(item, dict)),
+        (item for item in chase.get("obstacles") or [] if isinstance(item, dict) and not item.get('removed')),
         None,
     )
     chase_melee_weapon_options = ""
@@ -20015,12 +20008,8 @@ def _render_investigator_chase_controls(
     else:
         action_html = f'<p class="empty">追逐状态：{escape(chase_status or "unknown")}</p>'
 
-    if positioned and obstacle is not None:
-        obstacle_line = (
-            f"{obstacle.get('label') or '—'} · {obstacle.get('kind') or 'hazard'} · "
-            f"位置 {obstacle.get('position') if obstacle.get('position') is not None else '—'} · "
-            f"难度 {obstacle.get('difficulty') or 'regular'}"
-        )
+    if positioned:
+        obstacle_line = chase_obstacle_summary(chase)
     else:
         obstacle_line = (
             f"{chase.get('obstacle_label') or '—'} · 难度 "
@@ -33364,6 +33353,28 @@ async def web_app_keeper_chase_stage(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/chase/obstacle/remove", response_class=HTMLResponse)
+async def web_app_keeper_chase_obstacle_remove(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        event = service.remove_keeper_chase_obstacle(session_id, KeeperChaseObstacleRemovalRequest(
+            operator_id=_normalize_form_text(form.get('operator_id')) or '',
+            expected_state_version=int(form.get('expected_state_version') or 0),
+            chase_id=_normalize_form_text(form.get('chase_id')) or '',
+            obstacle_id=_normalize_form_text(form.get('obstacle_id')) or '',
+            reason=_normalize_form_text(form.get('reason')) or '',
+            removal_confirmed=form.get('removal_confirmed') == 'true',
+        ))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='conflict-control-recorded',
+                                   fragment='keeper-chase-control', receipt_event_id=event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/chase/participant-exit", response_class=HTMLResponse)

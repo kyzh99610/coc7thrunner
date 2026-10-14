@@ -2536,6 +2536,7 @@ class ChaseObstacleState(BaseModel):
     position: int = Field(default=0, ge=0, le=1000)
     difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
     cleared_by_actor_ids: list[str] = Field(default_factory=list, max_length=4)
+    removed: bool = False
 
     @model_validator(mode="after")
     def validate_cleared_actor_ids(self) -> "ChaseObstacleState":

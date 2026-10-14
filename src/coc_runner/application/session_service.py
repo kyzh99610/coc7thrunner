@@ -76,6 +76,7 @@ from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.domain.chase_investigation import (
     ordinary_chase_action_slot, validate_chase_action_reservation, is_positioned_chase_participant,
 )
+from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal
 from coc_runner.application.check_prompt_workflow import require_no_unresolved_chase_task, require_chase_task_roll_before_closure
 from coc_runner.domain.chase_participation import (
     active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
@@ -9533,7 +9534,7 @@ class SessionService:
             (
                 obstacle
                 for obstacle in chase.obstacles
-                if request.actor_id not in obstacle.cleared_by_actor_ids
+                if not obstacle.removed and request.actor_id not in obstacle.cleared_by_actor_ids
                 and pursuer.position < obstacle.position <= pursuer.position + requested_positions
             ),
             key=lambda item: item.position,
@@ -9958,6 +9959,49 @@ class SessionService:
                 )
                 if entry.movement_actions_remaining == 0:
                     chase.acted_actor_ids.append(entry.actor_id)
+
+    def remove_keeper_chase_obstacle(
+        self, session_id: str, request: KeeperChaseObstacleRemovalRequest,
+    ) -> SessionEvent:
+        with self._ordinary_check_lock:
+            language = self._resolve_language(request.language_preference)
+            session = self._load_session(session_id, language=language)
+            language = self._resolve_language(request.language_preference, session.language_preference)
+            self._authorize_operator(session, operator_id=request.operator_id, language=language)
+            self._require_no_active_development_phase(session, language)
+            expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+            require_no_unresolved_chase_task(session)
+            removed = plan_chase_obstacle_removal(session, request)
+            chase = session.chase_context
+            index = next(i for i, item in enumerate(chase.obstacles) if item.obstacle_id == removed.obstacle_id)
+            before = chase.obstacles[index].model_dump(mode='json')
+            chase.obstacles[index] = removed
+            now = datetime.now(timezone.utc)
+            session.timeline.append(SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                **scene_event_audience(session),
+                text=f'Keeper 确认“{removed.label}”已移除；后续通过不再检定这个场地要素。',
+                structured_payload={'control_type': 'chase_obstacle_removed', 'chase_id': chase.chase_id,
+                                    'obstacle_id': removed.obstacle_id, 'position': removed.position},
+                is_authoritative=True, language_preference=language, created_at=now,
+            ))
+            receipt = SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=request.reason,
+                structured_payload={'control_type': 'chase_obstacle_removal_receipt', 'chase_id': chase.chase_id,
+                                    'chase_round': chase.round_number, 'before': before,
+                                    'after': removed.model_dump(mode='json')},
+                is_authoritative=True, language_preference=language, created_at=now,
+            )
+            session.timeline.append(receipt)
+            self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id, subject_id=removed.obstacle_id, current_time=now,
+                details={'chase_action': 'remove_obstacle', 'chase_id': chase.chase_id,
+                         'round_number': chase.round_number})
+            session.state_version += 1
+            session.updated_at = now
+            self._save_session(session, expected_version=expected, reason='keeper_chase_obstacle_removed', language=language)
+            return receipt
 
     def exit_keeper_chase_participant(
         self, session_id: str, request: KeeperChaseParticipantExitRequest,
