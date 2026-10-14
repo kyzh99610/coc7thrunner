@@ -55,6 +55,8 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
                 continue
             if chase_member:
                 forms.append(_render_no_roll_chase_action(session_id, snapshot, source, chase_entry, hidden))
+            elif combat_active and source["actor_id"] in (combat.get("participant_actor_ids") or []):
+                forms.append(_render_no_roll_combat_action(session_id, snapshot, source, hidden))
             actor = participants.get(source["actor_id"], {})
             char = actor.get("character") or {}
             scores = dict(char.get("skills") or {})
@@ -88,19 +90,26 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
             + (''.join(forms) or '<p>当前没有可指定的待处理行动。</p>') + '</article>')
 
 
-def _render_no_roll_chase_action(
-    session_id: str, snapshot: dict[str, Any], source: dict[str, Any],
-    chase_entry: dict[str, Any], hidden: str,
-) -> str:
+def _no_roll_audience_fields(snapshot: dict[str, Any], source: dict[str, Any]) -> str | None:
     scope = source.get("visibility_scope") or "public"
     if scope not in {"public", "investigator_private", "shared_subset"}:
-        return ""
+        return None
     recipients = ''
     if scope == "investigator_private":
         recipients = f'<input type="hidden" name="recipient_actor_id" value="{escape(source["actor_id"], quote=True)}">'
     elif scope == "shared_subset":
         recipients = ''.join(f'<input type="hidden" name="narration_recipient__{escape(actor, quote=True)}" value="true">'
                              for actor in source.get("visible_to") or [] if actor != snapshot.get("keeper_id"))
+    return recipients + f'<input type="hidden" name="visibility_scope" value="{escape(scope, quote=True)}">'
+
+
+def _render_no_roll_chase_action(
+    session_id: str, snapshot: dict[str, Any], source: dict[str, Any],
+    chase_entry: dict[str, Any], hidden: str,
+) -> str:
+    recipients = _no_roll_audience_fields(snapshot, source)
+    if recipients is None:
+        return ""
     url = f'/app/sessions/{escape(session_id, quote=True)}/keeper/chase/no-roll-action'
     actor_name = next((p.get("display_name") or source["actor_id"] for p in snapshot.get("participants") or []
                        if p["actor_id"] == source["actor_id"]), source["actor_id"])
@@ -111,7 +120,6 @@ def _render_no_roll_chase_action(
       <form class="form-stack" method="post" action="{url}">{hidden}{recipients}
         <input type="hidden" name="chase_id" value="{escape(snapshot["chase_context"]["chase_id"], quote=True)}">
         <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-        <input type="hidden" name="visibility_scope" value="{escape(scope, quote=True)}">
         <label>本次操作消耗 AP<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>
         <label>Keeper 确认的实际结果<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
         <label class="check-label"><input type="checkbox" name="narration_confirmed" value="true" required>我已核对玩家意图，确认无需掷骰；立即扣除以上 AP，并将这段结果写入正式历史。</label>
@@ -119,7 +127,32 @@ def _render_no_roll_chase_action(
       </form></details>'''
 
 
-def no_roll_chase_cost_copy(structured: dict[str, Any]) -> str:
+def _render_no_roll_combat_action(
+    session_id: str, snapshot: dict[str, Any], source: dict[str, Any], hidden: str,
+) -> str:
+    recipients = _no_roll_audience_fields(snapshot, source)
+    if recipients is None:
+        return ""
+    combat = snapshot["combat_context"]
+    actor_name = next((p.get("display_name") or source["actor_id"] for p in snapshot.get("participants") or []
+                       if p["actor_id"] == source["actor_id"]), source["actor_id"])
+    url = f'/app/sessions/{escape(session_id, quote=True)}/keeper/combat/no-roll-action'
+    return f'''<details class="list-card"><summary>无骰战斗操作 · Keeper 确认完整行动</summary>
+      <p><strong>{escape(actor_name)}</strong></p><p>{escape(source["text"])}</p>
+      <p>仅在 Keeper 确认这项玩家声明无需检定、但占用本次完整行动时使用。结果沿用声明可见范围；不自动移动、开门、造成伤害或公开线索。下一行动位仍由 Keeper 推进。</p>
+      <form class="form-stack" method="post" action="{url}">{hidden}{recipients}
+        <input type="hidden" name="combat_started_at" value="{escape(combat["started_at"], quote=True)}">
+        <input type="hidden" name="combat_round_number" value="{int(combat["round_number"])}">
+        <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
+        <label>Keeper 确认的实际结果<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
+        <label class="check-label"><input type="checkbox" name="narration_confirmed" value="true" required>我已核对玩家意图，确认无需掷骰；立即占用本次完整战斗行动，并将结果写入正式历史。</label>
+        <button type="submit">确认无骰操作并占用完整行动</button>
+      </form></details>'''
+
+
+def no_roll_action_cost_copy(structured: dict[str, Any]) -> str:
+    if structured.get("no_roll_combat_task") is True and structured.get("combat_action_consumed") is True:
+        return "无需掷骰，本次完整战斗行动已使用；下一行动位仍由 Keeper 明确推进。"
     slot = structured.get("chase_action_context")
     if not structured.get("no_roll_chase_task") or not isinstance(slot, dict):
         return ""

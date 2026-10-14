@@ -78,8 +78,10 @@ from coc_runner.domain.chase_investigation import (
     chase_action_point_pool,
 )
 from coc_runner.domain.chase_time_action import (
-    NO_ROLL_CHASE_TASK, KeeperChaseNoRollActionRequest, plan_no_roll_chase_action,
+    NO_ROLL_CHASE_TASK, KeeperChaseNoRollActionRequest,
 )
+from coc_runner.domain.combat_time_action import NO_ROLL_COMBAT_TASK, KeeperCombatNoRollActionRequest
+from coc_runner.application.no_roll_action_workflow import NoRollActionRequest, consume_no_roll_action
 from coc_runner.domain.chase_course import (
     KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal,
     KeeperChaseObstaclePlacementRequest, plan_chase_obstacle_placement,
@@ -20771,14 +20773,20 @@ class SessionService:
         self, session_id: str, request: KeeperChaseNoRollActionRequest,
     ) -> PlayerActionResponse:
         with self._ordinary_check_lock:
-            return self.record_keeper_narration(session_id, request, _chase_no_roll_request=request)
+            return self.record_keeper_narration(session_id, request, _no_roll_request=request)
+
+    def record_combat_no_roll_action(
+        self, session_id: str, request: KeeperCombatNoRollActionRequest,
+    ) -> PlayerActionResponse:
+        with self._ordinary_check_lock:
+            return self.record_keeper_narration(session_id, request, _no_roll_request=request)
 
     def record_keeper_narration(
         self,
         session_id: str,
         request: KeeperNarrationRequest,
         *,
-        _chase_no_roll_request: KeeperChaseNoRollActionRequest | None = None,
+        _no_roll_request: NoRollActionRequest | None = None,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         session = self._load_session(session_id, language=error_language)
@@ -20924,7 +20932,7 @@ class SessionService:
             _validated_player_resolution=True,
             _validated_beat_outcome=request.confirmed_beat_id is not None,
             _validated_npc_outcome=bool(npc_effects),
-            _chase_no_roll_request=_chase_no_roll_request,
+            _no_roll_request=_no_roll_request,
         )
         if source_player_action_ids:
             response.message = (
@@ -20942,8 +20950,10 @@ class SessionService:
             response.message += f" 已确认剧情结果：{beat.title}。"
         if npc_effects:
             response.message += " NPC 状态已与本次叙事同步保存。"
-        if _chase_no_roll_request is not None:
-            response.message += f" 无需掷骰，本次操作已消耗 {_chase_no_roll_request.chase_action_point_cost} AP；行动位仍由调查员本人结束。"
+        if isinstance(_no_roll_request, KeeperChaseNoRollActionRequest):
+            response.message += f" 无需掷骰，本次操作已消耗 {_no_roll_request.chase_action_point_cost} AP；行动位仍由调查员本人结束。"
+        elif isinstance(_no_roll_request, KeeperCombatNoRollActionRequest):
+            response.message += " 无需掷骰，本次完整战斗行动已使用；仍由 Keeper 明确推进顺序。"
         return response
 
     def _validate_keeper_beat_outcome(
@@ -22836,7 +22846,7 @@ class SessionService:
         _validated_player_resolution: bool = False,
         _validated_beat_outcome: bool = False,
         _validated_npc_outcome: bool = False,
-        _chase_no_roll_request: KeeperChaseNoRollActionRequest | None = None,
+        _no_roll_request: NoRollActionRequest | None = None,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -22880,8 +22890,8 @@ class SessionService:
         )
         try:
             self._require_gameplay_session_open(session, effective_language)
-            if NO_ROLL_CHASE_TASK in request.structured_action:
-                raise ValueError("无骰追逐操作记录只能由 Keeper 专用确认流程生成。")
+            if {NO_ROLL_CHASE_TASK, NO_ROLL_COMBAT_TASK} & request.structured_action.keys():
+                raise ValueError("无骰操作记录只能由 Keeper 专用确认流程生成。")
             if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
                 raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
             if (
@@ -22921,28 +22931,14 @@ class SessionService:
                 language=effective_language,
             )
             source_ids = extract_source_player_action_ids(request.structured_action)
-            if _chase_no_roll_request is not None:
+            if _no_roll_request is not None:
                 if (not _validated_player_resolution or actor_id != session.keeper_id
                         or request.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
-                        or source_ids != tuple(_chase_no_roll_request.source_player_action_ids)):
-                    raise ValueError("无骰追逐操作必须关联 Keeper 确认的一条玩家声明。")
-                batch = inspect_player_turn(session)
-                source = next((action for action in batch.source_actions if action.action_id == source_ids[0]), None)
-                if source is None:
-                    raise ConflictError("所选声明已裁定或不再待处理，不能重复扣除 AP。")
-                if source.action_id in {*batch.pending_draft_source_ids, *batch.rule_check_source_ids}:
-                    raise ConflictError("所选声明已有草稿或检定结果，请走原有裁定流程，不会再次扣除 AP。")
-                require_no_unresolved_chase_task(session)
-                if any(prompt.structured_action.get("source_player_action_id") == source.action_id
-                       for prompt in pending_check_prompts(session)):
-                    raise ConflictError("这条声明已有指定检定，请先取消未掷骰的请求。")
-                slot = plan_no_roll_chase_action(session, actor_id=source.actor_id,
-                    chase_id=_chase_no_roll_request.chase_id, cost=_chase_no_roll_request.chase_action_point_cost)
-                # The AP change and the authored outcome share the version-checked save below.
-                chase_action_point_pool(session.chase_context, source.actor_id).movement_actions_remaining = slot["action_points_after"]
+                        or source_ids != tuple(_no_roll_request.source_player_action_ids)):
+                    raise ValueError("无骰操作必须关联 Keeper 确认的一条玩家声明。")
+                metadata = consume_no_roll_action(session, _no_roll_request)
                 request = request.model_copy(update={"structured_action": {
-                    **request.structured_action, NO_ROLL_CHASE_TASK: True,
-                    "chase_action_context": slot, "chase_action_consumed": True,
+                    **request.structured_action, **metadata,
                 }})
             if source_ids:
                 sources_by_id = {
