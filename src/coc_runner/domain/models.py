@@ -2842,6 +2842,9 @@ class ChaseContext(BaseModel):
     quarry_position: int = Field(default=0, ge=0, le=1000)
     quarry_movement_actions_per_round: int = Field(default=1, ge=1, le=12)
     pursuers: list[ChasePursuerState] = Field(min_length=1, max_length=4)
+    withdrawn_actor_ids: list[str] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+    )
     starting_lead: int = Field(ge=1, le=19)
     current_gap: int = Field(ge=0, le=20)
     escape_threshold: int = Field(ge=2, le=20)
@@ -2915,6 +2918,12 @@ class ChaseContext(BaseModel):
             self.quarry_adjusted_movement_rate = self.quarry_movement_rate
         actor_ids = [entry.actor_id for entry in self.pursuers]
         actor_id_set = set(actor_ids)
+        if (len(self.withdrawn_actor_ids) != len(set(self.withdrawn_actor_ids))
+                or not set(self.withdrawn_actor_ids).issubset(actor_id_set)):
+            raise ValueError("退出追逐者必须是原参与者，且不能重复。")
+        if (self.status == ChaseStatus.ACTIVE
+                and self.current_turn_actor_id in self.withdrawn_actor_ids):
+            raise ValueError("退出者不能保留当前追逐行动位。")
         if len(actor_ids) != len(actor_id_set):
             raise ValueError("chase pursuer actor_ids must be unique")
         if self.quarry_id in actor_id_set:
@@ -6596,6 +6605,24 @@ class KeeperChaseDecisionResponse(BaseModel):
     decision: KeeperChaseDecision
     chase_context: ChaseContext
     receipt_event_id: str | None = None
+
+
+class KeeperChaseParticipantExitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    chase_id: str = Field(min_length=1, max_length=120)
+    actor_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=1, max_length=200)
+    exit_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def require_exit_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("请说明个人退出的桌面裁定。")
+        return value.strip()
 
 
 class KeeperWoundResolutionRequest(BaseModel):

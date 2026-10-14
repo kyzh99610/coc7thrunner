@@ -39,6 +39,8 @@ from coc_runner.domain.investigator_location import investigator_scene, investig
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.domain.models import KeeperCombatArrivalRequest
+from coc_runner.domain.models import KeeperChaseParticipantExitRequest
+from coc_runner.api.web_chase_participation import render_keeper_chase_exits
 from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
@@ -19275,6 +19277,9 @@ def _render_keeper_chase_controls(
     for item in pursuers:
         actor_id = str(item.get("actor_id") or "")
         display_name = escape(str(item.get("display_name") or actor_id or "调查员"))
+        if actor_id in (chase.get("withdrawn_actor_ids") or []):
+            pursuer_line_items.append(f"<li>{display_name} · 已退出本场追逐 · 原位置与骰点保留</li>")
+            continue
         if positioned:
             speed_adjustment = item.get("speed_check_adjustment")
             if speed_adjustment is None:
@@ -19653,6 +19658,7 @@ def _render_keeper_chase_controls(
         {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
+        {render_keeper_chase_exits(session_id, snapshot)}
         {abort_controls}
       </article>
     """
@@ -19670,6 +19676,22 @@ def _render_investigator_chase_controls(
     chase = view.get("chase_context") or {}
     if not chase:
         return ""
+    if viewer_id in (chase.get('withdrawn_actor_ids') or []):
+        return ('<section id="investigator-chase-control" class="surface"><h2>追逐现场</h2>'
+                '<p>你已退出本场追逐。原骰点与位置记录保留，不会获得新行动点，也不会自动成功脱身或移动地点。</p>'
+                '<p>其余成员的追逐可以继续；你的处境、照护或去向请向 Keeper 说明并分别裁定。</p></section>')
+    own_state = view.get('own_character_state') or {}
+    own_attendance = (view.get('participant_attendance') or {}).get(viewer_id) or {}
+    if (chase.get('status') in {'setup', 'active'}
+            and any(entry.get('actor_id') == viewer_id for entry in chase.get('pursuers') or [])
+            and (own_state.get('current_hit_points') == 0 or own_state.get('is_unconscious')
+                 or own_state.get('is_dying') or own_state.get('death_confirmed')
+                 or own_state.get('pending_damage_context')
+                 or own_attendance.get('status', 'present') != 'present'
+                 or any(effect.get('effect') in {'restrain', 'knock_down'}
+                        for effect in own_state.get('fighting_maneuver_effects') or []))):
+        return ('<section id="investigator-chase-control" class="surface"><h2>追逐现场</h2>'
+                '<p>你目前不能继续追逐。请先处理伤势、待结算伤害、束缚或出席状态；也可由 Keeper 确认个人退出，不必让整场追逐停住。</p></section>')
     chase_status = str(chase.get("status") or "")
     escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
     rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
@@ -33321,6 +33343,28 @@ async def web_app_keeper_chase_stage(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/chase/participant-exit", response_class=HTMLResponse)
+async def web_app_keeper_chase_participant_exit(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        event = service.exit_keeper_chase_participant(session_id, KeeperChaseParticipantExitRequest(
+            operator_id=_normalize_form_text(form.get('operator_id')) or '',
+            expected_state_version=int(form.get('expected_state_version') or 0),
+            chase_id=_normalize_form_text(form.get('chase_id')) or '',
+            actor_id=_normalize_form_text(form.get('actor_id')) or '',
+            reason=_normalize_form_text(form.get('reason')) or '',
+            exit_confirmed=form.get('exit_confirmed') == 'true',
+        ))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='conflict-control-recorded',
+                                   fragment='keeper-chase-control', receipt_event_id=event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/chase/decision", response_class=HTMLResponse)

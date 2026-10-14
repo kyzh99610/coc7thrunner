@@ -72,6 +72,10 @@ from coc_runner.domain.combat_investigation import (
 )
 from coc_runner.domain.combat_arrival import plan_combat_arrival, next_available_combat_actor
 from coc_runner.domain.models import KeeperCombatArrivalRequest
+from coc_runner.domain.models import KeeperChaseParticipantExitRequest
+from coc_runner.domain.chase_participation import (
+    active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
+)
 from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, difficulty_label, meets_difficulty
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 
@@ -8558,6 +8562,7 @@ class SessionService:
 
             pursuers: list[ChasePursuerState] = []
             for actor_id in request.pursuer_actor_ids:
+                validate_chase_investigator(session, actor_id)
                 participant = self._find_participant(session, actor_id)
                 if participant is None:
                     raise ValueError(
@@ -8857,6 +8862,12 @@ class SessionService:
         session_id: str,
         request: InvestigatorChaseActionRequest,
     ) -> InvestigatorChaseActionResponse:
+        with self._ordinary_check_lock:
+            return self._perform_investigator_chase_action(session_id, request)
+
+    def _perform_investigator_chase_action(
+        self, session_id: str, request: InvestigatorChaseActionRequest,
+    ) -> InvestigatorChaseActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
             session = self._load_session(session_id, language=error_language)
@@ -8906,6 +8917,9 @@ class SessionService:
             )
             if pursuer is None:
                 raise PermissionError(self._message("chase_actor_not_pursuer", effective_language))
+            if request.actor_id in chase.withdrawn_actor_ids:
+                raise PermissionError("你已退出本场追逐，不能继续检定或重新获得行动点。")
+            validate_chase_investigator(session, request.actor_id)
             if chase.direction == ChaseDirection.ESCAPE:
                 validate_escape_chase(session, actor_ids=[request.actor_id], opponent_id=chase.quarry_id)
             if (
@@ -8974,7 +8988,7 @@ class SessionService:
                 chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
                 chase.outcome_candidate = candidate
                 chase.outcome_reason = "gap_threshold"
-            elif len(chase.acted_actor_ids) == len(chase.pursuers):
+            elif active_chase_actor_ids(chase).issubset(chase.acted_actor_ids):
                 if chase.round_number >= chase.max_rounds:
                     chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
                     chase.outcome_candidate = (
@@ -9184,7 +9198,8 @@ class SessionService:
         pursuer.speed_check_roll = dice_result.roll
         pursuer.speed_check_adjustment = movement_adjustment
         pursuer.adjusted_movement_rate = adjusted_movement_rate
-        if all(entry.speed_check_roll is not None for entry in chase.pursuers):
+        if all(entry.speed_check_roll is not None for entry in chase.pursuers
+               if entry.actor_id not in chase.withdrawn_actor_ids):
             self._finalize_positioned_chase_setup(
                 chase,
                 session_id=session.session_id,
@@ -9315,7 +9330,8 @@ class SessionService:
     ) -> None:
         quarry_rate = int(chase.quarry_adjusted_movement_rate or chase.quarry_movement_rate)
         for entry in chase.pursuers:
-            entry.qualified = int(entry.adjusted_movement_rate or entry.movement_rate) >= quarry_rate
+            entry.qualified = (entry.actor_id not in chase.withdrawn_actor_ids
+                               and int(entry.adjusted_movement_rate or entry.movement_rate) >= quarry_rate)
             if not entry.qualified:
                 entry.movement_actions_per_round = 0
                 entry.movement_actions_remaining = 0
@@ -9838,7 +9854,8 @@ class SessionService:
     @staticmethod
     def _update_positioned_chase_gap(chase: ChaseContext) -> None:
         qualified_positions = [
-            entry.position for entry in chase.pursuers if entry.qualified
+            entry.position for entry in chase.pursuers
+            if entry.qualified and entry.actor_id not in chase.withdrawn_actor_ids
         ]
         if not qualified_positions:
             chase.current_gap = chase.escape_threshold
@@ -9853,7 +9870,8 @@ class SessionService:
 
     def _advance_positioned_chase_turn(self, chase: ChaseContext) -> None:
         pursuer_by_actor_id = {
-            entry.actor_id: entry for entry in chase.pursuers if entry.qualified
+            entry.actor_id: entry for entry in chase.pursuers
+            if entry.qualified and entry.actor_id not in chase.withdrawn_actor_ids
         }
         chase.current_turn_actor_id = None
         while chase.status == ChaseStatus.ACTIVE:
@@ -9864,7 +9882,8 @@ class SessionService:
                     if actor_id not in chase.acted_actor_ids
                     and (
                         actor_id == chase.quarry_id
-                        or pursuer_by_actor_id[actor_id].movement_actions_remaining > 0
+                        or actor_id in pursuer_by_actor_id
+                        and pursuer_by_actor_id[actor_id].movement_actions_remaining > 0
                     )
                 ),
                 None,
@@ -9903,7 +9922,7 @@ class SessionService:
             chase.round_number += 1
             chase.acted_actor_ids = []
             for entry in chase.pursuers:
-                if not entry.qualified:
+                if not entry.qualified or entry.actor_id in chase.withdrawn_actor_ids:
                     continue
                 (
                     entry.movement_actions_remaining,
@@ -9914,6 +9933,74 @@ class SessionService:
                 )
                 if entry.movement_actions_remaining == 0:
                     chase.acted_actor_ids.append(entry.actor_id)
+
+    def exit_keeper_chase_participant(
+        self, session_id: str, request: KeeperChaseParticipantExitRequest,
+    ) -> SessionEvent:
+        with self._ordinary_check_lock:
+            language = self._resolve_language(request.language_preference)
+            session = self._load_session(session_id, language=language)
+            language = self._resolve_language(request.language_preference, session.language_preference)
+            self._authorize_operator(session, operator_id=request.operator_id, language=language)
+            self._require_no_active_development_phase(session, language)
+            expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+            plan = plan_chase_participant_exit(session, request)
+            chase = session.chase_context
+            actor = self._get_participant(session, request.actor_id, language=language)
+            current_time = datetime.now(timezone.utc)
+            chase.withdrawn_actor_ids.append(request.actor_id)
+            entry = next(entry for entry in chase.pursuers if entry.actor_id == request.actor_id)
+            entry.movement_actions_remaining = 0
+            if plan.stop_chase:
+                chase.status = ChaseStatus.ABORTED
+                chase.current_turn_actor_id = None
+                chase.resolved_at = current_time
+                chase.resolved_by_operator_id = request.operator_id
+            elif plan.complete_setup:
+                self._finalize_positioned_chase_setup(chase, session_id=session_id,
+                    language=language, current_time=current_time)
+            elif chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7 and chase.status == ChaseStatus.ACTIVE:
+                self._update_positioned_chase_gap(chase)
+                if chase.current_gap >= chase.escape_threshold:
+                    chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                    chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                    chase.outcome_reason = "gap_threshold"
+                    chase.current_turn_actor_id = None
+                elif plan.advance_turn:
+                    self._advance_positioned_chase_turn(chase)
+            elif plan.complete_round:
+                if chase.round_number >= chase.max_rounds:
+                    chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                    chase.outcome_candidate = (ChaseOutcomeCandidate.UNRESOLVED
+                        if chase.direction == ChaseDirection.ESCAPE else ChaseOutcomeCandidate.ESCAPED)
+                    chase.outcome_reason = "round_limit"
+                else:
+                    chase.round_number += 1
+                    chase.acted_actor_ids = []
+            session.timeline.append(SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                **scene_event_audience(session), text=f"Keeper 确认{actor.display_name}退出本场追逐；退出不代表追上、成功脱身或移动到其他地点。",
+                structured_payload={"control_type": "chase_participant_exit", "chase_id": chase.chase_id,
+                                    "actor_id": request.actor_id, "chase_round": chase.round_number},
+                is_authoritative=True, language_preference=language, created_at=current_time,
+            ))
+            event = SessionEvent(
+                event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
+                text=f"你已退出本场追逐。{request.reason} 具体处境、伤势、去向与后果仍由 Keeper 分别裁定，不会自动脱身或恢复资源。",
+                structured_payload={"control_type": "chase_participant_exit_receipt", "chase_id": chase.chase_id,
+                                    "actor_id": request.actor_id, "chase_stopped": plan.stop_chase},
+                is_authoritative=True, language_preference=language, created_at=current_time,
+            )
+            session.timeline.append(event)
+            self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id, subject_id=chase.chase_id, current_time=current_time,
+                details={"chase_action": "participant_exit", "actor_id": request.actor_id,
+                         "round_number": chase.round_number, "chase_stopped": plan.stop_chase})
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(session, expected_version=expected, reason="keeper_chase_participant_exit", language=language)
+            return event
 
     def decide_chase_outcome(
         self,
@@ -9995,12 +10082,14 @@ class SessionService:
                 if chase.round_number >= 20:
                     raise ValueError(self._message("chase_max_rounds_reached", effective_language))
                 if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
-                    if not any(entry.qualified for entry in chase.pursuers):
+                    if not any(entry.qualified and entry.actor_id not in chase.withdrawn_actor_ids
+                               for entry in chase.pursuers):
                         raise ValueError(
                             self._message("chase_speed_gap_cannot_continue", effective_language)
                         )
                     leading_position = max(
-                        entry.position for entry in chase.pursuers if entry.qualified
+                        entry.position for entry in chase.pursuers
+                        if entry.qualified and entry.actor_id not in chase.withdrawn_actor_ids
                     )
                     if chase.outcome_candidate == ChaseOutcomeCandidate.CAUGHT:
                         chase.quarry_position = leading_position + 1
@@ -10016,7 +10105,7 @@ class SessionService:
                     chase.max_rounds = max(chase.max_rounds, chase.round_number)
                     chase.acted_actor_ids = []
                     for entry in chase.pursuers:
-                        if not entry.qualified:
+                        if not entry.qualified or entry.actor_id in chase.withdrawn_actor_ids:
                             continue
                         (
                             entry.movement_actions_remaining,
@@ -10172,6 +10261,9 @@ class SessionService:
         )
         if pursuer is None or not pursuer.qualified:
             raise PermissionError("只有进入追逐的合格追逐者可以声明火器攻击。")
+        if request.actor_id in chase.withdrawn_actor_ids:
+            raise PermissionError("你已退出本场追逐，不能声明攻击。")
+        validate_chase_investigator(session, request.actor_id)
         if pursuer.movement_actions_remaining < 1:
             raise ConflictError("本轮没有剩余行动点，不能声明追逐火器攻击。")
         attacker = self._get_participant(
@@ -10727,6 +10819,9 @@ class SessionService:
         )
         if pursuer is None or not pursuer.qualified:
             raise PermissionError("只有进入追逐的合格追逐者可以声明近战攻击。")
+        if request.actor_id in chase.withdrawn_actor_ids:
+            raise PermissionError("你已退出本场追逐，不能声明攻击。")
+        validate_chase_investigator(session, request.actor_id)
         if pursuer.movement_actions_remaining < 1:
             raise ConflictError("追上目标后没有剩余行动点，不能再进行近战攻击。")
         if pursuer.position < chase.quarry_position:
