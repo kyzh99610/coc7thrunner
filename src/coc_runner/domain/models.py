@@ -4570,6 +4570,7 @@ class KeeperCheckPromptRequest(BaseModel):
     difficulty: CheckDifficulty = CheckDifficulty.REGULAR
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
+    chase_action_point_cost: int = Field(default=1, ge=1, le=12)
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 

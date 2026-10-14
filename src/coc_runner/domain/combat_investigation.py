@@ -5,6 +5,7 @@ from typing import TypedDict
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import CombatContext, ParticipantAttendanceStatus, SessionState
+from coc_runner.domain.chase_investigation import reject_unbound_chase_check
 
 
 class CombatActionContext(TypedDict):
@@ -57,3 +58,4 @@ def ordinary_combat_action_slot(
 def reject_unbound_combat_check(session: SessionState, actor_id: str) -> None:
     if is_active_combat_participant(session, actor_id):
         raise ValueError("战斗检定请使用攻击／防御流程；其他任务需由 Keeper 在你的行动位指定单项检定。")
+    reject_unbound_chase_check(session, actor_id)

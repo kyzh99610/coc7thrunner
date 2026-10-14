@@ -57,6 +57,7 @@ from coc_runner.domain.models import (
     KeeperNpcDialogueResolutionRequest,
 )
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
+from coc_runner.application.check_prompt_workflow import unresolved_chase_check_sources
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.api.web_check_prompt import (
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
@@ -1322,6 +1323,7 @@ def _player_turn_status_payload(
         "combat_investigation_pending": bool(
             unresolved_combat_check_sources(session).intersection(visible_action_ids)
         ),
+        "chase_investigation_pending": bool(unresolved_chase_check_sources(session).intersection(visible_action_ids)),
         "turn_token": build_player_turn_token(session),
         "blocked_rule_check_receipt_ids": [
             action.action_id for action in session.authoritative_actions
@@ -19659,7 +19661,7 @@ def _render_keeper_chase_controls(
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
         {render_keeper_chase_exits(session_id, snapshot)}
-        {abort_controls}
+        {('<p class="feedback-panel">追逐操作仍待指定检定或 Keeper 裁定后果；请先处理，未掷骰可取消预留。</p>' if (snapshot.get('player_turn_status') or {}).get('chase_investigation_pending') else abort_controls)}
       </article>
     """
 
@@ -19696,6 +19698,13 @@ def _render_investigator_chase_controls(
     escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
     rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
     positioned = rules_profile == ChaseRulesProfile.POSITIONED_COC7.value
+    if positioned and (view.get('player_turn_status') or {}).get('chase_investigation_pending'):
+        prompt_waiting = any((p.get('structured_action') or {}).get('chase_action_context')
+                             for p in (view.get('player_turn_status') or {}).get('ordinary_check_prompts') or [])
+        return ('<section id="investigator-chase-control" class="surface"><h2>追逐现场</h2>'
+                + ('<p>操作已预留行动点；请执行指定检定，随后等待 Keeper 裁定后果。</p><a href="#investigator-requested-checks">查看指定检定</a>'
+                   if prompt_waiting else '<p>检定已经完成，本次操作 AP 已消耗；等待 Keeper 裁定后果，不要重复掷骰。</p>')
+                + '<p>确认前不能继续移动、攻击或结束本轮。</p></section>')
     pursuer = next(
         (
             item
@@ -19834,7 +19843,13 @@ def _render_investigator_chase_controls(
             elif str(chase.get("current_turn_actor_id") or "") != viewer_id:
                 action_html = f'<p class="empty">当前轮到 {escape(str(chase.get("current_turn_actor_id") or "其他追逐者"))}；行动按 DEX 顺序推进。</p>'
             elif int(pursuer.get("movement_actions_remaining") or 0) < 1:
-                action_html = '<p class="empty">你本轮没有剩余行动点，正在等待下一轮。</p>'
+                action_html = f'''<p>你本轮没有剩余行动点；操作后果已经裁定时，可以结束本轮交给下一位。</p>
+                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                    <input type="hidden" name="expected_state_version" value="{int(view.get('state_version') or 0)}">
+                    <input type="hidden" name="action_type" value="end_turn">
+                    <input type="hidden" name="positions_to_move" value="0">
+                    <button type="submit">完成操作，结束本轮追逐行动</button>
+                  </form>'''
             elif session_status == SessionStatus.ACTIVE.value:
                 max_actions = int(pursuer.get("movement_actions_remaining") or 1)
                 cautious_option_html = '<option value="0">0：正常通过</option>'
@@ -24673,6 +24688,12 @@ def _fog_harbor_investigator_rule_check_block_reason(
     combat = view.get("combat_context") or {}
     if combat.get("status") == "active" and viewer_id in (combat.get("participant_actor_ids") or []):
         return "战斗中的调查或操作先声明意图，等 Keeper 在你的行动位指定检定；使用“执行指定检定”，不要自行重复掷骰。"
+    chase = view.get('chase_context') or {}
+    if (chase.get('rules_profile') == 'positioned_coc7'
+            and chase.get('status') in {'setup', 'active', 'awaiting_keeper_resolution'}
+            and viewer_id not in (chase.get('withdrawn_actor_ids') or [])
+            and any(e.get('actor_id') == viewer_id for e in chase.get('pursuers') or [])):
+        return "追逐中的其他操作先声明意图，等 Keeper 在你的行动位指定单项检定并预留 AP；不要免费重复掷骰。"
     if any(p["structured_action"].get("target_actor_id") == viewer_id
            for p in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []):
         return "Keeper 已锁定检定，请使用“执行指定检定”，不要重复掷骰。"
@@ -35208,6 +35229,7 @@ async def web_app_keeper_check_prompt(
             source_player_action_id=str(form.get("source_player_action_id") or ""),
             check_kind=kind, check_name=name, difficulty=str(form.get("difficulty") or "regular"),
             bonus_dice=bonus, penalty_dice=penalty, expected_state_version=form.get("expected_state_version"),
+            chase_action_point_cost=int(form.get('chase_action_point_cost') or 1),
         ))
         return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:

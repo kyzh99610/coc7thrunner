@@ -73,6 +73,10 @@ from coc_runner.domain.combat_investigation import (
 from coc_runner.domain.combat_arrival import plan_combat_arrival, next_available_combat_actor
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
+from coc_runner.domain.chase_investigation import (
+    ordinary_chase_action_slot, validate_chase_action_reservation, is_positioned_chase_participant,
+)
+from coc_runner.application.check_prompt_workflow import require_no_unresolved_chase_task, require_chase_task_roll_before_closure
 from coc_runner.domain.chase_participation import (
     active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
 )
@@ -4332,6 +4336,9 @@ class SessionService:
         if value < 1:
             raise ValueError("check_prompt_unknown_or_zero_score")
         combat_slot = ordinary_combat_action_slot(session, request.target_actor_id)
+        chase_slot = ordinary_chase_action_slot(session, request.target_actor_id, cost=request.chase_action_point_cost)
+        if chase_slot is not None:
+            require_no_unresolved_chase_task(session)
         label = name if request.check_kind == "skill" else self._attribute_check_label(name)
         threshold = difficulty_target(value, request.difficulty)
         now = datetime.now(timezone.utc)
@@ -4353,6 +4360,7 @@ class SessionService:
                 "player_parameters_locked": True, "single_roll_required": True,
                 "requested_at_state_version": session.state_version + 1,
                 **({"combat_action_context": combat_slot} if combat_slot is not None else {}),
+                **({"chase_action_context": chase_slot} if chase_slot is not None else {}),
             }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=now,
         )
@@ -4360,6 +4368,9 @@ class SessionService:
                                         event_type=EventType.MANUAL_ACTION, current_time=now)
         if combat_slot is not None:
             session.combat_context.current_turn_action_recorded = True
+        if chase_slot is not None:
+            chase_actor = next(e for e in session.chase_context.pursuers if e.actor_id == request.target_actor_id)
+            chase_actor.movement_actions_remaining = chase_slot['action_points_after']
         session.state_version += 1
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="keeper_check_requested", language=language)
@@ -4384,6 +4395,12 @@ class SessionService:
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         combat_slot = prompt.structured_action.get("combat_action_context")
+        chase_slot = prompt.structured_action.get("chase_action_context")
+        if chase_slot is not None:
+            target = prompt.structured_action['target_actor_id']
+            validate_chase_action_reservation(session, target, chase_slot)
+            chase_actor = next(e for e in session.chase_context.pursuers if e.actor_id == target)
+            chase_actor.movement_actions_remaining = chase_slot['action_points_before']
         if combat_slot is not None:
             combat = session.combat_context
             if (combat is None or combat.status != CombatStatus.ACTIVE
@@ -4397,7 +4414,8 @@ class SessionService:
             visibility_scope=prompt.visibility_scope, visible_to=list(prompt.visible_to),
             text="Keeper 已取消检定请求；行动仍待裁定。" if language == LanguagePreference.ZH_CN else "Keeper cancelled the check request; the action awaits adjudication.",
             structured_action={"type": CHECK_CANCEL, "check_prompt_action_id": prompt_id,
-                               **({"combat_action_released": True} if combat_slot is not None else {})},
+                               **({"combat_action_released": True} if combat_slot is not None else {}),
+                               **({"chase_action_released": True} if chase_slot is not None else {})},
             effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=now,
         )
@@ -4433,6 +4451,12 @@ class SessionService:
             combat_metadata = {"combat_action_context": slot, "combat_action_consumed": True}
         elif is_active_combat_participant(session, request.actor_id):
             raise ConflictError("此检定未预留当前战斗行动，请由 Keeper 取消旧请求后重新指定。")
+        if payload.get('chase_action_context') is not None:
+            validate_chase_investigator(session, request.actor_id)
+            validate_chase_action_reservation(session, request.actor_id, payload['chase_action_context'])
+            combat_metadata.update(chase_action_context=payload['chase_action_context'], chase_action_consumed=True)
+        elif is_positioned_chase_participant(session, request.actor_id):
+            raise ConflictError("此检定未预留当前追逐 AP，请由 Keeper 取消旧请求后重新指定。")
         return value, {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
                        "required_target": payload["required_target"], **combat_metadata}
 
@@ -8934,6 +8958,7 @@ class SessionService:
                 language=effective_language,
             )
             if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
+                require_no_unresolved_chase_task(session)
                 return self._perform_positioned_investigator_chase_action(
                     session=session,
                     participant=participant,
@@ -9945,6 +9970,7 @@ class SessionService:
             self._require_no_active_development_phase(session, language)
             expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
             plan = plan_chase_participant_exit(session, request)
+            require_no_unresolved_chase_task(session)
             chase = session.chase_context
             actor = self._get_participant(session, request.actor_id, language=language)
             current_time = datetime.now(timezone.utc)
@@ -10065,6 +10091,7 @@ class SessionService:
                 raise ConflictError(
                     "当前仍有追逐近战攻击等待 Keeper 选择 NPC 防御，不能先结束或继续追逐。"
                 )
+            require_no_unresolved_chase_task(session)
             if chase.pending_investigator_npc_firearm_attack is not None:
                 raise ConflictError(
                     "当前仍有追逐火器攻击等待 Keeper 确认射程，不能先结束或继续追逐。"
@@ -10223,6 +10250,7 @@ class SessionService:
             session_id,
             language=self._resolve_language(request.language_preference),
         )
+        require_no_unresolved_chase_task(session)
         effective_language = self._resolve_language(
             request.language_preference,
             session.language_preference,
@@ -10777,6 +10805,7 @@ class SessionService:
             session_id,
             language=self._resolve_language(request.language_preference),
         )
+        require_no_unresolved_chase_task(session)
         effective_language = self._resolve_language(
             request.language_preference,
             session.language_preference,
@@ -31384,6 +31413,7 @@ class SessionService:
         language: LanguagePreference,
         current_time: datetime,
     ) -> SessionEvent:
+        require_chase_task_roll_before_closure(session, authoritative_action)
         self._ensure_handoff_matches(authoritative_action, language=language)
         luck_mutation_requested = any(
             effect.current_luck is not None or effect.luck_delta is not None

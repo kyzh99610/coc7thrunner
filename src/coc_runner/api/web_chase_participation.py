@@ -8,6 +8,8 @@ def render_keeper_chase_exits(session_id: str, snapshot: dict[str, Any]) -> str:
     chase = snapshot.get('chase_context') or {}
     if chase.get('status') not in {'setup', 'active'}:
         return ''
+    if (snapshot.get('player_turn_status') or {}).get('chase_investigation_pending'):
+        return '<p class="helper">先完成追逐操作的指定检定与后果裁定，再确认个人退出。</p>'
     if (chase.get('pending_investigator_npc_melee_attack')
             or chase.get('pending_investigator_npc_firearm_attack')
             or any(state.get('pending_damage_context') for state in (snapshot.get('character_states') or {}).values())):

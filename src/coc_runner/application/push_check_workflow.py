@@ -235,6 +235,7 @@ def _is_pushable_rule_check_receipt(action: AuthoritativeAction) -> bool:
         and not bool(payload.get("success"))
         and not bool(payload.get("pushed"))
         and not bool(payload.get("combat_action_consumed"))
+        and not bool(payload.get("chase_action_consumed"))
     )
 
 

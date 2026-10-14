@@ -25,6 +25,8 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     forms: list[str] = []
     combat = snapshot.get("combat_context") or {}
     combat_active = combat.get("status") == "active"
+    chase = snapshot.get('chase_context') or {}
+    positioned = chase.get('rules_profile') == 'positioned_coc7' and chase.get('status') in {'setup', 'active', 'awaiting_keeper_resolution'}
     for prompt in prompts:
         forms.append(f'<article class="list-card"><p>{escape(prompt["text"])}</p>'
                      f'<form method="post" action="{url}/{escape(prompt["action_id"], quote=True)}/cancel">'
@@ -32,6 +34,16 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     if snapshot.get("status") == "active":
         for source in turn.get("pending_actions") or []:
             if source["action_id"] in occupied:
+                continue
+            chase_entry = next((e for e in chase.get('pursuers') or []
+                                if e.get('actor_id') == source['actor_id']
+                                and source['actor_id'] not in (chase.get('withdrawn_actor_ids') or [])), None)
+            chase_member = positioned and chase_entry is not None
+            if chase_member and (chase.get('status') != 'active'
+                    or chase.get('current_turn_actor_id') != source['actor_id']
+                    or not chase_entry.get('qualified')
+                    or int(chase_entry.get('movement_actions_remaining') or 0) < 1
+                    or turn.get('chase_investigation_pending')):
                 continue
             if (combat_active and source["actor_id"] in (combat.get("participant_actor_ids") or [])
                     and (source["actor_id"] != combat.get("current_actor_id")
@@ -60,11 +72,13 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
               <label>奖励／惩罚骰<select name="dice_modifier"><option value="normal">无调整</option>
                 <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
                 <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label>
+              {f'<label>本次操作预留 AP（由 Keeper 裁定）<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
               <button type="submit">锁定检定并交给调查员</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
             '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
             + ('<h4>战斗中的其他行动</h4><p>调查、撬锁或临场操作同样需要行动位。仅为当前行动者锁定单项检定，预留本次完整行动；掷骰后先裁定声明的后果，再推进战斗。未掷骰前可取消预留。</p>'
                if combat_active else '')
+            + ('<h4>追逐中的其他行动</h4><p>先声明调查、开锁或临场操作，再由 Keeper 在你的行动位核对 AP 消耗。预留后不移动；未掷骰可取消返还，掷骰后须先裁定后果才能继续追逐。行动点不会借自下一轮。</p>' if positioned else '')
             + (''.join(forms) or '<p>当前没有可指定的待处理行动。</p>') + '</article>')
 
 
@@ -80,6 +94,7 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
         parts.append(f'''<article class="list-card"><h3>Keeper 指定的检定</h3>
           <p>{escape(prompt["text"])}</p>
           {'<p>预留本次完整行动：掷骰后无论成功或失败，本行动位均已使用。先等待 Keeper 裁定后果，再进入下一行动位；不会自动解锁线索、开门或造成伤害。</p>' if payload.get('combat_action_context') else ''}
+          {f'<p>预留 {int(payload["chase_action_context"]["action_point_cost"])} AP：未掷骰可请 Keeper 取消；掷骰后不返还，先等待 Keeper 裁定后果，再继续追逐。不会自动移动、开门或公开线索。</p>' if payload.get('chase_action_context') else ''}
           <p>奖励骰 {int(payload["bonus_dice"])} / 惩罚骰 {int(payload["penalty_dice"])}；不可自行降低难度或换技能。</p>
           <form method="post" action="{url}">
             <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
@@ -93,4 +108,7 @@ def required_difficulty_copy(structured: dict[str, Any]) -> str:
     if "difficulty" not in structured or "required_target" not in structured:
         return ""
     result = "达到要求" if structured.get("success") else "未达到要求"
-    return f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}'
+    cost = ((structured.get('chase_action_context') or {}).get('action_point_cost')
+            if structured.get('chase_action_consumed') else None)
+    return (f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}'
+            + (f'；本次操作消耗 {int(cost)} AP，叙事后果由 Keeper 确认' if cost is not None else ''))
