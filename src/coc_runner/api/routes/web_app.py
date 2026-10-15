@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest
 from coc_runner.domain.combat_time_action import KeeperCombatNoRollActionRequest
+from coc_runner.application.source_check_workflow import pending_check_source_ids
 
 from coc_runner.application.investigator_card_export import build_investigator_card_export
 from coc_runner.api.web_investigator_card import render_investigator_card
@@ -1373,6 +1374,8 @@ def _player_turn_status_payload(
             p.model_dump(mode="json") for p in pending_check_prompts(session)
             if visible_to_viewer(p)
         ],
+        **({"pending_check_source_ids": sorted(pending_check_source_ids(session))}
+           if viewer_id is None else {}),
         "pending_actions": [
             {
                 "action_id": action.action_id,
@@ -20227,6 +20230,19 @@ def _render_keeper_first_turn_human_surface(
         if isinstance(receipt, dict)
         and isinstance(structured := receipt.get("structured_action"), dict)
     }
+    waiting_check_source_ids = set(
+        (snapshot.get("player_turn_status") or {}).get("pending_check_source_ids") or []
+    )
+    waiting_check_actions = [
+        action for action in current_round_actions if action.get("action_id") in waiting_check_source_ids
+    ]
+    draftable_actions = [
+        action for action in current_round_actions if action.get("action_id") not in waiting_check_source_ids
+    ]
+    waiting_check_names = "、".join(
+        str((participant_by_id.get(str(action.get("actor_id") or "")) or {}).get("display_name") or "调查员")
+        for action in waiting_check_actions
+    )
     submitted_actor_ids = {
         str(action.get("actor_id") or "") for action in current_round_actions
     }
@@ -20279,6 +20295,15 @@ def _render_keeper_first_turn_human_surface(
             <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
           </article>
         """
+    elif waiting_check_actions and not draftable_actions:
+        demo_turn_control = f"""
+          <article id="keeper-demo-turn" class="keeper-next-action-card">
+            <h3>等待调查员执行指定检定</h3>
+            <p>{escape(waiting_check_names)} 的行动仍有待执行检定，不能先用草稿或正式叙事收束。</p>
+            <p class="helper">请由调查员在自己的工作区执行；若 Keeper 改判无需检定，请先明确取消未掷骰请求，再裁定结果。其他调查员仍可提交各自行动。</p>
+            <a class="button-link ghost" href="#keeper-live-controls">查看检定与主持控件</a>
+          </article>
+        """
     elif is_fog_harbor:
         if visible_drafts:
             demo_turn_body = (
@@ -20318,7 +20343,7 @@ def _render_keeper_first_turn_human_surface(
                 demo_turn_body = '<p>当前调查员均暂时缺席。可暂停本局，或在调查员返回后恢复其在场状态。</p>'
         else:
             action_item_parts: list[str] = []
-            for action_index, action in enumerate(current_round_actions):
+            for action_index, action in enumerate(draftable_actions):
                 actor_id = str(action.get("actor_id") or "")
                 participant = participant_by_id.get(actor_id) or {}
                 display_name = str(
@@ -20359,6 +20384,7 @@ def _render_keeper_first_turn_human_surface(
             )
             demo_turn_body = f"""
               <p>本轮已有 {len(current_round_actions)}/{round_participant_count} 名调查员提交行动。</p>
+              {f'<p class="helper">等待指定检定：{escape(waiting_check_names)}。本次草稿不选择或收束这些声明。</p>' if waiting_check_names else ''}
               {
                   f'<p class="helper">尚未提交：{escape(waiting_names)}。Keeper 可以等待，也可以把他们视为本轮暂不行动并收束当前批次。</p>'
                   if waiting_names

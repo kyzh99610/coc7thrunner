@@ -82,6 +82,7 @@ from coc_runner.domain.chase_time_action import (
 )
 from coc_runner.domain.combat_time_action import NO_ROLL_COMBAT_TASK, KeeperCombatNoRollActionRequest
 from coc_runner.application.no_roll_action_workflow import NoRollActionRequest, consume_no_roll_action
+from coc_runner.application.source_check_workflow import require_source_checks_finished
 from coc_runner.domain.chase_course import (
     KeeperChaseObstacleRemovalRequest, plan_chase_obstacle_removal,
     KeeperChaseObstaclePlacementRequest, plan_chase_obstacle_placement,
@@ -20049,6 +20050,7 @@ class SessionService:
             for source in selected_sources
         ):
             raise ValueError("只能绑定所选调查员仍待裁定的声明。")
+        require_source_checks_finished(session, selected_sources)
         moving_sources = {
             source for source, action in pending.items() if action.actor_id in request.actor_ids
         }
@@ -20556,6 +20558,7 @@ class SessionService:
                     )
                 )
             selected_source_id_set = set(source_player_action_ids)
+            require_source_checks_finished(session, selected_source_id_set)
             for receipt in turn_batch.rule_check_receipts:
                 receipt_payload = receipt.structured_action
                 if (
@@ -30986,6 +30989,7 @@ class SessionService:
         current_time: datetime,
         supersedes_draft_id: str | None = None,
     ) -> DraftAction:
+        require_source_checks_finished(session, extract_source_player_action_ids(structured_action))
         classification_structured_action = dict(structured_action)
         resolved_effects = effects or ActionEffects()
         if self._effects_have_content(resolved_effects):
@@ -31073,6 +31077,10 @@ class SessionService:
             )
             review_status = ReviewStatus.EDITED
 
+        require_source_checks_finished(session, (
+            *extract_source_player_action_ids(draft_action.structured_action),
+            *extract_source_player_action_ids(final_structured_action),
+        ))
         if withdrawn_player_action_ids(session).intersection(
             (*extract_source_player_action_ids(draft_action.structured_action),
              *extract_source_player_action_ids(final_structured_action))
@@ -31664,6 +31672,7 @@ class SessionService:
         current_time: datetime,
     ) -> SessionEvent:
         require_chase_task_roll_before_closure(session, authoritative_action)
+        require_source_checks_finished(session, action_resolved_player_action_ids(authoritative_action))
         self._ensure_handoff_matches(authoritative_action, language=language)
         luck_mutation_requested = any(
             effect.current_luck is not None or effect.luck_delta is not None

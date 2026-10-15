@@ -25,6 +25,7 @@ from coc_runner.application.push_check_workflow import (
     rebasable_push_check_action_count,
 )
 from coc_runner.application.player_turn_resolution import inspect_player_turn, resolved_player_action_ids
+from coc_runner.application.source_check_workflow import require_source_checks_finished
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
@@ -404,6 +405,7 @@ def build_fog_harbor_demo_turn_draft(
                 if receipt.structured_action.get("source_player_action_id") in selected_ids
             ),
         )
+    require_source_checks_finished(session, batch.source_action_ids)
     source_scene_ids = {
         investigator_scene(session, action.actor_id).scene_id
         for action in batch.source_actions
