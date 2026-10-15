@@ -789,6 +789,8 @@ def filter_session_for_viewer(
                                     clue_id for clue_id in scene.linked_clue_ids if clue_id in visible_clue_ids
                                 ],
                                 "scene_objectives": [],
+                                "entry_policy": "keeper",
+                                "entry_clue_ids": [],
                                 "keeper_notes": [],
                                 "runtime_notes": [],
                                 "suggestion_hooks": [],

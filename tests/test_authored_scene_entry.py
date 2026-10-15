@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
+from coc_runner.domain.investigator_location import plan_investigator_locations
+from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, SessionState, ViewerRole
+from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
+from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
+from coc_runner.domain.scenario_runtime import scene_entry_source
+from coc_runner.main import create_app
+from tests.test_original_scenario_authoring import draft_payload, form_payload, create
+from tests.test_keeper_supervised_clue_discovery_resolution import _start_session, _declare_and_check, _resolve
+from tests.test_keeper_supervised_scene_transition import _transition
+
+
+def authored() -> ScenarioAuthoringDraft:
+    payload = draft_payload()
+    payload['scenes'][1].update(entry_policy='open')
+    payload['scenes'][2].update(entry_policy='clues', required_clues=[1])
+    return ScenarioAuthoringDraft.model_validate(payload)
+
+
+def test_entry_form_compile_and_private_draft_backup_roundtrip() -> None:
+    draft = authored()
+    fields = draft_form_values(draft)
+    assert parse_draft(fields) == draft
+    saved = ScenarioWorkCopy(fields=fields)
+    assert parse_draft(ScenarioWorkCopy.model_validate_json(saved.model_dump_json()).fields) == draft
+    scenario = draft.compile('d' * 32)
+    assert ScenarioScaffold.model_validate_json(scenario.model_dump_json()) == scenario
+    assert scenario.scenes[1].entry_policy == 'open' and not scenario.scenes[1].revealed
+    assert scenario.scenes[2].entry_clue_ids == [scenario.clues[0].clue_id]
+    assert scenario.authoring_source == draft
+
+
+@pytest.mark.parametrize('case', ['missing', 'duplicate', 'unknown', 'wrong_mode', 'start_locked', 'self_locked', 'cycle'])
+def test_unplayable_or_ambiguous_entry_conditions_are_rejected(case: str) -> None:
+    payload = authored().model_dump()
+    third = payload['scenes'][2]
+    if case == 'missing': third['required_clues'] = []
+    if case == 'duplicate': third['required_clues'] = [1, 1]
+    if case == 'unknown': third['required_clues'] = [15]
+    if case == 'wrong_mode': third['entry_policy'] = 'open'
+    if case == 'start_locked': payload['scenes'][0].update(entry_policy='clues', required_clues=[1])
+    if case == 'self_locked':
+        payload['scenes'][1].update(entry_policy='clues', required_clues=[1])
+        payload['clues'][0].update(primary_scene=2, alternate_scene=3)
+    if case == 'cycle':
+        payload['clues'].append(dict(payload['clues'][0], key=2, title='第二张收据', primary_scene=3, alternate_scene=2))
+        payload['scenes'][1].update(entry_policy='clues', required_clues=[2])
+        payload['clues'][0].update(primary_scene=2, alternate_scene=3)
+    with pytest.raises(ValidationError):
+        ScenarioAuthoringDraft.model_validate(payload)
+
+
+def test_one_reachable_route_is_not_enough_if_its_backup_requires_the_same_clue() -> None:
+    payload = authored().model_dump()
+    payload['scenes'][1].update(entry_policy='clues', required_clues=[1])
+    with pytest.raises(ValidationError, match='取证路径被自身'):
+        ScenarioAuthoringDraft.model_validate(payload)
+
+
+def test_indirect_clue_dependency_cannot_lock_the_backup_route() -> None:
+    payload = authored().model_dump()
+    payload['scenes'][1].update(entry_policy='clues', required_clues=[2])
+    payload['clues'].append(dict(payload['clues'][0], key=2, title='另一份证据', primary_scene=2, alternate_scene=3))
+    with pytest.raises(ValidationError, match='取证路径被自身'):
+        ScenarioAuthoringDraft.model_validate(payload)
+
+
+def test_independent_two_route_evidence_chains_remain_authorable() -> None:
+    payload = authored().model_dump()
+    payload['scenes'].append(dict(payload['scenes'][2], key=4, title='河岸小屋', required_clues=[2]))
+    payload['clues'].append(dict(payload['clues'][0], key=2, title='第二份证据', primary_scene=2, alternate_scene=3))
+    assert ScenarioAuthoringDraft.model_validate(payload).compile('e' * 32)
+
+
+def test_legacy_forms_and_blank_select_defaults_keep_manual_behavior() -> None:
+    fields = draft_form_values(ScenarioAuthoringDraft.model_validate(draft_payload()))
+    legacy = {key: value for key, value in fields.items() if not key.endswith('_entry_policy')
+              and not (key.startswith('scene_') and key.endswith('_required_clues'))}
+    legacy.update({f'scene_{i}_entry_policy':'keeper' for i in range(4, 9)})
+    scenario = parse_draft(legacy).compile('a' * 32)
+    assert len(scenario.scenes) == 3
+    assert all(scene.entry_policy == 'keeper' for scene in scenario.scenes)
+    assert 'entry_policy' not in scenario.scenes[1].model_dump()
+
+
+def test_scaffold_rejects_unknown_and_mismatched_entry_clues() -> None:
+    payload = authored().compile('a' * 32).model_dump(mode='json')
+    payload['scenes'][2]['entry_clue_ids'] = ['unknown.clue']
+    with pytest.raises(ValidationError, match='entry references unknown clue'):
+        ScenarioScaffold.model_validate(payload)
+    payload['scenes'][2]['entry_policy'] = 'open'
+    with pytest.raises(ValidationError, match='entry policy'):
+        ScenarioScaffold.model_validate(payload)
+
+
+def test_preview_explains_conditions_and_preserves_invalid_input_without_creation(client: TestClient) -> None:
+    fields = form_payload() | draft_form_values(authored())
+    preview = client.post('/app/scenarios/preview', data=fields)
+    assert preview.status_code == 200
+    assert '进入条件（仅 Keeper）：取得全部必要线索后可前往：双份挂号凭条' in preview.text
+    assert '可前往不等于已公开' in preview.text
+    invalid = client.post('/app/scenarios/preview', data=fields | {'scene_3_required_clues':'不是序号'})
+    assert invalid.status_code == 400 and '必要线索请填写数字序号' in invalid.text
+    assert 'value="不是序号"' in invalid.text
+    assert client.app.state.session_service.repository.list_sessions() == []
+
+
+def _state(client: TestClient, sid: str) -> SessionState:
+    return client.app.state.session_service.repository.get(sid)
+
+
+@pytest.mark.parametrize('private', [False, True])
+def test_only_confirmed_discovery_opens_gate_without_revealing_or_moving_and_survives_restart(client: TestClient, private: bool) -> None:
+    scenario = authored().compile('f' * 32)
+    sid = _start_session(client, participant_count=4, scenario=scenario.model_dump(mode='json'))
+    service = client.app.state.session_service
+    first, second, target = scenario.scenes
+    before = _state(client, sid)
+    assert before.canonical_state.scene_gate_runtime[second.scene_id].status == CanonicalSceneGateStatus.AVAILABLE
+    assert before.canonical_state.scene_gate_runtime[target.scene_id].status == CanonicalSceneGateStatus.LOCKED
+    source, receipt = _declare_and_check(client, sid)
+    assert _state(client, sid).canonical_state.scene_gate_runtime[target.scene_id].status == CanonicalSceneGateStatus.LOCKED
+    rejected = _resolve(client, sid, source_action_id=source['action_id'], receipt_action_id=receipt['action_id'],
+                        clue_id=scenario.clues[0].clue_id, confirmed=False)
+    assert rejected.status_code == 400
+    assert _state(client, sid).canonical_state.scene_gate_runtime[target.scene_id].status == CanonicalSceneGateStatus.LOCKED
+    result = _resolve(client, sid, source_action_id=source['action_id'], receipt_action_id=receipt['action_id'],
+                      clue_id=scenario.clues[0].clue_id, outcome='private_to_investigator' if private else 'shared_with_party')
+    assert result.status_code == 201, result.text
+    after = _state(client, sid)
+    assert after.canonical_state.scene_gate_runtime[target.scene_id].status == CanonicalSceneGateStatus.AVAILABLE
+    assert after.canonical_state.scene_gate_runtime[target.scene_id].source_refs == [scenario.clues[0].clue_id]
+    assert after.current_scene == before.current_scene and after.investigator_scenes == before.investigator_scenes
+    assert not after.scenario.scenes[2].revealed
+    for actor in ('investigator-1', 'investigator-2', 'investigator-3', 'investigator-4'):
+        public = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
+        assert target.title not in public and target.scene_id not in public
+        assert 'entry_clue_ids' not in public and 'entry_policy' not in public
+        if private and actor != 'investigator-1':
+            assert scenario.clues[0].text not in public and scenario.clues[0].clue_id not in public
+    placements = plan_investigator_locations(after, actor_ids=('investigator-1',), target_scene_id=target.scene_id)
+    assert placements['investigator-1'].scene_id == target.scene_id
+    assert placements['investigator-2'].scene_id == first.scene_id
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
+        assert _state(restarted, sid).model_dump_json() == after.model_dump_json()
+        assert plan_investigator_locations(_state(restarted, sid), actor_ids=('investigator-1',), target_scene_id=target.scene_id) == placements
+    moved = _transition(client, sid, expected_state_version=after.state_version, target_scene_id=target.scene_id, operator_id=after.keeper_id)
+    assert moved.status_code == 201, moved.text
+    assert moved.json()['keeper_override_used'] is False
+    # Publishing the destination must not publish private entry prerequisites.
+    if private:
+        peer = service.get_session_view(sid, viewer_id='investigator-2', viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
+        assert scenario.clues[0].clue_id not in peer and scenario.clues[0].text not in peer
+
+
+def test_partial_fail_forward_does_not_unlock_but_alternate_place_remains_open(client: TestClient) -> None:
+    scenario = authored().compile('b' * 32)
+    sid = _start_session(client, scenario=scenario.model_dump(mode='json'))
+    source, receipt = _declare_and_check(client, sid, roll_total=90)
+    result = _resolve(client, sid, source_action_id=source['action_id'], receipt_action_id=receipt['action_id'],
+                      clue_id=scenario.clues[0].clue_id, outcome='partial_fail_forward')
+    assert result.status_code == 201, result.text
+    after = _state(client, sid)
+    assert after.scenario.clues[0].status == ClueProgressState.PARTIALLY_UNDERSTOOD
+    assert after.canonical_state.scene_gate_runtime[scenario.scenes[2].scene_id].status == CanonicalSceneGateStatus.LOCKED
+    assert after.canonical_state.scene_gate_runtime[scenario.scenes[1].scene_id].status == CanonicalSceneGateStatus.AVAILABLE
+    blocked = _transition(client, sid, expected_state_version=after.state_version, target_scene_id=scenario.scenes[2].scene_id, operator_id=after.keeper_id)
+    assert blocked.status_code == 400
+    assert _state(client, sid) == after
+    moved = _transition(client, sid, expected_state_version=after.state_version, target_scene_id=scenario.scenes[1].scene_id, operator_id=after.keeper_id)
+    assert moved.status_code == 201
+    assert moved.json()['keeper_override_used'] is False
+
+
+def test_entry_fields_are_preserved_by_authored_module_export(client: TestClient) -> None:
+    sid = create(client, form_payload() | draft_form_values(authored()))
+    exported = client.get(f'/app/sessions/{sid}/keeper/module/export')
+    assert exported.status_code == 200
+    assert ScenarioAuthoringDraft.model_validate(json.loads(exported.content)) == authored()
+
+
+def test_all_required_clues_and_current_state_are_used_not_a_cached_unlock() -> None:
+    payload = authored().model_dump()
+    payload['clues'].append(dict(payload['clues'][0], key=2, title='第二张凭条'))
+    payload['scenes'][2]['required_clues'] = [1, 2]
+    scenario = ScenarioAuthoringDraft.model_validate(payload).compile('c' * 32)
+    target = scenario.scenes[2]
+    scenario.clues[0].status = ClueProgressState.PRIVATE_TO_ACTOR
+    assert scene_entry_source(target, scenario)[0].value == 'unknown'
+    scenario.clues[1].status = ClueProgressState.SHARED_WITH_PARTY
+    assert scene_entry_source(target, scenario)[1] == [clue.clue_id for clue in scenario.clues]
+    scenario.clues[0].status = ClueProgressState.PARTIALLY_UNDERSTOOD
+    assert scene_entry_source(target, scenario)[0].value == 'unknown'
+    scenario.clues[0].status = ClueProgressState.DISCOVERED
+    assert scene_entry_source(target, scenario)[0].value == 'clue_discovery'
+
+
+def test_incomplete_saved_entry_conditions_are_restorable_without_starting_a_game(client: TestClient) -> None:
+    from tests.test_scenario_workcopies import _partial, _item
+
+    form = _partial(client) | {'scene_3_entry_policy':'clues', 'scene_3_required_clues':'1, 2'}
+    saved = client.post('/app/scenarios/workcopies/save', data=form)
+    assert saved.status_code == 200
+    item = _item(client, form['workcopy_id'])
+    restored = client.get('/app/scenarios/workcopies/' + item.draft_id)
+    assert restored.status_code == 200 and 'value="1, 2"' in restored.text
+    assert 'value="clues" selected' in restored.text
+    assert client.app.state.session_service.repository.list_sessions() == []

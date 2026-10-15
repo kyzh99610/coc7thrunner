@@ -26,7 +26,7 @@ from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, SessionState
-from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
+from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
@@ -43,6 +43,7 @@ LABELS = {
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
+    "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
 }
 
 
@@ -96,13 +97,16 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
         for number in range(1, ROW_LIMITS[kind] + 1):
             row: dict[str, Any] = {field: form.get(f"{kind}_{number}_{field}", "").strip() for field in fields}
             # Select defaults alone do not activate an otherwise empty optional row.
-            if not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene"}):
+            if not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy"}):
                 continue
-            if kind == "ending":
+            if kind in {"scene", "ending"}:
                 try:
                     row["required_clues"] = [int(part.strip()) for part in row["required_clues"].split(",") if part.strip()]
                 except ValueError as exc:
-                    raise ValueError(f"结局 {number} 的必要线索请填写数字序号。") from exc
+                    raise ValueError(f"{'场景' if kind == 'scene' else '结局'} {number} 的必要线索请填写数字序号。") from exc
+            if kind == "scene":
+                row["entry_policy"] = row["entry_policy"] or "keeper"
+            if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
             rows.append({"key": number, **row})
         order = ordered_row_keys(kind, form)
@@ -139,10 +143,17 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
               '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
-              '后续场景起初不公开；到达时在主持台选择该场景，核对公开描述并勾选确认进入未开放场景。</p></section>']
+              '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
+              '取得私有线索不会把隐藏地点交给其他玩家。临时绕路可使用明确的未开放场景确认。</p></section>']
     for scene in scenario.scenes:
         clues = [clue for clue in scenario.clues if clue.clue_id in scene.linked_clue_ids]
+        entry = SCENE_ENTRY_LABELS[scene.entry_policy]
+        if scene.scene_id == scenario.start_scene_id:
+            entry = "开场地点"
+        elif scene.entry_clue_ids:
+            entry += "：" + "、".join(clue.title for clue in scenario.clues if clue.clue_id in scene.entry_clue_ids)
         pieces.append(f'<section class="surface"><h3>{escape(scene.title)}</h3><h4>到达描述</h4><p>{escape(scene.summary)}</p>'
+                      + f'<p>进入条件（仅 Keeper）：{escape(entry)}</p>'
                       + ''.join(f'<p>调查目标：{escape(objective.text)}</p>' for objective in scene.scene_objectives)
                       + ''.join(f'<p class="meta-line">仅 Keeper：{escape(note)}</p>' for note in scene.keeper_notes if note)
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
@@ -184,16 +195,17 @@ def render_editor(
             controls = []
             for item in fields:
                 name = f"{kind}_{number}_{item}"
-                if item in {"primary_scene", "alternate_scene", "outcome"}:
-                    options = ({"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
+                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy"}:
+                    options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
+                               {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
                                if item == "outcome" else {str(index): f"场景 {index}" for index in range(1, 9)})
-                    default = "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
+                    default = "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{text}</option>' for option, text in options.items()) + '</select></label>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,
-                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200}.get(item, 1200)
+                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200, "required_clues": 120}.get(item, 1200)
                     if kind == "scene" and item == "keeper_notes":
                         limit = 2000
                     controls.append(field(name, LABELS[item], large=item not in {"name", "title", "role", "required_clues"}, limit=limit))
@@ -262,6 +274,7 @@ def render_editor(
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
+            + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit">预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + party_html

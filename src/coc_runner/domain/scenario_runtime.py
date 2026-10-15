@@ -1421,6 +1421,20 @@ def build_objective_runtime_map(
     return objective_runtime
 
 
+def scene_entry_source(
+    scene: ScenarioScene, scenario: ScenarioScaffold,
+) -> tuple[CanonicalSceneGateSource, list[str]]:
+    """Eligibility never publishes a location or moves an investigator."""
+    if scene.entry_policy == "open":
+        return CanonicalSceneGateSource.SCENARIO_START, ["scenario:authored_entry"]
+    discovered = {clue.clue_id for clue in scenario.clues
+                  if clue.status in {ClueProgressState.DISCOVERED, ClueProgressState.SHARED_WITH_PARTY,
+                                     ClueProgressState.PRIVATE_TO_ACTOR}}
+    if scene.entry_policy == "clues" and scene.entry_clue_ids and set(scene.entry_clue_ids) <= discovered:
+        return CanonicalSceneGateSource.CLUE_DISCOVERY, list(scene.entry_clue_ids)
+    return CanonicalSceneGateSource.UNKNOWN, []
+
+
 def build_initial_canonical_world_state(
     *,
     scenario: ScenarioScaffold,
@@ -1441,6 +1455,8 @@ def build_initial_canonical_world_state(
         elif scene.revealed or scene.scene_id in revealed_scene_refs:
             status = CanonicalSceneStatus.AVAILABLE
             flags.append("revealed")
+        elif scene_entry_source(scene, scenario)[0] != CanonicalSceneGateSource.UNKNOWN:
+            status = CanonicalSceneStatus.AVAILABLE
         scene_runtime[scene.scene_id] = SceneRuntimeState(
             scene_id=scene.scene_id,
             status=status,
@@ -1511,9 +1527,10 @@ def build_initial_canonical_world_state(
                 source_kind=(
                     CanonicalSceneGateSource.SCENARIO_START
                     if scene.revealed and scene.scene_id != active_scene_id
-                    else CanonicalSceneGateSource.UNKNOWN
+                    else scene_entry_source(scene, scenario)[0]
                 ),
-                source_refs=["scenario:start_revealed"] if scene.revealed and scene.scene_id != active_scene_id else [],
+                source_refs=(["scenario:start_revealed"] if scene.revealed and scene.scene_id != active_scene_id
+                             else scene_entry_source(scene, scenario)[1]),
             )
             for scene in scenario.scenes
             if scene.scene_id != active_scene_id

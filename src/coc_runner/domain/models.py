@@ -4,7 +4,7 @@ from coc_runner.domain.wound_treatment import TreatmentMethod as WoundTreatmentM
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
@@ -989,11 +989,23 @@ class ScenarioScene(BaseModel):
     visibility_scope: VisibilityScope = VisibilityScope.PUBLIC
     visible_to: list[str] = Field(default_factory=list)
     revealed: bool = False
+    entry_policy: Literal["keeper", "open", "clues"] = Field(
+        default="keeper", exclude_if=lambda value: value == "keeper",
+    )
+    entry_clue_ids: list[str] = Field(default_factory=list, max_length=16, exclude_if=lambda value: not value)
     linked_clue_ids: list[str] = Field(default_factory=list)
     scene_objectives: list[SceneObjective] = Field(default_factory=list)
     keeper_notes: list[str] = Field(default_factory=list)
     runtime_notes: list[str] = Field(default_factory=list)
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_entry_requirements(self) -> Self:
+        if (self.entry_policy == "clues") != bool(self.entry_clue_ids):
+            raise ValueError("scene clue entry policy requires nonempty entry_clue_ids only")
+        if len(set(self.entry_clue_ids)) != len(self.entry_clue_ids):
+            raise ValueError("scene entry_clue_ids must be unique")
+        return self
 
 
 class ScenarioNpcFirearmProfile(BaseModel):
@@ -3619,6 +3631,9 @@ class ScenarioScaffold(BaseModel):
                 )
 
         for scene in self.scenes:
+            for clue_id in scene.entry_clue_ids:
+                if clue_id not in clue_id_set:
+                    raise ValueError(f"scenario scene {scene.scene_id} entry references unknown clue {clue_id}")
             for clue_ref in scene.linked_clue_ids:
                 if clue_ref not in clue_refs:
                     raise ValueError(

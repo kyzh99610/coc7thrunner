@@ -31,6 +31,7 @@ from coc_runner.domain.scenario_runtime import (
     build_scene_gate_runtime_state,
     build_threat_clock_state,
     collect_scene_ids_for_beat,
+    scene_entry_source,
 )
 
 
@@ -357,6 +358,7 @@ class ScenarioRuntimeService:
 
         revealed_scene_refs = set(session.progress_state.revealed_scene_refs)
         for scene in session.scenario.scenes:
+            entry_available = scene_entry_source(scene, session.scenario)[0] != CanonicalSceneGateSource.UNKNOWN
             runtime = canonical_state.scene_runtime.get(scene.scene_id)
             if runtime is None:
                 runtime = canonical_state.scene_runtime[scene.scene_id] = SceneRuntimeState(
@@ -368,10 +370,10 @@ class ScenarioRuntimeService:
             elif runtime.status in {CanonicalSceneStatus.COMPLETED, CanonicalSceneStatus.FAILED}:
                 pass
             elif runtime.status == CanonicalSceneStatus.SUSPENDED and (
-                scene.revealed or scene.scene_id in revealed_scene_refs
+                scene.revealed or scene.scene_id in revealed_scene_refs or entry_available
             ):
                 pass
-            elif scene.revealed or scene.scene_id in revealed_scene_refs:
+            elif scene.revealed or scene.scene_id in revealed_scene_refs or entry_available:
                 runtime.status = CanonicalSceneStatus.AVAILABLE
             else:
                 runtime.status = CanonicalSceneStatus.LOCKED
@@ -516,6 +518,11 @@ class ScenarioRuntimeService:
         session: SessionState,
         target_scene_id: str,
     ) -> tuple[CanonicalSceneGateSource, list[str]]:
+        scene = next((item for item in session.scenario.scenes if item.scene_id == target_scene_id), None)
+        if scene is not None:
+            entry_source = scene_entry_source(scene, session.scenario)
+            if entry_source[0] != CanonicalSceneGateSource.UNKNOWN:
+                return entry_source
         matching_beats: list[str] = []
         matching_completed_beats: list[str] = []
         for beat in session.scenario.beats:

@@ -122,6 +122,7 @@ The internal desktop launcher now offers **创建本地团** and **继续本地�
 existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
+各场景可选择起初可前往、取得必要线索后开放，或由 Keeper 临场开放；进入条件只决定主持台的通行资格，不自动移动队伍或公开隐藏地点。编写时会检查取证路径是否互相锁死。
 草稿保存在本机团务库，访问凭证由当前浏览器保管。更换浏览器或电脑前，请在草稿库下载
 `.cocdraft` 备份，再从编写台导入；备份含 Keeper 隐藏真相，不要发给玩家。
 Closing the launcher stops its service but leaves the local campaign save in

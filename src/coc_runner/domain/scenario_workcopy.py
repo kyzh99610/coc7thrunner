@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
 
 ROW_FIELDS = {
-    "scene": ("title", "summary", "objective", "keeper_notes"),
+    "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues"),
     "clue": ("title", "text", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
     "npc": ("name", "role", "motive", "boundary"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
@@ -22,7 +22,7 @@ def workcopy_field_limits() -> dict[str, int]:
     field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
-                    "primary_scene": 2, "alternate_scene": 2, "outcome": 16, "required_clues": 120}
+                    "primary_scene": 2, "alternate_scene": 2, "outcome": 16, "entry_policy": 16, "required_clues": 120}
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = 64
         for index in range(1, ROW_LIMITS[kind] + 1):

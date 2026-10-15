@@ -57,6 +57,7 @@ class CanonicalSceneGateStatus(StrEnum):
 
 class CanonicalSceneGateSource(StrEnum):
     SCENARIO_START = "scenario_start"
+    CLUE_DISCOVERY = "clue_discovery"
     BEAT_UNLOCK = "beat_unlock"
     BEAT_COMPLETION = "beat_completion"
     FAIL_FORWARD = "fail_forward"

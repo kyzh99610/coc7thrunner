@@ -10,6 +10,12 @@ if TYPE_CHECKING:
 
 AUTHORING_FORMAT = "coc-original-scenario/v1"
 AUTHORING_TAG = "原创表单/v1"
+SceneEntryPolicy = Literal["keeper", "open", "clues"]
+SCENE_ENTRY_LABELS = {
+    "keeper": "由 Keeper 临场开放（默认）",
+    "open": "从开场即可安排前往",
+    "clues": "取得全部必要线索后可前往",
+}
 
 
 class AuthoringFields(BaseModel):
@@ -27,6 +33,16 @@ class AuthoredScene(AuthoringFields):
     summary: str = Field(min_length=1, max_length=1200)
     objective: str = Field(min_length=1, max_length=400)
     keeper_notes: str = Field(default="", max_length=2000)
+    entry_policy: SceneEntryPolicy = "keeper"
+    required_clues: list[int] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def validate_entry_policy(self) -> Self:
+        if self.entry_policy == "clues" and not self.required_clues:
+            raise ValueError(f"场景 {self.key} 按线索开放时，请填写必要线索序号。")
+        if self.entry_policy != "clues" and self.required_clues:
+            raise ValueError(f"场景 {self.key} 已填写必要线索，请选择按线索开放。")
+        return self
 
 
 class AuthoredClue(AuthoringFields):
@@ -85,6 +101,33 @@ class ScenarioAuthoringDraft(AuthoringFields):
         for clue in self.clues:
             if not {clue.primary_scene, clue.alternate_scene}.issubset(scenes):
                 raise ValueError(f"线索 {clue.key} 指向了未填写的场景。")
+        for scene in self.scenes:
+            if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
+                raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
+        if self.scenes[0].entry_policy == "clues":
+            raise ValueError("首个场景是开场地点，不能以尚未取得的线索作为进入前提。")
+        # Manual locations are deliberately reachable with a Keeper decision.
+        # A clue gate must have a route that does not depend on its own unlock.
+        def reachable_without(excluded_clue: int | None = None) -> set[int]:
+            reachable = {scene.key for scene in self.scenes if scene.entry_policy != "clues"}
+            for _ in self.scenes:
+                obtainable = {clue.key for clue in self.clues if clue.key != excluded_clue
+                              and {clue.primary_scene, clue.alternate_scene} & reachable}
+                expanded = reachable | {scene.key for scene in self.scenes
+                                        if set(scene.required_clues).issubset(obtainable)}
+                if expanded == reachable:
+                    break
+                reachable = expanded
+            return reachable
+
+        blocked = scenes - reachable_without()
+        if blocked:
+            raise ValueError("场景进入条件形成无法取证的循环：" + "、".join(map(str, sorted(blocked)))
+                             + "。请把至少一条取证路径放在已可达场景。")
+        for clue in self.clues:
+            if not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
+                raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
+                                 "请让两处取证地点在尚未取得这条线索时也能抵达。")
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
@@ -108,6 +151,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
         scenes = [ScenarioScene(
             scene_id=scene_id(scene.key), title=scene.title, summary=scene.summary,
             revealed=scene.key == first.key,
+            entry_policy=scene.entry_policy,
+            entry_clue_ids=[clue_id(key) for key in scene.required_clues],
             linked_clue_ids=[clue_id(clue.key) for clue in self.clues
                              if scene.key in {clue.primary_scene, clue.alternate_scene}],
             scene_objectives=[SceneObjective(objective_id=f"{prefix}.objective.{scene.key}", text=scene.objective)],

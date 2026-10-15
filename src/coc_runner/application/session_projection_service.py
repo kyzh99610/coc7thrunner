@@ -43,6 +43,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalObjectiveStatus,
     CanonicalObjectiveProjection,
     CanonicalSceneGateProjection,
+    CanonicalSceneGateSource,
     CanonicalSceneGateOwnedResidualProjection,
     CanonicalSceneProjection,
     CanonicalUnresolvedSourceRef,
@@ -2342,14 +2343,16 @@ class SessionProjectionService:
                     target_scene_title=target_scene.title,
                     source_scene_id=project_scene_ref(runtime.source_scene_id),
                     status=runtime.status,
-                    source_kind=runtime.source_kind,
+                    source_kind=(CanonicalSceneGateSource.UNKNOWN
+                                 if viewer_role != ViewerRole.KEEPER and runtime.source_kind == CanonicalSceneGateSource.CLUE_DISCOVERY
+                                 else runtime.source_kind),
                     source_refs=(
                         list(runtime.source_refs)
                         if viewer_role == ViewerRole.KEEPER
                         else [
                             reference
                             for reference in runtime.source_refs
-                            if reference_is_public_safe(reference)
+                            if runtime.source_kind != CanonicalSceneGateSource.CLUE_DISCOVERY and reference_is_public_safe(reference)
                         ]
                     ),
                     available_from_scene_ids=[
