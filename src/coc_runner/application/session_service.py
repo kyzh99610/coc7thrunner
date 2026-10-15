@@ -36,6 +36,7 @@ from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
+    campaign_npc_can_be_recalled,
     campaign_npc_known_actor_ids,
     is_npc_known_to_investigator,
     resolve_npc_knowledge_scope,
@@ -1328,6 +1329,14 @@ class SessionService:
                 language=effective_language,
                 allow_follow_up_source=True,
             )
+            archived_source = self.repository.get(source_session_id)
+            if archived_source is None or archived_source.state_version != source.state_version:
+                raise ConflictError("前案存档已变化，请刷新并重新核对交接。")
+            # Loading repairs missing runtime for display, not evidence of who knew an NPC.
+            npc_runtime_evidence = (
+                archived_source.canonical_state.npc_runtime
+                if archived_source.canonical_state is not None else {}
+            )
             historical_actor_ids = {p.actor_id for p in source.participants}
             if request.new_participants:
                 ancestor = source
@@ -1419,6 +1428,7 @@ class SessionService:
                 source,
                 operator_id=request.operator_id,
                 current_time=current_time,
+                npc_runtime_evidence=npc_runtime_evidence,
             )
             current_scene = self._build_initial_scene_state(
                 scenario,
@@ -26882,10 +26892,11 @@ class SessionService:
             npc_id=npc_id, language=language,
         )
         definition = memory.keeper_npc_definition
-        if not npc_id.startswith("npc.keeper-") or definition is None:
-            raise ValueError("前案缺少完整的即兴人物设定，不能自动重建。")
-        if memory.known_to_actor_ids is None:
-            raise ValueError("前案缺少原知情范围，不能猜测哪些调查员认识此人。")
+        if not campaign_npc_can_be_recalled(memory):
+            raise ValueError(
+                "前案缺少完整的人物设定，不能自动重建。" if definition is None else
+                "前案缺少原知情范围，不能猜测哪些调查员认识此人。"
+            )
         if self._campaign_npc_memory_requires_manual_combat_review(memory):
             raise ValueError("前案人物有战斗遗留，必须先人工复核，不能自动清除伤势。")
         if any(

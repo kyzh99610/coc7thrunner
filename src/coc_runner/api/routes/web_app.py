@@ -45,7 +45,7 @@ from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.api.web_chase_participation import render_keeper_chase_exits
-from coc_runner.domain.scenario_runtime import campaign_npc_known_actor_ids
+from coc_runner.domain.scenario_runtime import campaign_npc_can_be_recalled, campaign_npc_known_actor_ids
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
@@ -20798,7 +20798,7 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
           <div>
             <p class="eyebrow">Keeper-supervised returning characters</p>
             <h2>前案 NPC 回归</h2>
-            <p>可带回前案即兴人物，或采用同 ID、同姓名 NPC 的最新前案基线；是否采用以及何时登场始终由 Keeper 决定。</p>
+            <p>可带回前案已完整交接的原创、模组或即兴人物，或采用同 ID、同姓名 NPC 的最新前案基线；是否采用以及何时登场始终由 Keeper 决定。</p>
           </div>
           <span class="tag warn">不会自动进入当前场景</span>
         </div>
@@ -20809,11 +20809,7 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
 
 
 def _archived_npc_can_be_recalled(memory: dict[str, Any]) -> bool:
-    return bool(
-        str(memory.get("source_npc_id") or "").startswith("npc.keeper-")
-        and memory.get("keeper_npc_definition")
-        and memory.get("known_to_actor_ids") is not None
-    )
+    return campaign_npc_can_be_recalled(CampaignNpcMemory.model_validate(memory))
 
 
 def _render_keeper_campaign_npc_recall(
@@ -20850,7 +20846,7 @@ def _render_keeper_campaign_npc_recall(
         """
     return f"""
       <article class="list-card keeper-campaign-npc-recall">
-        <div class="list-head"><div><p class="eyebrow">前案即兴人物</p><h3>{escape(memory.name)}</h3></div>
+        <div class="list-head"><div><p class="eyebrow">前案人物 · 保留原身份</p><h3>{escape(memory.name)}</h3></div>
           <span class="tag warn">尚未带回本案</span></div>
         <ul class="meta-list"><li>身份：{escape(memory.role or '未注明')}</li>
           <li>前案态度：{escape(memory.final_stance)}</li>

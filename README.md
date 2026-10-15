@@ -124,6 +124,7 @@ is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
 各场景可选择起初可前往、取得必要线索后开放，或由 Keeper 临场开放；进入条件只决定主持台的通行资格，不自动移动队伍或公开隐藏地点。编写时会检查取证路径是否互相锁死。
 NPC 可预设初始驻留地点与可见态度；开团后仍只供 Keeper 查看，须在实际所在地向当前分组单独介绍。切换主持视角不会带走 NPC，另行移动请使用“安排 NPC 去向”。
+结局交接会保留原创与已参与剧情的模组 NPC 完整设定。下一场由 Keeper 显式带回同一人物，沿用原知情范围与证言听众，但不沿用旧案位置、不自动登场；缺少完整设定或知情名单的旧归档不能猜测重建。
 草稿保存在本机团务库，访问凭证由当前浏览器保管。更换浏览器或电脑前，请在草稿库下载
 `.cocdraft` 备份，再从编写台导入；备份含 Keeper 隐藏真相，不要发给玩家。
 Closing the launcher stops its service but leaves the local campaign save in

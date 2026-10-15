@@ -1654,6 +1654,27 @@ def is_npc_known_to_investigator(runtime: NpcRuntimeState, actor_id: str | None)
     )
 
 
+def campaign_npc_can_be_recalled(memory: CampaignNpcMemory) -> bool:
+    """Reconstruct only a complete reviewed identity with an explicit audience."""
+    return memory.keeper_npc_definition is not None and memory.known_to_actor_ids is not None
+
+
+def campaign_npc_archive_audience(
+    runtime: NpcRuntimeState | None, participant_ids: list[str],
+) -> list[str] | None:
+    """Missing or contradictory historic visibility is not an all-party introduction."""
+    if runtime is None:
+        return None
+    if not runtime.known_to_investigators:
+        return []
+    if runtime.visibility_scope == CanonicalVisibilityScope.PUBLIC:
+        return list(participant_ids)
+    if runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET:
+        known_ids = [actor for actor in participant_ids if actor in runtime.visible_to]
+        return known_ids or None
+    return None
+
+
 def campaign_npc_known_actor_ids(
     memory: CampaignNpcMemory, participant_ids: list[str]
 ) -> list[str]:

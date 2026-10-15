@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from collections.abc import Mapping
 from uuid import NAMESPACE_URL, uuid5
 
 from coc_runner.application.san_aftermath_workflow import (
@@ -16,6 +17,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalObjectiveStatus,
     CanonicalSceneStatus,
     CanonicalVisibilityScope,
+    NpcRuntimeState,
 )
 from coc_runner.domain.models import (
     ArchivedClueMemory,
@@ -36,6 +38,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
+from coc_runner.domain.scenario_runtime import campaign_npc_archive_audience
 
 
 FOLLOW_UP_CARRYOVER_POLICY = "keeper-confirmed-character-sheet-carryover-v2"
@@ -287,6 +290,7 @@ def build_campaign_world_memory(
     *,
     operator_id: str,
     current_time: datetime,
+    npc_runtime_evidence: Mapping[str, NpcRuntimeState] | None = None,
 ) -> CampaignWorldMemory:
     resolution = source_session.scenario_resolution
     if resolution is None:
@@ -298,6 +302,12 @@ def build_campaign_world_memory(
         beat.beat_id: beat.title for beat in source_session.scenario.beats
     }
     npc_memories: list[CampaignNpcMemory] = []
+    retained_npc_ids = {
+        memory.source_npc_id
+        for archive in source_session.campaign_world_memory_history
+        for memory in archive.npc_memories
+        if memory.keeper_npc_definition is not None
+    }
     for npc in source_session.scenario.npcs:
         runtime = canonical.npc_runtime.get(npc.npc_id) if canonical is not None else None
         final_stance = (
@@ -325,6 +335,8 @@ def build_campaign_world_memory(
         meaningful = bool(
             known_to_investigators
             or npc.npc_id.startswith("npc.keeper-")
+            or source_session.scenario.authoring_source is not None
+            or npc.npc_id in retained_npc_ids
             or runtime is not None
             and (
                 runtime.present_in_scene
@@ -354,18 +366,11 @@ def build_campaign_world_memory(
                 ),
                 final_stance=_campaign_memory_excerpt(final_stance, limit=120),
                 known_to_investigators=known_to_investigators,
-                known_to_actor_ids=(
-                    [
-                        participant.actor_id for participant in source_session.participants
-                        if runtime is None
-                        or runtime.visibility_scope != CanonicalVisibilityScope.SHARED_SUBSET
-                        or participant.actor_id in runtime.visible_to
-                    ]
-                    if known_to_investigators else []
+                known_to_actor_ids=campaign_npc_archive_audience(
+                    runtime if npc_runtime_evidence is None else npc_runtime_evidence.get(npc.npc_id),
+                    [participant.actor_id for participant in source_session.participants],
                 ),
-                keeper_npc_definition=(
-                    npc.model_copy(deep=True) if npc.npc_id.startswith("npc.keeper-") else None
-                ),
+                keeper_npc_definition=npc.model_copy(deep=True),
                 present_in_scene=bool(runtime.present_in_scene if runtime else False),
                 final_scene_title=final_scene.title if final_scene is not None else None,
                 state_tags=_campaign_memory_texts(
