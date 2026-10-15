@@ -44,6 +44,8 @@ LABELS = {
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
+    "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
+    "initial_attitude": "初始可见态度（可空，请勿填写隐藏动机）",
 }
 
 
@@ -97,7 +99,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
         for number in range(1, ROW_LIMITS[kind] + 1):
             row: dict[str, Any] = {field: form.get(f"{kind}_{number}_{field}", "").strip() for field in fields}
             # Select defaults alone do not activate an otherwise empty optional row.
-            if not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy"}):
+            if not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy", "initial_scene"}):
                 continue
             if kind in {"scene", "ending"}:
                 try:
@@ -108,6 +110,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["entry_policy"] = row["entry_policy"] or "keeper"
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
+            if kind == "npc":
+                try:
+                    row["initial_scene"] = int(row["initial_scene"]) if row["initial_scene"] else None
+                except ValueError as exc:
+                    raise ValueError(f"NPC {number} 的初始地点请从已填写的场景中选择。") from exc
             rows.append({"key": number, **row})
         order = ordered_row_keys(kind, form)
         rank = {key: index for index, key in enumerate(order)}
@@ -123,7 +130,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         for row in getattr(draft, attribute):
             for field in ROW_FIELDS[kind]:
                 value = getattr(row, field)
-                values[f"{kind}_{row.key}_{field}"] = ",".join(map(str, value)) if isinstance(value, list) else str(value)
+                values[f"{kind}_{row.key}_{field}"] = ("" if value is None else
+                    ",".join(map(str, value)) if isinstance(value, list) else str(value))
     return values
 
 
@@ -147,6 +155,7 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
               '取得私有线索不会把隐藏地点交给其他玩家。临时绕路可使用明确的未开放场景确认。</p></section>']
     for scene in scenario.scenes:
         clues = [clue for clue in scenario.clues if clue.clue_id in scene.linked_clue_ids]
+        resident_npcs = [npc for npc in scenario.npcs if npc.initial_scene_id == scene.scene_id]
         entry = SCENE_ENTRY_LABELS[scene.entry_policy]
         if scene.scene_id == scenario.start_scene_id:
             entry = "开场地点"
@@ -156,11 +165,15 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
                       + f'<p>进入条件（仅 Keeper）：{escape(entry)}</p>'
                       + ''.join(f'<p>调查目标：{escape(objective.text)}</p>' for objective in scene.scene_objectives)
                       + ''.join(f'<p class="meta-line">仅 Keeper：{escape(note)}</p>' for note in scene.keeper_notes if note)
+                      + (f'<p>初始驻留 NPC（仅 Keeper）：{escape("、".join(npc.name for npc in resident_npcs))}。'
+                         '到场后仍须 Keeper 单独介绍；不会自动交给其他分组。</p>' if resident_npcs else '')
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
                                 f'<p>可达路径：{escape("；".join(clue.alternate_paths))}</p><p>失败推进：{escape(clue.fail_forward_text or "由 Keeper 裁定")}</p></article>' for clue in clues)
                       + '</section>')
     pieces.append('<section class="surface"><h3>NPC 动机与底线</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(npc.name)}</h4><p>{escape(npc.role or "")}</p>'
+        + f'<p>初始驻留地点：{escape(next((scene.title for scene in scenario.scenes if scene.scene_id == npc.initial_scene_id), "由 Keeper 临场安排"))}</p>'
+        + f'<p>初始可见态度：{escape(npc.initial_attitude if npc.initial_attitude != "neutral" else "未预设，由 Keeper 按情境裁定")}</p>'
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in npc.keeper_notes) + '</article>' for npc in scenario.npcs) + '</section>')
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
@@ -195,17 +208,21 @@ def render_editor(
             controls = []
             for item in fields:
                 name = f"{kind}_{number}_{item}"
-                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy"}:
+                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
                                if item == "outcome" else {str(index): f"场景 {index}" for index in range(1, 9)})
-                    default = "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
+                    if item == "initial_scene":
+                        options = {"": "开团后由 Keeper 安排", **{
+                            str(index): f"场景 {index}" + (f" · {values[f'scene_{index}_title']}" if values.get(f'scene_{index}_title') else "")
+                            for index in range(1, 9)}}
+                    default = "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
-                        f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{text}</option>' for option, text in options.items()) + '</select></label>')
+                        f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,
-                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200, "required_clues": 120}.get(item, 1200)
+                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200, "required_clues": 120, "initial_attitude": 120}.get(item, 1200)
                     if kind == "scene" and item == "keeper_notes":
                         limit = 2000
                     controls.append(field(name, LABELS[item], large=item not in {"name", "title", "role", "required_clues"}, limit=limit))

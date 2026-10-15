@@ -32,7 +32,7 @@ from coc_runner.domain.investigator_location import (
     present_investigators_at_scene,
     scene_event_audience,
 )
-from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation
+from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
@@ -26895,7 +26895,9 @@ class SessionService:
         ):
             raise ValueError("当前案件已有同 ID 或同名 NPC，请使用现有人物状态控件。")
         current_time = datetime.now(timezone.utc)
-        npc = definition.model_copy(deep=True, update={"initial_attitude": memory.final_stance})
+        npc = definition.model_copy(deep=True, update={
+            "initial_attitude": memory.final_stance, "initial_scene_id": None,
+        })
         session.scenario.npcs.append(npc)
         session.progress_state.npc_attitudes[npc_id] = memory.final_stance
         self.canonical_state_service.synchronize_session_state(
@@ -27595,6 +27597,7 @@ class SessionService:
                             name=npc.name,
                         )
                     )
+            require_local_npc_state_update(npc_runtime, session.current_scene.scene_id)
             if npc_runtime.known_to_investigators and not request.known_to_investigators:
                 raise ValueError(
                     self._message("keeper_npc_state_visibility_cannot_revoke", effective_language)
@@ -27602,6 +27605,8 @@ class SessionService:
             known_actor_ids: list[str] | None = None
             scoped_npc = (
                 npc.npc_id.startswith("npc.keeper-")
+                or npc.initial_scene_id is not None
+                or session.scenario.authoring_source is not None
                 or npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
                 or campaign_memory is not None
             )

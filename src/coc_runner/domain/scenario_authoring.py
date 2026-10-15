@@ -68,6 +68,8 @@ class AuthoredNPC(AuthoringFields):
     role: str = Field(min_length=1, max_length=200)
     motive: str = Field(min_length=1, max_length=600)
     boundary: str = Field(min_length=1, max_length=600)
+    initial_scene: int | None = Field(default=None, ge=1, le=8)
+    initial_attitude: str = Field(default="", max_length=120)
 
 
 class AuthoredEnding(AuthoringFields):
@@ -101,6 +103,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
         for clue in self.clues:
             if not {clue.primary_scene, clue.alternate_scene}.issubset(scenes):
                 raise ValueError(f"线索 {clue.key} 指向了未填写的场景。")
+        for npc in self.npcs:
+            if npc.initial_scene is not None and npc.initial_scene not in scenes:
+                raise ValueError(f"NPC {npc.key} 的初始地点指向了未填写的场景。")
         for scene in self.scenes:
             if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
                 raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
@@ -177,7 +182,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
             authoring_source=self.model_copy(deep=True),
             scenes=scenes, clues=clues, beats=beats,
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
-                              role=npc.role, keeper_notes=[npc.motive, npc.boundary]) for npc in self.npcs],
+                              role=npc.role, keeper_notes=[npc.motive, npc.boundary],
+                              initial_attitude=npc.initial_attitude or "neutral",
+                              initial_scene_id=scene_id(npc.initial_scene) if npc.initial_scene is not None else None)
+                  for npc in self.npcs],
             conclusions=[ScenarioConclusion(
                 conclusion_id=f"{prefix}.ending.{ending.key}", title=ending.title,
                 outcome=ending.outcome, public_epilogue=ending.epilogue,

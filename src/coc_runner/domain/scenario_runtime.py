@@ -1707,8 +1707,8 @@ def build_npc_runtime_state(
     return NpcRuntimeState(
         npc_id=npc.npc_id,
         known_to_investigators=False,
-        present_in_scene=False,
-        active_scene_id=None,
+        present_in_scene=npc.initial_scene_id is not None,
+        active_scene_id=npc.initial_scene_id,
         stance=progress_state.npc_attitudes.get(npc.npc_id, npc.initial_attitude),
         state_tags=[],
         combat_capable=combat_profile is not None,

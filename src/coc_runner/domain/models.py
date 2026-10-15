@@ -1120,6 +1120,7 @@ class ScenarioNPC(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     role: str | None = None
     initial_attitude: str = Field(default="neutral", min_length=1)
+    initial_scene_id: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     keeper_notes: list[str] = Field(default_factory=list)
     combat_profile: ScenarioNpcCombatProfile | None = Field(
         default=None,
@@ -3535,6 +3536,9 @@ class ScenarioScaffold(BaseModel):
                 f"scenario conclusion_id {duplicate_conclusion_id} must be unique"
             )
         scene_id_set = set(scene_ids)
+        for npc in self.npcs:
+            if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
+                raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
         scene_title_set = {scene.title for scene in self.scenes}
         scene_phase_set = {scene.phase for scene in self.scenes}
         clue_refs = {

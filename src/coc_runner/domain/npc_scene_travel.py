@@ -18,6 +18,12 @@ class NpcRelocationPlan:
     arrival_witnesses: tuple[str, ...]
 
 
+def require_local_npc_state_update(runtime: NpcRuntimeState, current_scene_id: str) -> None:
+    """Presence controls are not an implicit relocation command."""
+    if runtime.present_in_scene and runtime.active_scene_id not in {None, current_scene_id}:
+        raise ValueError("NPC 已在另一地点；请先切换主持视角。只改态度请使用态度调整，移动请使用安排 NPC 去向。")
+
+
 def plan_npc_relocation(
     session: SessionState,
     *,
