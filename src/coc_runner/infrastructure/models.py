@@ -28,6 +28,17 @@ class SessionRecord(Base):
     )
 
 
+class ScenarioWorkCopyRecord(Base):
+    __tablename__ = "scenario_workcopies"
+
+    draft_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class SessionRoleAccessRecord(Base):
     __tablename__ = "session_role_access"
 

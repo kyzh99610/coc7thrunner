@@ -44,6 +44,7 @@ class _DatabaseCheck:
     session_count: int
     schema_without_credentials: str
     credential_table_sql: str | None
+    workcopy_table_sql: str | None
 
 
 def _campaign_paths(project_root: Path) -> tuple[Path, Path]:
@@ -88,7 +89,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 raise CampaignArchiveError("invalid_database")
             schema = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
             without_credentials = json.dumps(
-                [(name, sql) for name, sql in rows if name != "session_role_credentials"],
+                [(name, sql) for name, sql in rows if name not in {"session_role_credentials", "scenario_workcopies"}],
                 ensure_ascii=True, separators=(",", ":"),
             )
             count = int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
@@ -97,6 +98,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 session_count=count,
                 schema_without_credentials=hashlib.sha256(without_credentials.encode("utf-8")).hexdigest(),
                 credential_table_sql=next((sql for name, sql in rows if name == "session_role_credentials"), None),
+                workcopy_table_sql=next((sql for name, sql in rows if name == "scenario_workcopies"), None),
             )
     except sqlite3.DatabaseError as exc:
         raise CampaignArchiveError("invalid_database") from exc
@@ -284,9 +286,16 @@ def _restore_schemas_compatible(current: _DatabaseCheck, backup: _DatabaseCheck)
         return True
     if current.schema_without_credentials != backup.schema_without_credentials:
         return False
-    expected = _credential_table_sql()
-    return all(sql is None or sql.strip() == expected for sql in (
-        current.credential_table_sql, backup.credential_table_sql,
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateTable
+    from coc_runner.infrastructure.models import ScenarioWorkCopyRecord
+
+    workcopy_sql = str(CreateTable(ScenarioWorkCopyRecord.__table__).compile(dialect=dialect())).strip()
+    return all(sql is None or sql.strip() == expected for sql, expected in (
+        (current.credential_table_sql, _credential_table_sql()),
+        (backup.credential_table_sql, _credential_table_sql()),
+        (current.workcopy_table_sql, workcopy_sql),
+        (backup.workcopy_table_sql, workcopy_sql),
     ))
 
 

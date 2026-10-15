@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
+
+
+ROW_FIELDS = {
+    "scene": ("title", "summary", "objective", "keeper_notes"),
+    "clue": ("title", "text", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
+    "npc": ("name", "role", "motive", "boundary"),
+    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
+}
+ROW_LIMITS = {"scene": 8, "clue": 16, "npc": 8, "ending": 4}
+MAX_WORKCOPY_BYTES = 256 * 1024
+
+
+def workcopy_field_limits() -> dict[str, int]:
+    limits = {"title": 120, "hook": 1200, "keeper_truth": 4000}
+    field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
+                    "primary_method": 400, "alternate_method": 400, "motive": 600,
+                    "boundary": 600, "fail_forward": 600, "follow_up": 600,
+                    "primary_scene": 2, "alternate_scene": 2, "outcome": 16, "required_clues": 120}
+    for kind, fields in ROW_FIELDS.items():
+        limits[f"{kind}_order"] = 64
+        for index in range(1, ROW_LIMITS[kind] + 1):
+            for field in fields:
+                limits[f"{kind}_{index}_{field}"] = (
+                    2000 if kind == "scene" and field == "keeper_notes" else field_limits.get(field, 1200)
+                )
+    return limits
+
+
+class ScenarioWorkCopy(BaseModel):
+    """Incomplete writing content, deliberately excluding party and session identity."""
+
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["coc-scenario-workcopy/v1"] = "coc-scenario-workcopy/v1"
+    fields: dict[str, StrictStr]
+
+    @model_validator(mode="after")
+    def bounded_content_only(self) -> Self:
+        limits = workcopy_field_limits()
+        if any(key not in limits or len(value) > limits[key] for key, value in self.fields.items()):
+            raise ValueError("草稿含不支持的字段或过长内容；只允许保存剧本写作内容。")
+        if len(json.dumps(self.fields, ensure_ascii=False).encode("utf-8")) > MAX_WORKCOPY_BYTES:
+            raise ValueError("剧本草稿过大，请缩短内容后重试。")
+        for kind, maximum in ROW_LIMITS.items():
+            try:
+                order = [int(part.strip()) for part in self.fields.get(f"{kind}_order", "").split(',') if part.strip()]
+            except ValueError as exc:
+                raise ValueError("草稿条目顺序无效，请核对导入文件。") from exc
+            if len(order) != len(set(order)) or any(not 1 <= key <= maximum for key in order):
+                raise ValueError("草稿条目顺序无效或重复，请核对导入文件。")
+        return self
+
+
+class SavedScenarioWorkCopy(BaseModel):
+    draft_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    revision: int = Field(ge=1)
+    content: ScenarioWorkCopy
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def title(self) -> str:
+        return self.content.fields.get("title", "").strip() or "未命名剧本草稿"

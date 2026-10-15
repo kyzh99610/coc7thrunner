@@ -121,6 +121,9 @@ use the same explicit `COC_RUNNER_DB_URL`; do not point the app at the historica
 The internal desktop launcher now offers **创建本地团** and **继续本地团** above its
 existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
+原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
+草稿保存在本机团务库，访问凭证由当前浏览器保管。更换浏览器或电脑前，请在草稿库下载
+`.cocdraft` 备份，再从编写台导入；备份含 Keeper 隐藏真相，不要发给玩家。
 Closing the launcher stops its service but leaves the local campaign save in
 place. Keep a backup of `local-data/` when moving or reinstalling the project;
 the launcher does not automatically import earlier Demo sessions into a campaign.

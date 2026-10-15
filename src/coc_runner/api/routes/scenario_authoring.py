@@ -14,6 +14,7 @@ from coc_runner.api.dependencies import get_knowledge_service, get_session_servi
 from coc_runner.api.multipart_file_upload import read_single_multipart_file
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import prepare_session_role_start
+from coc_runner.api.scenario_writer_access import ensure_writer_cookie
 from coc_runner.api.web_campaign_roster import render_follow_up_roster, render_follow_up_time_notice
 from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request, _normalize_playtest_setup_form_values,
@@ -26,19 +27,13 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
+from coc_runner.domain.scenario_workcopy import ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
 router = APIRouter()
 MAX_FORM_BYTES = 256 * 1024
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
-ROW_FIELDS = {
-    "scene": ("title", "summary", "objective", "keeper_notes"),
-    "clue": ("title", "text", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
-    "npc": ("name", "role", "motive", "boundary"),
-    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
-}
-ROW_LIMITS = {"scene": 8, "clue": 16, "npc": 8, "ending": 4}
 LABELS = {
     "title": "标题", "summary": "初次到达时可读给玩家的描述", "objective": "该场景的调查目标",
     "keeper_notes": "仅 Keeper 的主持提示", "text": "发现后可交给玩家的线索内容",
@@ -67,7 +62,7 @@ async def read_authoring_form(
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
-    allowed = {"title", "hook", "keeper_truth", "authoring_confirmed"}
+    allowed = {"title", "hook", "keeper_truth", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if follow_up_source is None:
         allowed.update({"start_request_id", "keeper_name", "playtest_group"})
         allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck"))
@@ -166,7 +161,7 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
 
 def render_editor(
     values: dict[str, str], cards: list[dict[str, Any]], *, preview: ScenarioScaffold | None = None,
-    error: str = "", status: int = 200, follow_up_source: SessionState | None = None,
+    error: str = "", status: int = 200, follow_up_source: SessionState | None = None, notice: str = "",
 ) -> HTMLResponse:
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
         value = escape(values.get(name, ""), quote=True)
@@ -247,6 +242,7 @@ def render_editor(
     body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心线索、NPC 与结局。'
             + party_instruction + '</p></header>'
             + context
+            + (f'<section class="surface" role="status"><p>{escape(notice)}</p></section>' if notice else '')
             + (f'<section class="detail-error" role="alert"><h2>尚未创建游戏</h2><p>{escape(error)}</p></section>' if error else '')
             + (render_run_sheet(preview) if preview else '')
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
@@ -254,6 +250,14 @@ def render_editor(
                       (("scene", "场景"), ("clue", "核心线索"), ("npc", "NPC"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
+            + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
+            + f'<input type="hidden" name="workcopy_revision" value="{escape(values.get("workcopy_revision", "0"), quote=True)}" />'
+            + '<section class="list-card"><h3>随时保存，稍后继续写</h3>'
+            + '<p>不必先填完整。草稿只保存在本机当前浏览器的私有草稿库，不会创建游戏、调用 AI 或改变团务状态；队伍、角色加入码与开团确认不保存。</p>'
+            + f'<button type="submit" class="button-button secondary" formaction="{prefix}/workcopies/save" formnovalidate>保存未完成剧本</button> '
+            + f'<button type="submit" class="button-button secondary" formaction="{prefix}/workcopies/copy" formnovalidate>另存为新草稿</button> '
+            + f'<a class="button-link ghost" href="/app/scenarios/workcopies{("?session_id=" + quote(follow_up_source.session_id, safe="")) if follow_up_source is not None else ""}">我的私有剧本草稿</a>'
+            + '<p class="helper">隐藏真相也会保存在草稿中。请勿把草稿备份发给玩家；更换浏览器或电脑前，可在草稿库下载备份，再从编写台导入。</p></section>'
             + ''.join(order_fields)
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
@@ -266,7 +270,7 @@ def render_editor(
             + f'<button class="button-button" type="submit" formaction="{prefix}/create">{submit_label}</button></form></section>'
             + '<section class="surface"><h2>导入此前导出的原创剧本</h2><p>只导入剧本内容，不导入角色、秘密笔记或旧团状态。导入后仍需审阅并确认开团。</p>'
             f'<form method="post" action="{prefix}/import" enctype="multipart/form-data"><label>本地剧本文件'
-            '<input type="file" name="scenario_file" accept=".json,application/json" required /></label><button class="button-button secondary">导入并预览</button></form></section>')
+            '<input type="file" name="scenario_file" accept=".json,.cocdraft,application/json" required /></label><button class="button-button secondary">导入并预览</button></form></section>')
     return shell(body, status=status)
 
 
@@ -297,8 +301,8 @@ def error_copy(exc: Exception) -> str:
 
 
 @router.get("/app/scenarios/new", response_class=HTMLResponse)
-def new_scenario(knowledge: KnowledgeService = Depends(get_knowledge_service)) -> HTMLResponse:
-    return render_editor({"start_request_id": uuid4().hex}, _list_playtest_imported_character_options(knowledge))
+def new_scenario(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    return ensure_writer_cookie(request, render_editor({"start_request_id": uuid4().hex}, _list_playtest_imported_character_options(knowledge)))
 
 
 @router.post("/app/scenarios/preview", response_class=HTMLResponse)
@@ -335,7 +339,7 @@ async def create_scenario_session(
                              status=409 if isinstance(exc, ConflictError) else 400)
 
 
-async def read_imported_scenario(request: Request) -> ScenarioAuthoringDraft:
+async def read_imported_scenario(request: Request) -> ScenarioAuthoringDraft | ScenarioWorkCopy:
     upload = await read_single_multipart_file(
         request, field_name="scenario_file", max_file_bytes=MAX_FORM_BYTES,
         allowed_content_types=frozenset({"application/json", "application/octet-stream", "text/plain"}),
@@ -351,6 +355,8 @@ async def read_imported_scenario(request: Request) -> ScenarioAuthoringDraft:
         payload = json.loads(upload.content.decode("utf-8-sig"), object_pairs_hook=unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("请选择有效的 UTF-8 原创剧本 JSON 文件。") from exc
+    if isinstance(payload, dict) and payload.get("format") == "coc-scenario-workcopy/v1":
+        return ScenarioWorkCopy.model_validate(payload)
     if not isinstance(payload, dict) or payload.get("format") != "coc-original-scenario/v1":
         raise ValueError("此文件不是支持的原创剧本版本，未导入任何游戏。")
     return ScenarioAuthoringDraft.model_validate(payload)
@@ -361,8 +367,12 @@ async def import_scenario(request: Request, knowledge: KnowledgeService = Depend
     values = {"start_request_id": uuid4().hex}
     try:
         draft = await read_imported_scenario(request)
+        if isinstance(draft, ScenarioWorkCopy):
+            values.update(draft.fields)
+            return ensure_writer_cookie(request, render_editor(values, _list_playtest_imported_character_options(knowledge),
+                notice="未完成草稿已载入，尚未保存到本机草稿库。可继续补写、保存，再预览并审阅开团。"))
         values.update(draft_form_values(draft))
-        return render_editor(values, _list_playtest_imported_character_options(knowledge), preview=draft.compile(values["start_request_id"]))
+        return ensure_writer_cookie(request, render_editor(values, _list_playtest_imported_character_options(knowledge), preview=draft.compile(values["start_request_id"])))
     except (ValidationError, ValueError) as exc:
         return render_editor(values, [], error=error_copy(exc), status=400)
 
@@ -398,12 +408,12 @@ def export_scenario(session_id: str, service: SessionService = Depends(get_sessi
 
 @router.get("/app/sessions/{session_id}/keeper/module/copy", response_class=HTMLResponse)
 def copy_scenario(
-    session_id: str, service: SessionService = Depends(get_session_service),
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
     knowledge: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
     try:
         draft = export_authored_draft(load_scenario(service, session_id))
-        return render_editor({**draft_form_values(draft), "start_request_id": uuid4().hex},
-                             _list_playtest_imported_character_options(knowledge))
+        return ensure_writer_cookie(request, render_editor({**draft_form_values(draft), "start_request_id": uuid4().hex},
+                             _list_playtest_imported_character_options(knowledge)))
     except (LookupError, ValueError) as exc:
         return shell(f'<p>{escape(str(exc))}</p>', status=404 if isinstance(exc, LookupError) else 400)

@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Protocol
+
+from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy, SavedScenarioWorkCopy, workcopy_field_limits
+
+
+class ScenarioWorkCopyRepository(Protocol):
+    def get(self, owner: str, draft_id: str) -> SavedScenarioWorkCopy | None: ...
+    def list(self, owner: str) -> list[SavedScenarioWorkCopy]: ...
+    def save(self, owner: str, draft_id: str, expected_revision: int, content: ScenarioWorkCopy) -> SavedScenarioWorkCopy: ...
+
+
+class ScenarioWorkCopyService:
+    def __init__(self, repository: ScenarioWorkCopyRepository) -> None:
+        self.repository = repository
+
+    @staticmethod
+    def _owner(token: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{64}", token):
+            raise PermissionError("请先打开剧本编写台，再保存或读取私有草稿。")
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+    def get(self, token: str, draft_id: str) -> SavedScenarioWorkCopy:
+        item = self.repository.get(self._owner(token), draft_id)
+        if item is None:
+            raise LookupError("草稿不存在或不属于当前浏览器；请从自己的草稿库打开。")
+        return item
+
+    def list(self, token: str) -> list[SavedScenarioWorkCopy]:
+        return self.repository.list(self._owner(token))
+
+    def save(self, token: str, draft_id: str, revision: int, form: dict[str, str]) -> SavedScenarioWorkCopy:
+        if not re.fullmatch(r"[0-9a-f]{32}", draft_id) or revision < 0:
+            raise ValueError("草稿标识或版本无效，请重新打开编写台。")
+        allowed = workcopy_field_limits()
+        content = ScenarioWorkCopy(fields={key: value for key, value in form.items() if key in allowed})
+        return self.repository.save(self._owner(token), draft_id, revision, content)
