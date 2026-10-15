@@ -45,7 +45,9 @@ from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.api.web_chase_participation import render_keeper_chase_exits
-from coc_runner.domain.scenario_runtime import campaign_npc_can_be_recalled, campaign_npc_known_actor_ids
+from coc_runner.domain.scenario_runtime import (
+    campaign_npc_can_be_recalled, campaign_npc_known_actor_ids, campaign_npc_recall_physical_state,
+)
 from coc_runner.api.web_npc_conversation import (
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
@@ -582,6 +584,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；刷新当前页面不会重复执行，也没有调用 AI。",
     "keeper-npc-state-recorded": "NPC 状态已保存；刷新不会重复提交，请以下方当前状态为准。",
+    "keeper-campaign-npc-recalled": "前案人物已由 Keeper 带回；原伤势与装备保持不变，仍需另行安排出场。",
     "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
     "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
@@ -20698,6 +20701,14 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
             )
             and not already_present
         )
+        recalled_in_this_case = any(
+            event.get("actor_id") == operator_id
+            and event.get("actor_type") == "keeper"
+            and (event.get("structured_payload") or {}).get("control_type") == "recall_campaign_npc"
+            and (event.get("structured_payload") or {}).get("npc_id") == npc_id
+            and (event.get("structured_payload") or {}).get("source_session_id") == source_session_id
+            for event in snapshot.get("timeline") or []
+        )
 
         action_html = ""
         status_label = '<span class="tag success">可由 Keeper 采用</span>'
@@ -20707,6 +20718,22 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
                 '<div class="callout danger"><strong>已阻止一键采用</strong>'
                 f'<p>同一 NPC ID 在当前模组名为“{escape(current_name)}”，前案名为“{escape(archived_name)}”。'
                 "请先由 Keeper 人工确认是否为同一人物。</p></div>"
+            )
+        elif recalled_in_this_case:
+            status_label = '<span class="tag success">已由 Keeper 带回本案</span>'
+            physical_summary = ""
+            if runtime.get("combat_capable"):
+                hp = escape(str(runtime.get("current_hit_points", "未记录")))
+                max_hp_label = escape(str(runtime.get("max_hit_points", "未记录")))
+                physical_summary = f"<p>本案生命值：{hp} / {max_hp_label}。</p>"
+                if runtime.get("firearm_loaded_ammo") is not None:
+                    loaded = escape(str(runtime["firearm_loaded_ammo"]))
+                    reserve = escape(str(runtime.get("firearm_reserve_ammo", "未记录")))
+                    fault = "故障未修复" if runtime.get("firearm_malfunctioned") else "无故障"
+                    physical_summary += f"<p>本案弹药：已装 {loaded} / 备用 {reserve}；{fault}。</p>"
+            action_html = (
+                '<div class="callout success"><strong>接续已确认</strong>'
+                f'{physical_summary}<p>请使用本案 NPC 控件继续裁定；不会重新套用前案伤势、弹药或知情范围。</p></div>'
             )
         elif combat_review_required:
             status_label = '<span class="tag danger">需战斗状态复核</span>'
@@ -20829,8 +20856,32 @@ def _render_keeper_campaign_npc_recall(
         " ".join(str(npc.get("name") or "").split()).casefold() == memory.name.casefold()
         for npc in (snapshot.get("scenario") or {}).get("npcs") or []
     )
-    if SessionService._campaign_npc_memory_requires_manual_combat_review(memory):
-        action_html = '<p class="helper">前案有战斗遗留，需人工复核；不会自动复活或清除伤势。</p>'
+    physical_review_html = ""
+    physical_error = None
+    try:
+        physical = campaign_npc_recall_physical_state(memory)
+        if physical is not None:
+            condition = {"ready": "仍可战斗", "wounded": "已受伤", "defeated": "失去战斗能力"}[physical.combat_status.value]
+            firearm_html = ""
+            if physical.firearm_loaded_ammo is not None:
+                fault = "故障未修复" if physical.firearm_malfunctioned else "无故障"
+                repair = (
+                    f"，尚需 {physical.firearm_repair_actions_remaining} 次排障动作"
+                    if physical.firearm_repair_actions_remaining is not None else ""
+                )
+                firearm_html = f"<li>弹药：已装 {physical.firearm_loaded_ammo} / 备用 {physical.firearm_reserve_ammo}；{fault}{repair}</li>"
+            physical_review_html = f"""
+              <div class="inset-card"><h4>原样接续伤势与装备</h4>
+                <ul class="meta-list"><li>生命值：{physical.current_hit_points} / {physical.max_hit_points} · {condition}</li>{firearm_html}</ul>
+                <p class="helper">不自动治疗、补弹或修复；失去战斗能力不等于自动判定死亡，也不会因此恢复战斗能力。旧场瞄准不延续。</p>
+                <label class="checkline"><input type="checkbox" name="physical_state_review_confirmed" value="true" required />
+                  我已复核前案伤势、弹药与故障，确认按记录原样接续。</label>
+              </div>
+            """
+    except ValueError as exc:
+        physical_error = str(exc)
+    if physical_error:
+        action_html = f'<p class="helper">{escape(physical_error)}</p>'
     elif duplicate_name:
         action_html = '<p class="helper">当前案件存在同名人物，请先核对身份，不能直接带回。</p>'
     elif snapshot.get("status") in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
@@ -20839,6 +20890,7 @@ def _render_keeper_campaign_npc_recall(
             <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
             <input type="hidden" name="expected_state_version" value="{int(snapshot.get('state_version') or 0)}" />
             <input type="hidden" name="source_session_id" value="{escape(str(campaign_memory['source_session_id']), quote=True)}" />
+            {physical_review_html}
             <label class="checkline"><input type="checkbox" name="recall_confirmed" value="true" required />
               我确认采用前案人物设定与原知情范围；不自动登场，不向其他调查员介绍。</label>
             <button class="button-button" type="submit">带回前案人物</button>
@@ -34788,21 +34840,22 @@ async def web_app_keeper_recall_campaign_npc(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
-        response = service.recall_keeper_campaign_npc(
+        service.recall_keeper_campaign_npc(
             session_id, npc_id,
             KeeperCampaignNpcRecallRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 source_session_id=_normalize_form_text(form.get("source_session_id")) or "",
                 recall_confirmed=_normalize_form_text(form.get("recall_confirmed")) == "true",
+                physical_state_review_confirmed=_normalize_form_text(form.get("physical_state_review_confirmed")) == "true",
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service, session_id=session_id,
-            local_llm_service=local_llm_service, notice=response.message,
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-campaign-npc-recalled",
+            fragment="keeper-campaign-npc-reentry",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

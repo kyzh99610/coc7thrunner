@@ -37,6 +37,7 @@ from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_can_be_recalled,
+    campaign_npc_recall_physical_state,
     campaign_npc_known_actor_ids,
     is_npc_known_to_investigator,
     resolve_npc_knowledge_scope,
@@ -26897,8 +26898,9 @@ class SessionService:
                 "前案缺少完整的人物设定，不能自动重建。" if definition is None else
                 "前案缺少原知情范围，不能猜测哪些调查员认识此人。"
             )
-        if self._campaign_npc_memory_requires_manual_combat_review(memory):
-            raise ValueError("前案人物有战斗遗留，必须先人工复核，不能自动清除伤势。")
+        physical_state = campaign_npc_recall_physical_state(memory)
+        if physical_state is not None and not request.physical_state_review_confirmed:
+            raise ValueError("请先复核前案伤势、弹药与故障，并确认原样保留；不会自动治疗或补弹。")
         if any(
             npc.npc_id == npc_id
             or " ".join(npc.name.split()).casefold() == " ".join(memory.name.split()).casefold()
@@ -26914,6 +26916,8 @@ class SessionService:
         self.canonical_state_service.synchronize_session_state(
             session=session, current_time=current_time
         )
+        if physical_state is not None:
+            session.canonical_state.npc_runtime[npc_id] = physical_state
         known_ids = campaign_npc_known_actor_ids(
             memory, [participant.actor_id for participant in session.participants]
         )
@@ -26928,6 +26932,8 @@ class SessionService:
         runtime.active_scene_id = None
         runtime.state_tags = list(memory.state_tags)
         message = "已带回前案人物设定与原知情范围；NPC 尚未登场。"
+        if physical_state is not None:
+            message += "已原样保留伤势、弹药与故障；未治疗、补弹或修复。"
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
@@ -26936,6 +26942,7 @@ class SessionService:
             structured_payload={
                 "control_type": "recall_campaign_npc", "npc_id": npc_id,
                 "source_session_id": request.source_session_id,
+                "physical_state_preserved": physical_state is not None,
             },
             language_preference=language, created_at=current_time,
         )

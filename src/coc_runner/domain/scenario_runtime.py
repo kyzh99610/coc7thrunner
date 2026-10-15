@@ -1659,6 +1659,61 @@ def campaign_npc_can_be_recalled(memory: CampaignNpcMemory) -> bool:
     return memory.keeper_npc_definition is not None and memory.known_to_actor_ids is not None
 
 
+def campaign_npc_recall_physical_state(memory: CampaignNpcMemory) -> NpcRuntimeState | None:
+    """Carry recorded resources, never reconstruct health or ammunition from defaults."""
+    profile = memory.keeper_npc_definition.combat_profile if memory.keeper_npc_definition else None
+    archived = memory.keeper_combat_runtime
+    hp_state = (memory.current_hit_points, memory.max_hit_points, memory.combat_status)
+    if profile is None:
+        if hp_state != (None, None, None) or archived is not None:
+            raise ValueError("前案人物有战斗遗留，但缺少对应战斗设定；不能猜测或清除伤势。")
+        return None
+    if archived is None:
+        raise ValueError("前案缺少原始战斗状态，不能按初始设定恢复生命或弹药。")
+    if (
+        not archived.combat_capable
+        or archived.npc_id != memory.source_npc_id
+        or archived.max_hit_points != profile.max_hit_points
+        or archived.current_hit_points is None
+        or not 0 <= archived.current_hit_points <= profile.max_hit_points
+        or hp_state != (archived.current_hit_points, archived.max_hit_points, archived.combat_status)
+    ):
+        raise ValueError("前案人物的战斗设定与伤势记录不一致，不能带回。")
+    expected_status = (
+        NpcCombatStatus.DEFEATED if archived.current_hit_points == 0 else
+        NpcCombatStatus.WOUNDED if archived.current_hit_points < profile.max_hit_points else
+        NpcCombatStatus.READY
+    )
+    if archived.combat_status != expected_status:
+        raise ValueError("前案人物的生命值与战斗状态不一致，不能带回。")
+    if archived.fighting_maneuver_effects:
+        raise ValueError("前案仍有未解除的战技效果，不能在接续时自动解除或猜测其后果。")
+    firearm = profile.firearm_profile
+    if firearm is not None:
+        if (
+            archived.firearm_loaded_ammo is None
+            or archived.firearm_reserve_ammo is None
+            or not 0 <= archived.firearm_loaded_ammo <= firearm.magazine_capacity
+            or not 0 <= archived.firearm_reserve_ammo <= 5000
+        ):
+            raise ValueError("前案缺少完整或有效的弹药记录，不能自动补弹。")
+    elif (
+        archived.firearm_loaded_ammo is not None
+        or archived.firearm_reserve_ammo is not None
+        or archived.firearm_malfunctioned
+        or archived.firearm_repair_actions_remaining is not None
+        or archived.firearm_aimed_target_actor_id is not None
+    ):
+        raise ValueError("前案枪械状态与人物设定不一致，不能带回。")
+    return archived.model_copy(deep=True, update={
+        "present_in_scene": False, "active_scene_id": None,
+        "known_to_investigators": False, "visibility_scope": CanonicalVisibilityScope.KP_ONLY,
+        "visible_to": [], "stance": memory.final_stance, "state_tags": list(memory.state_tags),
+        # Aim belongs to the old encounter, unlike persistent injury/ammunition.
+        "firearm_aimed_target_actor_id": None,
+    })
+
+
 def campaign_npc_archive_audience(
     runtime: NpcRuntimeState | None, participant_ids: list[str],
 ) -> list[str] | None:

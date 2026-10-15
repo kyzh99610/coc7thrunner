@@ -310,6 +310,7 @@ def build_campaign_world_memory(
     }
     for npc in source_session.scenario.npcs:
         runtime = canonical.npc_runtime.get(npc.npc_id) if canonical is not None else None
+        evidence = runtime if npc_runtime_evidence is None else npc_runtime_evidence.get(npc.npc_id)
         final_stance = (
             runtime.stance
             if runtime is not None
@@ -330,6 +331,14 @@ def build_campaign_world_memory(
                 runtime.current_hit_points != runtime.max_hit_points
                 or runtime.combat_status is not None
                 and runtime.combat_status.value != "ready"
+                or runtime.firearm_malfunctioned
+                or runtime.fighting_maneuver_effects
+                or npc.combat_profile is not None
+                and npc.combat_profile.firearm_profile is not None
+                and (
+                    runtime.firearm_loaded_ammo != npc.combat_profile.firearm_profile.starting_loaded_ammo
+                    or runtime.firearm_reserve_ammo != npc.combat_profile.firearm_profile.starting_reserve_ammo
+                )
             )
         )
         meaningful = bool(
@@ -371,6 +380,11 @@ def build_campaign_world_memory(
                     [participant.actor_id for participant in source_session.participants],
                 ),
                 keeper_npc_definition=npc.model_copy(deep=True),
+                keeper_combat_runtime=(
+                    evidence.model_copy(deep=True)
+                    if evidence is not None and (evidence.combat_capable or npc.combat_profile is not None)
+                    else None
+                ),
                 present_in_scene=bool(runtime.present_in_scene if runtime else False),
                 final_scene_title=final_scene.title if final_scene is not None else None,
                 state_tags=_campaign_memory_texts(

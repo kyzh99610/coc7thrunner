@@ -1639,6 +1639,9 @@ class CampaignNpcMemory(BaseModel):
     keeper_npc_definition: ScenarioNPC | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    keeper_combat_runtime: NpcRuntimeState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     present_in_scene: bool = False
     final_scene_title: str | None = Field(default=None, min_length=1, max_length=120)
     state_tags: list[str] = Field(default_factory=list, max_length=16)
@@ -1683,6 +1686,8 @@ class CampaignNpcMemory(BaseModel):
             or _normalize_campaign_memory_text(self.keeper_npc_definition.name) != self.name
         ):
             raise ValueError("campaign NPC definition must match archived identity")
+        if self.keeper_combat_runtime is not None and self.keeper_combat_runtime.npc_id != self.source_npc_id:
+            raise ValueError("campaign NPC combat state must match archived identity")
         if (
             self.current_hit_points is not None
             and self.max_hit_points is not None
@@ -8082,6 +8087,7 @@ class KeeperCampaignNpcRecallRequest(KeeperLiveControlRequest):
         min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$"
     )
     recall_confirmed: bool
+    physical_state_review_confirmed: bool = False
 
 
 class KeeperNpcConversationRequest(KeeperLiveControlRequest):
