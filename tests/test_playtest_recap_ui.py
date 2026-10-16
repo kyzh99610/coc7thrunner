@@ -24,6 +24,7 @@ def test_playtest_recap_page_displays_summary_and_key_timeline_entries(
     prompt_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "acknowledged",
             "note": "先记下老板失态。",

@@ -398,6 +398,7 @@ def test_keeper_demo_summary_stays_coherent_during_short_blackout_clinic_run(
     prompt_update = client.post(
         f"/sessions/{session_id}/keeper-prompts/{active_prompt['prompt_id']}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "acknowledged",
             "add_notes": ["先让护士说完，再决定是否立刻开柜。"],

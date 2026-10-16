@@ -335,7 +335,7 @@ def test_terminal_continuation_does_not_reappear_from_older_history(
     prompt_id = continued.json()["prompt"]["prompt_id"]
     terminal = client.post(
         f"/sessions/{child['session_id']}/keeper-prompts/{prompt_id}/status",
-        json={"operator_id": KEEPER_ID, "status": terminal_status},
+        json={"expected_state_version": client.app.state.session_service.repository.get(child['session_id']).state_version, "operator_id": KEEPER_ID, "status": terminal_status},
     )
     assert terminal.status_code == 200, terminal.text
 

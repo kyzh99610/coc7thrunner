@@ -40,6 +40,10 @@ See [Project System Audit](docs/project-system-audit.md) and
 整个程序文件夹及 `local-data/`，或用启动器的单文件备份导出与恢复；不要覆盖
 自己的存档。便携版使用浏览器工作区，不包含可选的 Electron 开发工具。
 
+Keeper 待办按页面版本提交；另一页已更新时，旧页不能覆盖处理结果。冲突页仅临时
+展示未保存备注，核对最新状态后需人工重新填写，不会自动重试。新版和旧版主持台
+均如此；直接调用待办状态 JSON 接口也必须提交整数 `expected_state_version`。
+
 开发者在依赖已经安装的环境下构建：
 
 ```powershell

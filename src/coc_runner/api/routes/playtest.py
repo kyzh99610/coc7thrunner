@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
+from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version, keeper_prompt_error
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import reserve_restored_session_role
 from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
@@ -941,6 +942,7 @@ def _render_prompt_jump_targets(
     *,
     session_id: str,
     operator_id: str,
+    state_version: int,
     san_aftermath_suggestions: dict[str, list[dict[str, Any]]] | None = None,
 ) -> str:
     if not prompts:
@@ -1044,15 +1046,17 @@ def _render_prompt_jump_targets(
               </p>
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/prompts/{escape(prompt_id)}/status#prompt-{escape(prompt_id)}" data-submit-label="提交中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{state_version}" />
+                <p class="help">仅处理此页版本的待办；若另一页已更新，请刷新并重新核对，不会自动重试。</p>
                 {aftermath_fields}
                 <label>
                   备注（可选）
-                  <textarea name="note" rows="2" placeholder="可选。顺手留一句处理说明。"></textarea>
+                  <textarea name="note" rows="2" maxlength="4000" placeholder="可选。顺手留一句处理说明。"></textarea>
                 </label>
                 <div class="checkpoint-secondary-actions">
-                  <button type="submit" name="status" value="acknowledged">标记 acknowledged</button>
-                  <button type="submit" name="status" value="completed">标记 completed</button>
-                  <button type="submit" name="status" value="dismissed" class="danger">标记 dismissed</button>
+                  <button type="submit" name="status" value="acknowledged">接手处理</button>
+                  <button type="submit" name="status" value="completed">确认已处理</button>
+                  <button type="submit" name="status" value="dismissed" class="danger">暂不处理</button>
                 </div>
               </form>
             </article>
@@ -2918,6 +2922,7 @@ def _render_keeper_dashboard_page(
           active_prompts,
           session_id=session_id,
           operator_id=keeper_id,
+          state_version=int(snapshot.get('state_version') or 0),
           san_aftermath_suggestions=san_aftermath_suggestions,
       )}
       {_render_draft_jump_targets(
@@ -6128,16 +6133,18 @@ async def update_keeper_prompt_via_dashboard(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
-    note = _normalize_form_text(form.get("note")) or None
-    aftermath_label = _normalize_form_text(form.get("aftermath_label")) or None
-    duration_rounds = _normalize_form_text(form.get("duration_rounds")) or None
+    form: dict[str, str] = {}
     try:
+        form = await read_keeper_prompt_form(request)
+        note = _normalize_form_text(form.get("note")) or None
+        aftermath_label = _normalize_form_text(form.get("aftermath_label")) or None
+        duration_rounds = _normalize_form_text(form.get("duration_rounds")) or None
         response = service.update_keeper_prompt_status(
             session_id,
             prompt_id,
             UpdateKeeperPromptRequest(
                 operator_id=form.get("operator_id", ""),
+                expected_state_version=keeper_prompt_version(form),
                 status=form.get("status"),
                 add_notes=[note] if note else [],
                 aftermath_label=aftermath_label,
@@ -6153,9 +6160,9 @@ async def update_keeper_prompt_via_dashboard(
             notice=notice,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        return _render_playtest_exception(
-            _render_keeper_dashboard_from_service,
-            exc=exc,
+        return _render_keeper_dashboard_from_service(
+            detail=keeper_prompt_error(exc, form),
+            status_code=_playtest_status_for_exception(exc),
             service=service,
             session_id=session_id,
         )

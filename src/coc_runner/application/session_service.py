@@ -23249,7 +23249,10 @@ class SessionService:
     ) -> UpdateKeeperPromptResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
-            session = self._load_session(session_id, language=error_language)
+            # Acknowledging a prompt must not persist unrelated read-projection repairs.
+            session = self.repository.get(session_id)
+            if session is None:
+                raise LookupError(self._message("session_not_found", error_language, session_id=session_id))
         except LookupError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "session_not_found",

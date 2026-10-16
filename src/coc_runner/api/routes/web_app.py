@@ -46,6 +46,7 @@ from coc_runner.api.web_npc_health import render_keeper_npc_health
 from coc_runner.api.web_keeper_npc_registration import (
     read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
 )
+from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version, keeper_prompt_error
 from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
@@ -13357,15 +13358,15 @@ def _render_prompt_cards(
         is_san_aftermath = prompt.get("category") == "san_aftermath"
         prompt_status_actions = (
             """
-              <button class="button-button ghost" type="submit" name="status" value="acknowledged">标记 acknowledged</button>
+              <button class="button-button ghost" type="submit" name="status" value="acknowledged">接手处理</button>
               <a class="button-link secondary" href="#keeper-san-aftermath">前往人工裁定</a>
-              <button class="button-button danger" type="submit" name="status" value="dismissed">标记 dismissed</button>
+              <button class="button-button danger" type="submit" name="status" value="dismissed">暂不处理</button>
             """
             if is_san_aftermath
             else """
-              <button class="button-button ghost" type="submit" name="status" value="acknowledged">标记 acknowledged</button>
-              <button class="button-button secondary" type="submit" name="status" value="completed">标记 completed</button>
-              <button class="button-button danger" type="submit" name="status" value="dismissed">标记 dismissed</button>
+              <button class="button-button ghost" type="submit" name="status" value="acknowledged">接手处理</button>
+              <button class="button-button secondary" type="submit" name="status" value="completed">确认已处理</button>
+              <button class="button-button danger" type="submit" name="status" value="dismissed">暂不处理</button>
             """
         )
         legacy_prompt_link = (
@@ -13397,9 +13398,11 @@ def _render_prompt_cards(
               )}
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/prompts/{escape(prompt_id)}/status">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
+                <p class="helper">仅处理此页版本的待办；若另一页已更新，请刷新并重新核对，不会自动重试。</p>
                 <label>
                   备注（可选）
-                  <textarea id="{escape(note_target_id)}" name="note" rows="2" placeholder="可选。顺手留一句处理说明。"></textarea>
+                  <textarea id="{escape(note_target_id)}" name="note" rows="2" maxlength="4000" placeholder="可选。顺手留一句处理说明。"></textarea>
                 </label>
                 {_render_assistant_adopt_button(
                     assistant_adoption=assistant_adoption,
@@ -30760,14 +30763,16 @@ async def web_app_keeper_prompt_status(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
-    note = _normalize_form_text(form.get("note")) or None
+    form: dict[str, str] = {}
     try:
+        form = await read_keeper_prompt_form(request)
+        note = _normalize_form_text(form.get("note")) or None
         response = service.update_keeper_prompt_status(
             session_id,
             prompt_id,
             UpdateKeeperPromptRequest(
                 operator_id=form.get("operator_id", ""),
+                expected_state_version=keeper_prompt_version(form),
                 status=form.get("status"),
                 add_notes=[note] if note else [],
             ),
@@ -30789,7 +30794,7 @@ async def web_app_keeper_prompt_status(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=keeper_prompt_error(exc, form),
             status_code=_exception_status_code(exc),
         )
 

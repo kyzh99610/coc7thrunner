@@ -7072,6 +7072,7 @@ def test_web_app_keeper_prompt_submit_requires_manual_post_after_adoption_markup
     response = client.post(
         f"/app/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "acknowledged",
             "note": "先记入主持人备注，再观察调查员是否继续追问。",

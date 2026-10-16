@@ -586,6 +586,7 @@ def test_imported_session_preserves_prompt_lifecycle(client: TestClient) -> None
     update_response = client.post(
         f"/sessions/{new_session_id}/keeper-prompts/{imported_prompt['prompt_id']}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(new_session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "acknowledged",
             "add_notes": ["导入后继续处理这条待审提示。"],

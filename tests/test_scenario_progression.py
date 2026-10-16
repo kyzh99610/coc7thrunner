@@ -796,6 +796,7 @@ def test_current_keeper_can_acknowledge_legacy_keeper_alias_prompt(client: TestC
     response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "acknowledged",
         },
@@ -822,6 +823,7 @@ def test_keeper_prompt_missing_session_returns_structured_404_with_language_over
     zh_response = client.post(
         "/sessions/missing-keeper-prompt/keeper-prompts/prompt-404/status",
         json={
+            "expected_state_version": 1,
             "operator_id": "keeper-1",
             "status": "acknowledged",
         },
@@ -839,6 +841,7 @@ def test_keeper_prompt_missing_session_returns_structured_404_with_language_over
     en_response = client.post(
         "/sessions/missing-keeper-prompt/keeper-prompts/prompt-404/status",
         json={
+            "expected_state_version": 1,
             "operator_id": "keeper-1",
             "status": "acknowledged",
             "language_preference": "en-US",
@@ -868,6 +871,7 @@ def test_keeper_prompt_unauthorized_operator_returns_structured_403_without_muta
     response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "investigator-1",
             "status": "acknowledged",
         },
@@ -897,6 +901,7 @@ def test_keeper_prompt_missing_prompt_returns_structured_404_without_mutating_se
     response = client.post(
         f"/sessions/{session_id}/keeper-prompts/prompt-missing/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "acknowledged",
         },
@@ -1169,6 +1174,7 @@ def test_keeper_prompt_lifecycle_supports_acknowledge_complete_and_dismiss(
     acknowledge_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_ids_by_category['npc_reaction']}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "acknowledged",
             "priority": "medium",
@@ -1200,14 +1206,14 @@ def test_keeper_prompt_lifecycle_supports_acknowledge_complete_and_dismiss(
 
     completed_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_ids_by_category['npc_reaction']}/status",
-        json={"operator_id": "keeper-1", "status": "completed"},
+        json={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": "keeper-1", "status": "completed"},
     )
     assert completed_response.status_code == 200
     assert completed_response.json()["prompt"]["completed_at"] is not None
 
     dismissed_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_ids_by_category['risk_review']}/status",
-        json={"operator_id": "keeper-1", "status": "dismissed"},
+        json={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": "keeper-1", "status": "dismissed"},
     )
     assert dismissed_response.status_code == 200
     assert dismissed_response.json()["prompt"]["dismissed_at"] is not None
@@ -1243,6 +1249,7 @@ def test_keeper_prompt_terminal_update_returns_structured_400_without_mutating_s
     complete_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "completed",
         },
@@ -1253,6 +1260,7 @@ def test_keeper_prompt_terminal_update_returns_structured_400_without_mutating_s
     failed_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
         json={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": "keeper-1",
             "status": "dismissed",
         },
@@ -1289,6 +1297,7 @@ def test_keeper_prompt_state_conflict_returns_structured_409_without_mutating_se
         response = client.post(
             f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
             json={
+                "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
                 "operator_id": "keeper-1",
                 "status": "acknowledged",
             },
@@ -1313,7 +1322,7 @@ def test_pending_prompt_auto_dismisses_on_scene_change(client: TestClient) -> No
 
     acknowledge_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_ids_by_category['npc_reaction']}/status",
-        json={"operator_id": "keeper-1", "status": "acknowledged"},
+        json={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": "keeper-1", "status": "acknowledged"},
     )
     assert acknowledge_response.status_code == 200
 
@@ -1457,7 +1466,7 @@ def test_acknowledged_prompt_does_not_auto_dismiss_when_beat_expires(client: Tes
 
     acknowledge_response = client.post(
         f"/sessions/{session_id}/keeper-prompts/{prompt_id}/status",
-        json={"operator_id": "keeper-1", "status": "acknowledged"},
+        json={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": "keeper-1", "status": "acknowledged"},
     )
     assert acknowledge_response.status_code == 200
 

@@ -1061,6 +1061,7 @@ def test_keeper_dashboard_can_acknowledge_san_aftermath_item_with_optional_note(
     acknowledge_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "acknowledged",
             "note": note,
@@ -1129,6 +1130,7 @@ def test_keeper_dashboard_can_complete_san_aftermath_with_manual_adjudication_fi
     complete_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "completed",
             "aftermath_label": "偏执怀疑",
@@ -1204,6 +1206,7 @@ def test_keeper_dashboard_requires_manual_adjudication_fields_to_complete_san_af
     complete_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "completed",
         },
@@ -2203,6 +2206,7 @@ def test_keeper_dashboard_prompt_target_supports_acknowledge_and_completed_form_
     acknowledge_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "acknowledged",
             "note": "先记下老板失态，再决定是否继续追问。",
@@ -2218,6 +2222,7 @@ def test_keeper_dashboard_prompt_target_supports_acknowledge_and_completed_form_
     complete_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "completed",
             "note": "提示已处理完毕，可继续推进账房调查。",
@@ -2240,6 +2245,7 @@ def test_keeper_dashboard_prompt_target_supports_dismissed_with_optional_note(
     dismiss_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
         data={
+            "expected_state_version": client.app.state.session_service.repository.get(session_id).state_version,
             "operator_id": KEEPER_ID,
             "status": "dismissed",
             "note": "本条先不处理，后续由人工场景演绎覆盖。",
@@ -2261,7 +2267,7 @@ def test_keeper_dashboard_prompt_target_still_supports_submission_without_note(
 
     response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "acknowledged"},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "acknowledged"},
     )
 
     assert response.status_code == 200
@@ -2280,7 +2286,7 @@ def test_keeper_dashboard_recent_results_persist_acknowledged_prompt_note_after_
 
     update_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "acknowledged", "note": note},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "acknowledged", "note": note},
     )
     assert update_response.status_code == 200
 
@@ -2303,7 +2309,7 @@ def test_keeper_dashboard_recent_results_persist_completed_prompt_note_after_ref
 
     update_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "completed", "note": note},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "completed", "note": note},
     )
     assert update_response.status_code == 200
 
@@ -2327,7 +2333,7 @@ def test_keeper_dashboard_recent_results_persist_dismissed_prompt_note_after_ref
 
     update_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "dismissed", "note": note},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "dismissed", "note": note},
     )
     assert update_response.status_code == 200
 
@@ -2349,13 +2355,13 @@ def test_keeper_dashboard_prompt_update_failure_renders_structured_error(
 
     first_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "completed"},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "completed"},
     )
     assert first_response.status_code == 200
 
     failed_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/prompts/{prompt_id}/status",
-        data={"operator_id": KEEPER_ID, "status": "dismissed"},
+        data={"expected_state_version": client.app.state.session_service.repository.get(session_id).state_version, "operator_id": KEEPER_ID, "status": "dismissed"},
     )
     assert failed_response.status_code == 400
     failed_html = failed_response.text

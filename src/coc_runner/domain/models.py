@@ -4,7 +4,7 @@ from coc_runner.domain.wound_treatment import TreatmentMethod as WoundTreatmentM
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
@@ -7322,10 +7322,12 @@ class ApplyCharacterImportResponse(BaseModel):
 
 
 class UpdateKeeperPromptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     operator_id: str = Field(min_length=1, max_length=80)
-    expected_state_version: int | None = Field(default=None, ge=1)
+    expected_state_version: int = Field(ge=1, strict=True)
     status: KeeperPromptStatus | None = None
-    add_notes: list[str] = Field(default_factory=list)
+    add_notes: list[Annotated[str, Field(max_length=4000)]] = Field(default_factory=list, max_length=20)
     priority: KeeperPromptPriority | None = None
     assigned_to: str | None = None
     aftermath_label: str | None = Field(default=None, max_length=80)
