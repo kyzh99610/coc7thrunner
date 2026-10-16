@@ -100,7 +100,7 @@ from coc_runner.domain.npc_social import (
     NpcSocialOutcomeKind,
 )
 from coc_runner.domain.npc_health import NpcHealthRulingKind
-from coc_runner.domain.npc_combat_profile import ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
+from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
 from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
@@ -7817,6 +7817,8 @@ class KeeperClueDiscoveryResolutionResponse(BaseModel):
 
 
 class KeeperNpcCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
     target_scene_id: str | None = Field(default=None, min_length=1, max_length=160)
@@ -7829,6 +7831,8 @@ class KeeperNpcCreateRequest(BaseModel):
     introduction_confirmed: bool = False
     public_note: str | None = Field(default=None, max_length=300)
     registration_confirmed: bool
+    combat_profile: NpcCombatPreparation | None = None
+    combat_profile_confirmed: bool = False
     language_preference: LanguagePreference | None = None
 
     @field_validator("target_scene_id")
@@ -7855,6 +7859,8 @@ class KeeperNpcCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_introduction_boundary(self) -> "KeeperNpcCreateRequest":
+        if self.combat_profile_confirmed != (self.combat_profile is not None):
+            raise ValueError("NPC 战斗资料必须单独核对确认；不配置时不要勾选。")
         if self.introduce_now != self.introduction_confirmed:
             raise ValueError("公开介绍 NPC 需要单独确认。")
         if self.introduce_now != (self.public_note is not None):
@@ -7870,6 +7876,7 @@ class KeeperNpcCreateResponse(BaseModel):
     scene_id: str
     name: str
     introduced_to_investigators: bool
+    receipt_event_id: str
     language_preference: LanguagePreference
 
 

@@ -73,27 +73,32 @@ def npc_profile_form_values(profile: ScenarioNpcCombatProfile | None) -> dict[st
     return fields
 
 
-def render_npc_profile_editor(values: dict[str, str], number: int) -> str:
+def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool = False) -> str:
     def checkbox(field: str, label: str) -> str:
         return (f'<label class="checkbox-line"><input type="checkbox" name="npc_{number}_{field}" value="true" '
                 + ('checked ' if values.get(f'npc_{number}_{field}') == 'true' else '') + f'/>{label}</label>')
 
     def control(field: str) -> str:
         defaults = {"armor_value": "0", "attack_label": "格斗（斗殴）", "damage_expression": "1d3+db"}
-        value = escape(values.get(f'npc_{number}_{field}', defaults.get(field, '')), quote=True)
+        raw = values.get(f'npc_{number}_{field}', defaults.get(field, ''))
+        value = escape(raw, quote=True)
         attrs = ''
         if field in CORE_FIELDS[:7] or field in {"firearm_skill_value", "firearm_capacity", "firearm_loaded", "firearm_reserve", "firearm_malfunction", "firearm_auto_skill_value"}:
             minimum = 0 if field in {"armor_value", "firearm_loaded", "firearm_reserve"} else 1
             maximum = 5000 if field == 'firearm_reserve' else 500 if field in {'firearm_capacity', 'firearm_loaded'} else 100 if field == 'firearm_malfunction' else 99
             attrs = f' type="number" min="{minimum}" max="{maximum}" step="1"'
+            if raw and not raw.lstrip('-').isdigit():
+                attrs = ' type="text" inputmode="numeric"'
         return f'<label>{PROFILE_LABELS[field]}<input name="npc_{number}_{field}" value="{value}" maxlength="{NPC_COMBAT_LIMITS[field]}"{attrs} /></label>'
 
     enabled = values.get(f'npc_{number}_combat_enabled') == 'true'
     gun_controls = ''.join(control(field) for field in NPC_COMBAT_FIELDS if field in PROFILE_LABELS and field.startswith('firearm_'))
     weapon_id = escape(values.get(f'npc_{number}_firearm_weapon_id', ''), quote=True)
+    explanation = ('登记时按体质与体型计算初始 HP；只初始化这个新人物，不修改其他 NPC 的伤势或弹药。'
+                   if live else '创建新团时按体质与体型计算初始 HP；此处是剧本初始配置，不是旧团伤势记录。')
     return (f'<details class="list-card" {"open" if enabled else ""}><summary>战斗资料（可选，仅 Keeper）</summary>'
-            '<p>普通人物可不填写。勾选后须核对数值，创建新团时按体质与体型计算初始 HP；不会自动介绍 NPC 或开始战斗。'
-            '此处是剧本初始配置，不是旧团伤势记录；继续同一人物请使用跨场次回忆与生命值裁定。</p>'
+            '<p>普通人物可不填写。勾选后须核对数值。' + explanation
+            + '不会自动介绍 NPC 或开始战斗；继续同一人物请使用跨场次回忆与生命值裁定。</p>'
             + checkbox('combat_enabled', '我已核对并启用此 NPC 的战斗资料')
             + f'<div class="form-grid">{"".join(control(field) for field in CORE_FIELDS)}</div>'
             '<details><summary>枪械与初始弹药（可选）</summary><p>按人物卡武器栏填写；霰弹伤害与射程可成对填写，如 4d6/2d6/1d6 与 10/20/50。'

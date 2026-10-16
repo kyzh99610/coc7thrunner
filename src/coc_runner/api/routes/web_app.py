@@ -43,6 +43,9 @@ from coc_runner.domain.investigator_location import investigator_scene, investig
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.api.web_npc_health import render_keeper_npc_health
+from coc_runner.api.web_keeper_npc_registration import (
+    read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
+)
 from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
@@ -604,6 +607,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-npc-registered": (
+        frozenset({"keeper_npc_registered", "keeper_npc_introduced"}), "NPC 已登记",
+    ),
     "keeper-lifecycle-updated": (
         frozenset({"session_lifecycle"}), "会话生命周期已更新",
     ),
@@ -906,7 +912,8 @@ def _saved_keeper_control_receipt(
             or event.get("actor_type") != "keeper" or not event.get("is_authoritative")):
         return None
     payload = event.get("structured_payload") or {}
-    if payload.get("control_type") not in expected[0]:
+    control_type = payload.get("control_type") or (payload.get("type") if result == "keeper-npc-registered" else None)
+    if control_type not in expected[0]:
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
@@ -15354,6 +15361,7 @@ def _render_keeper_npc_state_controls(
     *,
     session_id: str,
     snapshot: dict[str, Any],
+    registration_values: Mapping[str, str] | None = None,
 ) -> str:
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
@@ -15515,40 +15523,7 @@ def _render_keeper_npc_state_controls(
             """
         )
     cards_html = "".join(cards) or '<p class="empty">当前模组没有登记 NPC。</p>'
-    registration_controls = ""
-    if session_status != SessionStatus.COMPLETED.value:
-        preparation_scene_options = "".join(
-            f'<option value="{escape(str(scene["scene_id"]), quote=True)}"'
-            f'{" selected" if scene["scene_id"] == current_scene_id else ""}>'
-            f'{escape(str(scene.get("title") or scene["scene_id"]))}'
-            f'{" · 当前主持地点" if scene["scene_id"] == current_scene_id else ""}'
-            f'{" · 尚未公开" if not scene.get("revealed") else ""}</option>'
-            for scene in scenario.get("scenes") or []
-            if isinstance(scene, dict) and scene.get("scene_id")
-        )
-        introduction_disabled = ' disabled' if session_status == SessionStatus.PLANNED.value else ''
-        registration_controls = f"""
-          <details id="keeper-create-npc" class="web-shell-advanced">
-            <summary>准备地点 NPC / 登记即兴 NPC</summary>
-            <p class="helper">可提前为已登记地点准备角色，不会切换主持视角、移动调查员或公开地点。默认仅 Keeper 可见；开场后如立即介绍，只告知所选地点的调查员。</p>
-            <a href="#keeper-create-scene">先登记临时调查地点</a>
-            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs">
-              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-              <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-              <label>NPC 所在地点<select name="target_scene_id" required>{preparation_scene_options}</select></label>
-              <label>姓名<input name="name" maxlength="80" required /></label>
-              <label>对玩家可见的身份<input name="role" maxlength="120" required /></label>
-              <label>初始态度<input name="initial_attitude" maxlength="120" value="戒备" required /></label>
-              <label>Keeper-only 动机<textarea name="keeper_motivation" maxlength="300" rows="2" required></textarea></label>
-              <label>Keeper-only 顾虑（可选）<textarea name="keeper_fear" maxlength="300" rows="2"></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="introduce_now" value="true"{introduction_disabled} /> 登记时仅向所选地点的调查员介绍此 NPC（开场后可用）</label>
-              <label>若立即介绍，填写公开安全说明<textarea name="public_note" maxlength="300" rows="2" placeholder="只写玩家此刻能听见或看见的内容；不要写私密动机。"{introduction_disabled}></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true"{introduction_disabled} /> 我另行确认向所选地点的调查员公开姓名、身份、态度和上述说明</label>
-              <label class="checkbox-row"><input type="checkbox" name="registration_confirmed" value="true" required /> Keeper 确认在所选地点登记 NPC</label>
-              <button class="button-button secondary" type="submit">登记 NPC</button>
-            </form>
-          </details>
-        """
+    registration_controls = render_npc_registration(session_id, snapshot, registration_values)
     return f"""
       <article id="keeper-npc-state-control" class="list-card">
         <div class="list-head"><h3>NPC 状态与在场</h3><span class="tag">Keeper 明确确认</span></div>
@@ -21394,6 +21369,7 @@ def _render_keeper_workspace_page(
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
+    npc_registration_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -21619,7 +21595,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
-            {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values)}
             {render_keeper_npc_health(session_id, snapshot)}
             {render_keeper_npc_conversations(session_id, snapshot)}
             {render_keeper_notebooks(session_id, snapshot)}
@@ -27232,6 +27208,7 @@ def _render_app_keeper_from_service(
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "scene_transition",
     clue_discovery_working_copy: Mapping[str, str] | None = None,
+    npc_registration_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -27335,6 +27312,7 @@ def _render_app_keeper_from_service(
         review_working_copy=review_working_copy,
         review_submission_failed=review_submission_failed,
         clue_discovery_working_copy=clue_discovery_working_copy,
+        npc_registration_values=npc_registration_values,
     )
     response.status_code = status_code
     return response
@@ -34792,9 +34770,11 @@ async def web_app_keeper_create_npc(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
-    form = await _read_form_payload(request)
+) -> Response:
+    form: dict[str, str] = {}
     try:
+        form = await read_npc_registration_form(request)
+        profile = registration_profile(form)
         response = service.create_keeper_npc(
             session_id,
             KeeperNpcCreateRequest(
@@ -34816,21 +34796,22 @@ async def web_app_keeper_create_npc(
                 registration_confirmed=(
                     _normalize_form_text(form.get("registration_confirmed")) == "true"
                 ),
+                combat_profile=profile,
+                combat_profile_confirmed=form.get("npc_1_combat_enabled") == "true",
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-npc-registered",
+            fragment="keeper-npc-state-control", receipt_event_id=response.receipt_event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=registration_error_copy(exc) if isinstance(exc, ValidationError) else extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+            npc_registration_values=form,
         )
 
 

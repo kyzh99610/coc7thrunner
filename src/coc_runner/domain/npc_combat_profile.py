@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+import re
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, computed_field, field_validator, model_validator
 
 from coc_runner.domain.automatic_fire import FirearmFiringMode, resolve_reviewed_automatic_fire_skill
 from coc_runner.domain.firearm_profiles import (
@@ -72,3 +75,36 @@ class ScenarioNpcCombatProfile(BaseModel):
     @property
     def max_hit_points(self) -> int:
         return max(1, (self.constitution + self.size) // 10)
+
+
+def preparation_fields_only(value: object) -> object:
+    if isinstance(value, dict):
+        if set(value) - ScenarioNpcCombatProfile.model_fields.keys():
+            raise ValueError("NPC 战斗资料只允许初始配置，不能导入当前 HP 或运行状态。")
+        firearm = value.get("firearm_profile")
+        if isinstance(firearm, dict):
+            if set(firearm) - ScenarioNpcFirearmProfile.model_fields.keys():
+                raise ValueError("NPC 枪械资料含不支持的运行状态字段。")
+            bands = firearm.get("range_damage_bands", [])
+            for band in bands if isinstance(bands, list) else []:
+                if isinstance(band, dict) and set(band) - FirearmDamageBand.model_fields.keys():
+                    raise ValueError("NPC 枪械分段只允许射程与伤害。")
+    return value
+
+
+def bounded_preparation_damage(profile: ScenarioNpcCombatProfile) -> ScenarioNpcCombatProfile:
+    expressions = [profile.damage_expression]
+    if profile.firearm_profile is not None:
+        expressions += [profile.firearm_profile.damage_expression]
+        expressions += [band.damage_expression for band in profile.firearm_profile.range_damage_bands]
+    # Preparation must not schedule unbounded dice work in a later turn.
+    for expression in expressions:
+        for count, sides in re.findall(r"(\d+)d(\d+)", expression.lower()):
+            if not (1 <= int(count) <= 100 and 1 <= int(sides) <= 1000):
+                raise ValueError("NPC 伤害骰须为 1–100 个、每个 1–1000 面；请核对录入。")
+    return profile
+
+
+NpcCombatPreparation = Annotated[
+    ScenarioNpcCombatProfile, BeforeValidator(preparation_fields_only), AfterValidator(bounded_preparation_damage),
+]

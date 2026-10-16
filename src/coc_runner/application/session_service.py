@@ -38,6 +38,7 @@ from coc_runner.application.npc_health import record_keeper_npc_health
 from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
+    build_npc_runtime_state,
     campaign_npc_can_be_recalled,
     campaign_npc_recall_physical_state,
     campaign_npc_known_actor_ids,
@@ -27281,6 +27282,12 @@ class SessionService:
             session, request.expected_state_version, language=language
         )
         normalized_name = " ".join(request.name.split()).casefold()
+        # Read-time repairs are not evidence that existing wounds/ammo were reset.
+        session = self.repository.get(session_id)
+        if session is None or session.state_version != expected_version:
+            raise ConflictError("桌面状态已变化，请刷新后重新核对。")
+        if session.canonical_state is None:
+            raise ValueError("原存档缺少桌面状态，不能在登记人物时猜测并补写旧伤势或装备。")
         if any(
             " ".join(npc.name.split()).casefold() == normalized_name
             for npc in session.scenario.npcs
@@ -27307,6 +27314,7 @@ class SessionService:
             name=request.name,
             role=request.role,
             initial_attitude=request.initial_attitude,
+            combat_profile=request.combat_profile.model_copy(deep=True) if request.combat_profile else None,
             keeper_notes=[
                 f"动机：{request.keeper_motivation}",
                 *([f"顾虑：{request.keeper_fear}"] if request.keeper_fear else []),
@@ -27314,8 +27322,8 @@ class SessionService:
         )
         session.scenario.npcs.append(npc)
         session.progress_state.npc_attitudes[npc.npc_id] = request.initial_attitude
-        self.canonical_state_service.synchronize_session_state(
-            session=session, current_time=current_time
+        session.canonical_state.npc_runtime[npc.npc_id] = build_npc_runtime_state(
+            npc=npc, progress_state=session.progress_state,
         )
         runtime = session.canonical_state.npc_runtime[npc.npc_id]
         runtime.present_in_scene = True
@@ -27373,6 +27381,7 @@ class SessionService:
             current_time=current_time,
             details={
                 "control_type": "keeper_npc_registered",
+                "combat_profile_reviewed": request.combat_profile_confirmed,
                 "scene_id": scene.scene_id,
                 "introduced_to_investigators": request.introduce_now,
             },
@@ -27394,6 +27403,7 @@ class SessionService:
             scene_id=scene.scene_id,
             name=npc.name,
             introduced_to_investigators=request.introduce_now,
+            receipt_event_id=session.timeline[-1].event_id,
             language_preference=language,
         )
 
