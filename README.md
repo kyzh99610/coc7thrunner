@@ -122,6 +122,9 @@ The internal desktop launcher now offers **创建本地团** and **继续本地�
 existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
+NPC 可选填 Keeper 私有的战斗资料与枪械／初始弹药，主持手册会列出初始 HP 与装备。
+表单、私有草稿及原创剧本导入／导出均保留配置；未配置的人物不会自动补数值，配置本身不介绍人物或开战。
+剧本导出只含初始配置，不包含旧团伤势或已消耗弹药；接续同一人物应走下述跨场次回忆流程。
 各场景可选择起初可前往、取得必要线索后开放，或由 Keeper 临场开放；进入条件只决定主持台的通行资格，不自动移动队伍或公开隐藏地点。编写时会检查取证路径是否互相锁死。
 NPC 可预设初始驻留地点与可见态度；开团后仍只供 Keeper 查看，须在实际所在地向当前分组单独介绍。切换主持视角不会带走 NPC，另行移动请使用“安排 NPC 去向”。
 结局交接会保留原创与已参与剧情的模组 NPC 完整设定。下一场由 Keeper 显式带回同一人物，沿用原知情范围与证言听众，但不沿用旧案位置、不自动登场；缺少完整设定或知情名单的旧归档不能猜测重建。

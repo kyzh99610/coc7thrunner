@@ -22,12 +22,16 @@ from coc_runner.api.routes.playtest_setup import (
     _default_playtest_investigator_profile_ids,
 )
 from coc_runner.api.web_app_layout import render_web_app_shell
+from coc_runner.api.web_scenario_npc_profile import (
+    PROFILE_LABELS, npc_profile_form_values, parse_npc_profile_fields,
+    render_npc_profile_editor, render_npc_profile_summary,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
-from coc_runner.domain.scenario_workcopy import ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
+from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
 router = APIRouter()
@@ -35,6 +39,7 @@ MAX_FORM_BYTES = 256 * 1024
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 LABELS = {
+    **PROFILE_LABELS,
     "title": "标题", "summary": "初次到达时可读给玩家的描述", "objective": "该场景的调查目标",
     "keeper_notes": "仅 Keeper 的主持提示", "text": "发现后可交给玩家的线索内容",
     "primary_scene": "主要获取场景", "alternate_scene": "备用获取场景",
@@ -60,7 +65,7 @@ async def read_authoring_form(
         if len(chunks) > MAX_FORM_BYTES:
             raise ValueError("剧本表单过大，请缩短内容后重试。")
     try:
-        pairs = parse_qsl(chunks.decode("utf-8"), keep_blank_values=True, max_num_fields=400, errors="strict")
+        pairs = parse_qsl(chunks.decode("utf-8"), keep_blank_values=True, max_num_fields=768, errors="strict")
     except (UnicodeError, ValueError) as exc:
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
@@ -99,7 +104,8 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
         for number in range(1, ROW_LIMITS[kind] + 1):
             row: dict[str, Any] = {field: form.get(f"{kind}_{number}_{field}", "").strip() for field in fields}
             # Select defaults alone do not activate an otherwise empty optional row.
-            if not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy", "initial_scene"}):
+            profile = parse_npc_profile_fields(row, number) if kind == "npc" else None
+            if not profile and not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy", "initial_scene", *NPC_COMBAT_FIELDS}):
                 continue
             if kind in {"scene", "ending"}:
                 try:
@@ -111,6 +117,8 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
             if kind == "npc":
+                row = {field: value for field, value in row.items() if field not in NPC_COMBAT_FIELDS}
+                row["combat_profile"] = profile
                 try:
                     row["initial_scene"] = int(row["initial_scene"]) if row["initial_scene"] else None
                 except ValueError as exc:
@@ -129,9 +137,13 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
             for field in ROW_FIELDS[kind]:
+                if field in NPC_COMBAT_FIELDS:
+                    continue
                 value = getattr(row, field)
                 values[f"{kind}_{row.key}_{field}"] = ("" if value is None else
                     ",".join(map(str, value)) if isinstance(value, list) else str(value))
+            if kind == "npc":
+                values.update({f"npc_{row.key}_{field}": value for field, value in npc_profile_form_values(row.combat_profile).items()})
     return values
 
 
@@ -174,7 +186,8 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
         f'<article class="list-card"><h4>{escape(npc.name)}</h4><p>{escape(npc.role or "")}</p>'
         + f'<p>初始驻留地点：{escape(next((scene.title for scene in scenario.scenes if scene.scene_id == npc.initial_scene_id), "由 Keeper 临场安排"))}</p>'
         + f'<p>初始可见态度：{escape(npc.initial_attitude if npc.initial_attitude != "neutral" else "未预设，由 Keeper 按情境裁定")}</p>'
-        + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in npc.keeper_notes) + '</article>' for npc in scenario.npcs) + '</section>')
+        + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in npc.keeper_notes)
+        + render_npc_profile_summary(npc.combat_profile) + '</article>' for npc in scenario.npcs) + '</section>')
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
         f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
@@ -207,6 +220,8 @@ def render_editor(
         for number in numbers:
             controls = []
             for item in fields:
+                if item in NPC_COMBAT_FIELDS:
+                    continue
                 name = f"{kind}_{number}_{item}"
                 if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
@@ -227,7 +242,8 @@ def render_editor(
                         limit = 2000
                     controls.append(field(name, LABELS[item], large=item not in {"name", "title", "role", "required_clues"}, limit=limit))
             opened = number <= (2 if kind == "scene" else 1) or bool(values.get(f'{kind}_{number}_{"name" if kind == "npc" else "title"}'))
-            rows.append(f'<details class="list-card" {"open" if opened else ""}><summary>{label} {number}（未使用可留空）</summary><div class="form-grid">{"".join(controls)}</div></details>')
+            profile_html = render_npc_profile_editor(values, number) if kind == "npc" else ""
+            rows.append(f'<details class="list-card" {"open" if opened else ""}><summary>{label} {number}（未使用可留空）</summary><div class="form-grid">{"".join(controls)}</div>{profile_html}</details>')
         groups.append(f'<section class="form-stack" id="authoring-{kind}"><h2>{label}</h2>{"".join(rows)}</section>')
     profiles = _playtest_investigator_profiles()
     default_profiles = _default_playtest_investigator_profile_ids()
@@ -319,8 +335,15 @@ def error_copy(exc: Exception) -> str:
                 "string_too_long": f'内容过长，最多 {context.get("max_length", "规定")} 字。',
                 "too_short": f'至少填写 {context.get("min_length", "规定数量")} 项。',
                 "too_long": f'最多填写 {context.get("max_length", "规定数量")} 项。',
-                "int_parsing": "请填写有效的数字序号。", "literal_error": "请选择支持的类型或使用受支持的剧本版本。",
+                "int_parsing": "请填写有效的整数。", "literal_error": "请选择支持的类型或使用受支持的剧本版本。",
+                "greater_than_equal": f'数值不得小于 {context.get("ge", "规定下限")}。',
+                "less_than_equal": f'数值不得大于 {context.get("le", "规定上限")}。',
+                "string_pattern_mismatch": "格式不受支持，请核对伤害表达式或标识。",
             }.get(kind, error["msg"].removeprefix("Value error, "))
+            message = {
+                "NPC firearm loaded ammo cannot exceed magazine capacity": "初始装填弹药不能超过容量。",
+                "NPC full-auto skill name and value must be reviewed together": "全自动技能名称与数值必须一起核对。",
+            }.get(message, message)
             lines.append(f"{location}：{message}")
         return "请核对填写内容：" + "；".join(lines)
     if isinstance(exc, ConflictError):

@@ -15,7 +15,6 @@ from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
     automatic_fire_transition_rounds,
-    resolve_reviewed_automatic_fire_skill,
 )
 from coc_runner.domain.canonical_state import (
     CanonicalObjectiveStatus,
@@ -101,6 +100,7 @@ from coc_runner.domain.npc_social import (
     NpcSocialOutcomeKind,
 )
 from coc_runner.domain.npc_health import NpcHealthRulingKind
+from coc_runner.domain.npc_combat_profile import ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
 from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
@@ -1007,113 +1007,6 @@ class ScenarioScene(BaseModel):
         if len(set(self.entry_clue_ids)) != len(self.entry_clue_ids):
             raise ValueError("scene entry_clue_ids must be unique")
         return self
-
-
-class ScenarioNpcFirearmProfile(BaseModel):
-    weapon_id: str = Field(
-        min_length=1,
-        max_length=120,
-        pattern=r"^[A-Za-z0-9._:-]+$",
-    )
-    name: str = Field(min_length=1, max_length=120)
-    skill_name: str = Field(default="射击（手枪）", min_length=1, max_length=80)
-    skill_value: int = Field(ge=1, le=99)
-    full_auto_skill_name: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=80,
-        exclude_if=lambda value: value is None,
-    )
-    full_auto_skill_value: int | None = Field(
-        default=None,
-        ge=1,
-        le=99,
-        exclude_if=lambda value: value is None,
-    )
-    damage_expression: str = Field(
-        min_length=1,
-        max_length=40,
-        pattern=FIREARM_DAMAGE_EXPRESSION_PATTERN,
-    )
-    base_range_yards: int = Field(ge=1, le=5000)
-    range_damage_bands: list[FirearmDamageBand] = Field(
-        default_factory=list,
-        max_length=3,
-        exclude_if=lambda value: not value,
-    )
-    impaling: bool = False
-    attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
-    magazine_capacity: int = Field(ge=1, le=500)
-    starting_loaded_ammo: int = Field(ge=0, le=500)
-    starting_reserve_ammo: int = Field(default=0, ge=0, le=5000)
-    malfunction_threshold: int = Field(ge=1, le=100)
-    source_anchor: str | None = Field(default=None, max_length=160)
-
-    @field_validator(
-        "name",
-        "skill_name",
-        "full_auto_skill_name",
-        "attacks_per_round",
-        "source_anchor",
-        mode="before",
-    )
-    @classmethod
-    def normalize_firearm_text(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
-
-    @field_validator("damage_expression", mode="before")
-    @classmethod
-    def normalize_firearm_damage_expression(cls, value: object) -> object:
-        return value.strip().lower() if isinstance(value, str) else value
-
-    @model_validator(mode="after")
-    def validate_firearm_profile(self) -> "ScenarioNpcFirearmProfile":
-        if self.starting_loaded_ammo > self.magazine_capacity:
-            raise ValueError("NPC firearm loaded ammo cannot exceed magazine capacity")
-        if (self.full_auto_skill_name is None) != (
-            self.full_auto_skill_value is None
-        ):
-            raise ValueError("NPC full-auto skill name and value must be reviewed together")
-        if self.full_auto_skill_name is not None:
-            resolve_reviewed_automatic_fire_skill(
-                card_skill_name=self.skill_name,
-                card_skill_value=self.skill_value,
-                mode=FirearmFiringMode.FULL_AUTO,
-                reviewed_full_auto_skill_name=self.full_auto_skill_name,
-                reviewed_full_auto_skill_value=self.full_auto_skill_value,
-            )
-        validate_firearm_damage_bands(
-            damage_expression=self.damage_expression,
-            base_range_yards=self.base_range_yards,
-            range_damage_bands=self.range_damage_bands,
-        )
-        return self
-
-
-class ScenarioNpcCombatProfile(BaseModel):
-    strength: int = Field(ge=1, le=99)
-    constitution: int = Field(ge=1, le=99)
-    size: int = Field(ge=1, le=99)
-    dexterity: int = Field(ge=1, le=99)
-    fighting_brawl: int = Field(ge=1, le=99)
-    dodge: int = Field(ge=1, le=99)
-    armor_value: int = Field(default=0, ge=0, le=99)
-    attack_label: str = Field(default="格斗（斗殴）", min_length=1, max_length=80)
-    damage_expression: str = Field(
-        default="1d3+db",
-        min_length=1,
-        max_length=40,
-        pattern=r"^(?:\d+d\d+|\d+)(?:[+-](?:db|\d+d\d+|\d+))*$",
-    )
-    firearm_profile: ScenarioNpcFirearmProfile | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-
-    @computed_field
-    @property
-    def max_hit_points(self) -> int:
-        return max(1, (self.constitution + self.size) // 10)
 
 
 class ScenarioNPC(BaseModel):

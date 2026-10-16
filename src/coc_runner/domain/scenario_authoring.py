@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
+
+from coc_runner.domain.npc_combat_profile import ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
+from coc_runner.domain.firearm_profiles import FirearmDamageBand
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -70,6 +74,43 @@ class AuthoredNPC(AuthoringFields):
     boundary: str = Field(min_length=1, max_length=600)
     initial_scene: int | None = Field(default=None, ge=1, le=8)
     initial_attitude: str = Field(default="", max_length=120)
+    combat_profile: ScenarioNpcCombatProfile | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("combat_profile", mode="before")
+    @classmethod
+    def preparation_only(cls, value: object) -> object:
+        # Authored content cannot import runtime wounds, jams, knowledge or ownership.
+        if isinstance(value, dict):
+            if set(value) - ScenarioNpcCombatProfile.model_fields.keys():
+                raise ValueError("NPC 战斗资料只允许初始配置，不能导入当前 HP 或运行状态。")
+            firearm = value.get("firearm_profile")
+            if isinstance(firearm, dict):
+                if set(firearm) - ScenarioNpcFirearmProfile.model_fields.keys():
+                    raise ValueError("NPC 枪械资料含不支持的运行状态字段。")
+                bands = firearm.get("range_damage_bands", [])
+                for band in bands if isinstance(bands, list) else []:
+                    if isinstance(band, dict) and set(band) - FirearmDamageBand.model_fields.keys():
+                        raise ValueError("NPC 枪械分段只允许射程与伤害。")
+        return value
+
+    @field_serializer("combat_profile")
+    def export_preparation(self, value: ScenarioNpcCombatProfile | None) -> dict[str, object] | None:
+        return value.model_dump(mode="json", exclude_computed_fields=True) if value is not None else None
+
+    @model_validator(mode="after")
+    def bounded_damage(self) -> Self:
+        if self.combat_profile is not None:
+            profile = self.combat_profile
+            expressions = [profile.damage_expression]
+            if profile.firearm_profile is not None:
+                expressions += [profile.firearm_profile.damage_expression]
+                expressions += [band.damage_expression for band in profile.firearm_profile.range_damage_bands]
+            # Imported preparation must not schedule unbounded dice work in a later turn.
+            for expression in expressions:
+                for count, sides in re.findall(r"(\d+)d(\d+)", expression.lower()):
+                    if not (1 <= int(count) <= 100 and 1 <= int(sides) <= 1000):
+                        raise ValueError("NPC 伤害骰须为 1–100 个、每个 1–1000 面；请核对录入。")
+        return self
 
 
 class AuthoredEnding(AuthoringFields):
@@ -184,6 +225,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
                               role=npc.role, keeper_notes=[npc.motive, npc.boundary],
                               initial_attitude=npc.initial_attitude or "neutral",
+                              combat_profile=npc.combat_profile.model_copy(deep=True) if npc.combat_profile else None,
                               initial_scene_id=scene_id(npc.initial_scene) if npc.initial_scene is not None else None)
                   for npc in self.npcs],
             conclusions=[ScenarioConclusion(

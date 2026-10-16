@@ -7,10 +7,22 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
 
+NPC_COMBAT_FIELDS = (
+    "combat_enabled", "strength", "constitution", "size", "dexterity", "fighting_brawl", "dodge",
+    "armor_value", "attack_label", "damage_expression", "firearm_enabled", "firearm_weapon_id",
+    "firearm_name", "firearm_skill_name", "firearm_skill_value", "firearm_damage", "firearm_range",
+    "firearm_impaling", "firearm_attacks", "firearm_capacity", "firearm_loaded", "firearm_reserve",
+    "firearm_malfunction", "firearm_auto_skill_name", "firearm_auto_skill_value", "firearm_source",
+)
+NPC_COMBAT_LIMITS = {field: 12 for field in NPC_COMBAT_FIELDS} | {
+    "attack_label": 80, "damage_expression": 40, "firearm_weapon_id": 120,
+    "firearm_name": 120, "firearm_skill_name": 80, "firearm_damage": 122, "firearm_range": 16,
+    "firearm_attacks": 20, "firearm_auto_skill_name": 80, "firearm_source": 160,
+}
 ROW_FIELDS = {
     "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues"),
     "clue": ("title", "text", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
-    "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude"),
+    "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
 }
 ROW_LIMITS = {"scene": 8, "clue": 16, "npc": 8, "ending": 4}
@@ -24,6 +36,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
                     "outcome": 16, "entry_policy": 16, "required_clues": 120}
+    field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = 64
         for index in range(1, ROW_LIMITS[kind] + 1):
