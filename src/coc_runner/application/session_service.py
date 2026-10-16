@@ -34,6 +34,8 @@ from coc_runner.domain.investigator_location import (
 )
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.domain.npc_attitude import plan_npc_attitude
+from coc_runner.application.npc_health import record_keeper_npc_health
+from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.domain.scenario_runtime import (
     campaign_npc_can_be_recalled,
@@ -26967,6 +26969,11 @@ class SessionService:
             language_preference=language, npc_id=npc_id, npc_name=npc.name,
             npc_state=runtime, authoritative_event=event,
         )
+
+    def record_keeper_npc_health(
+        self, session_id: str, npc_id: str, request: KeeperNpcHealthRequest,
+    ) -> SessionEvent:
+        return record_keeper_npc_health(self, session_id, npc_id, request)
 
     def record_keeper_npc_conversation(
         self, session_id: str, npc_id: str, request: KeeperNpcConversationRequest

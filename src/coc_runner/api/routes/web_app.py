@@ -42,6 +42,8 @@ from coc_runner.api.web_san_int import render_investigator_san_int, render_keepe
 from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene, player_declaration_audience
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
+from coc_runner.api.web_npc_health import render_keeper_npc_health
+from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
 from coc_runner.api.web_chase_participation import render_keeper_chase_exits
@@ -585,6 +587,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；刷新当前页面不会重复执行，也没有调用 AI。",
     "keeper-npc-state-recorded": "NPC 状态已保存；刷新不会重复提交，请以下方当前状态为准。",
     "keeper-campaign-npc-recalled": "前案人物已由 Keeper 带回；原伤势与装备保持不变，仍需另行安排出场。",
+    "keeper-npc-health-recorded": "NPC 生命值裁定已保存；刷新不会重复应用，其他人物、弹药与知情范围未改变。",
     "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
     "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
@@ -21617,6 +21620,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
+            {render_keeper_npc_health(session_id, snapshot)}
             {render_keeper_npc_conversations(session_id, snapshot)}
             {render_keeper_notebooks(session_id, snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -34862,6 +34866,28 @@ async def web_app_keeper_recall_campaign_npc(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/npcs/{npc_id}/health", response_class=HTMLResponse)
+async def web_app_keeper_npc_health(
+    session_id: str, npc_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        service.record_keeper_npc_health(session_id, npc_id, KeeperNpcHealthRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            hit_points=int(form.get("hit_points") or ""), kind=form.get("kind") or "",
+            reason=form.get("reason") or "", ruling_confirmed=form.get("ruling_confirmed") == "true",
+            survival_confirmed=form.get("survival_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="keeper-npc-health-recorded",
+                                   fragment="keeper-npc-health")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/npc-conversations", response_class=HTMLResponse)

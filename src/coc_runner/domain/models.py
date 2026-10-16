@@ -100,6 +100,7 @@ from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
 )
+from coc_runner.domain.npc_health import NpcHealthRulingKind
 from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
@@ -8088,6 +8089,21 @@ class KeeperCampaignNpcRecallRequest(KeeperLiveControlRequest):
     )
     recall_confirmed: bool
     physical_state_review_confirmed: bool = False
+
+
+class KeeperNpcHealthRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1)
+    hit_points: int = Field(ge=0, le=99)
+    kind: NpcHealthRulingKind
+    reason: str = Field(min_length=5, max_length=300)
+    ruling_confirmed: bool
+    survival_confirmed: bool = False
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
 
 
 class KeeperNpcConversationRequest(KeeperLiveControlRequest):
