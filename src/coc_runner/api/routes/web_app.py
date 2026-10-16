@@ -47,6 +47,7 @@ from coc_runner.api.web_keeper_npc_registration import (
     read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
 )
 from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version, keeper_prompt_error
+from coc_runner.api.web_keeper_prompt_queue import KeeperPromptQueueQuery, queue_href, render_keeper_prompt_queue
 from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
@@ -21460,6 +21461,7 @@ def _render_keeper_workspace_page(
     keeper_head_actions = [
         ("会话总览", f"/app/sessions/{session_id}", "ghost"),
         ("本团主持手册", f"/app/sessions/{session_id}/keeper/module", "secondary"),
+        ("完整待办", f"/app/sessions/{session_id}/keeper/prompts", "secondary"),
         ("角色加入码", f"/app/sessions/{session_id}/access", "ghost"),
         ("切换或退出角色", f"/app/sessions/{session_id}/join", "ghost"),
         ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
@@ -21623,6 +21625,7 @@ def _render_keeper_workspace_page(
               <p>待处理 prompt、规则查询和知识资料继续挂在同一工作区，复杂内容保留旧页承接。</p>
               <div class="toolbar">
                 <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#prompt-targets">处理 prompts</a>
+                <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts">完整待办 / 处理记录</a>
                 <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/rules">规则查询</a>
                 <a class="button-link secondary" href="/app/knowledge?{escape(urlencode({'session_id': session_id}), quote=True)}">打开 Knowledge</a>
               </div>
@@ -21645,6 +21648,8 @@ def _render_keeper_workspace_page(
                     <h3>KP Prompts</h3>
                     <span class="tag">{escape(str(len(workflow.get('active_prompts') or [])))}</span>
                   </div>
+                  <p class="helper">这里显示前 4 条优先待办；其他条目和已结束记录可在完整列表中直接处理与回顾。</p>
+                  <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts">查看全部待办与处理记录</a>
                   <div class="card-list">
                     {_render_prompt_cards(
                         list(workflow.get('active_prompts') or []),
@@ -30753,6 +30758,61 @@ def web_app_keeper_draft_assistant(
         assistant_scope=assistant_scope,
         selected_assistant_task="draft_review_note_draft",
     )
+
+
+def _render_prompt_queue_from_service(
+    service: SessionService, session_id: str, query: KeeperPromptQueueQuery, *,
+    detail: dict[str, Any] | str | None = None, status_code: int = 200,
+) -> HTMLResponse:
+    try:
+        session, view, _, _ = service.get_keeper_workspace(session_id)
+    except LookupError as exc:
+        return render_web_app_shell(title="待办不可用", sidebar_html=_render_sidebar(active_section="keeper"),
+            body_html=_detail_block(extract_error_detail(exc)), status_code=404)
+    snapshot = session.model_dump(mode="json")
+    payload = view.model_dump(mode="json")
+    prompts = (payload.get('progress_state') or {}).get('queued_kp_prompts') or []
+    if query.prompt and not any(p['prompt_id'] == query.prompt for p in prompts):
+        detail, status_code = '此待办不在当前会话中；请返回列表重新选择。', 404
+    read_only = session.status == SessionStatus.COMPLETED and bool(service.list_follow_up_sessions(session_id))
+    body = render_keeper_prompt_queue(session_id=session_id, snapshot=snapshot, keeper_view=payload,
+        query=query, read_only=read_only, error_html=_detail_block(detail, heading='待办尚未保存' if status_code != 404 else '待办不可用'))
+    return render_web_app_shell(title='完整待办 - Keeper',
+        sidebar_html=_render_sidebar(active_section='keeper', session_snapshot=snapshot), body_html=body, status_code=status_code)
+
+
+@router.get("/sessions/{session_id}/keeper/prompts", response_class=HTMLResponse)
+def web_app_keeper_prompt_queue(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        query = KeeperPromptQueueQuery.model_validate(dict(request.query_params))
+    except ValidationError:
+        return _render_prompt_queue_from_service(service, session_id, KeeperPromptQueueQuery(),
+            detail='筛选条件无效，请核对状态、搜索长度与页码；没有修改任何待办。', status_code=400)
+    return _render_prompt_queue_from_service(service, session_id, query)
+
+
+@router.post("/sessions/{session_id}/keeper/prompts/{prompt_id}/resolve")
+async def web_app_keeper_prompt_queue_resolve(
+    session_id: str, prompt_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    query = KeeperPromptQueueQuery()
+    form: dict[str, str] = {}
+    try:
+        query = KeeperPromptQueueQuery.model_validate(dict(request.query_params))
+        form = await read_keeper_prompt_form(request, allow_priority=True)
+        note = _normalize_form_text(form.get('note'))
+        await run_in_threadpool(service.update_keeper_prompt_status, session_id, prompt_id, UpdateKeeperPromptRequest(
+            operator_id=form.get('operator_id', ''), expected_state_version=keeper_prompt_version(form),
+            status=form.get('status') or None, priority=form.get('priority') or None,
+            add_notes=[note] if note else [], aftermath_label=form.get('aftermath_label') or None,
+            duration_rounds=form.get('duration_rounds') or None,
+        ))
+        return RedirectResponse(queue_href(session_id, query, prompt=prompt_id) + '#keeper-prompt-detail', status_code=303)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_prompt_queue_from_service(service, session_id, query.model_copy(update={'prompt': prompt_id}),
+            detail=keeper_prompt_error(exc, form), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/prompts/{prompt_id}/status", response_class=HTMLResponse)

@@ -2829,6 +2829,7 @@ def _render_keeper_dashboard_page(
           {_render_session_index_link()}
           {_render_launcher_link(session_id)}
           <a href="/playtest/sessions/{escape(session_id)}">返回检查点页面</a>
+          <a href="/app/sessions/{escape(session_id)}/keeper/prompts">完整待办 / 处理记录</a>
           <a href="/sessions/{escape(session_id)}/snapshot">snapshot JSON</a>
           <a href="/sessions/{escape(session_id)}/export">export JSON</a>
         </div>

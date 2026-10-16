@@ -15,7 +15,7 @@ FORM_LIMITS = {
 }
 
 
-async def read_keeper_prompt_form(request: Request) -> dict[str, str]:
+async def read_keeper_prompt_form(request: Request, *, allow_priority: bool = False) -> dict[str, str]:
     if request.headers.get('content-type', '').split(';', 1)[0] != 'application/x-www-form-urlencoded':
         raise ValueError('请使用主持台的待办处理表单。')
     body = bytearray()
@@ -29,7 +29,8 @@ async def read_keeper_prompt_form(request: Request) -> dict[str, str]:
         raise ValueError('待办表单编码或字段数量无效，尚未保存。') from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError('待办表单含重复字段，尚未保存；请刷新页面后重新核对。')
-    if any(key not in FORM_LIMITS or len(value) > FORM_LIMITS[key] for key, value in pairs):
+    limits = FORM_LIMITS | ({'priority': 24} if allow_priority else {})
+    if any(key not in limits or len(value) > limits[key] for key, value in pairs):
         raise ValueError('待办表单含不支持的字段或过长内容，尚未保存。')
     return dict(pairs)
 
