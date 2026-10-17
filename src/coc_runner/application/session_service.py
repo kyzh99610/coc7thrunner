@@ -67,6 +67,11 @@ from coc_runner.domain.npc_dialogue import (
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook, draft_context_version_drift,
 )
+from coc_runner.domain.notebook_communication import (
+    MAX_COMMUNICATIONS, MAX_SHARE_REQUESTS, NotebookShareDecision, NotebookShareRecord,
+    NotebookShareRequest, NotebookShareWithdrawal, SharedNotebookExcerpt, prepare_share,
+    require_colocated, source_entry,
+)
 
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt, unresolved_combat_check_sources,
@@ -1484,6 +1489,10 @@ class SessionService:
                     actor: [entry.model_copy(deep=True) for entry in entries]
                     for actor, entries in source.investigator_notebooks.items()
                     if actor in retained_ids
+                },
+                notebook_communications={
+                    actor: [entry.model_copy(deep=True) for entry in entries]
+                    for actor, entries in source.notebook_communications.items() if actor in retained_ids
                 },
                 campaign_world_memory_history=[
                     *(
@@ -27153,6 +27162,104 @@ class SessionService:
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="investigator_note_saved", language=language)
         return entry
+
+    def _notebook_share_context(self, session_id: str, expected_version: int) -> SessionState:
+        # Mutate the stored state, not the canonical read projection or its legacy repairs.
+        session = self.repository.get(session_id)
+        if session is None:
+            raise LookupError("找不到这场跑团。")
+        self._resolve_mutation_expected_version(session, expected_version, language=session.language_preference)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只有开场后、尚未结束的本场可以处理笔记交流。")
+        return session
+
+    def _save_notebook_share(self, session: SessionState, record: NotebookShareRecord, expected: int) -> None:
+        now = record.decided_at or record.requested_at
+        self._append_audit_log(session, action=AuditActionType.NOTEBOOK_COMMUNICATION,
+            actor_id=record.decided_by or record.actor_id, subject_id=record.share_id, current_time=now,
+            details={"status": record.status})
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="notebook_communication",
+                           language=session.language_preference)
+
+    def request_notebook_share(self, session_id: str, note_id: str, request: NotebookShareRequest) -> NotebookShareRecord:
+        session = self._notebook_share_context(session_id, request.expected_state_version)
+        participant = self._get_participant(session, request.actor_id, language=session.language_preference)
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("只有真人调查员可以申请交流自己的笔记。")
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("请在本场继续进行时申请交流。")
+        self._require_no_active_development_phase(session, language=session.language_preference)
+        if len(session.notebook_share_requests) >= MAX_SHARE_REQUESTS:
+            raise ValueError("本场已达 128 条交流申请上限，不会丢弃旧记录。")
+        entry = next((item for item in session.investigator_notebooks.get(request.actor_id, []) if item.note_id == note_id), None)
+        if entry is None:
+            raise ValueError("找不到你自己的这条笔记。")
+        if any(item.status == "pending" and item.source_note_id == note_id
+               and set(item.target_actor_ids).intersection(request.target_actor_ids)
+               for item in session.notebook_share_requests):
+            raise ValueError("已向这些队友申请交流这条笔记，请先等待审阅或撤回原申请。")
+        record = prepare_share(request, entry, audience=self._npc_conversation_share_audience(session, request.actor_id),
+                               now=datetime.now(timezone.utc))
+        session.notebook_share_requests.append(record)
+        self._save_notebook_share(session, record, request.expected_state_version)
+        return record
+
+    def decide_notebook_share(self, session_id: str, share_id: str, request: NotebookShareDecision) -> NotebookShareRecord:
+        session = self._notebook_share_context(session_id, request.expected_state_version)
+        self._authorize_operator(session, operator_id=request.operator_id, language=session.language_preference)
+        if not request.decision_confirmed:
+            raise ValueError("请由 Keeper 明确确认这次交流决定。")
+        index = next((i for i, item in enumerate(session.notebook_share_requests) if item.share_id == share_id), None)
+        if index is None:
+            raise ValueError("找不到这条交流申请。")
+        original = session.notebook_share_requests[index]
+        if original.status != "pending":
+            raise ValueError("这条交流已处理或撤回，不能重复交付。")
+        source_entry(original, session.investigator_notebooks.get(original.actor_id, []))
+        now = datetime.now(timezone.utc)
+        final = None
+        if request.decision == "approve":
+            self._require_no_active_development_phase(session, language=session.language_preference)
+            require_colocated(original.actor_id, original.target_actor_ids,
+                              self._npc_conversation_share_audience(session, original.actor_id))
+            audience = [original.actor_id, *original.target_actor_ids]
+            if any(len(session.notebook_communications.get(actor, [])) >= MAX_COMMUNICATIONS for actor in audience):
+                raise ValueError("有调查员已达 1024 条交流摘要上限，不会静默丢弃旧摘要。")
+            assert request.final is not None
+            author = self._get_participant(session, original.actor_id, language=session.language_preference)
+            final = SharedNotebookExcerpt(**request.final.model_dump(), share_id=share_id,
+                source_actor_id=original.actor_id, source_actor_name=author.display_name, source_session_id=session_id,
+                operator_id=request.operator_id, approved_at=now, language_preference=session.language_preference.value)
+            for actor in audience:
+                session.notebook_communications.setdefault(actor, []).append(final.model_copy(deep=True))
+            session.timeline.append(self._keeper_npc_conversation_event(request.operator_id, audience,
+                language=session.language_preference, current_time=now,
+                text=f"{author.display_name}交流了个人调查想法（未经证实）：{final.title}。{final.text}",
+                payload={"control_type": "notebook_communication", "content_kind": "player_opinion",
+                         "share_id": share_id, "title": final.title, "text": final.text}))
+        record = NotebookShareRecord.model_validate({**original.model_dump(),
+            "status": "approved" if final else "rejected", "decided_at": now, "decided_by": request.operator_id,
+            "final": final, "reason": request.reason.strip()})
+        session.notebook_share_requests[index] = record
+        self._save_notebook_share(session, record, request.expected_state_version)
+        return record
+
+    def withdraw_notebook_share(self, session_id: str, share_id: str, request: NotebookShareWithdrawal) -> NotebookShareRecord:
+        session = self._notebook_share_context(session_id, request.expected_state_version)
+        index = next((i for i, item in enumerate(session.notebook_share_requests) if item.share_id == share_id
+                      and item.actor_id == request.actor_id), None)
+        if index is None:
+            raise PermissionError("只能撤回自己的待审交流。")
+        original = session.notebook_share_requests[index]
+        if not request.withdrawal_confirmed or original.status != "pending":
+            raise ValueError("请确认撤回；已交付或已处理的摘要不能撤回。")
+        record = NotebookShareRecord.model_validate({**original.model_dump(), "status": "cancelled",
+            "decided_at": datetime.now(timezone.utc), "decided_by": request.actor_id})
+        session.notebook_share_requests[index] = record
+        self._save_notebook_share(session, record, request.expected_state_version)
+        return record
 
     def request_npc_conversation_share(
         self, session_id: str, record_id: str, request: InvestigatorNpcConversationShareRequest,

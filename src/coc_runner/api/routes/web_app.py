@@ -65,6 +65,8 @@ from coc_runner.domain.npc_conversation import npc_conversation_reference_payloa
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
 from coc_runner.api.web_investigator_notebook import render_investigator_notebook, render_keeper_notebooks
+from coc_runner.api.web_notebook_communication import read_notebook_share_form, share_version, render_keeper_notebook_shares
+from coc_runner.domain.notebook_communication import ExcerptContent, NotebookShareRequest, NotebookShareDecision, NotebookShareWithdrawal
 from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
     KeeperNpcDialogueResolutionRequest,
@@ -21604,6 +21606,7 @@ def _render_keeper_workspace_page(
             {render_keeper_npc_health(session_id, snapshot)}
             {render_keeper_npc_conversations(session_id, snapshot)}
             {render_keeper_notebooks(session_id, snapshot)}
+            {render_keeper_notebook_shares(session_id, snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {render_keeper_weapon_transfers(session_id, snapshot)}
@@ -35009,6 +35012,67 @@ async def web_app_investigator_save_notebook(
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
             notebook_draft={"note_id": note_id or "", **{key: form.get(key) or "" for key in ("title", "text", "status")}})
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook-shares/{note_id}", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook-shares/{note_id}/withdraw", response_class=HTMLResponse)
+async def web_app_investigator_notebook_share(
+    session_id: str, viewer_id: str, note_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        access = request.app.state.session_role_access
+        role = session_role_from_request(request, access, session_id)
+        if access.is_protected(session_id) and role != viewer_id:
+            raise PermissionError("只能处理自己角色的笔记交流，Keeper 不能代替本人申请。")
+        withdrawing = request.url.path.endswith("/withdraw")
+        form = await read_notebook_share_form(request, "withdraw" if withdrawing else "request")
+        if withdrawing:
+            service.withdraw_notebook_share(session_id, note_id, NotebookShareWithdrawal(
+                actor_id=viewer_id, expected_state_version=share_version(form),
+                withdrawal_confirmed=form.get("withdrawal_confirmed") == "true"))
+        else:
+            service.request_notebook_share(session_id, note_id, NotebookShareRequest(
+                actor_id=viewer_id, expected_state_version=share_version(form), source_revision=share_version(form, "source_revision"),
+                title=form.get("title", ""), text=form.get("text", ""),
+                target_actor_ids=[key.removeprefix("share_target__") for key in form if key.startswith("share_target__")],
+                share_confirmed=form.get("share_confirmed") == "true"))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="notebook-share-updated", fragment="investigator-notebook-communications")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        detail = extract_error_detail(exc)
+        detail = dict(detail) if isinstance(detail, dict) else {"message": str(detail)}
+        if form.get("text"):
+            detail["errors"] = [{"message": "未保存的交流摘要（仅此页保留，请核对后手动重填）：" + form["text"]}]
+        return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=detail, status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/notebook-shares/{share_id}/decision", response_class=HTMLResponse)
+async def web_app_keeper_notebook_share_decision(
+    session_id: str, share_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        form = await read_notebook_share_form(request, "decision")
+        final = ExcerptContent(title=form.get("title", ""), text=form.get("text", "")) if form.get("decision") == "approve" else None
+        if form.get("decision") == "reject" and ("title" in form or "text" in form):
+            raise ValueError("不批准表单不能携带要交付的摘要。")
+        service.decide_notebook_share(session_id, share_id, NotebookShareDecision(
+            operator_id=form.get("operator_id", ""), expected_state_version=share_version(form),
+            decision=form.get("decision", ""), final=final, reason=form.get("reason", ""),
+            decision_confirmed=form.get("decision_confirmed") == "true"))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="notebook-share-decided", fragment="keeper-notebook-shares")
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        detail = extract_error_detail(exc)
+        detail = dict(detail) if isinstance(detail, dict) else {"message": str(detail)}
+        if form.get("text") or form.get("reason"):
+            detail["errors"] = [{"message": "未保存的审阅文本（仅此页保留，请核对后手动重填）：" + (form.get("text") or form.get("reason", ""))}]
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=detail, status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/npc-conversations/{record_id}/follow-up", response_class=HTMLResponse)

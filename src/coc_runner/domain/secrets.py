@@ -830,6 +830,18 @@ def filter_session_for_viewer(
             for actor, entries in session.investigator_notebooks.items()
             if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and viewer_id == actor)
         },
+        visible_notebook_shares=[record.model_copy(deep=True) for record in session.notebook_share_requests
+            if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and record.actor_id == viewer_id)],
+        visible_notebook_communications=list({item.share_id: item.model_copy(deep=True)
+            for actor, entries in session.notebook_communications.items() for item in entries
+            if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and actor == viewer_id)}.values()),
+        notebook_share_targets=(
+            [actor for actor in present_investigators_at_scene(session, investigator_scene(session, viewer_id).scene_id)
+             if actor != viewer_id]
+            if viewer_role == ViewerRole.INVESTIGATOR and viewer_id is not None
+            and viewer_id in present_investigators_at_scene(session, investigator_scene(session, viewer_id).scene_id)
+            else []
+        ),
         npc_conversation_share_targets=(
             [actor for actor in present_investigators_at_scene(session, investigator_scene(session, viewer_id).scene_id)
              if actor != viewer_id]

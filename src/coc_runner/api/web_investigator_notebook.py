@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
+from coc_runner.api.web_notebook_communication import notebook_share_form, render_notebook_communications
 
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, NOTEBOOK_STATUS_LABELS, NotebookStatus,
@@ -62,7 +63,8 @@ def render_investigator_notebook(
             f'<details {"open" if edit_draft else ""}><summary>修订这条笔记</summary>{_form(session_id, actor_id, version, entry, edit_draft)}</details>'
             if editable else ""
         )
-        cards.append(f'<article class="list-card" data-note-id="{escape(entry.note_id, quote=True)}">{_body(entry, session_id)}{edit}</article>')
+        share = notebook_share_form(session_id, actor_id, view, entry) if editable else ""
+        cards.append(f'<article class="list-card" data-note-id="{escape(entry.note_id, quote=True)}">{_body(entry, session_id)}{edit}{share}</article>')
     creation = (
         f'<details id="investigator-new-note" {"open" if draft and not draft.get("note_id") else ""}><summary>新增私人笔记</summary>{_form(session_id, actor_id, version, draft=draft if draft and not draft.get("note_id") else None)}</details>'
         if editable else '<p class="helper">本场笔记只读；继续下一场后可保留旧版本并修订。</p>'
@@ -75,6 +77,7 @@ def render_investigator_notebook(
         + ('<p class="helper" role="status">这次笔记尚未保存。你的输入仍在下方，请核对最新版本后再手动保存。</p>' if draft else '')
         + creation
         + f'<div class="card-list">{"".join(cards) or "<p class=\"empty\">尚无私人调查笔记。</p>"}</div></section>'
+        + render_notebook_communications(session_id, {**view, "viewer_id": actor_id})
     )
 
 

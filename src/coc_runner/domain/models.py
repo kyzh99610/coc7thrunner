@@ -85,6 +85,9 @@ from coc_runner.domain.location_state import (
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
+from coc_runner.domain.notebook_communication import (
+    NotebookShareRecord, SharedNotebookExcerpt, validate_communication_state,
+)
 from coc_runner.domain.sanity_loss import SanityLossPeriod
 from coc_runner.domain.san_int import SanIntOpportunity
 from coc_runner.domain.sanity_condition import InsanityKind, RecoveryBasis, SanityCondition
@@ -279,6 +282,7 @@ class AuditActionType(StrEnum):
     KEEPER_LIVE_CONTROL = "keeper_live_control"
     NPC_CONVERSATION_SHARE_REQUEST = "npc_conversation_share_request"
     INVESTIGATOR_NOTE_SAVED = "investigator_note_saved"
+    NOTEBOOK_COMMUNICATION = "notebook_communication"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
@@ -4115,6 +4119,12 @@ class SessionState(BaseModel):
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
+    notebook_share_requests: list[NotebookShareRecord] = Field(
+        default_factory=list, max_length=128, exclude_if=lambda value: not value
+    )
+    notebook_communications: dict[str, list[SharedNotebookExcerpt]] = Field(
+        default_factory=dict, max_length=8, exclude_if=lambda value: not value
+    )
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
@@ -4271,6 +4281,8 @@ class SessionState(BaseModel):
         note_ids = [entry.note_id for entries in self.investigator_notebooks.values() for entry in entries]
         if len(note_ids) != len(set(note_ids)):
             raise ValueError("私人调查笔记 ID 不可重复。")
+        validate_communication_state(self.notebook_share_requests, self.notebook_communications,
+                                     self.investigator_notebooks, set(actor_ids), human_actor_ids)
         human_count = sum(participant.kind == ParticipantKind.HUMAN for participant in self.participants)
         ai_count = sum(participant.kind == ParticipantKind.AI for participant in self.participants)
         if human_count < 1 or human_count > 4:
@@ -4351,6 +4363,13 @@ class InvestigatorView(BaseModel):
     visible_investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+    visible_notebook_shares: list[NotebookShareRecord] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    visible_notebook_communications: list[SharedNotebookExcerpt] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    notebook_share_targets: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     npc_conversation_share_targets: list[str] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
