@@ -13516,6 +13516,9 @@ def _render_draft_cards(
               <div class="ai-draft-content">
                 <p>{escape(str(draft.get('draft_text') or '当前草稿没有可显示文本。'))}</p>
               </div>
+              {('<aside class="draft-review-guidance"><h5>主持人审阅提示（不交付玩家）</h5><p style="white-space:pre-wrap;overflow-wrap:anywhere">'
+                + escape(str(draft.get('rationale_summary') or '请核对声明、规则回执与批准后的可见范围。')) + '</p></aside>')
+                if isinstance(structured_action, dict) and structured_action.get('type') == DEMO_DRAFT_ACTION_TYPE else ''}
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
               <p class="draft-result-audience"><strong>批准后的正文可见范围：</strong>{escape(result_audience)}</p>
               {render_kp_review_workflow_boundary_copy_html()}

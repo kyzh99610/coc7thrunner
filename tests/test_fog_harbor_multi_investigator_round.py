@@ -237,7 +237,8 @@ def test_keeper_resolves_selected_actions_without_consuming_peers(
     assert structured["failed_rule_check_count"] == 0
     assert structured["rule_check_receipts"][0]["actor_id"] == actors[0]
     assert draft["effects"]["scene_transitions"] == []
-    assert "不会移动全队" in draft["draft_text"]
+    assert "不会移动全队" in draft["rationale_summary"]
+    assert "不会移动全队" not in draft["draft_text"]
     for actor in actors:
         assert draft["draft_text"] not in client.get(
             f"/app/sessions/{session_id}/investigator/{actor}"
@@ -547,7 +548,7 @@ def test_two_investigators_submit_independently_and_share_one_reviewed_outcome(
         {"actor_id": first_actor, "text": first_text},
         {"actor_id": second_actor, "text": second_text},
     ]
-    assert draft["draft_text"].startswith("本轮由 2 名调查员协同行动。")
+    assert draft["draft_text"].startswith("林舟、周岚的行动：")
 
     pending_page = client.get(
         f"/app/sessions/{session_id}/investigator/{second_actor}"
@@ -947,7 +948,8 @@ def test_failed_attribute_receipt_drives_fail_forward_draft_without_applying_clu
             "fail_forward_required": True,
         }
     ]
-    assert "核心线索仍按 fail-forward 原则通过替代路径推进" in draft["draft_text"]
+    assert "核心线索仍按 fail-forward 原则通过替代路径推进" in draft["rationale_summary"]
+    assert "fail-forward" not in draft["draft_text"]
     after_draft = _snapshot(client, session_id)
     assert _clue(after_draft, "clue.fog_harbor_footprints")["status"] == "undiscovered"
     assert after_draft["reviewed_actions"] == []

@@ -432,20 +432,22 @@ def build_fog_harbor_demo_turn_draft(
         if private_result and len(source_actor_ids) == 1
         else visibility_scope
     )
-    combined_action_text = "；".join(action.text for action in batch.source_actions)
+    review_notes = [
+        "根据所选调查员声明整理的确定性叙事草稿；只有 Keeper 明确批准或编辑后，"
+        "才会应用所列线索与场景效果。",
+        "请核对取得线索的过程、信息范围和 NPC 是否在场；规则回执不自动产生叙事后果。",
+    ]
+    if revision_number > 1:
+        review_notes.append(f"上一版已退回；这是第 {revision_number} 版，仍须重新审阅。")
     if clue_id is None:
         npc_id, scene_transition = None, None
-        draft_text = (
-            "调查员提出了本轮行动，尚无可确认的线索发现或场景变化。"
-            "请 Keeper 根据行动补充或修改叙事；本草稿不预设行动成功、"
+        draft_text = "这次行动的具体结果尚未确认。"
+        review_notes.append(
+            "尚无可确认的线索发现或场景变化。请根据行动补充或修改叙事；本草稿不预设行动成功、"
             "不恢复角色数值，也不替调查员选择下一步。"
         )
     else:
-        npc_id, draft_text, scene_transition = _build_public_outcome(
-            clue_id=clue_id,
-            action_text=combined_action_text,
-            revision_number=revision_number,
-        )
+        npc_id, draft_text, scene_transition = _build_public_outcome(clue_id=clue_id)
     npc_runtime = (
         session.canonical_state.npc_runtime.get(npc_id)
         if npc_id is not None and session.canonical_state is not None else None
@@ -458,25 +460,23 @@ def build_fog_harbor_demo_turn_draft(
         scene_transition = None
         if clue is not None:
             location = investigator_scene(session, source_actor_ids[0])
-            draft_text = (
-                f"这组调查员在{location.title}展开调查。候选发现：{clue.text}"
-                "这只是待审线索结果，具体取得方式、代价与后续行动由 Keeper 裁定。"
-            )
+            draft_text = f"在{location.title}，一条线索逐渐清晰：{clue.text}"
+            review_notes.append("这是当前地点的候选发现；取得方式与代价由 Keeper 核对，不会移动全队或让远处 NPC 到场。")
         # Location links can suggest evidence, not materialize a distant NPC.
         if (
             npc_runtime is None or not npc_runtime.present_in_scene
             or npc_runtime.active_scene_id not in source_scene_ids
         ):
             npc_id = None
-    if len(source_actor_ids) > 1:
-        draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
+    names = {participant.actor_id: participant.display_name for participant in session.participants}
+    draft_text = "、".join(names[actor_id] for actor_id in source_actor_ids) + "的行动：" + draft_text
     human_actor_ids = {
         participant.actor_id for participant in session.participants
         if participant.kind == ParticipantKind.HUMAN
     }
     if set(source_actor_ids) != human_actor_ids:
         scene_transition = None
-        draft_text += (
+        review_notes.append(
             "本草稿仅裁定所列来源声明，不代表其他调查员已经参与；"
             "未选声明继续等待处理。本草稿不会移动全队，地点切换请由 Keeper 单独确认。"
         )
@@ -497,14 +497,13 @@ def build_fog_harbor_demo_turn_draft(
     )
     if rule_check_summaries:
         if failed_rule_check_count and clue_id is not None:
-            draft_text = (
+            review_notes.append(
                 "本轮规则检定未直接奏效；核心线索仍按 fail-forward 原则通过替代路径推进，"
-                "代价或复杂化须由 Keeper 审查。" + draft_text
+                "不得把失败写成成功，代价或复杂化须由 Keeper 审查。"
             )
         else:
-            draft_text = (
+            review_notes.append(
                 "本轮确定性规则检定已记录；检定只支持判断，不自动应用叙事后果。"
-                + draft_text
             )
     effects = ActionEffects(
         clue_state_effects=[
@@ -574,11 +573,7 @@ def build_fog_harbor_demo_turn_draft(
             effects=effects,
             visibility_scope=result_scope,
             visible_to=list(source_actor_ids) if private_result else [],
-            rationale_summary=(
-                "基于最新 Investigator 行动准备的 deterministic demo 草稿；"
-                "规则回执不自动产生叙事后果，只有 Keeper 明确批准或编辑后"
-                "才会应用线索与场景效果。"
-            ),
+            rationale_summary="\n".join(review_notes),
         ),
     )
 
@@ -804,56 +799,47 @@ def _is_rebasable_rule_check_receipt(action: AuthoritativeAction) -> bool:
 def _build_public_outcome(
     *,
     clue_id: str,
-    action_text: str,
-    revision_number: int,
 ) -> tuple[str | None, str, SceneTransitionEffect | None]:
-    revision_copy = "Keeper 退回上一版后，重新整理结果：" if revision_number > 1 else ""
     if clue_id == "clue.fog_harbor_footprints":
         return (
             None,
-            revision_copy
-            + "沿着退潮后的石阶核对，调查员确认码头与钟楼方向的鞋印纹路一致；"
-            "脚印在异常干燥的门槛前中断。这条公开事实把调查推进到旅店目击者与钟楼后门两条路线。",
+            "沿着退潮后的石阶核对，调查员确认码头与钟楼方向的鞋印纹路一致；"
+            "脚印在异常干燥的门槛前中断。旅店目击者与钟楼后门，留下了两个待查的方向。",
             None,
         )
     if clue_id == "clue.fog_harbor_unsent_message":
         return (
             "npc.fog_harbor.alan",
-            revision_copy
-            + "阿岚先核对时间，再从柜台取出林守潮未寄出的短信。短信提到第三声钟响与退潮时刻，"
+            "阿岚先核对时间，再从柜台取出林守潮未寄出的短信。短信提到第三声钟响与退潮时刻，"
             "并要求收信人核对第三夜旅店记录；她承认自己保管过相关材料，但没有替调查员解释真相。",
             SceneTransitionEffect(scene_id="scene.fog_harbor_inn"),
         )
     if clue_id == "clue.fog_harbor_missing_ledger_page":
         return (
             "npc.fog_harbor.alan",
-            revision_copy
-            + "继续核对阿岚的说法与旅店账册后，调查员发现第三夜登记页被刻意撕去，"
+            "继续核对阿岚的说法与旅店账册后，调查员发现第三夜登记页被刻意撕去，"
             "蓝色复写纸仍留下午夜后来客的压痕。账册缺口与钟声时间能够交叉核对，但尚未指认幕后人物。",
             None,
         )
     if clue_id == "clue.fog_harbor_tide_mechanism":
         return (
             "npc.fog_harbor.zhou",
-            revision_copy
-            + "调查员在钟锤下找到新换过的铜销与通往礁岸的细钢索。"
+            "调查员在钟锤下找到新换过的铜销与通往礁岸的细钢索。"
             "周伯确认刻度盘把第三声钟响对准最低潮前二十分钟；钟声是人为信号，而非停摆机械的余响。",
             SceneTransitionEffect(scene_id="scene.fog_harbor_tower_mechanism"),
         )
     if clue_id == "clue.fog_harbor_cave_signal":
         return (
             "npc.fog_harbor.lin",
-            revision_copy
-            + "沿钢索抵达礁岸后，调查员听见潮洞内重复三短一长的敲击。"
+            "沿钢索抵达礁岸后，调查员听见潮洞内重复三短一长的敲击。"
             "回应短信背面的记号后，林守潮点亮信号灯；他仍活着，但涨潮窗口正在收窄。",
             SceneTransitionEffect(scene_id="scene.fog_harbor_tide_cave"),
         )
     if clue_id == "clue.fog_harbor_smuggling_manifest":
         return (
             "npc.fog_harbor.lin",
-            revision_copy
-            + "在林守潮指认下，调查员拆开受潮货签夹层，保全了旅店登记缩写、"
-            "搬运日期与收货暗号。三处记录相互印证，形成可由 Keeper 确认的公开证据链。",
+            "在林守潮指认下，调查员拆开受潮货签夹层，保全了旅店登记缩写、"
+            "搬运日期与收货暗号。三处记录相互印证，留下了一条能够继续核验的证据链。",
             SceneTransitionEffect(scene_id="scene.fog_harbor_tide_cave"),
         )
     raise ValueError("demo_play_loop_unknown_clue")

@@ -394,7 +394,9 @@ def test_rejected_demo_draft_never_applies_effects_and_can_be_rebuilt(
 
     rebuilt = _prepare_draft(client, session_id)
     assert rebuilt["structured_action"]["revision_number"] == 2
-    assert str(rebuilt["draft_text"]).startswith("Keeper 退回上一版后")
+    assert "第 2 版" in rebuilt["rationale_summary"]
+    assert rebuilt["draft_text"] == draft["draft_text"]
+    assert "Keeper" not in rebuilt["draft_text"]
     _review_draft(
         client,
         session_id,
