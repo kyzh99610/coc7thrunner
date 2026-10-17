@@ -47,7 +47,8 @@ from coc_runner.api.web_keeper_npc_registration import (
     read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
 )
 from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version, keeper_prompt_error
-from coc_runner.api.web_keeper_prompt_queue import KeeperPromptQueueQuery, queue_href, render_keeper_prompt_queue
+from coc_runner.api.keeper_collaboration_queue import collaboration_queue_items, read_collaboration_queue_form
+from coc_runner.api.web_keeper_prompt_queue import KeeperPromptQueueQuery, queue_href, queue_source_matches, render_keeper_prompt_queue
 from coc_runner.domain.models import KeeperNpcHealthRequest
 from coc_runner.domain.models import KeeperCombatArrivalRequest
 from coc_runner.domain.models import KeeperChaseParticipantExitRequest
@@ -20184,12 +20185,17 @@ def _render_keeper_first_turn_human_surface(
     )
     if not current_keeper_task:
         current_keeper_task = "查看桌面状态并决定下一步"
+    collaboration_count = sum(item["status"] == "pending" for item in collaboration_queue_items(snapshot))
+    if collaboration_count and not focus_prompts:
+        current_keeper_task = f"审阅 {collaboration_count} 条玩家交流申请"
     current_phase = _current_phase_label(snapshot, fallback="会话准备")
     review_status = (
         f"{len(visible_drafts)} 条草稿待人工审查"
         if visible_drafts
         else "当前没有待审 AI 草稿"
     )
+    if collaboration_count:
+        review_status += f"；{collaboration_count} 条玩家交流待审"
     recent_events = [
         event
         for event in reversed(list(keeper_view.get("visible_events") or []))
@@ -20472,6 +20478,7 @@ def _render_keeper_first_turn_human_surface(
           </article>
         </div>
         <div class="keeper-first-turn-grid">
+          {f'<p class="helper"><a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts?source=collaboration">审阅玩家交流（{collaboration_count}）</a>线索分享、NPC 转述和笔记摘要在同一待办入口处理；不会自动批准或调用 AI。</p>' if collaboration_count else ''}
           {demo_turn_control}
           <article id="keeper-review-explanation" class="keeper-review-note">
             <p class="eyebrow">人工审查说明</p>
@@ -30775,7 +30782,8 @@ def _render_prompt_queue_from_service(
     snapshot = session.model_dump(mode="json")
     payload = view.model_dump(mode="json")
     prompts = (payload.get('progress_state') or {}).get('queued_kp_prompts') or []
-    if query.prompt and not any(p['prompt_id'] == query.prompt for p in prompts):
+    prompts = [*prompts, *collaboration_queue_items(snapshot)]
+    if query.prompt and sum(p['prompt_id'] == query.prompt and queue_source_matches(p, query) for p in prompts) != 1:
         detail, status_code = '此待办不在当前会话中；请返回列表重新选择。', 404
     read_only = session.status == SessionStatus.COMPLETED and bool(service.list_follow_up_sessions(session_id))
     body = render_keeper_prompt_queue(session_id=session_id, snapshot=snapshot, keeper_view=payload,
@@ -30794,6 +30802,25 @@ def web_app_keeper_prompt_queue(
         return _render_prompt_queue_from_service(service, session_id, KeeperPromptQueueQuery(),
             detail='筛选条件无效，请核对状态、搜索长度与页码；没有修改任何待办。', status_code=400)
     return _render_prompt_queue_from_service(service, session_id, query)
+
+
+def _collaboration_queue_return(request: Request) -> KeeperPromptQueueQuery | None:
+    if "return_to_queue" not in request.query_params:
+        return None
+    if request.query_params.get("return_to_queue") != "true" or len(request.query_params) != len(request.query_params.multi_items()):
+        raise ValueError("交流返回条件无效，尚未保存。")
+    return KeeperPromptQueueQuery.model_validate({key: value for key, value in request.query_params.items() if key != "return_to_queue"})
+
+
+def _collaboration_queue_error(service: SessionService, session_id: str, query: KeeperPromptQueueQuery,
+                                item_id: str, exc: Exception, form: Mapping[str, str]) -> HTMLResponse:
+    detail = extract_error_detail(exc)
+    detail = dict(detail) if isinstance(detail, dict) else {"message": str(detail)}
+    unsaved = form.get("text") or form.get("reason") or form.get("keeper_note")
+    if unsaved:
+        detail["errors"] = [{"message": "未保存的审阅文本（仅此页保留；核对后须手动重填，不会重放确认）：" + unsaved}]
+    return _render_prompt_queue_from_service(service, session_id, query.model_copy(update={"prompt": item_id}),
+        detail=detail, status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/prompts/{prompt_id}/resolve")
@@ -32392,8 +32419,11 @@ async def web_app_keeper_clue_share_decision(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
+    queue_query: KeeperPromptQueueQuery | None = None
     try:
+        queue_query = _collaboration_queue_return(request)
+        form = await read_collaboration_queue_form(request, "clue_share") if queue_query else await _read_form_payload(request)
         session, _, _, _ = service.get_keeper_workspace(session_id)
         _guard_fog_harbor_demo_write(
             request=request,
@@ -32406,12 +32436,12 @@ async def web_app_keeper_clue_share_decision(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 decision=_normalize_form_text(form.get("decision")) or "",
                 keeper_note=_normalize_form_text(form.get("keeper_note")),
-                expected_state_version=_parse_optional_state_version(
-                    form.get("expected_state_version")
-                ),
+                expected_state_version=keeper_prompt_version(form) if queue_query else _parse_optional_state_version(form.get("expected_state_version")),
             ),
             clue_share_request_action_id=clue_share_request_action_id,
         )
+        if queue_query:
+            return RedirectResponse(queue_href(session_id, queue_query, prompt=f"clue_share:{clue_share_request_action_id}") + '#keeper-prompt-detail', status_code=303)
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper",
             result=(
@@ -32422,6 +32452,8 @@ async def web_app_keeper_clue_share_decision(
             fragment="keeper-clue-share-control",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if queue_query or "return_to_queue" in request.query_params:
+            return _collaboration_queue_error(service, session_id, queue_query or KeeperPromptQueueQuery(source="collaboration"), f"clue_share:{clue_share_request_action_id}", exc, form)
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper",
             error=_demo_loop_error_code(exc),
@@ -35056,8 +35088,10 @@ async def web_app_keeper_notebook_share_decision(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
     form: dict[str, str] = {}
+    queue_query: KeeperPromptQueueQuery | None = None
     try:
-        form = await read_notebook_share_form(request, "decision")
+        queue_query = _collaboration_queue_return(request)
+        form = await read_collaboration_queue_form(request, "notebook_share") if queue_query else await read_notebook_share_form(request, "decision")
         final = ExcerptContent(title=form.get("title", ""), text=form.get("text", "")) if form.get("decision") == "approve" else None
         if form.get("decision") == "reject" and ("title" in form or "text" in form):
             raise ValueError("不批准表单不能携带要交付的摘要。")
@@ -35065,8 +35099,12 @@ async def web_app_keeper_notebook_share_decision(
             operator_id=form.get("operator_id", ""), expected_state_version=share_version(form),
             decision=form.get("decision", ""), final=final, reason=form.get("reason", ""),
             decision_confirmed=form.get("decision_confirmed") == "true"))
+        if queue_query:
+            return RedirectResponse(queue_href(session_id, queue_query, prompt=f"notebook_share:{share_id}") + '#keeper-prompt-detail', status_code=303)
         return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="notebook-share-decided", fragment="keeper-notebook-shares")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if queue_query or "return_to_queue" in request.query_params:
+            return _collaboration_queue_error(service, session_id, queue_query or KeeperPromptQueueQuery(source="collaboration"), f"notebook_share:{share_id}", exc, form)
         detail = extract_error_detail(exc)
         detail = dict(detail) if isinstance(detail, dict) else {"message": str(detail)}
         if form.get("text") or form.get("reason"):
@@ -35131,19 +35169,26 @@ async def web_app_keeper_npc_conversation_share_decision(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
+    queue_query: KeeperPromptQueueQuery | None = None
     try:
+        queue_query = _collaboration_queue_return(request)
+        form = await read_collaboration_queue_form(request, "npc_share") if queue_query else await _read_form_payload(request)
         if form.get("decision") not in {"approve", "reject"}:
             raise ValueError("请选择批准或不批准转述。")
         service.decide_npc_conversation_share(session_id, record_id, share_id, KeeperNpcConversationShareDecisionRequest(
-            operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
+            operator_id=form.get("operator_id") or "", expected_state_version=keeper_prompt_version(form) if queue_query else int(form.get("expected_state_version") or 0),
             approved=form.get("decision") == "approve", decision_confirmed=form.get("decision_confirmed") == "true",
         ))
+        if queue_query:
+            return RedirectResponse(queue_href(session_id, queue_query, prompt=f"npc_share:{share_id}") + '#keeper-prompt-detail', status_code=303)
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="npc-conversation-share-decided",
             fragment="keeper-npc-conversations",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if queue_query or "return_to_queue" in request.query_params:
+            return _collaboration_queue_error(service, session_id, queue_query or KeeperPromptQueueQuery(source="collaboration"), f"npc_share:{share_id}", exc, form)
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 

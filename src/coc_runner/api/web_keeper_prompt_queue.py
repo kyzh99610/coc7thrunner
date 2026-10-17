@@ -6,6 +6,9 @@ from typing import Any, Literal, Mapping
 from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field
+from coc_runner.api.keeper_collaboration_queue import (
+    COLLABORATION_LABELS, collaboration_queue_items, render_collaboration_detail,
+)
 
 
 PAGE_SIZE = 10
@@ -15,6 +18,7 @@ PRIORITY_LABELS = {'high': '高', 'medium': '中', 'low': '低'}
 CATEGORY_LABELS = {'npc_reaction': 'NPC 回应', 'evidence_follow_up': '证据跟进',
     'scene_follow_up': '场景跟进', 'san_aftermath': '理智后续', 'combat_follow_up': '伤势后续',
     'campaign_continuity': '跨场延续', 'assignment_check': '人工跟进'}
+CATEGORY_LABELS |= COLLABORATION_LABELS
 ACTIVE_STATUSES = {'pending', 'acknowledged'}
 
 
@@ -27,6 +31,7 @@ class KeeperPromptQueueQuery(BaseModel):
     scene: str = Field(default='', max_length=160)
     page: int = Field(default=1, ge=1, le=10000)
     prompt: str = Field(default='', max_length=160)
+    source: Literal['all', 'prompt', 'collaboration'] = 'all'
 
 
 def queue_href(session_id: str, query: KeeperPromptQueueQuery, **changes: object) -> str:
@@ -47,16 +52,21 @@ def _text(prompt: Mapping[str, Any], scenes: Mapping[str, str]) -> str:
 
 
 def _matches(prompt: Mapping[str, Any], query: KeeperPromptQueueQuery, scenes: Mapping[str, str]) -> bool:
-    return ((query.status == 'all' or (prompt.get('status') in ACTIVE_STATUSES if query.status == 'active'
+    return (queue_source_matches(prompt, query)
+        and (query.status == 'all' or (prompt.get('status') in ACTIVE_STATUSES if query.status == 'active'
                 else prompt.get('status') == query.status))
         and (not query.category or prompt.get('category') == query.category)
         and (not query.scene or prompt.get('scene_id') == query.scene)
         and (not query.search or query.search.casefold() in _text(prompt, scenes)))
 
 
+def queue_source_matches(item: Mapping[str, Any], query: KeeperPromptQueueQuery) -> bool:
+    return query.source == 'all' or bool(item.get('collaboration_kind')) == (query.source == 'collaboration')
+
+
 def _badges(prompt: Mapping[str, Any], scenes: Mapping[str, str]) -> str:
-    labels = [STATUS_LABELS.get(prompt.get('status'), '未知状态'),
-        PRIORITY_LABELS.get(prompt.get('priority'), '中') + '优先级',
+    labels = [prompt.get('decision_label') or STATUS_LABELS.get(prompt.get('status'), '未知状态'),
+        *([] if prompt.get('collaboration_kind') else [PRIORITY_LABELS.get(prompt.get('priority'), '中') + '优先级']),
         CATEGORY_LABELS.get(prompt.get('category'), '其他待办'),
         scenes.get(prompt.get('scene_id'), '未指定地点')]
     return '<div class="toolbar">' + ''.join(f'<span class="tag">{escape(label)}</span>' for label in labels) + '</div>'
@@ -94,6 +104,7 @@ def render_keeper_prompt_queue(
     query: KeeperPromptQueueQuery, read_only: bool = False, error_html: str = '',
 ) -> str:
     prompts = list((keeper_view.get('progress_state') or {}).get('queued_kp_prompts') or [])
+    prompts += collaboration_queue_items(snapshot)
     scenes = {scene['scene_id']: str(scene.get('title') or scene['scene_id'])
               for scene in (keeper_view.get('scenario') or {}).get('scenes', [])}
     beats = {beat['beat_id']: str(beat.get('title') or beat['beat_id'])
@@ -123,36 +134,57 @@ def render_keeper_prompt_queue(
     cards = []
     for prompt in shown:
         pid = str(prompt['prompt_id'])
-        href = queue_href(session_id, effective, prompt=pid) + '#keeper-prompt-detail'
+        href = queue_href(session_id, effective, prompt=pid,
+            source='collaboration' if prompt.get('collaboration_kind') else 'prompt') + '#keeper-prompt-detail'
         note = str((prompt.get('notes') or [''])[-1])
         preview = note[:160] + ('...' if len(note) > 160 else '')
         cards.append(f'<article class="list-card" data-keeper-prompt-id="{escape(pid, quote=True)}">'
             f'<h3><a href="{escape(href, quote=True)}">{escape(str(prompt["prompt_text"]))}</a></h3>'
             + _badges(prompt, scenes) + f'<p>{escape(str(prompt.get("trigger_reason") or "人工跟进"))}</p>'
             + (f'<p class="helper">最近备注：{escape(preview)}</p>' if note else '') + '</article>')
-    selected = next((p for p in prompts if p['prompt_id'] == query.prompt), None) if query.prompt else None
+    matches = [p for p in prompts if p['prompt_id'] == query.prompt and queue_source_matches(p, query)] if query.prompt else []
+    selected = matches[0] if len(matches) == 1 else None
     if selected:
-        terminal = selected.get('status') not in ACTIVE_STATUSES
-        notes = ''.join(f'<li class="queue-note">{escape(str(note))}</li>' for note in selected.get('notes', []))
-        timestamps = ''.join(f'<p class="helper">{label}：{escape(str(selected[field]))}</p>' for field, label in [
-            ('created_at', '建立'), ('acknowledged_at', '接手'), ('completed_at', '处理完成'), ('dismissed_at', '关闭'),
-        ] if selected.get(field))
-        detail = ('<p class="eyebrow">当前选中待办</p>'
-            f'<h2>{escape(str(selected["prompt_text"]))}</h2>' + _badges(selected, scenes)
-            + ('<p class="helper">此条不在当前筛选页中；仍显示所选记录，不会隐去刚处理的结果。</p>'
-               if selected not in shown else '')
-            + f'<p>{escape(str(selected.get("trigger_reason") or "没有额外触发说明。"))}</p>'
-            + (f'<p>剧情节点：{escape(beats.get(selected["beat_id"], selected["beat_id"]))}</p>' if selected.get('beat_id') else '')
-            + (f'<p>相关调查员：{escape(str(selected.get("san_actor_name") or selected.get("combat_actor_name")))}</p>'
-               if selected.get('san_actor_name') or selected.get('combat_actor_name') else '')
-            + timestamps + '<h3>已保存的 Keeper 备注</h3>' + (f'<ol>{notes}</ol>' if notes else '<p class="empty">尚无备注。</p>')
-            + (f'<p>理智后续：{escape(str(selected["aftermath_label"]))} · {escape(str(selected.get("duration_rounds")))} 回合</p>'
-               if selected.get('aftermath_label') else '')
-            + ('<p class="helper">此条已结束，仅供回顾；没有重新执行任何处理。</p>' if terminal else
-               '<p class="helper">本场已续接到后续会话，来源记录只读，不能在此补改。</p>' if read_only else
-               _processing_form(session_id, snapshot, selected, effective)))
+        if selected.get('collaboration_kind'):
+            detail = (f'<p class="eyebrow">当前选中交流申请</p><h2>{escape(selected["prompt_text"])}</h2>'
+                      + _badges(selected, scenes) + f'<p>{escape(selected["trigger_reason"])}</p>'
+                      + render_collaboration_detail(session_id, snapshot, selected, effective.model_dump(), read_only=read_only))
+        else:
+            detail = _prompt_detail(session_id, snapshot, selected, effective, scenes, beats, shown, read_only)
     else:
         detail = '<h2>选择一条待办</h2><p>可直接打开任意条目，查看完整备注并进行人工处理，无需先关闭前面的条目。</p>'
+    return _render_queue_page(session_id, query, effective, prompts, filtered, cards, detail, page, pages,
+                              status_options, category_options, scene_options, error_html)
+
+
+def _prompt_detail(session_id: str, snapshot: Mapping[str, Any], selected: Mapping[str, Any],
+                   effective: KeeperPromptQueueQuery, scenes: Mapping[str, str], beats: Mapping[str, str],
+                   shown: list[dict[str, Any]], read_only: bool) -> str:
+    terminal = selected.get('status') not in ACTIVE_STATUSES
+    notes = ''.join(f'<li class="queue-note">{escape(str(note))}</li>' for note in selected.get('notes', []))
+    timestamps = ''.join(f'<p class="helper">{label}：{escape(str(selected[field]))}</p>' for field, label in [
+        ('created_at', '建立'), ('acknowledged_at', '接手'), ('completed_at', '处理完成'), ('dismissed_at', '关闭'),
+    ] if selected.get(field))
+    return ('<p class="eyebrow">当前选中待办</p>'
+        f'<h2>{escape(str(selected["prompt_text"]))}</h2>' + _badges(selected, scenes)
+        + ('<p class="helper">此条不在当前筛选页中；仍显示所选记录，不会隐去刚处理的结果。</p>'
+           if selected not in shown else '')
+        + f'<p>{escape(str(selected.get("trigger_reason") or "没有额外触发说明。"))}</p>'
+        + (f'<p>剧情节点：{escape(beats.get(selected["beat_id"], selected["beat_id"]))}</p>' if selected.get('beat_id') else '')
+        + (f'<p>相关调查员：{escape(str(selected.get("san_actor_name") or selected.get("combat_actor_name")))}</p>'
+           if selected.get('san_actor_name') or selected.get('combat_actor_name') else '')
+        + timestamps + '<h3>已保存的 Keeper 备注</h3>' + (f'<ol>{notes}</ol>' if notes else '<p class="empty">尚无备注。</p>')
+        + (f'<p>理智后续：{escape(str(selected["aftermath_label"]))} · {escape(str(selected.get("duration_rounds")))} 回合</p>'
+           if selected.get('aftermath_label') else '')
+        + ('<p class="helper">此条已结束，仅供回顾；没有重新执行任何处理。</p>' if terminal else
+           '<p class="helper">本场已续接到后续会话，来源记录只读，不能在此补改。</p>' if read_only else
+           _processing_form(session_id, snapshot, selected, effective)))
+
+
+def _render_queue_page(session_id: str, query: KeeperPromptQueueQuery, effective: KeeperPromptQueueQuery,
+                       prompts: list[dict[str, Any]], filtered: list[dict[str, Any]], cards: list[str], detail: str,
+                       page: int, pages: int, status_options: str, category_options: str,
+                       scene_options: str, error_html: str) -> str:
     paging = []
     for number, label in [(page - 1, '上一页'), (page + 1, '下一页')]:
         if 1 <= number <= pages:
@@ -168,11 +200,13 @@ def render_keeper_prompt_queue(
       @media(max-width:850px){.prompt-queue-layout,.queue-filters{grid-template-columns:1fr}.prompt-queue-detail{position:static}}
       </style>'''
         f'<section class="page-head"><p class="eyebrow">Keeper 主持工具</p><h1>完整待办</h1>'
-        '<p>查找、优先处理和回顾本局的全部 Keeper 提醒。查看或筛选不会修改存档，不调用 AI。</p>'
+        '<p>查找提醒，审阅线索分享、NPC 转述与笔记摘要，并回顾保存的决定。查看或筛选不会修改存档，不调用 AI。</p>'
         f'<div class="toolbar"><a class="button-link ghost" href="/app/sessions/{quote(session_id, safe="")}/keeper">返回主持台</a>'
         f'<span class="tag">待处理与处理中 {active}</span><span class="tag">已结束 {len(prompts) - active}</span></div></section>'
         + error_html + f'<section class="surface"><form class="queue-filters" method="get" action="{base}">'
         f'<label>待办状态<select name="status">{status_options}</select></label>'
+        '<label>待办来源<select name="source">' + ''.join(_option(key, label, query.source) for key, label in
+            [('all', '提醒与玩家交流'), ('prompt', 'Keeper 提醒'), ('collaboration', '玩家交流申请')]) + '</select></label>'
         f'<label>搜索内容 / 备注<input name="search" maxlength="120" value="{escape(query.search, quote=True)}" /></label>'
         f'<label>类别<select name="category">{category_options}</select></label>'
         f'<label>地点<select name="scene">{scene_options}</select></label>'
