@@ -508,14 +508,23 @@ def test_private_group_focus_survives_restart_without_disclosing_its_framing(
 @pytest.mark.parametrize("distant_action", [
     "我检查远处的机械铜销。", "我留在码头检查远处钟楼的机械铜销。",
 ])
+@pytest.mark.parametrize("inn_public", [False, True])
 def test_split_drafts_resolve_each_group_in_its_own_scene(
-    client: TestClient, distant_action: str,
+    client: TestClient, distant_action: str, inn_public: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from copy import deepcopy
+    from coc_runner.api.routes import playtest_setup
     from coc_runner.application.demo_play_loop import inspect_fog_harbor_demo_round
+    from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
     from tests.test_fog_harbor_multi_investigator_round import (
         _create_session, _start, _submit, _prepare, _approve, _post, _snapshot,
     )
 
+    # Exercise both an archived hidden inn and the newly public opening route.
+    scenario = fog_harbor_bells_payload()
+    next(scene for scene in scenario["scenes"] if scene["scene_id"] == "scene.fog_harbor_inn")["revealed"] = inn_public
+    monkeypatch.setattr(playtest_setup, "fog_harbor_bells_payload", lambda: deepcopy(scenario))
     sid, keeper, actors = _create_session(client, "林舟", "周岚", "沈砚", "许墨")
     _start(client, sid, keeper)
     service = client.app.state.session_service
@@ -523,7 +532,7 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
     service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
         operator_id=keeper, expected_state_version=session.state_version,
         actor_ids=actors[:2], target_scene_id="scene.fog_harbor_inn",
-        reason="分头核对旅店记录", transition_confirmed=True, keeper_override_confirmed=True,
+        reason="分头核对旅店记录", transition_confirmed=True, keeper_override_confirmed=not inn_public,
     ))
     for actor in actors[:2]:
         _submit(client, sid, actor, "我核对旅店账册缺页。")
@@ -542,7 +551,7 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
         "viewer_role": "investigator", "viewer_id": actors[0],
     }).json()["current_scene"]
     assert own_location["title"] == "潮线旅店公共厅"
-    assert own_location["scene_id"] == "scene.current-public-view"
+    assert own_location["scene_id"] == ("scene.fog_harbor_inn" if inn_public else "scene.current-public-view")
     peer_location = client.get(f"/sessions/{sid}/state", params={
         "viewer_role": "investigator", "viewer_id": actors[2],
     }).json()["current_scene"]

@@ -6,6 +6,8 @@ from coc_runner.domain.models import (
     BeatCondition,
     BeatConsequence,
     ClueFailForwardTrigger,
+    ClueProgressState,
+    ClueStateCondition,
     CurrentSceneInCondition,
     KeeperPromptPriority,
     LanguagePreference,
@@ -963,6 +965,17 @@ def blackout_clinic_payload() -> dict[str, Any]:
     return build_blackout_clinic_scenario().model_dump(mode="json")
 
 
+def _verified_fog_harbor_lead(*clue_ids: str) -> BeatCondition:
+    # Partial hints leave both public investigation routes open, but do not
+    # stand in for a verified clue or the witness's confirmed account.
+    return BeatCondition(any_of=[
+        BeatCondition(clue_state=ClueStateCondition(clue_id=clue_id, state=state))
+        for clue_id in clue_ids
+        for state in (ClueProgressState.DISCOVERED, ClueProgressState.PRIVATE_TO_ACTOR,
+                      ClueProgressState.SHARED_WITH_PARTY)
+    ])
+
+
 def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
     """Build the playable, review-gated Fog Harbor demo scenario."""
 
@@ -1003,8 +1016,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.fog_harbor_inn",
                 title="潮线旅店公共厅",
+                revealed=True,
                 summary=(
-                    "旅店公共厅里仍留着第三夜的座位痕迹。夜班柜员阿岚守着柜台，"
+                    "旅店公共厅里仍留着第三夜的座位痕迹。夜班柜员守着柜台，"
                     "愿意先核对时间和可验证的来客记录。"
                 ),
                 linked_clue_ids=[
@@ -1025,9 +1039,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.fog_harbor_bell_tower",
                 title="旧钟楼外侧广场",
+                revealed=True,
                 summary=(
-                    "封闭多年的钟楼俯瞰退潮海湾，后门朝向礁岸。门槛异常干燥，"
-                    "锁芯周围却结着新鲜盐晶。"
+                    "封闭多年的钟楼俯瞰退潮海湾，外侧广场可供走访，后门朝向礁岸。"
+                    "通往楼内的入口仍需调查，不能把抵达广场当作进入机械层。"
                 ),
                 linked_clue_ids=[
                     "clue.fog_harbor_footprints",
@@ -1041,7 +1056,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "只开放可验证的声源和盐晶证据，不直接揭示林守潮的位置或搬运者身份。"
+                    "近看可发现门槛异常干燥，锁芯周围结着新鲜盐晶；只开放可验证的声源与物证，不直接揭示林守潮的位置或搬运者身份。",
+                    "公共厅与钟楼外侧均可在开场走访，可分组调查，不要求先找脚印再访旅店；机械层与潮洞仍需核对线索或由 Keeper 单独确认进入。",
                 ],
             ),
             ScenarioScene(
@@ -1194,8 +1210,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 beat_id="beat.fog_harbor_arrival",
                 title="雾中抵达",
                 start_unlocked=True,
-                complete_conditions=BeatCondition.model_validate(
-                    {"clue_discovered": {"clue_id": "clue.fog_harbor_footprints"}}
+                complete_conditions=_verified_fog_harbor_lead(
+                    "clue.fog_harbor_footprints", "clue.fog_harbor_unsent_message",
                 ),
                 consequences=[
                     BeatConsequence(
@@ -1221,9 +1237,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=BeatCondition.model_validate(
-                    {"clue_discovered": {"clue_id": "clue.fog_harbor_unsent_message"}}
-                ),
+                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_unsent_message"),
                 consequences=[
                     BeatConsequence(
                         npc_attitude_updates=[
