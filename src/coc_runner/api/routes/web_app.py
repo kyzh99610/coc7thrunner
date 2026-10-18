@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
+
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
 )
@@ -21506,6 +21508,7 @@ def _render_keeper_workspace_page(
             "</div>"
         )
         + render_campaign_settings(snapshot.get("campaign_settings"))
+        + render_keeper_arrivals(snapshot)
         + _notice_block(notice)
         + _detail_block(detail, heading="审稿未执行" if review_submission_failed else "加载失败")
         + render_keeper_review_working_copy(
@@ -21932,7 +21935,7 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        page_script=KEEPER_REVIEW_COPY_SCRIPT,
+        page_script=KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT,
     )
 
 
@@ -29177,6 +29180,30 @@ def web_app_keeper_workspace(
                             "wound_treatment" if demo_result == "wound-treatment-recorded" else
                             "conflict_control" if demo_result == "conflict-control-recorded" else "scene_transition"),
     )
+
+
+@router.get("/sessions/{session_id}/keeper/arrivals", response_class=JSONResponse)
+def web_app_keeper_arrivals(
+    session_id: str, request: Request,
+    since: int | None = Query(default=None, ge=1, le=9007199254740991),
+    service: SessionService = Depends(get_session_service),
+) -> JSONResponse:
+    headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
+    access = request.app.state.session_role_access
+    if (request.headers.get("sec-fetch-site") == "cross-site" or
+            (access.is_protected(session_id) and session_role_from_request(request, access, session_id) != "keeper")):
+        return JSONResponse({"message": "请使用本团主持人角色查看声明。"}, status_code=403, headers=headers)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+    except LookupError:
+        return JSONResponse({"message": "本团存档不可用。"}, status_code=404, headers=headers)
+    payload = {"session_id": session.session_id, "keeper_id": session.keeper_id,
+               "state_version": session.state_version, "read_only": True, "changed": since != session.state_version}
+    if payload["changed"]:
+        snapshot = session.model_dump(mode="json")
+        snapshot["player_turn_status"] = _player_turn_status_payload(session)
+        payload.update(keeper_arrivals_payload(snapshot))
+    return JSONResponse(payload, headers=headers)
 
 
 @router.get("/sessions/{session_id}/investigator/{viewer_id}/live", response_class=JSONResponse)
