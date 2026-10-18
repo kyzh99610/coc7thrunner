@@ -37,6 +37,10 @@ from coc_runner.api.web_investigator_live import (
 from coc_runner.api.web_keeper_review_copy import (
     KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
 )
+from coc_runner.api.web_keeper_narration_copy import (
+    KEEPER_NARRATION_COPY_SCRIPT, KeeperNarrationWorkingCopy,
+    keeper_narration_validation_message, read_keeper_narration_form, render_keeper_narration_working_copy,
+)
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
@@ -21397,6 +21401,8 @@ def _render_keeper_workspace_page(
     selected_assistant_task: str | None = None,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
+    narration_working_copy: KeeperNarrationWorkingCopy | None = None,
+    narration_submission_failed: bool = False,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
     npc_registration_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
@@ -21510,7 +21516,9 @@ def _render_keeper_workspace_page(
         + render_campaign_settings(snapshot.get("campaign_settings"))
         + render_keeper_arrivals(snapshot)
         + _notice_block(notice)
-        + _detail_block(detail, heading="审稿未执行" if review_submission_failed else "加载失败")
+        + _detail_block(detail, heading=("裁定未提交" if narration_submission_failed else
+                                        "审稿未执行" if review_submission_failed else "加载失败"))
+        + render_keeper_narration_working_copy(narration_working_copy, snapshot=snapshot)
         + render_keeper_review_working_copy(
             review_working_copy,
             pending_draft_ids={str(draft.get("draft_id")) for draft in pending_drafts[:4]},
@@ -21935,7 +21943,7 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        page_script=KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT,
+        page_script=KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT,
     )
 
 
@@ -27239,6 +27247,8 @@ def _render_app_keeper_from_service(
     status_code: int = status.HTTP_200_OK,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
     review_submission_failed: bool = False,
+    narration_working_copy: KeeperNarrationWorkingCopy | None = None,
+    narration_submission_failed: bool = False,
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "scene_transition",
@@ -27346,6 +27356,8 @@ def _render_app_keeper_from_service(
         selected_assistant_task=selected_assistant_task,
         review_working_copy=review_working_copy,
         review_submission_failed=review_submission_failed,
+        narration_working_copy=narration_working_copy,
+        narration_submission_failed=narration_submission_failed,
         clue_discovery_working_copy=clue_discovery_working_copy,
         npc_registration_values=npc_registration_values,
     )
@@ -34537,8 +34549,12 @@ async def web_app_keeper_narration(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    working_copy = None
     try:
+        form = await read_keeper_narration_form(request)
+        working_copy = KeeperNarrationWorkingCopy.from_form(form)
+        if not _normalize_form_text(form.get("visibility_scope")):
+            raise ValueError("请选择本次叙事可见范围；裁定未提交。")
         response = service.record_keeper_narration(
             session_id,
             KeeperNarrationRequest(
@@ -34587,13 +34603,19 @@ async def web_app_keeper_narration(
             fragment="keeper-manual-narration", receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        return _render_app_keeper_from_service(
+        response = _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=(keeper_narration_validation_message(exc) if isinstance(exc, ValidationError)
+                    else extract_error_detail(exc)),
             status_code=_exception_status_code(exc),
+            narration_working_copy=working_copy,
+            narration_submission_failed=True,
         )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
 
 @router.post(
