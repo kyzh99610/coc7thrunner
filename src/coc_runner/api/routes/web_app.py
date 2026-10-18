@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from coc_runner.api.web_keeper_clue_correction import (
+    clue_correction_href, read_clue_correction_form, render_clue_correction,
+)
+from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
+
 from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest
 from coc_runner.domain.combat_time_action import KeeperCombatNoRollActionRequest
 from coc_runner.application.source_check_workflow import pending_check_source_ids
@@ -14626,12 +14631,18 @@ def _render_keeper_clue_reveal_controls(
             </form>
           </details>
         """
+    correction_links = ''.join(
+        f'<li><a href="{escape(clue_correction_href(session_id, str(clue["clue_id"])), quote=True)}">'
+        f'{escape(str(clue.get("title") or clue["clue_id"]))} · 核对 / 更正正文</a></li>'
+        for clue in scenario.get("clues") or [] if clue.get("clue_id")
+    )
     return f"""
       <article id="keeper-clue-reveal-control" class="list-card">
         <div class="list-head"><h3>线索裁定与公开</h3><span class="tag">Keeper 明确确认</span></div>
         <p>检查当前场景相关线索，并在调查员确实获得信息后明确公开。核心线索提供 fail-forward 提示，不会因一次失败永久消失。</p>
         <p class="meta-line">公开会更新 authoritative clue state，并可能按模组规则完成 beat、解锁场景或加入 Keeper prompt；不会自动裁定玩家声明，也不会推进时钟、调用 AI 或修改未声明的角色数值。</p>
         {registration_controls}
+        <details><summary>核对 / 更正已登记线索正文</summary><p>包括已经公开的线索；更正只交付原知情范围，旧记录不重写。</p><ul>{correction_links}</ul></details>
         <div class="card-list">{cards_html}</div>
       </article>
     """
@@ -34180,6 +34191,45 @@ async def web_app_keeper_create_clue(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+def _render_clue_correction_from_service(
+    service: SessionService, session_id: str, clue_id: str, *, saved_event: str = "",
+    detail: Any = None, status_code: int = 200, working_copy: Mapping[str, str] | None = None,
+) -> HTMLResponse:
+    snapshot = None
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        snapshot = session.model_dump(mode="json")
+        body = render_clue_correction(session, clue_id, saved_event=saved_event, working_copy=working_copy)
+    except LookupError as exc:
+        body, detail, status_code = '', extract_error_detail(exc), 404
+    return render_web_app_shell(title="更正线索正文", sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
+        body_html=_detail_block(detail, heading="本次更正未保存" if working_copy else "线索更正暂不可用") + body, status_code=status_code)
+
+
+@router.get("/sessions/{session_id}/keeper/clues/{clue_id}/correction", response_class=HTMLResponse)
+def web_app_keeper_clue_correction(
+    session_id: str, clue_id: str, saved_event: str = "", service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    return _render_clue_correction_from_service(service, session_id, clue_id, saved_event=saved_event)
+
+
+@router.post("/sessions/{session_id}/keeper/clues/{clue_id}/correction")
+async def web_app_keeper_clue_correction_submit(
+    session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        form = await read_clue_correction_form(request)
+        event = service.correct_keeper_clue(session_id, clue_id, KeeperClueCorrectionRequest(
+            operator_id=form.get("operator_id", ""), expected_state_version=keeper_prompt_version(form),
+            text=form.get("text", ""), reason=form.get("reason", ""), correction_confirmed=True,
+        ))
+        return RedirectResponse(clue_correction_href(session_id, clue_id) + '?' + urlencode({'saved_event': event.event_id}), status_code=303)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_clue_correction_from_service(service, session_id, clue_id, detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc), working_copy=form or None)
 
 
 @router.post(

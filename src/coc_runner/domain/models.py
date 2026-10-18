@@ -1473,11 +1473,14 @@ class ArchivedInvestigationFinding(BaseModel):
     source_event_id: str = Field(min_length=1, max_length=80)
     outcome: ClueDiscoveryOutcomeKind
     summary: str = Field(min_length=1, max_length=600)
+    correction_summary: str | None = Field(default=None, min_length=1, max_length=600, exclude_if=lambda value: value is None)
     shared_with_party: bool = False
 
-    @field_validator("summary")
+    @field_validator("summary", "correction_summary")
     @classmethod
-    def normalize_summary(cls, value: str) -> str:
+    def normalize_summary(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         normalized = " ".join(value.split())
         if not normalized:
             raise ValueError("archived investigation finding must not be blank")

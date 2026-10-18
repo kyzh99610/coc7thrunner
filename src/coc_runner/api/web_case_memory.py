@@ -38,7 +38,9 @@ def render_case_memory_cards(
             '<li>'
             f'<span class="tag">{escape(FINDING_LABELS.get(str(finding.get("outcome")), "已确认结果"))}</span> '
             f'<span class="tag">{"队伍共享" if finding.get("shared_with_party") else "当时仅限部分调查员"}</span> '
-            f'<span>{escape(str(finding.get("summary") or ""))}</span></li>'
+            f'<span>{escape(str(finding.get("summary") or ""))}</span>'
+            + (f'<p class="helper"><strong>后续更正（原记录保留）：</strong>{escape(str(finding["correction_summary"]))}</p>'
+               if finding.get("correction_summary") else '') + '</li>'
             for finding in memory.get("investigation_findings") or [] if isinstance(finding, dict)
         )
         findings_section = (
@@ -80,7 +82,7 @@ def _searchable_case_text(memory: dict[str, Any]) -> str:
             values.extend((clue.get("title"), clue.get("summary")))
     for finding in memory.get("investigation_findings") or []:
         if isinstance(finding, dict):
-            values.append(finding.get("summary"))
+            values.extend((finding.get("summary"), finding.get("correction_summary")))
     return "\n".join(" ".join(str(value or "").split()) for value in values).casefold()
 
 

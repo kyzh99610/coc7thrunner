@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from coc_runner.application.clue_correction import correct_keeper_clue
+from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
+
 from coc_runner.domain.weapon_transfer import (
     WEAPON_TRANSFER, COMBAT_WEAPON_TRANSFER_REFERENCE, WeaponTransferPlan,
     plan_weapon_transfer, plan_combat_weapon_transfer,
@@ -20513,6 +20516,11 @@ class SessionService:
             title=clue.title,
             language_preference=language,
         )
+
+    def correct_keeper_clue(
+        self, session_id: str, clue_id: str, request: KeeperClueCorrectionRequest,
+    ) -> SessionEvent:
+        return correct_keeper_clue(self, session_id, clue_id, request)
 
     def transition_keeper_scene(
         self,
