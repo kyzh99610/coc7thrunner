@@ -29,12 +29,20 @@ def keeper_arrivals_payload(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         "state_version": snapshot["state_version"], "read_only": True,
         "status": snapshot["status"], "actions": actions,
         "pending_count": len(turn.get("pending_actions") or []),
-        "waiting_names": [names.get(actor, actor) for actor in turn.get("waiting_actor_ids") or []],
+        "waiting_names": [names.get(actor, actor) for actor in turn.get("waiting_actor_ids") or []]
+        if snapshot["status"] == "active" else [],
     }
 
 
 def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
     data = keeper_arrivals_payload(snapshot)
+    lifecycle_copy = {
+        "planned": "本局尚未开始，不等待调查员声明。",
+        "paused": "本局已暂停，不等待新声明；已有声明仍须 Keeper 裁定。",
+        "completed": "本局已结束，不再接收或等待新声明。可查看结局、回顾或处理幕间事项。",
+    }.get(data["status"], "正在接收调查员声明；不会刷新正在填写的裁定。")
+    disabled = " disabled" if data["status"] == "completed" else ""
+    waiting_copy = "尚待声明：" + ('、'.join(data['waiting_names']) or '无') if data["status"] == "active" else "当前阶段不等待新声明。"
     root = f'/app/sessions/{quote(data["session_id"], safe="")}/keeper'
     cards = ''.join(
         f'<article class="list-card"><h3>{escape(item["actor_name"])} · {escape(item["stage"])}</h3>'
@@ -43,13 +51,13 @@ def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
         for item in data["actions"]
     ) or '<p class="empty">当前没有待裁定声明。</p>'
     return f'''<section id="keeper-arrivals" class="surface" data-session="{escape(data['session_id'], quote=True)}"
-        data-keeper="{escape(data['keeper_id'], quote=True)}" data-version="{data['state_version']}">
+        data-keeper="{escape(data['keeper_id'], quote=True)}" data-version="{data['state_version']}" data-status="{escape(data['status'], quote=True)}">
       <h2>新行动接收区</h2>
-      <p id="keeper-arrivals-status" role="status" aria-live="polite">正在接收调查员声明；不会刷新正在填写的裁定。</p>
+      <p id="keeper-arrivals-status" role="status" aria-live="polite">{lifecycle_copy}</p>
       <p id="keeper-arrivals-count">待裁定声明：{data['pending_count']}</p>
-      <p id="keeper-arrivals-waiting">尚待声明：{escape('、'.join(data['waiting_names']) or '无')}</p>
-      <div class="toolbar"><button type="button" class="button-button secondary" id="keeper-arrivals-check">检查新行动</button>
-        <button type="button" class="button-button secondary" id="keeper-arrivals-pause">暂停接收</button>
+      <p id="keeper-arrivals-waiting">{escape(waiting_copy)}</p>
+      <div class="toolbar"><button type="button" class="button-button secondary" id="keeper-arrivals-check"{disabled}>检查新行动</button>
+        <button type="button" class="button-button secondary" id="keeper-arrivals-pause"{disabled}>暂停接收</button>
         <a class="button-link secondary" id="keeper-arrivals-open" href="{root}#keeper-manual-narration"
           target="_blank" rel="noopener noreferrer">在新页核对并处理（保留本页输入）</a></div>
       <p class="helper">这里只接收消息，不更新本页表单版本、来源选择或确认勾选。桌面变化后，请在新页核对最新操作；原文字仍留在本页，可自行复制，不会自动填入或提交。</p>
@@ -73,6 +81,12 @@ KEEPER_ARRIVALS_SCRIPT = r"""
   const pause = document.getElementById("keeper-arrivals-pause");
   const items = document.getElementById("keeper-arrivals-items");
   let version = initialVersion, stale = false, closed = false, paused = false, leaving = false;
+  let sessionStatus = panel.dataset.status || "active";
+  const lifecycleCopy = () => ({planned: "本局尚未开始，不等待调查员声明。",
+    paused: "本局已暂停，不等待新声明；已有声明仍须 Keeper 裁定。",
+    completed: "本局已结束，不再接收或等待新声明。可查看结局、回顾或处理幕间事项。"})[sessionStatus];
+  const finished = () => sessionStatus === "completed";
+  if (finished()) { check.disabled = true; pause.disabled = true; }
   let request = null, timer = null, failures = 0, remaining = 720;
   const fields = () => Array.from(document.querySelectorAll("main form input, main form textarea"))
     .filter(node => !node.disabled && !node.readOnly && !["hidden", "submit", "button", "file"].includes(node.type));
@@ -81,7 +95,7 @@ KEEPER_ARRIVALS_SCRIPT = r"""
   const stop = () => { clearTimeout(timer); timer = null; };
   function schedule() {
     stop();
-    if (closed || paused || document.hidden) return;
+    if (closed || paused || document.hidden || finished()) return;
     if (remaining <= 0) {
       paused = true; pause.textContent = "继续接收";
       status.textContent = "持续接收已暂停；可检查新行动或继续接收。本页未提交文字仍在。";
@@ -112,11 +126,14 @@ KEEPER_ARRIVALS_SCRIPT = r"""
     if (!cards.length) { const empty = document.createElement("p"); empty.textContent = "当前没有待裁定声明。"; cards.push(empty); }
     items.replaceChildren(...cards);
     document.getElementById("keeper-arrivals-count").textContent = "待裁定声明：" + data.pending_count;
-    document.getElementById("keeper-arrivals-waiting").textContent = "尚待声明：" + (data.waiting_names.join("、") || "无");
+    sessionStatus = data.status;
+    document.getElementById("keeper-arrivals-waiting").textContent = sessionStatus === "active"
+      ? "尚待声明：" + (data.waiting_names.join("、") || "无") : "当前阶段不等待新声明。";
+    if (finished()) { check.disabled = true; pause.disabled = true; }
   }
   async function poll() {
     stop();
-    if (closed || request || document.hidden || remaining <= 0) { schedule(); return; }
+    if (closed || request || document.hidden || finished() || remaining <= 0) { schedule(); return; }
     remaining -= 1;
     const controller = new AbortController(); request = controller;
     const timeout = setTimeout(() => controller.abort(), 8000);
@@ -142,6 +159,7 @@ KEEPER_ARRIVALS_SCRIPT = r"""
       else status.textContent = paused ? "本次检查完成；自动接收仍暂停，原输入保留。"
         : stale ? "正在接收新行动；本页仍是旧版本，请在新页核对。原输入保留。"
         : "正在接收调查员声明，当前没有新行动。原输入保留。";
+      if (lifecycleCopy()) status.textContent = lifecycleCopy() + (stale ? " 本页版本已过期，请在新页核对；原输入仍在。" : "");
       failures = 0;
     } catch (_) {
       if (!closed && !paused && !document.hidden) {
@@ -152,6 +170,7 @@ KEEPER_ARRIVALS_SCRIPT = r"""
   }
   check.addEventListener("click", () => { if (remaining <= 0) remaining = 720; poll(); });
   pause.addEventListener("click", () => {
+    if (finished()) return;
     paused = !paused; pause.textContent = paused ? "继续接收" : "暂停接收";
     if (paused) { stop(); request?.abort(); status.textContent = "接收已暂停；原输入仍在本页。"; }
     else { remaining = 720; failures = 0; poll(); }
@@ -175,7 +194,7 @@ KEEPER_ARRIVALS_SCRIPT = r"""
   window.addEventListener("pagehide", () => { closed = true; stop(); request?.abort(); });
   window.addEventListener("pageshow", event => {
     leaving = false;
-    if (event.persisted) { closed = false; paused = false; remaining = 720; check.disabled = false; pause.disabled = false; poll(); }
+    if (event.persisted && !finished()) { closed = false; paused = false; remaining = 720; check.disabled = false; pause.disabled = false; poll(); }
   });
   schedule();
 })();

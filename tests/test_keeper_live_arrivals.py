@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.api.local_web_trust import session_role_cookie_name
-from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload
+from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.domain.models import (
     KeeperNarrationRequest, PlayerActionRequest, KPDraftRequest, ReviewDraftRequest,
     UpdateSessionLifecycleRequest, RollbackRequest, KeeperCheckPromptRequest,
@@ -184,7 +184,22 @@ def test_projection_has_display_limit_without_hiding_pending_count() -> None:
     assert data['pending_count'] == 25 and len(data['actions']) == 20
 
 
-@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation'])
+@pytest.mark.parametrize('status,copy', [
+    ('planned', '本局尚未开始'), ('paused', '本局已暂停'), ('completed', '本局已结束'),
+])
+def test_non_active_inbox_does_not_request_new_declarations(status: str, copy: str) -> None:
+    sample = {'session_id': 's', 'keeper_id': 'k', 'state_version': 4, 'status': status,
+              'participants': [{'actor_id': 'a', 'display_name': '林舟'}],
+              'player_turn_status': {'waiting_actor_ids': ['a']}}
+    assert keeper_arrivals_payload(sample)['waiting_names'] == []
+    html = render_keeper_arrivals(sample)
+    assert copy in html and '尚待声明：林舟' not in html
+    assert '正在接收调查员声明' not in html
+    assert ('id="keeper-arrivals-check" disabled' in html) == (status == 'completed')
+    assert ('id="keeper-arrivals-pause" disabled' in html) == (status == 'completed')
+
+
+@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation', 'completed', 'completed_transition', 'paused_status'])
 def test_shipped_keeper_arrival_script(scenario: str) -> None:
     node = shutil.which('node')
     if node is None:

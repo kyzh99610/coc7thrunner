@@ -18,6 +18,7 @@ class Form extends Element { constructor() { super(); this.method = 'post'; } }
 const nodes = Object.fromEntries(['keeper-arrivals', 'keeper-arrivals-status', 'keeper-arrivals-check',
   'keeper-arrivals-pause', 'keeper-arrivals-items', 'keeper-arrivals-count', 'keeper-arrivals-waiting'].map(id=>[id,new Element()]));
 nodes['keeper-arrivals'].dataset = {session: 's1', keeper: 'k1', version: '1'};
+if(scenario==='completed') nodes['keeper-arrivals'].dataset.status='completed';
 const form = new Form(), text = new Element(); text.value = '未提交的私密裁定'; text.selectionStart = 4;
 const versionInput = new Element(); versionInput.type = 'hidden'; versionInput.value = '1';
 const document = new Element(), window = new Element(); document.hidden = false; document.activeElement = text;
@@ -40,7 +41,29 @@ const check = () => nodes['keeper-arrivals-check'].fire('click');
 const status = () => nodes['keeper-arrivals-status'].textContent;
 const submitEvent = () => ({target:form,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){}});
 (async () => {
-if(scenario==='updates') {
+if(scenario==='completed') {
+  assert.equal(jobs.size,0);await check();assert.equal(calls,0);
+  assert(nodes['keeper-arrivals-check'].disabled);assert(nodes['keeper-arrivals-pause'].disabled);
+  await nodes['keeper-arrivals-pause'].fire('click');await window.fire('pageshow',{persisted:true});
+  await document.fire('visibilitychange');assert.equal(calls,0);assert.equal(jobs.size,0);
+  const event=submitEvent();await document.fire('submit',event);assert(!event.defaultPrevented);
+} else if(scenario==='completed_transition') {
+  data=body();data.status='completed';data.waiting_names=[];data.actions=[];data.pending_count=0;
+  await check();assert(status().includes('本局已结束'));assert(status().includes('原输入仍在'));
+  assert.equal(jobs.size,0);const count=calls;await check();assert.equal(calls,count);
+  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+  const event=submitEvent();await document.fire('submit',event);assert(event.defaultPrevented);
+  assert.equal(text.value,'未提交的私密裁定');assert.equal(versionInput.value,'1');
+  await window.fire('pagehide');await window.fire('pageshow',{persisted:true});assert.equal(calls,count);
+} else if(scenario==='paused_status') {
+  data=body();data.status='paused';data.waiting_names=[];
+  await check();assert(status().includes('本局已暂停'));
+  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+  data={session_id:'s1',keeper_id:'k1',state_version:2,read_only:true,changed:false};
+  await check();assert(status().includes('本局已暂停'));
+  data=body(3);await check();assert(status().includes('新进展'));
+  assert(nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+} else if(scenario==='updates') {
   await check();
   assert.equal(text.value,'未提交的私密裁定');assert.equal(text.selectionStart,4);assert.equal(document.activeElement,text);
   assert.equal(versionInput.value,'1');assert(status().includes('旧版本'));
