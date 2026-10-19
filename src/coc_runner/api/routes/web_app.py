@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
+from coc_runner.api.web_session_record import render_record_downloads
 
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
@@ -26800,6 +26801,7 @@ def _render_recap_page(
         )
         + _render_public_campaign_continuity(snapshot)
         + _render_public_recap_human_surface(snapshot=snapshot)
+        + render_record_downloads(session_id)
         + f"""
         <details id="session-keeper-private-notes" class="surface collapsible-surface">
           <summary class="collapsible-summary">
@@ -31248,6 +31250,7 @@ def web_app_investigator_recap(
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
         + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
         + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page)
+        + render_record_downloads(session_id, actor_id=viewer_id)
     )
     response = render_web_app_shell(
         title=f"{own['display_name']} - 我的调查回顾",

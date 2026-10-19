@@ -133,6 +133,7 @@ from coc_runner.domain.canonical_state import (
     NpcRuntimeState,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.session_record import SessionRecord, build_session_record
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
     COC7_CHASE_CONFLICT_SHEET_REFERENCE,
@@ -1805,6 +1806,10 @@ class SessionService:
                 viewer_role=ViewerRole.KEEPER,
             ),
         )
+
+    def export_readable_session_record(self, session_id: str, *, actor_id: str | None = None) -> SessionRecord:
+        session = self._load_session(session_id, language=self._resolve_language(None))
+        return build_session_record(session, actor_id=actor_id)
 
     def get_session_view(
         self,

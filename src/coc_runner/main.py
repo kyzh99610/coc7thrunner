@@ -20,6 +20,7 @@ from coc_runner.api.routes.local_ai_configuration import router as local_ai_conf
 from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
 from coc_runner.api.routes.scenario_follow_up import router as scenario_follow_up_router
 from coc_runner.api.routes.scenario_workcopies import router as scenario_workcopies_router
+from coc_runner.api.routes.session_records import router as session_records_router
 from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.sessions import router as sessions_router
 from coc_runner.application.dice_execution import (
@@ -119,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)
     app.include_router(scenario_workcopies_router)
+    app.include_router(session_records_router)
     app.include_router(knowledge_router)
     app.include_router(rules_router)
     return app
