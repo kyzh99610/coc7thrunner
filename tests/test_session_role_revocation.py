@@ -58,7 +58,7 @@ def test_keeper_revokes_one_of_four_roles_without_changing_gameplay(tmp_path: Pa
         cookies = []
         for index, player in enumerate(players, 1):
             assert _join(player, sid, old[f"investigator-{index}"]).status_code == 303
-            cookies.append(player.cookies.get(session_role_cookie_name(sid)))
+            cookies.append(player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)))
         before = app.state.session_service.snapshot_session(sid)
         rotated = _rotate(keeper, sid, "investigator-2", old["investigator-2"])
         assert rotated.status_code == 303
@@ -75,7 +75,7 @@ def test_keeper_revokes_one_of_four_roles_without_changing_gameplay(tmp_path: Pa
         assert app.state.session_service.snapshot_session(sid) == before
     restarted = create_app(settings)
     with _network_client(restarted) as old_player, _network_client(restarted) as replacement:
-        old_player.cookies.set(session_role_cookie_name(sid), cookies[1])
+        old_player.cookies.set(session_role_cookie_name(sid, namespace=restarted.state.local_cookie_namespace), cookies[1])
         assert old_player.get(f"/app/sessions/{sid}/investigator/investigator-2").status_code == 403
         assert _join(replacement, sid, new["investigator-2"]).status_code == 303
         assert restarted.state.session_service.snapshot_session(sid) == before
@@ -108,15 +108,15 @@ def test_logout_only_removes_current_browser_role_and_rejoin_still_works(tmp_pat
         join_page = player.get(f"/app/sessions/{sid}/join")
         assert "退出此团角色" in join_page.text
         assert codes["investigator-1"] not in join_page.text
-        cookie = player.cookies.get(session_role_cookie_name(sid))
+        cookie = player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
         marker = re.search(r'name="login_marker" value="([0-9a-f]{64})"', join_page.text).group(1)
         response = player.post(f"/app/sessions/{sid}/join", data={
             "intent": "logout", "expected_role": "investigator-1", "login_marker": marker,
         }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert response.status_code == 303
-        assert player.cookies.get(session_role_cookie_name(sid)) is None
+        assert player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) is None
         assert player.get(f"/app/sessions/{sid}/investigator/investigator-1").status_code == 403
-        assert twin.cookies.get(session_role_cookie_name(sid)) == cookie
+        assert twin.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == cookie
         assert twin.get(f"/app/sessions/{sid}/investigator/investigator-1").status_code == 200
         assert _codes(keeper, sid) == codes
         assert _join(player, sid, codes["investigator-1"]).status_code == 303
@@ -161,17 +161,17 @@ def test_old_logout_page_cannot_exit_new_role_or_new_credentials(tmp_path: Path)
         sid = _setup(keeper)
         codes = _codes(keeper, sid)
         assert _join(player, sid, codes["investigator-1"]).status_code == 303
-        marker = hashlib.sha256(player.cookies.get(session_role_cookie_name(sid)).encode()).hexdigest()
+        marker = hashlib.sha256(player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)).encode()).hexdigest()
         for target in ("investigator-2", "investigator-1"):
             assert _rotate(keeper, sid, "investigator-1", codes["investigator-1"]).status_code == 303
             codes = _codes(keeper, sid)
             assert _join(player, sid, codes[target]).status_code == 303
-            current_cookie = player.cookies.get(session_role_cookie_name(sid))
+            current_cookie = player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
             response = player.post(f"/app/sessions/{sid}/join", data={
                 "intent": "logout", "expected_role": "investigator-1", "login_marker": marker,
             }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
             assert response.status_code == 409
-            assert player.cookies.get(session_role_cookie_name(sid)) == current_cookie
+            assert player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == current_cookie
 
 
 @pytest.mark.parametrize("malformed", ["", "私人内容", "f" * 10000, "<script>alert(1)</script>"],
@@ -180,7 +180,7 @@ def test_malformed_logout_is_safe_and_does_not_echo_input(tmp_path: Path, malfor
     app = create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'malformed.sqlite').as_posix()}"))
     with _network_client(app) as keeper:
         sid = _setup(keeper)
-        cookie = keeper.cookies.get(session_role_cookie_name(sid))
+        cookie = keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{sid}/join").status_code == 200
         response = keeper.post(f"/app/sessions/{sid}/join", data={
             "intent": "logout", "expected_role": "keeper", "login_marker": malformed,
@@ -189,7 +189,7 @@ def test_malformed_logout_is_safe_and_does_not_echo_input(tmp_path: Path, malfor
         assert cookie not in response.text
         if malformed:
             assert malformed not in response.text
-        assert keeper.cookies.get(session_role_cookie_name(sid)) == cookie
+        assert keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == cookie
 
 
 @pytest.mark.parametrize("existing_override", [False, True])
@@ -289,14 +289,14 @@ def test_logout_does_not_remove_another_session_and_foreign_origin_cannot_logout
     with _network_client(app) as keeper:
         sid = _setup(keeper)
         other = _setup(keeper, "b")
-        other_cookie = keeper.cookies.get(session_role_cookie_name(other))
+        other_cookie = keeper.cookies.get(session_role_cookie_name(other, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{sid}/join").status_code == 200
-        cookie = keeper.cookies.get(session_role_cookie_name(sid))
+        cookie = keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
         payload = {"intent": "logout", "expected_role": "keeper", "login_marker": hashlib.sha256(cookie.encode()).hexdigest()}
         assert keeper.post(f"/app/sessions/{sid}/join", data=payload, headers={"origin": "http://attacker.invalid"}).status_code == 403
-        assert keeper.cookies.get(session_role_cookie_name(sid)) == cookie
+        assert keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == cookie
         assert keeper.post(f"/app/sessions/{sid}/join", data=payload, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
-        assert keeper.cookies.get(session_role_cookie_name(other)) == other_cookie
+        assert keeper.cookies.get(session_role_cookie_name(other, namespace=app.state.local_cookie_namespace)) == other_cookie
         assert keeper.get(f"/app/sessions/{other}/keeper").status_code == 200
 
 
@@ -365,7 +365,7 @@ def test_keeper_rotation_response_cannot_acquire_a_later_replacement(tmp_path: P
         monkeypatch.setattr(access, "rotate_code", rotate_then_revoke)
         response = _rotate(keeper, sid, "keeper", old["keeper"])
         assert response.status_code == 303
-        assert keeper.cookies.get(session_role_cookie_name(sid)) == "keeper." + issued[0]
+        assert keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == "keeper." + issued[0]
         assert issued[1] not in response.headers.get("set-cookie", "")
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 403
 
@@ -389,7 +389,7 @@ def test_join_response_cannot_acquire_credentials_rotated_after_verification(tmp
         monkeypatch.setattr(access, "match_join_code", verify_then_revoke)
         response = _join(joining, sid, old[role])
         assert response.status_code == 303
-        assert joining.cookies.get(session_role_cookie_name(sid)) == f"{role}.{old[role]}"
+        assert joining.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == f"{role}.{old[role]}"
         assert replacements[0] not in response.headers.get("set-cookie", "")
         target = "keeper" if role == "keeper" else f"investigator/{role}"
         assert joining.get(f"/app/sessions/{sid}/{target}").status_code == 403
@@ -416,7 +416,7 @@ def test_setup_response_cannot_acquire_later_keeper_credentials(tmp_path: Path, 
 
         monkeypatch.setattr(app.state.session_service, "start_session", start_then_revoke)
         sid = _setup(keeper)
-        assert keeper.cookies.get(session_role_cookie_name(sid)) == f"keeper.{issued[0]}"
+        assert keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == f"keeper.{issued[0]}"
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 403
 
 
@@ -426,7 +426,7 @@ def test_setup_replay_preserves_current_rotated_keeper_login(tmp_path: Path) -> 
         sid = _setup(keeper)
         old = _codes(keeper, sid)
         assert _rotate(keeper, sid, "keeper", old["keeper"]).status_code == 303
-        rotated = keeper.cookies.get(session_role_cookie_name(sid))
+        rotated = keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
         assert _setup(keeper) == sid
-        assert keeper.cookies.get(session_role_cookie_name(sid)) == rotated
+        assert keeper.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace)) == rotated
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200

@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
 import secrets
 from dataclasses import dataclass
 from html import escape
+from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from sqlalchemy.engine import make_url
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from coc_runner.application.session_role_access import SessionRoleAccessService
@@ -74,15 +77,59 @@ def local_trust_scope_for_path(path: str) -> LocalTrustScope:
     return LocalTrustScope(value="general")
 
 
-def local_trust_proof_cookie_name(scope: LocalTrustScope | str) -> str:
+def workspace_cookie_namespace(db_url: str) -> str:
+    url = make_url(db_url)
+    if url.get_backend_name() == "sqlite":
+        if not url.database or url.database == ":memory:":
+            return secrets.token_hex(16)
+        if not url.database.startswith("file:"):
+            path = Path(url.database).resolve()
+            identity = os.path.normcase(str(path))
+        else:
+            identity = url.render_as_string(hide_password=True)
+    else:
+        identity = url.set(password=None).render_as_string(hide_password=True)
+    return hashlib.sha256(f"local-workspace-v1:{identity}".encode("utf-8")).hexdigest()[:24]
+
+
+def local_context_cookie_name(
+    *, origin: str | None = None, namespace: str | None = None,
+) -> str:
+    if origin is None:
+        return LOCAL_CONTEXT_COOKIE
+    suffix = hashlib.sha256(f"{namespace or ''}:{origin}".encode()).hexdigest()[:16]
+    return f"{LOCAL_CONTEXT_COOKIE}_{suffix}"
+
+
+def local_trust_proof_cookie_name(
+    scope: LocalTrustScope | str, *, origin: str | None = None, namespace: str | None = None,
+) -> str:
     value = scope.value if isinstance(scope, LocalTrustScope) else scope
+    if origin is not None:
+        value = f"{namespace or ''}:{origin}:{value}"
     suffix = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
     return f"{LOCAL_PROOF_COOKIE_PREFIX}{suffix}"
 
 
-def session_role_cookie_name(session_id: str) -> str:
-    suffix = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+def session_role_cookie_name(session_id: str, *, namespace: str | None = None) -> str:
+    value = f"{namespace}:{session_id}" if namespace else session_id
+    suffix = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
     return f"coc_runner_session_role_{suffix}"
+
+
+def session_role_cookie_name_for_request(request: Request, session_id: str) -> str:
+    return session_role_cookie_name(
+        session_id, namespace=getattr(request.state, "local_cookie_namespace", None),
+    )
+
+
+def session_role_cookie_value(request: Request, session_id: str) -> str:
+    key = session_role_cookie_name_for_request(request, session_id)
+    value = request.cookies.get(key, "")
+    if value:
+        return value
+    migrations = getattr(request.state, "local_role_cookie_migrations", {})
+    return migrations.get(session_id, "")
 
 
 def set_session_role_cookie(
@@ -96,8 +143,8 @@ def set_session_role_cookie(
     issued_code: str | None = None,
 ) -> Response:
     if issued_code is None:
-        old_role, _, old_code = request.cookies.get(
-            session_role_cookie_name(session_id), "",
+        old_role, _, old_code = session_role_cookie_value(
+            request, session_id,
         ).rpartition(".")
         # Ordinary responses cannot grant a credential issued by a later rotation.
         issued_code = (
@@ -105,7 +152,7 @@ def set_session_role_cookie(
             else access.initial_code_for(session_id, role)
         )
     response.set_cookie(
-        session_role_cookie_name(session_id),
+        session_role_cookie_name_for_request(request, session_id),
         f"{role}.{issued_code}",
         max_age=SESSION_ROLE_COOKIE_MAX_AGE_SECONDS,
         httponly=True,
@@ -123,12 +170,44 @@ def session_role_from_request(
     access: SessionRoleAccessService,
     session_id: str,
 ) -> str | None:
-    role, separator, code = request.cookies.get(
-        session_role_cookie_name(session_id), ""
-    ).rpartition(".")
+    key = session_role_cookie_name_for_request(request, session_id)
+    value = request.cookies.get(key)
+    if (
+        value is None
+        and key != session_role_cookie_name(session_id)
+        and request.method.upper() in _SAFE_METHODS
+    ):
+        legacy = request.cookies.get(session_role_cookie_name(session_id), "")
+        old_role, _, old_code = legacy.rpartition(".")
+        if old_role and access.verify_code(session_id, old_role, old_code):
+            migrations = getattr(request.state, "local_role_cookie_migrations", {})
+            migrations[session_id] = legacy
+            request.state.local_role_cookie_migrations = migrations
+            value = legacy
+    role, separator, code = (value or "").rpartition(".")
     if not separator or not role:
         return None
     return role if access.verify_code(session_id, role, code) else None
+
+
+def clear_session_role_cookie(
+    response: Response,
+    *,
+    request: Request,
+    access: SessionRoleAccessService,
+    session_id: str,
+) -> None:
+    key = session_role_cookie_name_for_request(request, session_id)
+    keys = {key}
+    legacy_key = session_role_cookie_name(session_id)
+    legacy_role, _, legacy_code = request.cookies.get(legacy_key, "").rpartition(".")
+    if legacy_role and access.verify_code(session_id, legacy_role, legacy_code):
+        keys.add(legacy_key)
+    for name in keys:
+        response.delete_cookie(
+            name, path="/", httponly=True, samesite="strict",
+            secure=request.url.scheme == "https",
+        )
 
 
 def has_local_keeper_access(request: Request, access: SessionRoleAccessService) -> bool:
@@ -147,10 +226,12 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         *,
         signing_secret: bytes | None = None,
         enforce_session_roles: bool = False,
+        cookie_namespace: str | None = None,
     ) -> None:
         super().__init__(app)
         self._signing_secret = signing_secret or secrets.token_bytes(32)
         self._enforce_session_roles = enforce_session_roles
+        self._cookie_namespace = cookie_namespace
 
     async def dispatch(
         self,
@@ -166,6 +247,11 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                 code="local_web_untrusted_host",
                 message="请求目标不是受信任的本机地址，已拒绝。",
             )
+
+        request.state.local_cookie_namespace = self._cookie_namespace
+        origin_host = f"[{host}]" if ":" in host else host
+        port = request.url.port or _default_port(request.url.scheme)
+        request.state.local_cookie_origin = f"{request.url.scheme}://{origin_host}:{port}"
 
         scope = local_trust_scope_for_path(request.url.path)
         if self._enforce_session_roles:
@@ -212,6 +298,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
 
         context_id, context_cookie = self._resolve_context_for_safe_request(request)
         response = await call_next(request)
+        self._migrate_role_cookies(request, response)
         created_session_id = getattr(request.state, "session_role_created_id", None)
         if isinstance(created_session_id, str):
             response = set_session_role_cookie(
@@ -295,12 +382,14 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         self,
         request: Request,
     ) -> tuple[str, str]:
-        cookie = request.cookies.get(LOCAL_CONTEXT_COOKIE, "")
-        context_id = self._validate_context_cookie(cookie)
+        cookie = request.cookies.get(self._context_cookie_name(request), "")
+        context_id = self._validate_context_cookie(request, cookie)
         if context_id is not None:
             return context_id, cookie
         context_id = secrets.token_urlsafe(24)
-        signature = self._sign(f"context:{context_id}")
+        signature = self._sign(
+            self._capability_message(request, f"context:{context_id}")
+        )
         return context_id, f"{context_id}.{signature}"
 
     def _has_valid_capability(
@@ -308,19 +397,21 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         request: Request,
         scope: LocalTrustScope,
     ) -> bool:
-        context_cookie = request.cookies.get(LOCAL_CONTEXT_COOKIE, "")
-        context_id = self._validate_context_cookie(context_cookie)
+        context_cookie = request.cookies.get(self._context_cookie_name(request), "")
+        context_id = self._validate_context_cookie(request, context_cookie)
         if context_id is None:
             return False
-        proof_cookie = request.cookies.get(local_trust_proof_cookie_name(scope), "")
-        expected = self._sign(f"proof:{context_id}:{scope.value}")
+        proof_cookie = request.cookies.get(self._proof_cookie_name(request, scope), "")
+        expected = self._sign(
+            self._capability_message(request, f"proof:{context_id}:{scope.value}")
+        )
         return hmac.compare_digest(proof_cookie, expected)
 
-    def _validate_context_cookie(self, value: str) -> str | None:
+    def _validate_context_cookie(self, request: Request, value: str) -> str | None:
         context_id, separator, signature = value.rpartition(".")
         if not separator or not context_id or not signature:
             return None
-        expected = self._sign(f"context:{context_id}")
+        expected = self._sign(self._capability_message(request, f"context:{context_id}"))
         if not hmac.compare_digest(signature, expected):
             return None
         return context_id
@@ -343,18 +434,50 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             "path": "/",
         }
         response.set_cookie(
-            LOCAL_CONTEXT_COOKIE,
+            self._context_cookie_name(request),
             context_cookie,
             **cookie_options,
         )
         for proof_scope in {LocalTrustScope("general"), scope}:
             response.set_cookie(
-                local_trust_proof_cookie_name(proof_scope),
-                self._sign(f"proof:{context_id}:{proof_scope.value}"),
+                self._proof_cookie_name(request, proof_scope),
+                self._sign(self._capability_message(
+                    request, f"proof:{context_id}:{proof_scope.value}",
+                )),
                 **cookie_options,
             )
         response.headers["Cache-Control"] = "no-store"
         response.headers["Vary"] = "Cookie"
+
+    def _context_cookie_name(self, request: Request) -> str:
+        return local_context_cookie_name(
+            origin=request.state.local_cookie_origin, namespace=self._cookie_namespace,
+        )
+
+    def _proof_cookie_name(self, request: Request, scope: LocalTrustScope) -> str:
+        return local_trust_proof_cookie_name(
+            scope, origin=request.state.local_cookie_origin,
+            namespace=self._cookie_namespace,
+        )
+
+    def _capability_message(self, request: Request, value: str) -> str:
+        return f"v2:{self._cookie_namespace or ''}:{request.state.local_cookie_origin}:{value}"
+
+    def _migrate_role_cookies(self, request: Request, response: Response) -> None:
+        if request.method.upper() not in _SAFE_METHODS or response.status_code >= 400:
+            return
+        access = getattr(request.app.state, "session_role_access", None)
+        if access is None:
+            return
+        migrations = getattr(request.state, "local_role_cookie_migrations", {})
+        for session_id, value in migrations.items():
+            role, _, code = value.rpartition(".")
+            # Never replace a response with a credential revoked while it was being rendered.
+            if access.verify_code(session_id, role, code):
+                set_session_role_cookie(
+                    response, access=access, request=request, session_id=session_id,
+                    role=role, secure=request.url.scheme == "https", issued_code=code,
+                )
 
     def _sign(self, value: str) -> str:
         return hmac.new(
@@ -370,6 +493,7 @@ def _request_host(request: Request) -> str | None:
         parsed = urlsplit(f"//{raw_host}")
         if parsed.username is not None or parsed.password is not None:
             return None
+        _ = parsed.port
         return parsed.hostname.lower() if parsed.hostname else None
     except ValueError:
         return None

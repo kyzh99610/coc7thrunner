@@ -6,7 +6,10 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from coc_runner.api.exception_handlers import request_validation_exception_handler
-from coc_runner.api.local_web_trust import LocalWebTrustBoundaryMiddleware
+from coc_runner.api.local_web_trust import (
+    LocalWebTrustBoundaryMiddleware,
+    workspace_cookie_namespace,
+)
 from coc_runner.api.dependencies import set_local_llm_service
 from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.ai_sandbox_internal_shell import (
@@ -105,7 +108,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan)
-    app.add_middleware(LocalWebTrustBoundaryMiddleware, enforce_session_roles=True)
+    app.state.local_cookie_namespace = workspace_cookie_namespace(runtime_settings.db_url)
+    app.add_middleware(
+        LocalWebTrustBoundaryMiddleware,
+        enforce_session_roles=True,
+        cookie_namespace=app.state.local_cookie_namespace,
+    )
     app.add_exception_handler(
         RequestValidationError,
         request_validation_exception_handler,

@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.testclient import TestClient
 
 from coc_runner.api.local_web_trust import (
-    LOCAL_CONTEXT_COOKIE,
+    local_context_cookie_name,
     LocalWebTrustBoundaryMiddleware,
     local_trust_proof_cookie_name,
     local_trust_scope_for_path,
@@ -20,10 +20,10 @@ from tests.helpers import make_participant, make_scenario
 LOCAL_ORIGIN = "http://127.0.0.1:8765"
 
 
-def _build_boundary_app(*, secret: bytes) -> FastAPI:
+def _build_boundary_app(*, secret: bytes, cookie_namespace: str | None = None) -> FastAPI:
     app = FastAPI()
     app.state.mutations = []
-    app.add_middleware(LocalWebTrustBoundaryMiddleware, signing_secret=secret)
+    app.add_middleware(LocalWebTrustBoundaryMiddleware, signing_secret=secret, cookie_namespace=cookie_namespace)
 
     @app.get("/app/setup", response_class=HTMLResponse)
     def setup_page() -> str:
@@ -81,9 +81,9 @@ def test_real_network_mutation_requires_loopback_same_origin_and_capability() ->
 
         page = client.get("/app/setup")
         assert page.status_code == 200
-        assert client.cookies.get(LOCAL_CONTEXT_COOKIE)
+        assert client.cookies.get(local_context_cookie_name(origin=LOCAL_ORIGIN))
         assert client.cookies.get(
-            local_trust_proof_cookie_name(local_trust_scope_for_path("/app/setup"))
+            local_trust_proof_cookie_name(local_trust_scope_for_path("/app/setup"), origin=LOCAL_ORIGIN)
         )
         set_cookie = page.headers.get("set-cookie", "")
         assert "HttpOnly" in set_cookie
@@ -182,7 +182,7 @@ def test_capability_is_session_scoped_tamper_evident_and_process_local() -> None
         tampered_app = _build_boundary_app(secret=b"c" * 32)
         with _network_client(tampered_app) as tampered_client:
             _copy_cookies(first_client, tampered_client)
-            tampered_client.cookies.set(LOCAL_CONTEXT_COOKIE, "tampered.invalid")
+            tampered_client.cookies.set(local_context_cookie_name(origin=LOCAL_ORIGIN), "tampered.invalid")
             tampered = tampered_client.post(
                 "/app/sessions/session-a/keeper/write",
                 headers={"origin": LOCAL_ORIGIN},

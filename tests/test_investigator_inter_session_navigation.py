@@ -228,7 +228,7 @@ def test_join_link_never_transfers_role_or_authenticates_child(client: TestClien
         assert "下一场已准备好" in page.text
         child_join = f"/app/sessions/{child_id}/join"
         assert player.get(child_join).status_code == 200
-        assert player.cookies.get(session_role_cookie_name(child_id)) is None
+        assert player.cookies.get(session_role_cookie_name(child_id, namespace=client.app.state.local_cookie_namespace)) is None
         assert player.get(f"/app/sessions/{child_id}/investigator/investigator-1").status_code == 403
         assert player.get(f"/app/sessions/{sid}/investigator/investigator-2").status_code == 403
         assert player.post(child_join, data={"code": access.code_for(sid, "investigator-1")},

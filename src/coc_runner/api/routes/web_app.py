@@ -137,7 +137,8 @@ from coc_runner.api.local_web_trust import (
     session_role_from_request,
     has_local_keeper_access,
     set_session_role_cookie,
-    session_role_cookie_name,
+    session_role_cookie_value,
+    clear_session_role_cookie,
 )
 from coc_runner.api.session_role_start import (
     prepare_session_role_start,
@@ -28895,7 +28896,7 @@ def web_app_session_join(
     if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
     role = session_role_from_request(request, access, session_id)
-    marker = hashlib.sha256(request.cookies.get(session_role_cookie_name(session_id), "").encode()).hexdigest()
+    marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
     return _render_session_join_page(session_id, current_role=role, login_marker=marker, left=left == "1")
 
 
@@ -28911,14 +28912,13 @@ async def web_app_session_join_submit(
     form = await _read_form_payload(request)
     if form.get("intent") == "logout":
         role = session_role_from_request(request, access, session_id)
-        marker = hashlib.sha256(request.cookies.get(session_role_cookie_name(session_id), "").encode()).hexdigest()
+        marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
         submitted_marker = str(form.get("login_marker") or "")
         if not role or form.get("expected_role") != role or not re.fullmatch(r"[0-9a-f]{64}", submitted_marker) or not hmac.compare_digest(marker, submitted_marker):
             return HTMLResponse("当前角色已变化或凭证已失效，未退出新角色。请刷新加入页。", status_code=409,
                                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/join?left=1", status_code=303)
-        response.delete_cookie(session_role_cookie_name(session_id), path="/", httponly=True,
-                               samesite="strict", secure=request.url.scheme == "https")
+        clear_session_role_cookie(response, request=request, access=access, session_id=session_id)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response

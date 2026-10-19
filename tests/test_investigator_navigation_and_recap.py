@@ -153,7 +153,7 @@ def test_unjoined_or_forged_roles_cannot_discover_sessions_or_read_recap(role_cl
                    "outsider." + keeper.app.state.session_role_access.code_for(SESSION_ID, "outsider")):
         stranger.cookies.clear()
         if cookie:
-            stranger.cookies.set(session_role_cookie_name(SESSION_ID), cookie)
+            stranger.cookies.set(session_role_cookie_name(SESSION_ID, namespace=keeper.app.state.local_cookie_namespace), cookie)
         index = stranger.get("/app/sessions")
         assert index.status_code == 200 and SESSION_ID not in index.text
         assert SECRET not in index.text

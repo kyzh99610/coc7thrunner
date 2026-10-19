@@ -83,7 +83,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
         assert new_id != legacy_id
         assert app.state.session_role_access.is_protected(new_id)
         assert not app.state.session_role_access.is_protected(legacy_id)
-        assert keeper.cookies.get(session_role_cookie_name(new_id))
+        assert keeper.cookies.get(session_role_cookie_name(new_id, namespace=app.state.local_cookie_namespace))
         assert stranger.get(f"/app/sessions/{new_id}/keeper").status_code == 403
         assert stranger.get(f"/app/sessions/{legacy_id}/keeper").status_code == 200
         new_page = keeper.get(copied.headers["location"])
@@ -219,7 +219,7 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
         )
         assert created.status_code == 303
         session_id = created.headers["location"].removeprefix("/app/sessions/")
-        role_cookie = session_role_cookie_name(session_id)
+        role_cookie = session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace)
         assert keeper.cookies.get(role_cookie)
         assert stranger.get(f"/app/sessions/{session_id}/keeper").status_code == 403
         assert stranger.get(f"/app/sessions/{session_id}/investigator/investigator-1").status_code == 403
@@ -351,7 +351,7 @@ def test_json_session_start_cannot_be_replayed_for_keeper_access(tmp_path: Path)
         )
         assert created.status_code == 201
         session_id = created.json()["session_id"]
-        assert keeper.cookies.get(session_role_cookie_name(session_id))
+        assert keeper.cookies.get(session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/sessions/{session_id}/state", params={"viewer_role": "keeper"}).status_code == 200
         assert stranger.get(f"/sessions/{session_id}/state", params={"viewer_role": "keeper"}).status_code == 403
         assert stranger.get("/app/setup").status_code == 403
@@ -359,7 +359,7 @@ def test_json_session_start_cannot_be_replayed_for_keeper_access(tmp_path: Path)
             "/sessions/start", json=payload, headers={"origin": LOCAL_ORIGIN}
         )
         assert replay.status_code == 403
-        assert stranger.cookies.get(session_role_cookie_name(session_id)) is None
+        assert stranger.cookies.get(session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace)) is None
 
 
 def test_playtest_setup_protects_four_distinct_investigators(tmp_path: Path) -> None:
@@ -453,7 +453,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         )
         assert restored.status_code == 201
         restored_id = restored.json()["new_session_id"]
-        assert keeper.cookies.get(session_role_cookie_name(restored_id))
+        assert keeper.cookies.get(session_role_cookie_name(restored_id, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{restored_id}/keeper").status_code == 200
         assert stranger.get(f"/app/sessions/{restored_id}/keeper").status_code == 403
 
@@ -465,7 +465,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         assert imported.status_code == 201
         imported_id = imported.json()["new_session_id"]
         assert imported_id != restored_id
-        assert keeper.cookies.get(session_role_cookie_name(imported_id))
+        assert keeper.cookies.get(session_role_cookie_name(imported_id, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{imported_id}/keeper").status_code == 200
         assert stranger.get(f"/app/sessions/{imported_id}/keeper").status_code == 403
         assert imported_id not in stranger.get("/app/sessions").text
@@ -482,7 +482,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         )
         assert web_restored.status_code == 303
         web_restored_id = web_restored.headers["location"].split("/")[3]
-        assert keeper.cookies.get(session_role_cookie_name(web_restored_id))
+        assert keeper.cookies.get(session_role_cookie_name(web_restored_id, namespace=app.state.local_cookie_namespace))
         assert stranger.get(f"/app/sessions/{web_restored_id}/keeper").status_code == 403
 
         assert keeper.get(f"/playtest/sessions/{source_id}").status_code == 200
@@ -497,7 +497,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         )
         assert playtest_match is not None
         playtest_restored_id = playtest_match.group(1)
-        assert keeper.cookies.get(session_role_cookie_name(playtest_restored_id))
+        assert keeper.cookies.get(session_role_cookie_name(playtest_restored_id, namespace=app.state.local_cookie_namespace))
         assert stranger.get(f"/app/sessions/{playtest_restored_id}/keeper").status_code == 403
 
 
@@ -515,7 +515,7 @@ def test_react_demo_bootstrap_sets_keeper_role_without_provider(tmp_path: Path) 
         sessions = app.state.session_service.list_sessions()
         assert len(sessions) == 1
         session_id = sessions[0].session_id
-        assert keeper.cookies.get(session_role_cookie_name(session_id))
+        assert keeper.cookies.get(session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{session_id}/keeper").status_code == 200
         assert stranger.get(f"/app/sessions/{session_id}/keeper").status_code == 403
 
@@ -550,7 +550,7 @@ def test_follow_up_session_keeps_keeper_access_and_blocks_stranger(tmp_path: Pat
         )
         assert response.status_code == 201
         child_id = response.json()["session_id"]
-        assert keeper.cookies.get(session_role_cookie_name(child_id))
+        assert keeper.cookies.get(session_role_cookie_name(child_id, namespace=app.state.local_cookie_namespace))
         assert keeper.get(f"/app/sessions/{child_id}/keeper").status_code == 200
         assert stranger.get(f"/app/sessions/{child_id}/keeper").status_code == 403
         assert child_id not in stranger.get("/app/sessions").text
