@@ -20,6 +20,7 @@ NON_AUTHORITATIVE_DISCLAIMER = (
 )
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 OLLAMA_ALLOWED_WORKSPACE_KEYS = (
+    "keeper_player_turn_draft",
     "experimental_ai_kp_demo",
     "experimental_ai_investigator_demo",
     "experimental_ai_keeper_continuity_draft",
@@ -27,6 +28,7 @@ OLLAMA_ALLOWED_WORKSPACE_KEYS = (
 )
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
 LocalLLMWorkspaceKey = Literal[
+    "keeper_player_turn_draft",
     "keeper_workspace",
     "keeper_narrative_scaffolding",
     "knowledge_detail",
@@ -37,6 +39,7 @@ LocalLLMWorkspaceKey = Literal[
     "experimental_ai_visible_continuity_draft",
 ]
 ALL_LOCAL_LLM_WORKSPACE_KEYS: tuple[LocalLLMWorkspaceKey, ...] = (
+    "keeper_player_turn_draft",
     "keeper_workspace",
     "keeper_narrative_scaffolding",
     "knowledge_detail",
@@ -245,6 +248,8 @@ class OpenAICompatibleLocalLLMProvider:
                 max_output_tokens=max_output_tokens,
             ),
             timeout=self.timeout_seconds,
+            trust_env=False,
+            follow_redirects=False,
         )
         response.raise_for_status()
         payload = response.json()
@@ -899,9 +904,13 @@ class LocalLLMService:
         self,
         request: LocalLLMAssistantRequest,
     ) -> tuple[str, str]:
-        system_prompt = _load_prompt_template("system_prompt.txt")
+        system_prompt = _load_prompt_template(
+            "keeper_player_turn_draft_system_prompt.txt"
+            if request.workspace_key == "keeper_player_turn_draft" else "system_prompt.txt"
+        )
         workspace_template = _load_prompt_template(
             {
+                "keeper_player_turn_draft": "keeper_player_turn_draft_user_prompt.txt",
                 "keeper_workspace": "keeper_assistant_user_prompt.txt",
                 "keeper_narrative_scaffolding": "keeper_narrative_scaffolding_user_prompt.txt",
                 "knowledge_detail": "knowledge_assistant_user_prompt.txt",
@@ -929,8 +938,8 @@ class LocalLLMService:
     def _restriction_error_message(self, workspace_key: LocalLLMWorkspaceKey) -> str:
         if self.generation_restriction.provider_kind == "ollama":
             return (
-                "当前本地 Ollama 仅开放给 experimental AI demo / continuity 受控路径；"
-                "keeper workspace、knowledge、recap 等入口保持 fallback/no-op。"
+                "当前本地 Ollama 仅开放给受监督行动草稿及 experimental AI demo / continuity 受控路径；"
+                "通用 keeper workspace、knowledge、recap 等入口保持 fallback/no-op。"
             )
         return f"当前本地 LLM 配置不允许工作区 {workspace_key}。"
 

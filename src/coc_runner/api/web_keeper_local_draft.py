@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+from urllib.parse import quote
+
+
+def render_keeper_local_turn_draft(snapshot: dict[str, Any]) -> str:
+    if snapshot.get("status") != "active":
+        return ""
+    turn = snapshot.get("player_turn_status") or {}
+    blocked = set(turn.get("pending_draft_source_ids") or []) | set(turn.get("pending_check_source_ids") or [])
+    names = {person["actor_id"]: person["display_name"] for person in snapshot.get("participants") or []}
+    actions = [action for action in turn.get("pending_actions") or [] if action["action_id"] not in blocked]
+    if not actions:
+        return ""
+    choices = "".join(
+        '<label class="checkbox-row"><input type="radio" name="source_player_action_id" required '
+        f'value="{escape(action["action_id"], quote=True)}" />'
+        f'<span><strong>{escape(names.get(action["actor_id"], action["actor_id"]))}</strong>：'
+        f'{escape(action["text"][:180])}</span></label>' for action in actions
+    )
+    return f'''<article id="keeper-local-turn-draft" class="list-card">
+      <h3>用本地 AI 准备行动叙事草稿</h3>
+      <p>选择一条待办，每次仅请求一次本地模型。只提供接收者共同可见的材料，不替玩家行动或修改规则回执。</p>
+      <form method="post" action="/app/sessions/{quote(snapshot['session_id'], safe='')}/keeper/local-turn-draft" class="form-stack">
+        <input type="hidden" name="operator_id" value="{escape(snapshot['keeper_id'], quote=True)}" />
+        <input type="hidden" name="expected_state_version" value="{snapshot['state_version']}" />
+        <fieldset><legend>选择本次回应的声明</legend>{choices}</fieldset>
+        <label class="checkbox-row"><input type="checkbox" name="authorize_local_generation" value="true" required /> 我确认本次单次本地模型请求，并将在现有审稿区核对、编辑或退回。</label>
+        <button type="submit" class="button-button secondary">生成一次待审叙事草稿</button>
+      </form>
+      <p class="helper">模型须已配置并运行；不会自动启动、重试或改用其他 provider。草稿不附加线索、移动或数值效果，批准前不关闭声明。不可用时继续使用下方人工裁定。</p>
+    </article>'''

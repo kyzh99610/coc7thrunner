@@ -14,6 +14,7 @@ from coc_runner.api.routes.ai_sandbox_internal_shell import (
 from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.playtest import router as playtest_router
 from coc_runner.api.routes.web_app import router as web_app_router
+from coc_runner.api.routes.keeper_turn_draft import router as keeper_turn_draft_router
 from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
 from coc_runner.api.routes.scenario_follow_up import router as scenario_follow_up_router
 from coc_runner.api.routes.scenario_workcopies import router as scenario_workcopies_router
@@ -30,6 +31,7 @@ from coc_runner.application.local_llm_service import (
     build_local_llm_service_from_settings,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.keeper_turn_draft import KeeperTurnDraftService
 from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.application.scenario_workcopy_service import ScenarioWorkCopyService
 from coc_runner.infrastructure.scenario_workcopy_repository import SqlAlchemyScenarioWorkCopyRepository
@@ -81,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.local_llm_service = build_local_llm_service_from_settings(
             runtime_settings
         )
+        app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.experimental_autonomous_session_loop_store = {}
         app.state.investigator_rolls = InvestigatorRollService()
         app.state.enable_internal_ai_table_loop_api = (
@@ -103,6 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(playtest_router)
     app.include_router(ai_sandbox_internal_shell_router)
     app.include_router(web_app_router)
+    app.include_router(keeper_turn_draft_router)
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)
     app.include_router(scenario_workcopies_router)

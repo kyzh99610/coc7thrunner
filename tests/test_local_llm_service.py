@@ -392,7 +392,7 @@ def test_local_llm_service_supports_experimental_visible_continuity_draft_prompt
     assert "当前任务：Visible continuity bridge 草稿" in provider.user_prompt
 
 
-def test_build_local_llm_generation_restriction_for_ollama_stays_small_and_experimental_only() -> None:
+def test_build_local_llm_generation_restriction_for_ollama_stays_small_and_allowlisted() -> None:
     restriction = build_local_llm_generation_restriction(
         provider_kind="ollama",
         requested_temperature=0.9,
@@ -405,6 +405,7 @@ def test_build_local_llm_generation_restriction_for_ollama_stays_small_and_exper
     assert restriction.structured_output_required is True
     assert restriction.fallback_mode == "return_unavailable"
     assert restriction.allowed_workspace_keys == {
+        "keeper_player_turn_draft",
         "experimental_ai_kp_demo",
         "experimental_ai_investigator_demo",
         "experimental_ai_keeper_continuity_draft",
@@ -459,7 +460,7 @@ def test_local_llm_service_ollama_restriction_blocks_non_experimental_workspace_
     assert result.status == "unavailable"
     assert result.assistant is None
     assert provider.called is False
-    assert "仅开放给 experimental AI demo / continuity 受控路径" in str(
+    assert "通用 keeper workspace、knowledge、recap" in str(
         result.error_message
     )
 

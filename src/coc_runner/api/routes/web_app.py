@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
+from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
@@ -21630,6 +21631,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
+            {render_keeper_local_turn_draft(snapshot)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
