@@ -85,6 +85,7 @@ from coc_runner.domain.location_state import (
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
+from coc_runner.domain.notebook_evidence import NotebookEvidenceSource
 from coc_runner.domain.notebook_communication import (
     NotebookShareRecord, SharedNotebookExcerpt, validate_communication_state,
 )
@@ -4365,6 +4366,9 @@ class InvestigatorView(BaseModel):
     )
     visible_investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, exclude_if=lambda value: not value
+    )
+    notebook_evidence_options: list[NotebookEvidenceSource] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
     )
     visible_notebook_shares: list[NotebookShareRecord] = Field(
         default_factory=list, exclude_if=lambda value: not value

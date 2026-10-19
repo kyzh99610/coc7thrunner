@@ -78,7 +78,9 @@ from coc_runner.api.web_npc_conversation import (
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
-from coc_runner.api.web_investigator_notebook import render_investigator_notebook, render_keeper_notebooks
+from coc_runner.api.web_investigator_notebook import (
+    read_notebook_evidence_form, render_investigator_notebook, render_keeper_notebooks,
+)
 from coc_runner.api.web_notebook_communication import read_notebook_share_form, share_version, render_keeper_notebook_shares
 from coc_runner.domain.notebook_communication import ExcerptContent, NotebookShareRequest, NotebookShareDecision, NotebookShareWithdrawal
 from coc_runner.domain.models import (
@@ -25648,6 +25650,7 @@ def _render_investigator_workspace_page(
     detail: dict[str, Any] | str | None = None,
     action_result: dict[str, Any] | None = None,
     notebook_draft: dict[str, str] | None = None,
+    notebook_edit_id: str | None = None,
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
     action_draft_private: bool = False,
@@ -25826,7 +25829,7 @@ def _render_investigator_workspace_page(
         + '</div>'
         + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text, private_action=action_draft_private)
         + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
-        + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft)
+        + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft, edit_note_id=notebook_edit_id)
         + f"""
         <section class="content-grid">
           <div class="card-list">
@@ -28151,6 +28154,7 @@ def _render_app_investigator_from_service(
     action_result: dict[str, Any] | None = None,
     status_code: int = status.HTTP_200_OK,
     notebook_draft: dict[str, str] | None = None,
+    notebook_edit_id: str | None = None,
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
     action_draft_private: bool = False,
@@ -28199,6 +28203,7 @@ def _render_app_investigator_from_service(
         detail=detail,
         action_result=action_result,
         notebook_draft=notebook_draft,
+        notebook_edit_id=notebook_edit_id,
         withdrawal_draft_reason=withdrawal_draft_reason,
         action_draft_text=action_draft_text,
         action_draft_private=action_draft_private,
@@ -31063,6 +31068,7 @@ async def web_app_keeper_draft_review(
 def web_app_investigator_workspace(
     session_id: str,
     viewer_id: str,
+    notebook_edit_id: str | None = Query(default=None, max_length=80),
     demo_result: str | None = None,
     demo_error: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
@@ -31074,6 +31080,7 @@ def web_app_investigator_workspace(
         service=service,
         session_id=session_id,
         viewer_id=viewer_id,
+        notebook_edit_id=notebook_edit_id,
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result in _INVESTIGATOR_RECEIPT_KINDS else None,
@@ -35145,13 +35152,17 @@ async def web_app_investigator_save_notebook(
         service.save_investigator_notebook(session_id, InvestigatorNotebookRequest(
             actor_id=viewer_id, expected_state_version=int(form.get("expected_state_version") or 0),
             title=form.get("title") or "", text=form.get("text") or "", status=form.get("status") or "question",
+            evidence_selections=read_notebook_evidence_form(form),
         ), note_id=note_id)
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             notice="私人调查笔记已保存；没有提交行动、核实事实、分享给队友或调用 AI。")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
-            notebook_draft={"note_id": note_id or "", **{key: form.get(key) or "" for key in ("title", "text", "status")}})
+            notebook_draft={"note_id": note_id or "", **{key: form.get(key) or "" for key in (
+                "title", "text", "status", "evidence_form_present",
+                *(f"evidence_{i}" for i in range(1, 5)), *(f"evidence_relation_{i}" for i in range(1, 5)),
+            )}})
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook-shares/{note_id}", response_class=HTMLResponse)

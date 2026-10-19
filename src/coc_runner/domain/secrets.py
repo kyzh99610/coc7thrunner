@@ -37,6 +37,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.location_state import project_visible_location_state
 from coc_runner.domain.npc_conversation import project_npc_conversations
+from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.san_int import san_int_opportunities
 from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
@@ -830,6 +831,10 @@ def filter_session_for_viewer(
             for actor, entries in session.investigator_notebooks.items()
             if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and viewer_id == actor)
         },
+        notebook_evidence_options=(
+            available_notebook_evidence(session, viewer_id)
+            if viewer_role == ViewerRole.INVESTIGATOR and viewer_id in human_actor_ids else []
+        ),
         visible_notebook_shares=[record.model_copy(deep=True) for record in session.notebook_share_requests
             if viewer_role == ViewerRole.KEEPER or (viewer_role == ViewerRole.INVESTIGATOR and record.actor_id == viewer_id)],
         visible_notebook_communications=list({item.share_id: item.model_copy(deep=True)

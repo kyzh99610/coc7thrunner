@@ -70,6 +70,7 @@ from coc_runner.domain.npc_dialogue import (
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook, draft_context_version_drift,
 )
+from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.notebook_communication import (
     MAX_COMMUNICATIONS, MAX_SHARE_REQUESTS, NotebookShareDecision, NotebookShareRecord,
     NotebookShareRequest, NotebookShareWithdrawal, SharedNotebookExcerpt, prepare_share,
@@ -27152,7 +27153,10 @@ class SessionService:
     def save_investigator_notebook(
         self, session_id: str, request: InvestigatorNotebookRequest, *, note_id: str | None = None,
     ) -> InvestigatorNotebookEntry:
-        session = self._load_session(session_id, language=self._resolve_language(None))
+        # A private note must not persist the world-state repairs of a read projection.
+        session = self.repository.get(session_id)
+        if session is None:
+            raise LookupError(self._message("session_not_found", self._resolve_language(None), session_id=session_id))
         language = session.language_preference
         participant = self._get_participant(session, request.actor_id, language=language)
         if participant.kind != ParticipantKind.HUMAN:
@@ -27165,6 +27169,7 @@ class SessionService:
             session.investigator_notebooks.get(request.actor_id, []), request,
             note_id=note_id, session_id=session_id, scenario_title=session.scenario.title,
             language_preference=language.value, now=now,
+            evidence_sources=available_notebook_evidence(session, request.actor_id),
         )
         session.investigator_notebooks[request.actor_id] = entries
         self._append_audit_log(session, action=AuditActionType.INVESTIGATOR_NOTE_SAVED,
