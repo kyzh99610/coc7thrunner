@@ -85,6 +85,7 @@ from coc_runner.domain.location_state import (
 )
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
+from coc_runner.domain.character_background import BackgroundDossier
 from coc_runner.domain.notebook_evidence import NotebookEvidenceSource
 from coc_runner.domain.notebook_communication import (
     NotebookShareRecord, SharedNotebookExcerpt, validate_communication_state,
@@ -1806,6 +1807,9 @@ class CampaignWorldMemory(BaseModel):
 
 class SessionCharacterState(BaseModel):
     actor_id: str
+    background_dossier: BackgroundDossier | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     current_hit_points: int = Field(ge=0)
     current_magic_points: int = Field(ge=0)
     current_sanity: int = Field(ge=0, le=99)

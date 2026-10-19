@@ -18,6 +18,7 @@ from coc_runner.domain.dice import compute_damage_bonus_expression, d100_success
 from coc_runner.domain.investigator_finances import format_usd_cents
 from coc_runner.domain.models import InvestigatorView, ParticipantKind, ViewerRole
 from coc_runner.domain.sanity_condition import KIND_LABELS, PHASE_LABELS
+from coc_runner.domain.character_background import CharacterBackground
 
 
 class CardCheck(BaseModel):
@@ -84,6 +85,7 @@ class InvestigatorCardExport(BaseModel):
     inventory: list[str]
     weapons: list[CardWeapon]
     finances: CardFinances | None = None
+    background: CharacterBackground | None = Field(default=None, exclude_if=lambda value: value is None)
     restorable_save: Literal[False] = False
 
 
@@ -165,6 +167,7 @@ def build_investigator_card_export(view: InvestigatorView) -> InvestigatorCardEx
         sanity_condition=(f"{KIND_LABELS[state.sanity_condition.kind]} · {PHASE_LABELS[state.sanity_condition.phase]}"
                           if state.sanity_condition else None),
         inventory=list(state.inventory), weapons=weapons,
+        background=state.background_dossier.current if state.background_dossier else None,
         finances=CardFinances(
             era=finance.era.value, living_standard=finance.living_standard_label,
             cash=format_usd_cents(finance.current_cash_cents),

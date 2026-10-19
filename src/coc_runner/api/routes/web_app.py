@@ -15,6 +15,9 @@ from coc_runner.application.source_check_workflow import pending_check_source_id
 
 from coc_runner.application.investigator_card_export import build_investigator_card_export
 from coc_runner.api.web_investigator_card import render_investigator_card
+from coc_runner.api.web_character_background import (
+    background_href, background_request, render_background_editor, render_own_background,
+)
 
 from coc_runner.api.web_weapon_transfer import (
     render_keeper_weapon_transfers, render_weapon_inventory, render_keeper_combat_weapon_transfers,
@@ -15706,6 +15709,7 @@ def _render_keeper_character_state_adjustment_controls(
               <p><strong>HP {escape(str(current_hit_points))}/{escape(str(max_hit_points))}</strong> · SAN {escape(str(current_sanity))}/{escape(str(maximum_sanity))} · MP {escape(str(current_magic_points))}/{escape(str(max_magic_points))} · Luck {escape(str(current_luck))}</p>
               <p class="meta-line">{escape(state_copy)}</p>
               <a href="{escape(investigator_href(session_id, actor_id), quote=True)}/character-card">下载 / 打印此调查员人物卡</a>
+              <a href="{escape(background_href(session_id, actor_id), quote=True)}">人物背景与修订</a>
               {workflow_note}
               {controls}
             </article>
@@ -25830,6 +25834,7 @@ def _render_investigator_workspace_page(
         + render_unsubmitted_live_action(session_id, viewer_id, action_draft_text, private_action=action_draft_private)
         + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
         + render_investigator_notebook(session_id, viewer_id, view, draft=notebook_draft, edit_note_id=notebook_edit_id)
+        + render_own_background(view)
         + f"""
         <section class="content-grid">
           <div class="card-list">
@@ -31087,6 +31092,43 @@ def web_app_investigator_workspace(
         receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "", "player_action"),
         receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
+    )
+
+
+@router.get("/sessions/{session_id}/keeper/investigators/{actor_id}/background", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/keeper/investigators/{actor_id}/background", response_class=HTMLResponse)
+async def web_app_character_background(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    form: dict[str, str] | None = None
+    detail = ""
+    response_status = 200
+    try:
+        if request.method == "POST":
+            form = await _read_form_payload(request)
+            service.amend_character_background(session_id, actor_id, background_request(form))
+            return RedirectResponse(background_href(session_id, actor_id) + "?saved=true", status_code=303)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        detail = (_detail_block(extract_error_detail(exc))
+            + '<p>未保存；你的输入仍在下方，确认项需要重新勾选。</p>'
+            + f'<a href="{escape(background_href(session_id, actor_id), quote=True)}" target="_blank" rel="noopener">'
+              '打开最新档案重新核对（保留本页）</a>')
+        response_status = _exception_status_code(exc)
+    try:
+        snapshot = service.snapshot_session(session_id)
+        editor = render_background_editor(snapshot, actor_id, draft=form)
+    except (LookupError, ValueError) as exc:
+        return _history_archive_response(title="人物背景不可用", sidebar=_render_sidebar(active_section="keeper"),
+            body=_detail_block(extract_error_detail(exc)), status_code=_exception_status_code(exc))
+    name = next(p["display_name"] for p in snapshot["participants"] if p["actor_id"] == actor_id)
+    return _history_archive_response(
+        title=f"{name} - 人物背景", sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
+        body=_page_head(eyebrow="人物背景", title=f"{name} 的背景档案",
+            summary="保留角色经历带来的变化，不替玩家决定人格或公开秘密。",
+            actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", "")])
+            + detail + ('<p class="callout">背景修订已保存。</p>' if request.query_params.get("saved") == "true" and form is None else '')
+            + editor, status_code=response_status,
     )
 
 

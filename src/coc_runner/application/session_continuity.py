@@ -69,6 +69,7 @@ FOLLOW_UP_CARRIED_FIELDS = (
     "character_state.sanity_treatment",
     "character_state.private_notes_and_import_provenance",
     "character_state.case_memory_history",
+    "character_state.background_dossier",
     "session.campaign_world_memory_history",
     "session.development_phase_history",
     "session.investigator_notebooks",

@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+
+from coc_runner.domain.character_background import (
+    BackgroundAmendmentRequest, BackgroundDossier, BackgroundRevision, CharacterBackground, amend_background,
+)
 from coc_runner.application.clue_correction import correct_keeper_clue
 from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
 
@@ -27150,6 +27155,45 @@ class SessionService:
     def _npc_conversation_share_audience(session: SessionState, actor_id: str) -> list[str]:
         return present_investigators_at_scene(session, investigator_scene(session, actor_id).scene_id)
 
+    def amend_character_background(
+        self, session_id: str, actor_id: str, request: BackgroundAmendmentRequest,
+    ) -> BackgroundRevision:
+        # Work on stored state: a background edit must not commit unrelated read repairs.
+        session = self.repository.get(session_id)
+        if session is None:
+            raise LookupError("找不到这场跑团。")
+        language = session.language_preference
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if session.status not in {SessionStatus.PLANNED, SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("本场已结束，人物背景只读；请在下一场继续修订。")
+        participant = self._get_participant(session, actor_id, language=language)
+        state = session.character_states.get(actor_id)
+        if participant.kind != ParticipantKind.HUMAN or state is None:
+            raise ValueError("当前调查员缺少可修订的人物状态，请先核对存档。")
+        now = datetime.now(timezone.utc)
+        dossier, revision, changed = amend_background(
+            state.background_dossier, request, session_id=session_id,
+            scenario_title=session.scenario.title, now=now, language=language.value,
+        )
+        state.background_dossier = dossier
+        state.last_updated_at = now
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
+            text="Keeper 与玩家核对后修订了人物背景；详情仅限本人和 Keeper 查看。",
+            structured_payload={"control_type": "character_background", "revision_id": revision.revision_id,
+                                "target_actor_id": actor_id, "changed_fields": changed},
+            language_preference=language, created_at=now,
+        ))
+        self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id, subject_id=revision.revision_id, current_time=now,
+            details={"control_type": "character_background", "target_actor_id": actor_id, "changed_fields": changed})
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="character_background_amended", language=language)
+        return revision
+
     def save_investigator_notebook(
         self, session_id: str, request: InvestigatorNotebookRequest, *, note_id: str | None = None,
     ) -> InvestigatorNotebookEntry:
@@ -34321,6 +34365,22 @@ class SessionService:
         character_state.import_review_pending = (
             review.manual_review_required and not force_apply_manual_review
         )
+
+        raw_background = extraction.source_metadata.get("background_sections_json")
+        if character_state.background_dossier is not None:
+            # Re-importing a source card never overwrites campaign-approved background history.
+            report.skipped_fields.append("character_state.background_dossier")
+        elif raw_background and not character_state.import_review_pending:
+            try:
+                fields = json.loads(raw_background)
+                background = CharacterBackground.model_validate({
+                    key: "" if value is None else value for key, value in fields.items()
+                })
+            except (ValueError, TypeError, AttributeError):
+                report.warnings.append("结构化背景无法核对；保留原卡文本，未推断或覆盖人物背景档案。")
+            else:
+                character_state.background_dossier = BackgroundDossier(initial=background)
+                report.applied_fields.append("character_state.background_dossier")
 
         if sync_policy in {
             CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,

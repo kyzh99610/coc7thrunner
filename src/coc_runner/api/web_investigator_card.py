@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from coc_runner.application.investigator_card_export import CardCheck, InvestigatorCardExport
 from coc_runner.api.web_campaign_settings import render_campaign_settings
+from coc_runner.api.web_character_background import background_fields
 
 
 def _checks(checks: list[CardCheck], *, skills: bool = False) -> str:
@@ -81,5 +82,5 @@ main{{max-width:1080px;margin:auto;padding:32px}}header{{border-top:6px solid va
 <section><h2>属性与检定</h2>{_checks(card.attributes)}</section>
 <section><h2>技能与成长</h2><p class="hint">包含已保存的成长数值；勾选表示仍待成长检定，不代表已加点。</p>{_checks(card.skills, skills=True)}</section>
 <section><h2>武器与弹药</h2>{weapons}</section><section><h2>随身物品</h2><ul>{inventory or '<li>未记录随身物品。</li>'}</ul></section>
-{finance_html}<footer>保存版本 {card.state_version} · {escape(card.saved_at.isoformat())}<br>
+{finance_html}{'<section><h2>人物背景（个人私密）</h2>' + background_fields(card.background) + '</section>' if card.background else ''}<footer>保存版本 {card.state_version} · {escape(card.saved_at.isoformat())}<br>
 会话 {escape(card.session_id)} · 角色 {escape(card.actor_id)} · {card.schema_version}</footer></main></body></html>"""
