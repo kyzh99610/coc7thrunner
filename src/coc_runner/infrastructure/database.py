@@ -45,6 +45,7 @@ class Database:
             SessionRoleCredentialRecord,
             SessionSnapshotRecord,
             ScenarioWorkCopyRecord,
+            LocalAIConfigurationRecord,
         )
 
         Base.metadata.create_all(
@@ -58,6 +59,7 @@ class Database:
                 KnowledgeSourceRecord.__table__,
                 RuleChunkRecord.__table__,
                 ScenarioWorkCopyRecord.__table__,
+                LocalAIConfigurationRecord.__table__,
             ],
         )
 

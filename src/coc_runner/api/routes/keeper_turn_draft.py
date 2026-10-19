@@ -33,7 +33,11 @@ async def prepare_local_turn_draft(
             expected_state_version=int(value),
             authorize_local_generation=form.get("authorize_local_generation") == "true",
         )
-        await run_in_threadpool(request.app.state.keeper_turn_draft_service.prepare, session_id, payload, llm)
+        await run_in_threadpool(
+            request.app.state.keeper_turn_draft_service.prepare, session_id, payload, llm,
+            still_current=lambda: get_local_llm_service(request) is llm,
+            commit_guard=request.app.state.local_ai_configuration.commit_guard(),
+        )
         return RedirectResponse(f"/app/sessions/{session_id}/keeper#keeper-draft-review", status_code=303)
     except (ValueError, ValidationError, ConflictError, LookupError, PermissionError) as exc:
         status = 503 if isinstance(exc, LocalTurnDraftUnavailable) else 403 if isinstance(exc, PermissionError) else 409 if isinstance(exc, ConflictError) else 400

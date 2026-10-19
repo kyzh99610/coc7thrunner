@@ -22,6 +22,7 @@ def render_keeper_local_turn_draft(snapshot: dict[str, Any]) -> str:
     )
     return f'''<article id="keeper-local-turn-draft" class="list-card">
       <h3>用本地 AI 准备行动叙事草稿</h3>
+      <p><a href="/app/local-ai">连接或停用本地模型</a> · 不用 AI 也可继续人工主持。</p>
       <p>选择一条待办，每次仅请求一次本地模型。只提供接收者共同可见的材料，不替玩家行动或修改规则回执。</p>
       <form method="post" action="/app/sessions/{quote(snapshot['session_id'], safe='')}/keeper/local-turn-draft" class="form-stack">
         <input type="hidden" name="operator_id" value="{escape(snapshot['keeper_id'], quote=True)}" />

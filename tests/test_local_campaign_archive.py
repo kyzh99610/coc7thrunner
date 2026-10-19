@@ -48,6 +48,28 @@ def _secret(path: Path) -> str:
         return str(connection.execute("SELECT keeper_secret FROM sessions").fetchone()[0])
 
 
+def test_restore_backup_from_before_local_ai_preferences_were_added(tmp_path: Path) -> None:
+    from sqlalchemy.schema import CreateTable
+    from sqlalchemy.dialects.sqlite import dialect
+    from coc_runner.infrastructure.models import LocalAIConfigurationRecord
+    path = _campaign_db(tmp_path)
+    backup = create_campaign_backup(tmp_path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(str(CreateTable(LocalAIConfigurationRecord.__table__).compile(dialect=dialect())))
+        db.execute("UPDATE sessions SET keeper_secret='newer' WHERE id='session-1'")
+    restored = restore_campaign_backup(tmp_path, backup.path)
+    assert _secret(restored.restored_path) == 'keeper-only-truth'
+
+
+def test_restore_rejects_unknown_local_ai_preferences_schema(tmp_path: Path) -> None:
+    path = _campaign_db(tmp_path)
+    backup = create_campaign_backup(tmp_path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute('CREATE TABLE local_ai_configuration (wrong_column TEXT)')
+    with pytest.raises(CampaignArchiveError, match='incompatible_schema'):
+        restore_campaign_backup(tmp_path, backup.path)
+
+
 def test_backup_and_restore_preserve_campaign_and_keep_previous_copy(tmp_path: Path) -> None:
     database = _campaign_db(tmp_path)
     backup = create_campaign_backup(tmp_path)

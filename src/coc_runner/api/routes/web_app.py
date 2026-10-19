@@ -7332,6 +7332,7 @@ def _render_sidebar(
             active=active_section == "bounded_sequence_review",
             meta="Read-only review",
         ),
+        _app_link(label="本地 AI 设置", href="/app/local-ai", active=active_section == "local_ai", meta="可选辅助"),
     ]
     context_html = ""
     if session_id:

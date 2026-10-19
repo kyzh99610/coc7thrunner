@@ -28,6 +28,14 @@ class SessionRecord(Base):
     )
 
 
+class LocalAIConfigurationRecord(Base):
+    __tablename__ = "local_ai_configuration"
+
+    setting_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    configuration_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ScenarioWorkCopyRecord(Base):
     __tablename__ = "scenario_workcopies"
 

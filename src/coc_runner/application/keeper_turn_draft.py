@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from threading import Lock
-from typing import Any
+from typing import Any, Callable, ContextManager
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -99,6 +100,8 @@ class KeeperTurnDraftService:
 
     def prepare(
         self, session_id: str, request: KeeperTurnDraftRequest, llm: LocalLLMService,
+        *, still_current: Callable[[], bool] | None = None,
+        commit_guard: ContextManager[None] | None = None,
     ) -> PlayerActionResponse:
         with self._lock:
             if session_id in self._inflight:
@@ -109,6 +112,8 @@ class KeeperTurnDraftService:
             if session is None:
                 raise LookupError("没有找到该会话。")
             context, scope, visible_to = _prepare_context(session, request)
+            if still_current is not None and not still_current():
+                raise ConflictError("本地模型设置已变化；请重新核对后再请求。")
             provider = getattr(llm, "provider", None)
             endpoint = urlsplit(str(getattr(provider, "base_url", "")))
             if (endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
@@ -123,15 +128,18 @@ class KeeperTurnDraftService:
             if not text or not text.strip() or len(text) > 1200:
                 raise LocalTurnDraftUnavailable("本地模型未返回可用的短草稿。没有重试或改写桌面；可继续人工裁定。")
             # Persist only validated narrative, not the provider envelope or rendered prompt.
-            return self.sessions.submit_kp_draft(session_id, KPDraftRequest(
-                expected_state_version=request.expected_state_version,
-                draft_text=text.strip(), effects=ActionEffects(), visibility_scope=scope, visible_to=visible_to,
-                structured_action={"type": "keeper_narration", "source_player_action_ids": [request.source_player_action_id],
-                                   "resolves_player_actions": True, "local_turn_draft": True,
-                                   "keeper_review_required": True, "output_auto_approved": False},
-                rationale_summary="本地模型单次叙事草稿；原声明接收范围固定，确定性回执不变。没有线索、数值、时钟或场景效果；请编辑、批准或退回。",
-                language_preference=session.language_preference,
-            ))
+            with commit_guard if commit_guard is not None else nullcontext():
+                if still_current is not None and not still_current():
+                    raise ConflictError("等待期间本地模型已停用或切换，旧请求结果已丢弃，没有写入草稿。")
+                return self.sessions.submit_kp_draft(session_id, KPDraftRequest(
+                    expected_state_version=request.expected_state_version,
+                    draft_text=text.strip(), effects=ActionEffects(), visibility_scope=scope, visible_to=visible_to,
+                    structured_action={"type": "keeper_narration", "source_player_action_ids": [request.source_player_action_id],
+                                       "resolves_player_actions": True, "local_turn_draft": True,
+                                       "keeper_review_required": True, "output_auto_approved": False},
+                    rationale_summary="本地模型单次叙事草稿；原声明接收范围固定，确定性回执不变。没有线索、数值、时钟或场景效果；请编辑、批准或退回。",
+                    language_preference=session.language_preference,
+                ))
         finally:
             with self._lock:
                 self._inflight.discard(session_id)

@@ -43,6 +43,7 @@ _KEEPER_GLOBAL_PATHS = frozenset(
         "/sessions/import",
         "/app/scenario-scaffold",
         "/app/bounded-sequence-review",
+        "/app/local-ai",
     }
 )
 _SETUP_PATHS = frozenset(
