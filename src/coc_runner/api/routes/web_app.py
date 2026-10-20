@@ -155,6 +155,8 @@ from coc_runner.api.session_role_visibility import visible_keeper_sessions, visi
 from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
+from coc_runner.api.web_scene_knowledge import render_keeper_scene_introductions
+from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.api.web_investigator_navigation import (
     investigator_href, render_investigator_sidebar,
     render_investigator_directory_sidebar, render_investigator_session_card,
@@ -21646,6 +21648,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
+            {render_keeper_scene_introductions(session_id, snapshot)}
             {_render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {render_keeper_local_turn_draft(snapshot)}
@@ -34421,6 +34424,32 @@ async def web_app_keeper_scene_transition(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/scenes/{scene_id}/introduction", response_class=HTMLResponse)
+async def web_app_keeper_scene_introduction(
+    session_id: str, scene_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        service.introduce_keeper_scene(session_id, scene_id, KeeperSceneIntroductionRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            actor_ids=[key.removeprefix("introduce_actor__") for key, value in form.items()
+                       if key.startswith("introduce_actor__") and value == "true"],
+            introduction_confirmed=form.get("introduction_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-scene-introduced",
+            fragment="keeper-scene-introductions",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

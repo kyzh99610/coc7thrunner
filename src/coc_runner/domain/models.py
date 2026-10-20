@@ -996,6 +996,9 @@ class ScenarioScene(BaseModel):
     visibility_scope: VisibilityScope = VisibilityScope.PUBLIC
     visible_to: list[str] = Field(default_factory=list)
     revealed: bool = False
+    known_to_actor_ids: list[str] | None = Field(
+        default=None, max_length=8, exclude_if=lambda value: value is None,
+    )
     entry_policy: Literal["keeper", "open", "clues"] = Field(
         default="keeper", exclude_if=lambda value: value == "keeper",
     )
@@ -1005,6 +1008,13 @@ class ScenarioScene(BaseModel):
     keeper_notes: list[str] = Field(default_factory=list)
     runtime_notes: list[str] = Field(default_factory=list)
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
+
+    @field_validator("known_to_actor_ids")
+    @classmethod
+    def validate_known_actors(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and (len(value) != len(set(value)) or any(not actor.strip() for actor in value)):
+            raise ValueError("scene knowledge recipients must be unique nonempty actor IDs")
+        return value
 
     @model_validator(mode="after")
     def validate_entry_requirements(self) -> Self:

@@ -35,12 +35,17 @@ from coc_runner.domain.player_declaration import (
 )
 
 from coc_runner.domain.investigator_location import (
+    SceneEventAudience,
     clue_discovery_audience,
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     present_investigators_at_scene,
     scene_event_audience,
     investigator_movement_blocker,
 )
+from coc_runner.domain.scene_knowledge import (
+    KeeperSceneIntroductionRequest, extended_scene_knowledge, remember_scene_arrival, scene_disclosure_recipients,
+)
+from coc_runner.application.scene_knowledge import introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
@@ -19996,6 +20001,11 @@ class SessionService:
             )
         )
 
+    def introduce_keeper_scene(
+        self, session_id: str, scene_id: str, request: KeeperSceneIntroductionRequest,
+    ) -> SessionEvent:
+        return introduce_keeper_scene(self, session_id, scene_id, request)
+
     def move_keeper_investigators(
         self,
         session_id: str,
@@ -20059,6 +20069,7 @@ class SessionService:
             created_at=current_time,
         )
         session.investigator_scenes = locations
+        remember_scene_arrival(session, list(request.actor_ids), request.target_scene_id)
         if npc_updates:
             session.canonical_state.npc_runtime.update(npc_updates)
         session.timeline.append(event)
@@ -20195,6 +20206,7 @@ class SessionService:
             created_at=current_time,
         )
         session.investigator_scenes = locations
+        remember_scene_arrival(session, moving_ids, request.target_scene_id)
         session.combat_context = combat
         for moving_id in moving_ids:
             self._clear_character_firearm_aim(session.character_states[moving_id])
@@ -20265,6 +20277,7 @@ class SessionService:
         prior_witnesses = list(investigators_at_scene(session))
         current_time = datetime.now(timezone.utc)
         session.investigator_scenes = locations
+        remember_scene_arrival(session, [actor_id], request.target_scene_id)
         session.combat_context = combat
         self._clear_character_firearm_aim(session.character_states[actor_id])
         if request.npc_introductions_confirmed:
@@ -24461,6 +24474,7 @@ class SessionService:
                 event_type=EventType.MANUAL_ACTION,
                 language=effective_language,
                 current_time=current_time,
+                scene_reveal_audience={"visibility_scope": VisibilityScope.PUBLIC, "visible_to": []},
             )
             public_event.visibility_scope = VisibilityScope.PUBLIC
             public_event.visible_to = []
@@ -24945,6 +24959,7 @@ class SessionService:
                 event_type=EventType.MANUAL_ACTION,
                 language=effective_language,
                 current_time=current_time,
+                scene_reveal_audience=audience,
             )
             authoritative_event.visibility_scope = audience["visibility_scope"]
             authoritative_event.visible_to = audience["visible_to"]
@@ -31893,6 +31908,7 @@ class SessionService:
         event_type: EventType,
         language: LanguagePreference,
         current_time: datetime,
+        scene_reveal_audience: SceneEventAudience | None = None,
     ) -> SessionEvent:
         require_chase_task_roll_before_closure(session, authoritative_action)
         require_source_checks_finished(session, action_resolved_player_action_ids(authoritative_action))
@@ -32031,6 +32047,7 @@ class SessionService:
             applied_effects=applied_effects,
             current_time=current_time,
             language=language,
+            scene_reveal_audience=scene_reveal_audience,
         )
         self.canonical_state_service.apply_authoritative_action(
             session=session,
@@ -32303,6 +32320,7 @@ class SessionService:
         applied_effects: list[AppliedEffectRecord],
         current_time: datetime,
         language: LanguagePreference,
+        scene_reveal_audience: SceneEventAudience | None = None,
     ) -> list[ScenarioBeatTransitionRecord]:
         beats = session.scenario.beats
         progress_state = session.progress_state
@@ -32411,6 +32429,7 @@ class SessionService:
                         applied_effects=applied_effects,
                         current_time=current_time,
                         language=language,
+                        scene_reveal_audience=scene_reveal_audience,
                     )
                 )
 
@@ -32480,6 +32499,7 @@ class SessionService:
         applied_effects: list[AppliedEffectRecord],
         current_time: datetime,
         language: LanguagePreference,
+        scene_reveal_audience: SceneEventAudience | None = None,
     ) -> list[ScenarioBeatTransitionRecord]:
         progress_state = session.progress_state
         transitions: list[ScenarioBeatTransitionRecord] = []
@@ -32546,6 +32566,11 @@ class SessionService:
                     continue
                 if scene.scene_id in progress_state.revealed_scene_refs:
                     continue
+                audience = scene_reveal_audience or {
+                    "visibility_scope": authoritative_action.visibility_scope,
+                    "visible_to": authoritative_action.visible_to,
+                }
+                recipients = scene_disclosure_recipients(session, **audience)
                 self._reveal_scene_registry_entry(
                     session=session,
                     scene=scene,
@@ -32556,6 +32581,7 @@ class SessionService:
                         title=source_beat.title,
                     ),
                     current_time=current_time,
+                    known_to_actor_ids=recipients,
                 )
                 applied_effects.append(
                     AppliedEffectRecord(
@@ -32984,7 +33010,9 @@ class SessionService:
         source_action_id: str | None,
         trigger_reason: str,
         current_time: datetime,
+        known_to_actor_ids: tuple[str, ...] | None = None,
     ) -> None:
+        scene.known_to_actor_ids = extended_scene_knowledge(scene, known_to_actor_ids)
         if not scene.revealed:
             scene.revealed = True
         if scene.scene_id not in session.progress_state.revealed_scene_refs:

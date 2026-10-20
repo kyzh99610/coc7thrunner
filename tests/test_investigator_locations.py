@@ -551,7 +551,10 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
         "viewer_role": "investigator", "viewer_id": actors[0],
     }).json()["current_scene"]
     assert own_location["title"] == "潮线旅店公共厅"
-    assert own_location["scene_id"] == ("scene.fog_harbor_inn" if inn_public else "scene.current-public-view")
+    assert own_location["scene_id"] == "scene.fog_harbor_inn"
+    if not inn_public:
+        known_inn = next(scene for scene in before.scenario.scenes if scene.scene_id == "scene.fog_harbor_inn")
+        assert known_inn.known_to_actor_ids == actors[:2]
     peer_location = client.get(f"/sessions/{sid}/state", params={
         "viewer_role": "investigator", "viewer_id": actors[2],
     }).json()["current_scene"]

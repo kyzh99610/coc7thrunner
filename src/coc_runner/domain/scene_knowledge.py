@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+from pydantic import ConfigDict, Field
+
+from coc_runner.domain.models import (
+    KeeperLiveControlRequest, ScenarioScene, SessionState, VisibilityScope,
+)
+
+
+class KeeperSceneIntroductionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_state_version: int = Field(ge=1)
+    actor_ids: list[str] = Field(min_length=1, max_length=8)
+    introduction_confirmed: bool = Field(default=False, strict=True)
+
+
+def is_scene_known_to_investigator(scene: ScenarioScene, actor_id: str | None) -> bool:
+    if actor_id is None or scene.visibility_scope in {
+        VisibilityScope.KP_ONLY, VisibilityScope.SYSTEM_INTERNAL,
+    }:
+        return False
+    if scene.visibility_scope != VisibilityScope.PUBLIC and actor_id not in scene.visible_to:
+        return False
+    # None preserves existing public saves; an explicit empty list is Keeper-only knowledge.
+    return (scene.revealed if scene.known_to_actor_ids is None
+            else actor_id in scene.known_to_actor_ids)
+
+
+def extended_scene_knowledge(scene: ScenarioScene, actor_ids: tuple[str, ...] | None) -> list[str] | None:
+    if actor_ids is None or (scene.revealed and scene.known_to_actor_ids is None):
+        return None
+    return list(dict.fromkeys([*(scene.known_to_actor_ids or []), *actor_ids]))
+
+
+def scene_disclosure_recipients(
+    session: SessionState, *, visibility_scope: VisibilityScope, visible_to: list[str],
+) -> tuple[str, ...] | None:
+    if visibility_scope == VisibilityScope.PUBLIC:
+        return None
+    if visibility_scope in {VisibilityScope.KP_ONLY, VisibilityScope.SYSTEM_INTERNAL}:
+        return ()
+    participants = {person.actor_id for person in session.participants}
+    return tuple(dict.fromkeys(actor for actor in visible_to if actor in participants))
+
+
+def remember_scene_arrival(session: SessionState, actor_ids: list[str], scene_id: str) -> None:
+    scene = next((item for item in session.scenario.scenes if item.scene_id == scene_id), None)
+    if scene is not None and scene.visibility_scope == VisibilityScope.PUBLIC:
+        # Custom framing of a Keeper-only room never grants its original registry description.
+        disclosed = tuple(actor for actor in actor_ids
+                          if (placement := session.investigator_scenes.get(actor, session.current_scene)).title == scene.title
+                          and placement.summary == scene.summary)
+        scene.known_to_actor_ids = extended_scene_knowledge(scene, disclosed)

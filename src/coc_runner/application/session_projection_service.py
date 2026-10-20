@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.domain.investigator_notebook import draft_context_version_drift
+from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
 from coc_runner.domain.canonical_state import (
     CanonicalBeatStatus,
@@ -2126,15 +2127,7 @@ class SessionProjectionService:
             scene.scene_id
             for scene in session.scenario.scenes
             if viewer_role == ViewerRole.KEEPER
-            or (
-                scene.revealed
-                and is_visible_to_viewer(
-                    visibility_scope=scene.visibility_scope,
-                    visible_to=scene.visible_to,
-                    viewer_id=viewer_id,
-                    viewer_role=viewer_role,
-                )
-            )
+            or is_scene_known_to_investigator(scene, viewer_id)
         }
         hidden_scene_ids = set(scene_by_id) - visible_scene_ids
 
@@ -2154,14 +2147,7 @@ class SessionProjectionService:
         for scene_id, runtime in canonical_state.scene_runtime.items():
             scene = scene_by_id.get(scene_id)
             if viewer_role != ViewerRole.KEEPER:
-                if scene is None or not scene.revealed:
-                    continue
-                if not is_visible_to_viewer(
-                    visibility_scope=scene.visibility_scope,
-                    visible_to=scene.visible_to,
-                    viewer_id=viewer_id,
-                    viewer_role=viewer_role,
-                ):
+                if scene is None or not is_scene_known_to_investigator(scene, viewer_id):
                     continue
             scene_projections.append(
                 CanonicalSceneProjection(
@@ -2180,7 +2166,8 @@ class SessionProjectionService:
                             if scene_id in visible_scene_ids
                         ]
                     ),
-                    flags=list(runtime.flags),
+                    flags=[flag for flag in runtime.flags
+                           if viewer_role == ViewerRole.KEEPER or reference_is_public_safe(flag)],
                 )
             )
         if (
@@ -2230,13 +2217,7 @@ class SessionProjectionService:
                     scene_id
                     for scene_id in bound_scene_ids
                     if (scene := scene_by_id.get(scene_id)) is not None
-                    and scene.revealed
-                    and is_visible_to_viewer(
-                        visibility_scope=scene.visibility_scope,
-                        visible_to=scene.visible_to,
-                        viewer_id=viewer_id,
-                        viewer_role=viewer_role,
-                    )
+                    and is_scene_known_to_investigator(scene, viewer_id)
                 ]
                 if not bound_scene_ids:
                     continue
@@ -2247,7 +2228,8 @@ class SessionProjectionService:
                     status=runtime.status,
                     bound_scene_ids=bound_scene_ids,
                     entry_count=runtime.entry_count,
-                    flags=list(runtime.flags),
+                    flags=[flag for flag in runtime.flags
+                           if viewer_role == ViewerRole.KEEPER or reference_is_public_safe(flag)],
                 )
                 )
 
@@ -2322,14 +2304,7 @@ class SessionProjectionService:
             if target_scene is None:
                 continue
             if viewer_role != ViewerRole.KEEPER:
-                if not target_scene.revealed:
-                    continue
-                if not is_visible_to_viewer(
-                    visibility_scope=target_scene.visibility_scope,
-                    visible_to=target_scene.visible_to,
-                    viewer_id=viewer_id,
-                    viewer_role=viewer_role,
-                ):
+                if not is_scene_known_to_investigator(target_scene, viewer_id):
                     continue
             gate_projections.append(
                 CanonicalSceneGateProjection(
@@ -2380,13 +2355,7 @@ class SessionProjectionService:
                     scene_id
                     for scene_id in runtime.bound_scene_ids
                     if (scene := scene_by_id.get(scene_id)) is not None
-                    and scene.revealed
-                    and is_visible_to_viewer(
-                        visibility_scope=scene.visibility_scope,
-                        visible_to=scene.visible_to,
-                        viewer_id=viewer_id,
-                        viewer_role=viewer_role,
-                    )
+                    and is_scene_known_to_investigator(scene, viewer_id)
                 ]
                 if runtime.bound_scene_ids and not visible_bound_scene_ids:
                     continue

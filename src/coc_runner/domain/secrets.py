@@ -3,6 +3,7 @@ from __future__ import annotations
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, present_investigators_at_scene,
 )
+from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.models import (
     AuthoritativeAction,
     BehaviorPrecedent,
@@ -162,15 +163,7 @@ def project_current_scene_for_viewer(
         ),
         None,
     )
-    if registered_scene is None or (
-        registered_scene.revealed
-        and _is_visible_to_viewer(
-            visibility_scope=registered_scene.visibility_scope,
-            visible_to=registered_scene.visible_to,
-            viewer_id=viewer_id,
-            viewer_role=viewer_role,
-        )
-    ):
+    if registered_scene is None or is_scene_known_to_investigator(registered_scene, viewer_id):
         return current_scene.model_copy(deep=True)
 
     if viewer_id in session.investigator_scenes and registered_scene.visibility_scope == VisibilityScope.PUBLIC:
@@ -601,13 +594,7 @@ def filter_session_for_viewer(
     visible_scenes = [
         scene
         for scene in session.scenario.scenes
-        if scene.revealed
-        and _is_visible_to_viewer(
-            visibility_scope=scene.visibility_scope,
-            visible_to=scene.visible_to,
-            viewer_id=viewer_id,
-            viewer_role=viewer_role,
-        )
+        if is_scene_known_to_investigator(scene, viewer_id)
     ]
 
     participant_summaries = [
@@ -790,6 +777,7 @@ def filter_session_for_viewer(
                                     clue_id for clue_id in scene.linked_clue_ids if clue_id in visible_clue_ids
                                 ],
                                 "scene_objectives": [],
+                                "known_to_actor_ids": None,
                                 "entry_policy": "keeper",
                                 "entry_clue_ids": [],
                                 "keeper_notes": [],
