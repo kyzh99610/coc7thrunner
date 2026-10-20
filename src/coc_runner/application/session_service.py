@@ -39,6 +39,7 @@ from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     present_investigators_at_scene,
     scene_event_audience,
+    investigator_movement_blocker,
 )
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.domain.npc_attitude import plan_npc_attitude
@@ -20004,7 +20005,13 @@ class SessionService:
         session = self._load_session(session_id, language=language)
         language = self._resolve_language(request.language_preference, session.language_preference)
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
-        self._validate_keeper_scene_transition_mutation(session, language=language)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(self._message("keeper_scene_transition_session_unavailable", language))
+        blocker = investigator_movement_blocker(
+            session, actor_ids=tuple(request.actor_ids), target_scene_id=request.target_scene_id,
+        )
+        if blocker:
+            raise ValueError(self._message(blocker, language))
         if not request.transition_confirmed:
             raise ValueError("请确认只移动所选调查员。")
         expected_version = self._resolve_mutation_expected_version(
@@ -20070,9 +20077,13 @@ class SessionService:
         )
         session.state_version += 1
         session.updated_at = current_time
+        if session.canonical_state is not None:
+            session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(
+                session, actor_ids=frozenset(request.actor_ids),
+            )
         self._save_session(
             session, expected_version=expected_version,
-            reason="keeper_investigator_scene_assignment", language=language, observe_npcs=True,
+            reason="keeper_investigator_scene_assignment", language=language,
         )
         return event
 

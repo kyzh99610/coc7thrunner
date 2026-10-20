@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from coc_runner.domain.combat import CombatStatus
+from coc_runner.domain.chase import ChaseStatus
 from coc_runner.domain.canonical_state import (
     CanonicalSceneGateStatus,
     CanonicalVisibilityScope,
@@ -36,6 +38,45 @@ def present_investigators_at_scene(session: SessionState, scene_id: str) -> list
 class SceneEventAudience(TypedDict):
     visibility_scope: VisibilityScope
     visible_to: list[str]
+
+
+def investigator_movement_blocker(
+    session: SessionState, *, actor_ids: tuple[str, ...], target_scene_id: str,
+) -> str | None:
+    """Separate groups can travel; entering/leaving an ongoing conflict needs its own workflow."""
+    selected = set(actor_ids)
+    conflict_groups: list[tuple[set[str], str]] = []
+    combat = session.combat_context
+    if combat is not None and combat.status == CombatStatus.ACTIVE:
+        conflict_groups.append((
+            {*combat.participant_actor_ids, *(entry.actor_id for entry in combat.turn_order)},
+            "keeper_scene_transition_combat_active",
+        ))
+    chase = session.chase_context
+    if chase is not None and chase.status in {
+        ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+    }:
+        conflict_groups.append((
+            ({chase.quarry_id, *(pursuer.actor_id for pursuer in chase.pursuers)} - set(chase.withdrawn_actor_ids)),
+            "keeper_scene_transition_chase_active",
+        ))
+    # Keeper focus is anchored while a conflict is open. Include roster locations too,
+    # so an inconsistent/legacy split save cannot move a conflict participant indirectly.
+    participant_ids = {person.actor_id for person in session.participants}
+    npc_runtime = session.canonical_state.npc_runtime if session.canonical_state else {}
+    for engaged, code in conflict_groups:
+        conflict_scenes = {session.current_scene.scene_id}
+        conflict_scenes.update(investigator_scene(session, actor).scene_id
+            for actor in engaged if actor in participant_ids)
+        conflict_scenes.update(npc_runtime[actor].active_scene_id
+            for actor in engaged if actor in npc_runtime and npc_runtime[actor].active_scene_id is not None)
+        if (selected.intersection(engaged) or target_scene_id in conflict_scenes
+                or any(investigator_scene(session, actor).scene_id in conflict_scenes for actor in actor_ids)):
+            return code
+    if any(state.pending_damage_context is not None
+           for actor, state in session.character_states.items() if actor in selected):
+        return "keeper_scene_transition_pending_damage"
+    return None
 
 
 def player_declaration_audience(

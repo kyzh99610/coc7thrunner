@@ -9,6 +9,7 @@ from coc_runner.domain.secrets import project_current_scene_for_viewer
 
 def observe_known_npcs(
     session: SessionState, *, npc_ids: frozenset[str] | None = None,
+    actor_ids: frozenset[str] | None = None,
 ) -> dict[str, dict[str, NpcLastSeenState]]:
     """Capture only co-located witnesses; callers persist this with the state change."""
     state = session.canonical_state
@@ -21,6 +22,8 @@ def observe_known_npcs(
     scene_ids = {scene.scene_id for scene in session.scenario.scenes}
     for participant in session.participants:
         actor = participant.actor_id
+        if actor_ids is not None and actor not in actor_ids:
+            continue
         attendance = session.participant_attendance.get(actor)
         if attendance is not None and attendance.status != ParticipantAttendanceStatus.PRESENT:
             continue

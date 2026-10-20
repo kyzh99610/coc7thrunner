@@ -55,7 +55,9 @@ from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityT
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
 
-from coc_runner.domain.investigator_location import investigator_scene, investigators_at_scene, player_declaration_audience
+from coc_runner.domain.investigator_location import (
+    investigator_scene, investigators_at_scene, player_declaration_audience, investigator_movement_blocker,
+)
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.api.web_npc_health import render_keeper_npc_health
@@ -14147,19 +14149,28 @@ def _render_keeper_scene_transition_controls(
 
 
 def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) -> str:
+    session = SessionState.model_validate(snapshot)
     current = snapshot.get("current_scene") or {}
     placements = snapshot.get("investigator_scenes") or {}
     participants = snapshot.get("participants") or []
-    actor_controls = "".join(
-        f'<label class="checkbox-row"><input type="checkbox" name="move_actor__{escape(str(p["actor_id"]))}" value="true" />'
-        f'{escape(str(p.get("display_name") or p["actor_id"]))} · '
-        f'{escape(str((placements.get(p["actor_id"]) or current).get("title") or "未指定"))}</label>'
-        for p in participants
-    )
-    options = "".join(
-        f'<option value="{escape(str(scene["scene_id"]))}">{escape(str(scene["title"]))}</option>'
-        for scene in (snapshot.get("scenario") or {}).get("scenes") or []
-    )
+    actor_controls = ""
+    for person in participants:
+        actor_id = str(person["actor_id"])
+        placement = placements.get(actor_id) or current
+        blocker = investigator_movement_blocker(session, actor_ids=(actor_id,), target_scene_id=str(placement["scene_id"]))
+        hint = (" · 请先结算此人的伤害" if blocker == "keeper_scene_transition_pending_damage"
+                else " · 冲突地点内，使用专用加入 / 撤离流程" if blocker else "")
+        actor_controls += (
+            f'<label class="checkbox-row"><input type="checkbox" name="move_actor__{escape(actor_id, quote=True)}" '
+            f'value="true" {"disabled" if blocker else ""} />'
+            f'{escape(str(person.get("display_name") or actor_id))} · '
+            f'{escape(str(placement.get("title") or "未指定"))}{hint}</label>'
+        )
+    options = ""
+    for scene in (snapshot.get("scenario") or {}).get("scenes") or []:
+        blocker = investigator_movement_blocker(session, actor_ids=(), target_scene_id=str(scene["scene_id"]))
+        options += (f'<option value="{escape(str(scene["scene_id"]), quote=True)}" {"disabled" if blocker else ""}>'
+                    f'{escape(str(scene["title"]))}{" · 当前冲突地点，使用专用流程" if blocker else ""}</option>')
     sources = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="resolve_player_action__{escape(str(action["action_id"]))}" value="true" />'
         f'{escape(str(action.get("text") or "声明"))}</label>'
@@ -14175,6 +14186,7 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) 
         <h4>分队移动 / 汇合</h4>
         <p>只移动勾选的人，不移动留守调查员，也不切换主持人的全桌场景。结果说明只给移动者；锁定地点仍需明确 override。</p>
         <p class="helper">移动者的待办声明需先裁定，或明确勾选随本次移动收束，不能留到新地点套用旧检定。</p>
+        <p class="helper">另一地点发生战斗或追逐时，无关分组仍可继续移动，不改变冲突顺序或主持焦点。涉及冲突地点或参与者，仍须专用加入 / 撤离流程；未结算伤害的调查员不能移动。</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigator-movement">
           <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
