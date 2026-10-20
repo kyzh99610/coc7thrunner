@@ -66,6 +66,9 @@ def render_investigator_directory_sidebar() -> str:
 
 def render_investigator_session_card(entry: dict[str, str]) -> str:
     workspace = investigator_href(entry["session_id"], entry["viewer_id"])
+    resume_label = {
+        "completed": "查看本局记录", "planned": "查看开场准备", "paused": "返回休息中的调查",
+    }.get(entry["status"], "继续我的调查")
     status_label = {
         "planned": "等待开场", "active": "调查进行中", "paused": "暂时休息",
         "completed": "本局已结束",
@@ -77,7 +80,7 @@ def render_investigator_session_card(entry: dict[str, str]) -> str:
         <p>我的角色：{escape(entry['display_name'])}</p>
         <p>当前场景：{escape(entry['scene_title'])}</p>
         <div class="toolbar">
-          <a class="button-link" href="{escape(workspace, quote=True)}">继续我的调查</a>
+          <a class="button-link" href="{escape(workspace, quote=True)}">{resume_label}</a>
           <a class="button-link ghost" href="{escape(workspace, quote=True)}/recap">查看我的调查回顾</a>
         </div>
       </article>

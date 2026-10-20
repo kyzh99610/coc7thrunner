@@ -37,5 +37,7 @@ def visible_investigator_sessions(
             "title": view.scenario.title, "display_name": participant.display_name,
             "status": view.session_status.value, "scene_title": view.current_scene.title,
             "updated_at": view.updated_at.isoformat(),
+            "sequence_number": str(view.continuity.sequence_number if view.continuity else 1),
+            "previous_session_id": view.continuity.previous_session_id if view.continuity else "",
         })
     return sorted(entries, key=lambda entry: entry["updated_at"], reverse=True)

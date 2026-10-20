@@ -152,6 +152,9 @@ from coc_runner.api.session_role_start import (
     reserve_restored_session_role,
 )
 from coc_runner.api.session_role_visibility import visible_keeper_sessions, visible_investigator_sessions
+from coc_runner.api.web_session_directory import (
+    investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
+)
 from coc_runner.api.web_investigator_navigation import (
     investigator_href, render_investigator_sidebar,
     render_investigator_directory_sidebar, render_investigator_session_card,
@@ -7510,10 +7513,19 @@ def _render_session_card(session: dict[str, Any]) -> str:
     first_investigator_id = str((investigators[0].get("actor_id") if investigators else "") or "")
     current_scene, beat_id, beat_title = _scene_and_beat(session)
     progress_state = session.get("progress_state") or {}
-    active_prompt_count = len(progress_state.get("queued_kp_prompts") or [])
-    active_objective_count = len(progress_state.get("active_scene_objectives") or [])
+    active_prompt_count = sum(
+        prompt.get("status") in {"pending", "acknowledged"}
+        for prompt in progress_state.get("queued_kp_prompts") or []
+    )
+    active_objective_count = sum(
+        not objective.get("resolved", False)
+        for objective in progress_state.get("active_scene_objectives") or []
+    )
     combat_context = session.get("combat_context") or {}
     combat_label = _combat_context_display_label(combat_context)
+    resume_label = {
+        "completed": "查看本局记录", "planned": "准备开场", "paused": "返回休息中的会话",
+    }.get(str(session.get("status")), "继续主持")
     return f"""
       <article class="list-card">
         <div class="list-head">
@@ -7527,12 +7539,12 @@ def _render_session_card(session: dict[str, Any]) -> str:
           <li>当前场景：{escape(current_scene)}</li>
           <li>当前 beat：<span class="mono">{escape(str(beat_id or '无'))}</span> / {escape(str(beat_title or '未命名节点'))}</li>
           <li>调查员：{escape(str(len(investigators)))}</li>
-          <li>待处理提示 / 目标：{escape(str(active_prompt_count))} / {escape(str(active_objective_count))}</li>
+          <li>待处理提示 / 未完成目标：{active_prompt_count} / {active_objective_count}</li>
           <li>战斗上下文：{escape(combat_label)}</li>
         </ul>
         <div class="toolbar">
           <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">总览</a>
-          <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper">Keeper</a>
+          <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper">{resume_label} · Keeper</a>
           {
               f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}/investigator/{escape(first_investigator_id)}">Investigator</a>'
               if first_investigator_id
@@ -12555,52 +12567,34 @@ def _render_sessions_page(
     investigator_sessions: list[dict[str, str]] | None = None,
     keeper_actions: bool = True,
 ) -> HTMLResponse:
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    order: list[str] = []
-    for session in sessions:
-        label = _group_label(session.get("playtest_group"))
-        if label not in grouped:
-            grouped[label] = []
-            order.append(label)
-        grouped[label].append(session)
-    if sessions:
-        sections = "".join(
-            f"""
-            <section class="surface">
-              <div class="surface-header">
-                <div>
-                  <h2>分组：{escape(group_name)}</h2>
-                  <p>统一承接 session index / group / launcher 的入口层。</p>
-                </div>
-                {
-                    f'<a class="button-link ghost" href="/app/groups/{quote(group_name)}">进入分组页</a>'
-                    if group_name != "未分组"
-                    else ''
-                }
-              </div>
-              <div class="card-list">
-                {"".join(_render_session_card(session) for session in grouped[group_name])}
-              </div>
-            </section>
-            """
-            for group_name in order
-        )
-    elif not investigator_sessions:
+    sections = render_campaign_directory(
+        [keeper_directory_entry(session) for session in sessions],
+        {session["session_id"]: _render_session_card(session) for session in sessions},
+        heading="我主持的团", section_id="my-keeper-campaigns",
+        description="先选择未结束的案件继续主持；已结束的案件收在各团的往期记录中。",
+    )
+    if not sessions and not investigator_sessions:
         sections = (
             '<section class="surface"><h2>Session 列表</h2>'
             '<p class="empty">当前没有可继续的会话。新建本地团，或使用主持人提供的加入地址与角色码进入已有团。</p>'
             "</section>"
         )
-    else:
-        sections = ""
     if investigator_sessions:
-        sections = (
-            '<section id="my-investigator-sessions" class="surface">'
-            '<h2>我加入的会话</h2><p>每个入口只打开此浏览器已加入的角色，不切换其他调查员。</p>'
-            '<div class="card-list">'
-            + "".join(render_investigator_session_card(entry) for entry in investigator_sessions)
-            + "</div></section>" + sections
-        )
+        sections = render_campaign_directory(
+            [investigator_directory_entry(entry) for entry in investigator_sessions],
+            {entry["session_id"]: render_investigator_session_card(entry) for entry in investigator_sessions},
+            heading="我加入的会话", section_id="my-investigator-sessions",
+            description="只列出此浏览器已加入的角色。续案需单独加入，不因参与过上一案而自动授权。",
+        ) + sections
+    groups = sorted({
+        str(session["playtest_group"]) for session in sessions if session.get("playtest_group")
+    })
+    group_links = "".join(
+        f'<a class="button-link ghost" href="/app/groups/{quote(group_name)}">分组：{escape(group_name)}</a>'
+        for group_name in groups
+    )
+    entries = sessions + (investigator_sessions or [])
+    completed_count = sum(entry.get("status") == "completed" for entry in entries)
     body = (
         _page_head(
             eyebrow="Sessions",
@@ -12615,24 +12609,26 @@ def _render_sessions_page(
         )
         + f"""
         <section class="surface">
-          <h2>本轮范围</h2>
+          <h2>继续跑团</h2>
+          <p>只整理已授权的存档，不会自动开场、恢复暂停或切换角色。</p>
           <div class="metric-grid">
             <article class="metric">
-              <p class="metric-label">Sessions</p>
-              <strong>{escape(str(len(sessions) + len(investigator_sessions or [])))}</strong>
-              <span>已发现的会话</span>
+              <p class="metric-label">可继续的案件</p>
+              <strong>{len(entries) - completed_count}</strong>
+              <span>进行中、休息中或等待开场</span>
             </article>
             <article class="metric">
-              <p class="metric-label">Groups</p>
-              <strong>{escape(str(len(order)))}</strong>
-              <span>当前分组桶</span>
+              <p class="metric-label">往期案件</p>
+              <strong>{completed_count}</strong>
+              <span>已结束，仍可回看记录</span>
             </article>
             <article class="metric">
-              <p class="metric-label">Primary UX</p>
-              <strong>Keeper / Investigator</strong>
-              <span>优先做工作区，而不是继续补底层</span>
+              <p class="metric-label">会话总数</p>
+              <strong>{len(entries)}</strong>
+              <span>当前浏览器可访问的案件</span>
             </article>
           </div>
+          <div class="toolbar">{group_links}</div>
         </section>
         {sections}
         """

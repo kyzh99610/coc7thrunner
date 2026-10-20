@@ -119,7 +119,7 @@ def test_each_joined_player_has_safe_navigation_and_resumable_session(role_clien
             if href.startswith("/"):
                 assert player.get(href).status_code == 200, href
     assert "我加入的会话" in player.get("/app/sessions").text
-    assert "继续我的调查" in player.get("/app/sessions").text
+    assert "查看开场准备" in player.get("/app/sessions").text
     assert keeper.app.state.session_service.snapshot_session(SESSION_ID) == before
 
 
