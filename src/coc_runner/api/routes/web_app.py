@@ -3,6 +3,9 @@ from __future__ import annotations
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
+from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
+from coc_runner.application.session_autosaves import SessionAutosaveService
+from coc_runner.domain.session_autosave import AutosaveRestoreRequest
 
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
@@ -151,7 +154,7 @@ from coc_runner.api.session_role_start import (
     prepare_session_role_start,
     reserve_restored_session_role,
 )
-from coc_runner.api.session_role_visibility import visible_keeper_sessions, visible_investigator_sessions
+from coc_runner.api.session_role_visibility import keeper_session_directory, visible_keeper_sessions, visible_investigator_sessions
 from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
@@ -667,6 +670,8 @@ KEEPER_COMBAT_RECEIPTS = {
 }
 
 KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
+    "autosave-restored": "已从自动存档创建独立恢复副本；原团和全部历史保持不变。请在这个新会话中继续游戏，并分发新的角色加入码。",
+    "autosave-restored-with-warnings": "已从自动存档创建独立恢复副本；原团保持不变。恢复结果包含外部引用提示，请先查看下方 Warnings，并分发新的角色加入码。",
     "checkpoint-created": "命名存档已创建；当前会话状态没有被推进。",
     "checkpoint-imported": "备份文件已导入为新的命名存档；当前会话状态没有被推进。",
     "checkpoint-updated": "命名存档的名称和备注已更新；存档内容与当前会话状态没有改变。",
@@ -12568,6 +12573,7 @@ def _render_sessions_page(
     *, sessions: list[dict[str, Any]],
     investigator_sessions: list[dict[str, str]] | None = None,
     keeper_actions: bool = True,
+    unreadable_session_ids: list[str] | None = None,
 ) -> HTMLResponse:
     sections = render_campaign_directory(
         [keeper_directory_entry(session) for session in sessions],
@@ -12626,12 +12632,13 @@ def _render_sessions_page(
             </article>
             <article class="metric">
               <p class="metric-label">会话总数</p>
-              <strong>{len(entries)}</strong>
+              <strong>{len(entries) + len(unreadable_session_ids or [])}</strong>
               <span>当前浏览器可访问的案件</span>
             </article>
           </div>
           <div class="toolbar">{group_links}</div>
         </section>
+        {render_unreadable_sessions(unreadable_session_ids or [])}
         {sections}
         """
     )
@@ -21902,6 +21909,8 @@ def _render_keeper_workspace_page(
                 <div>
                   <h2 id="keeper-checkpoints">命名存档与安全恢复</h2>
                   <p>在关键节点保存当前完整会话。恢复永远创建独立副本，不会覆盖当前会话。</p>
+                  <p>忘记手动存档？每次成功保存会话也会保留自动存档。</p>
+                  <a class="button-link secondary" href="{autosaves_href(session_id)}">查看自动存档历史</a>
                 </div>
               </div>
               <div class="metric-grid">
@@ -28529,11 +28538,13 @@ def web_app_sessions(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
+    keeper_sessions, unreadable_ids = keeper_session_directory(request, service)
     return _render_sessions_page(
         sessions=[
             session.model_dump(mode="json")
-            for session in visible_keeper_sessions(request, service)
+            for session in keeper_sessions
         ],
+        unreadable_session_ids=unreadable_ids,
         investigator_sessions=visible_investigator_sessions(request, service),
         keeper_actions=(
             not request.app.state.session_role_access.protected_session_ids()
@@ -28944,16 +28955,21 @@ async def web_app_session_join_submit(
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
     code = str(form.get("code") or "")[:129].strip()
+    recovering_unreadable_session = False
     try:
         snapshot = service.snapshot_session(session_id)
-    except LookupError:
-        return _render_session_join_page(session_id, invalid_code=True)
-    investigator_ids = [
-        str(participant.get("actor_id"))
-        for participant in snapshot.get("participants") or []
-        if participant.get("kind") == "human"
-    ]
-    role = access.match_join_code(session_id, code, investigator_ids)
+    except (LookupError, ValueError):
+        if not access.verify_code(session_id, "keeper", code):
+            return _render_session_join_page(session_id, invalid_code=True)
+        role = "keeper"
+        recovering_unreadable_session = True
+    else:
+        investigator_ids = [
+            str(participant.get("actor_id"))
+            for participant in snapshot.get("participants") or []
+            if participant.get("kind") == "human"
+        ]
+        role = access.match_join_code(session_id, code, investigator_ids)
     if role is None:
         return _render_session_join_page(session_id, invalid_code=True)
     destination = (
@@ -28961,6 +28977,8 @@ async def web_app_session_join_submit(
         if role == "keeper"
         else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(role, safe='')}"
     )
+    if recovering_unreadable_session:
+        destination = autosaves_href(session_id)
     return set_session_role_cookie(
         RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER),
         access=access,
@@ -29529,6 +29547,80 @@ async def web_app_keeper_restore_checkpoint(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+def _render_autosaves_response(
+    service: SessionService, session_id: str, body: str, *, status_code: int = 200,
+) -> HTMLResponse:
+    try:
+        snapshot = service.snapshot_session(session_id)
+    except (LookupError, ValueError):
+        snapshot = None
+        body = '<p role="status" class="notice warn">当前会话记录暂时无法读取。原记录没有被修改；仍可从下方历史自动存档创建恢复副本。</p>' + body
+    return render_web_app_shell(
+        title="自动存档历史", sidebar_html=_render_sidebar(
+            active_section="keeper", session_snapshot=snapshot,
+        ), body_html=body, status_code=status_code,
+    )
+
+
+@router.get("/sessions/{session_id}/keeper/autosaves", response_class=HTMLResponse)
+def web_app_keeper_autosaves(
+    session_id: str,
+    before: str | None = Query(default=None, min_length=1, max_length=80),
+    selected: str | None = Query(default=None, min_length=1, max_length=80),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    autosaves = SessionAutosaveService(service)
+    try:
+        page = autosaves.list_page(session_id, before=before)
+        preview = autosaves.preview(session_id, selected) if selected else None
+        body = render_autosaves(session_id, page, preview=preview)
+        status_code = 200
+    except (LookupError, ValueError) as exc:
+        body = render_autosaves(session_id, error=str(exc))
+        status_code = 404 if isinstance(exc, LookupError) else 400
+    return _render_autosaves_response(service, session_id, body, status_code=status_code)
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/autosaves/{snapshot_id}/restore",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_restore_autosave(
+    session_id: str, snapshot_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        restore_request = AutosaveRestoreRequest(
+            expected_snapshot_version=form.get("expected_snapshot_version") or 0,
+            restore_as_new_session_confirmed=form.get("restore_as_new_session_confirmed") == "true",
+        )
+        autosaves = SessionAutosaveService(service)
+        autosaves.preview(session_id, snapshot_id, expected_version=restore_request.expected_snapshot_version)
+        new_session_id = reserve_restored_session_role(request)
+        restored = autosaves.restore(
+            session_id, snapshot_id, restore_request, new_session_id=new_session_id,
+        )
+        result = "autosave-restored-with-warnings" if restored.warnings else "autosave-restored"
+        return set_session_role_cookie(
+            RedirectResponse(
+                f"/app/sessions/{quote(restored.new_session_id, safe='')}/keeper?save_result={result}#keeper-checkpoints",
+                status_code=status.HTTP_303_SEE_OTHER,
+            ), access=request.app.state.session_role_access, request=request,
+            session_id=restored.new_session_id, role="keeper", secure=request.url.scheme == "https",
+        )
+    except (LookupError, ValueError, ConflictError) as exc:
+        error = str(exc)
+        if isinstance(exc, ValidationError):
+            error = "请核对所选版本，并明确确认创建独立恢复副本；没有恢复任何游戏状态。"
+        elif isinstance(exc, ConflictError):
+            error = "恢复副本创建冲突，原团未改变。请重新查看历史后再操作。"
+        return _render_autosaves_response(
+            service, session_id, render_autosaves(session_id, error=error),
+            status_code=404 if isinstance(exc, LookupError) else 409 if isinstance(exc, ConflictError) else 400,
         )
 
 

@@ -4,17 +4,25 @@ from fastapi import Request
 
 from coc_runner.api.local_web_trust import session_role_from_request
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.models import SessionState
 
 
 def visible_keeper_sessions(request: Request, service: SessionService) -> list[SessionState]:
+    return keeper_session_directory(request, service)[0]
+
+
+def keeper_session_directory(
+    request: Request, service: SessionService,
+) -> tuple[list[SessionState], list[str]]:
     access = request.app.state.session_role_access
-    return [
-        session
-        for session in service.list_sessions()
-        if not access.is_protected(session.session_id)
-        or session_role_from_request(request, access, session.session_id) == "keeper"
+    authorized_ids = [
+        session_id
+        for session_id in service.list_session_ids()
+        if not access.is_protected(session_id)
+        or session_role_from_request(request, access, session_id) == "keeper"
     ]
+    return SessionAutosaveService(service).read_directory(authorized_ids)
 
 
 def visible_investigator_sessions(

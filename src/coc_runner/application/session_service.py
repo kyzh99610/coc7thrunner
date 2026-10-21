@@ -1951,6 +1951,9 @@ class SessionService:
     def list_sessions(self) -> list[SessionState]:
         return self.repository.list_sessions()
 
+    def list_session_ids(self) -> list[str]:
+        return self.repository.list_session_ids()
+
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         return self.repository.list_follow_up_sessions(source_session_id)
 

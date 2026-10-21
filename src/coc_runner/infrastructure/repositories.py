@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from coc_runner.domain.rollback import (
     build_rollback_invalidation_audit_details,
     build_rollback_invalidation_record,
 )
+from coc_runner.domain.session_autosave import AutosaveSummary, StoredAutosave
 from coc_runner.infrastructure.models import (
     SessionCheckpointRecord,
     SessionRecord,
@@ -40,10 +41,21 @@ class SessionRepository(Protocol):
     def list_sessions(self) -> list[SessionState]:
         ...
 
+    def list_session_ids(self) -> list[str]:
+        ...
+
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         ...
 
     def get(self, session_id: str) -> SessionState | None:
+        ...
+
+    def list_autosaves(
+        self, session_id: str, *, before: str | None = None, limit: int = 21,
+    ) -> list[AutosaveSummary]:
+        ...
+
+    def get_autosave(self, session_id: str, snapshot_id: str) -> StoredAutosave | None:
         ...
 
     def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
@@ -143,6 +155,56 @@ class SqlAlchemySessionRepository:
             )
             records = db.execute(statement).scalars().all()
             return [SessionState.model_validate_json(record.session_json) for record in records]
+
+    def list_session_ids(self) -> list[str]:
+        with self.session_factory() as db:
+            return list(db.execute(select(SessionRecord.session_id).order_by(
+                SessionRecord.updated_at.desc(), SessionRecord.session_id.desc(),
+            )).scalars())
+
+    def list_autosaves(
+        self, session_id: str, *, before: str | None = None, limit: int = 21,
+    ) -> list[AutosaveSummary]:
+        if not 1 <= limit <= 50:
+            raise ValueError("自动存档每页数量必须在 1 到 50 之间。")
+        with self.session_factory() as db:
+            statement = select(
+                SessionSnapshotRecord.snapshot_id, SessionSnapshotRecord.session_id,
+                SessionSnapshotRecord.version, SessionSnapshotRecord.reason,
+                SessionSnapshotRecord.created_at,
+            ).where(SessionSnapshotRecord.session_id == session_id)
+            if before is not None:
+                cursor = db.execute(select(
+                    SessionSnapshotRecord.version, SessionSnapshotRecord.snapshot_id,
+                ).where(
+                    SessionSnapshotRecord.snapshot_id == before,
+                    SessionSnapshotRecord.session_id == session_id,
+                )).one_or_none()
+                if cursor is None:
+                    raise ValueError("自动存档翻页位置无效，请从最新记录重新查看。")
+                statement = statement.where(or_(
+                    SessionSnapshotRecord.version < cursor.version,
+                    and_(SessionSnapshotRecord.version == cursor.version,
+                         SessionSnapshotRecord.snapshot_id < cursor.snapshot_id),
+                ))
+            rows = db.execute(statement.order_by(
+                SessionSnapshotRecord.version.desc(), SessionSnapshotRecord.snapshot_id.desc(),
+            ).limit(limit)).mappings()
+            return [AutosaveSummary.model_validate(dict(row)) for row in rows]
+
+    def get_autosave(self, session_id: str, snapshot_id: str) -> StoredAutosave | None:
+        with self.session_factory() as db:
+            record = db.execute(select(SessionSnapshotRecord).where(
+                SessionSnapshotRecord.session_id == session_id,
+                SessionSnapshotRecord.snapshot_id == snapshot_id,
+            )).scalar_one_or_none()
+            if record is None:
+                return None
+            return StoredAutosave(
+                snapshot_id=record.snapshot_id, session_id=record.session_id,
+                version=record.version, reason=record.reason, created_at=record.created_at,
+                snapshot_payload=json.loads(record.session_json),
+            )
 
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         with self.session_factory() as db:
