@@ -15,9 +15,15 @@ from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_ar
 from coc_runner.domain.models import (
     KeeperNarrationRequest, PlayerActionRequest, KPDraftRequest, ReviewDraftRequest,
     UpdateSessionLifecycleRequest, RollbackRequest, KeeperCheckPromptRequest,
+    KeeperParticipantAttendanceRequest, StartCombatContextRequest, StartChaseRequest,
 )
+from coc_runner.domain.investigator_location import player_declaration_audience
+from coc_runner.main import create_app
 from coc_runner.domain.player_declaration import PlayerDeclarationWithdrawalRequest
 from tests.test_fog_harbor_multi_investigator_round import _create_session, _start, _session
+from tests.test_investigator_locations import _split_one
+from tests.test_keeper_supervised_scene_transition import PUBLIC_ARCHIVE_ID, PUBLIC_START_ID, _start_session
+from tests.test_split_party_action_audience import _move
 from tests.test_web_session_role_access import _network_client, LOCAL_ORIGIN
 
 
@@ -182,6 +188,121 @@ def test_projection_has_display_limit_without_hiding_pending_count() -> None:
                   {'action_id': str(i), 'actor_id': 'a', 'text': '声明', 'visibility_scope': 'public'} for i in range(25)]}}
     data = keeper_arrivals_payload(sample)
     assert data['pending_count'] == 25 and len(data['actions']) == 20
+    assert data['groups'][0]['pending_count'] == 25
+    assert data['groups'][0]['action_ids'] == [str(i) for i in range(20)]
+
+
+@pytest.mark.parametrize('conflict', ['combat', 'chase'])
+def test_split_inbox_keeps_declarations_location_scoped_without_turn_inference(
+    client: TestClient, monkeypatch, conflict: str,
+) -> None:
+    session = _split_one(client)
+    sid, service = session.session_id, client.app.state.session_service
+    service.update_keeper_participant_attendance(sid, KeeperParticipantAttendanceRequest(
+        operator_id=session.keeper_id, actor_id='investigator-4', status='absent',
+        absence_reason='不要把这个私人缺席原因放进接收摘要', expected_state_version=session.state_version))
+    version = _session(client, sid).state_version
+    if conflict == 'combat':
+        service.start_combat_context(sid, StartCombatContextRequest(
+            operator_id=session.keeper_id, expected_state_version=version))
+    else:
+        service.start_chase_context(sid, StartChaseRequest(
+            operator_id=session.keeper_id, expected_state_version=version,
+            quarry_id='investigator-2', pursuer_actor_ids=['investigator-3'], quarry_movement_rate=7))
+    first = declare(client, sid, 'investigator-1', visibility_scope='investigator_private', visible_to=['investigator-1'])
+    second = declare(client, sid, 'investigator-2', **player_declaration_audience(_session(client, sid), 'investigator-2'))
+    before = _session(client, sid).model_copy(deep=True)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Grouping arrivals must not write or generate')
+    monkeypatch.setattr(service.repository, 'save', forbidden)
+    monkeypatch.setattr(client.app.state.local_llm_service, 'generate_assistant', forbidden)
+    data = poll(client, sid).json()
+    assert len(data['groups']) == 2
+    remote, local = data['groups']
+    names = {p.actor_id: p.display_name for p in before.participants}
+    assert remote['action_ids'] == [first.action_id] and remote['pending_count'] == 1
+    assert remote['member_names'] == [names['investigator-1']]
+    assert not remote['combat_names'] and not remote['chase_names']
+    assert local['action_ids'] == [second.action_id] and local['pending_count'] == 1
+    assert local['absent_names'] == [names['investigator-4']]
+    assert local['waiting_names'] == [names['investigator-3']]
+    assert names['investigator-2'] in local[f'{conflict}_names']
+    assert names['investigator-3'] in local[f'{conflict}_names']
+    assert '不要把这个私人缺席原因放进接收摘要' not in json.dumps(data, ensure_ascii=False)
+    with role(client, sid, 'keeper'):
+        page = client.get(f'/app/sessions/{sid}/keeper').text
+    assert '普通声明按地点分别接收，不要求全桌同时提交' in page
+    assert '参与标记不是轮次待办' in page
+    assert '尚待声明：' not in page
+    assert _session(client, sid) == before
+    with role(client, sid, 'investigator-3'):
+        assert client.get(f'/app/sessions/{sid}/keeper/arrivals').status_code == 403
+    with TestClient(create_app(client.app.state.settings)) as restarted:
+        assert poll(restarted, sid).json()['groups'] == data['groups']
+        assert _session(restarted, sid) == before
+
+
+def test_group_identity_does_not_merge_distinct_places_with_same_title_or_copy_scenario_truth() -> None:
+    sample = {'session_id': 's', 'keeper_id': 'k', 'state_version': 1, 'status': 'active',
+              'participants': [{'actor_id': 'a', 'display_name': '<img src=x>'}, {'actor_id': 'b', 'display_name': '林舟'}],
+              'current_scene': {'scene_id': 'one', 'title': '<script>前厅</script>'},
+              'investigator_scenes': {'b': {'scene_id': 'two', 'title': '<script>前厅</script>'}},
+              'scenario': {'scenes': [{'title': '绝密幕后地点', 'summary': '不能从模组真相补全地点'}]},
+              'player_turn_status': {'waiting_actor_ids': ['a', 'b']}}
+    data = keeper_arrivals_payload(sample)
+    assert len(data['groups']) == 2
+    assert data['groups'][0]['waiting_names'] == ['<img src=x>']
+    assert data['groups'][1]['waiting_names'] == ['林舟']
+    html = render_keeper_arrivals(sample)
+    assert '<script>前厅</script>' not in html and '<img src=x>' not in html
+    assert '&lt;script&gt;前厅&lt;/script&gt;' in html and '&lt;img src=x&gt;' in html
+    assert '绝密幕后地点' not in html and '不能从模组真相补全地点' not in html
+
+
+def test_group_members_can_change_without_relabeling_the_original_declaration_audience(client: TestClient) -> None:
+    sid = _start_session(client, participant_count=4)
+    _move(client, sid, ['investigator-1', 'investigator-3'], PUBLIC_ARCHIVE_ID)
+    before = _session(client, sid)
+    action = declare(client, sid, 'investigator-1', **player_declaration_audience(before, 'investigator-1'))
+    names = {p.actor_id: p.display_name for p in before.participants}
+    _move(client, sid, ['investigator-3'], PUBLIC_START_ID)
+    _move(client, sid, ['investigator-2'], PUBLIC_ARCHIVE_ID)
+    data = poll(client, sid).json()
+    assert data['groups'][0]['member_names'] == [names['investigator-1'], names['investigator-2']]
+    assert data['groups'][0]['action_ids'] == [action.action_id]
+    assert data['actions'][0]['audience'] == f"原在场分组：{names['investigator-1']}、{names['investigator-3']}"
+    assert names['investigator-2'] not in data['actions'][0]['audience']
+    saved = _session(client, sid)
+    source = next(a for a in saved.authoritative_actions if a.action_id == action.action_id)
+    assert source.visible_to == ['investigator-1', 'investigator-3']
+    with role(client, sid, 'investigator-2'):
+        assert action.action_id not in client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
+    assert _session(client, sid) == saved
+
+
+def test_grouped_chase_markers_exclude_withdrawn_or_unqualified_and_resolved_context() -> None:
+    sample = {'session_id': 's', 'keeper_id': 'k', 'state_version': 1, 'status': 'active',
+              'participants': [{'actor_id': c, 'display_name': c} for c in 'abcd'],
+              'current_scene': {'scene_id': 'one', 'title': '码头'},
+              'combat_context': {'status': 'resolved', 'participant_actor_ids': ['a']},
+              'chase_context': {'status': 'active', 'quarry_id': 'a', 'withdrawn_actor_ids': ['b'],
+                                'pursuers': [{'actor_id': 'b'}, {'actor_id': 'c', 'qualified': False}, {'actor_id': 'd'}]},
+              'player_turn_status': {'waiting_actor_ids': ['a', 'b', 'c', 'd']}}
+    data = keeper_arrivals_payload(sample)
+    assert data['waiting_names'] == list('abcd')
+    assert data['groups'][0]['waiting_names'] == list('abcd')
+    assert data['groups'][0]['chase_names'] == ['a', 'd']
+    assert data['groups'][0]['combat_names'] == []
+    sample['chase_context']['status'] = 'resolved'
+    assert keeper_arrivals_payload(sample)['groups'][0]['chase_names'] == []
+
+
+@pytest.mark.parametrize('scope', ['kp_only', 'hidden_clue', 'system_internal', 'shared_clue', 'unknown'])
+def test_restricted_or_legacy_scopes_are_never_captioned_as_public(scope: str) -> None:
+    sample = {'session_id': 's', 'keeper_id': 'k', 'state_version': 1, 'status': 'active',
+              'player_turn_status': {'pending_actions': [
+                  {'action_id': 'a', 'actor_id': 'p', 'text': '仅作存档兼容读取', 'visibility_scope': scope}]}}
+    assert '全桌可见' not in keeper_arrivals_payload(sample)['actions'][0]['audience']
 
 
 @pytest.mark.parametrize('status,copy', [
@@ -199,7 +320,7 @@ def test_non_active_inbox_does_not_request_new_declarations(status: str, copy: s
     assert ('id="keeper-arrivals-pause" disabled' in html) == (status == 'completed')
 
 
-@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation', 'completed', 'completed_transition', 'paused_status'])
+@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'groups', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation', 'completed', 'completed_transition', 'paused_status'])
 def test_shipped_keeper_arrival_script(scenario: str) -> None:
     node = shutil.which('node')
     if node is None:

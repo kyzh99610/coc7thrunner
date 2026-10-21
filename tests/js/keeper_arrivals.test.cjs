@@ -28,6 +28,8 @@ document.createElement = () => new Element();
 const jobs = new Map(); let nextId = 0, calls = 0, deferred = false, release = null;
 const requests = [];
 const body = (version=2) => ({session_id:'s1',keeper_id:'k1',state_version:version,read_only:true,changed:true,status:'active',
+  groups:[{location:'码头',member_names:['林舟','周岚'],waiting_names:['周岚'],absent_names:[],
+    combat_names:[],chase_names:[],action_ids:['a1'],pending_count:1}],
   pending_count:1,waiting_names:['周岚'],actions:[{action_id:'a1',actor_name:'林舟',location:'码头',audience:'仅本人和 Keeper',
     stage:'待 Keeper 裁定',text:'<script>不应执行</script>'}]});
 let data = body(), code = 200, fail = false;
@@ -49,25 +51,28 @@ if(scenario==='completed') {
   const event=submitEvent();await document.fire('submit',event);assert(!event.defaultPrevented);
 } else if(scenario==='completed_transition') {
   data=body();data.status='completed';data.waiting_names=[];data.actions=[];data.pending_count=0;
+  data.groups[0].waiting_names=[];data.groups[0].action_ids=[];data.groups[0].pending_count=0;
   await check();assert(status().includes('本局已结束'));assert(status().includes('原输入仍在'));
   assert.equal(jobs.size,0);const count=calls;await check();assert.equal(calls,count);
-  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚无普通声明'));
   const event=submitEvent();await document.fire('submit',event);assert(event.defaultPrevented);
   assert.equal(text.value,'未提交的私密裁定');assert.equal(versionInput.value,'1');
   await window.fire('pagehide');await window.fire('pageshow',{persisted:true});assert.equal(calls,count);
 } else if(scenario==='paused_status') {
-  data=body();data.status='paused';data.waiting_names=[];
+  data=body();data.status='paused';data.waiting_names=[];data.groups[0].waiting_names=[];
   await check();assert(status().includes('本局已暂停'));
-  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+  assert(!nodes['keeper-arrivals-waiting'].textContent.includes('尚无普通声明'));
   data={session_id:'s1',keeper_id:'k1',state_version:2,read_only:true,changed:false};
   await check();assert(status().includes('本局已暂停'));
   data=body(3);await check();assert(status().includes('新进展'));
-  assert(nodes['keeper-arrivals-waiting'].textContent.includes('尚待声明'));
+  assert(nodes['keeper-arrivals-waiting'].textContent.includes('尚无普通声明'));
 } else if(scenario==='updates') {
   await check();
   assert.equal(text.value,'未提交的私密裁定');assert.equal(text.selectionStart,4);assert.equal(document.activeElement,text);
   assert.equal(versionInput.value,'1');assert(status().includes('旧版本'));
-  const card=nodes['keeper-arrivals-items'].children[0];
+  const group=nodes['keeper-arrivals-items'].children[0];
+  assert.equal(group.children[0].textContent,'码头 · 待裁定 1 条');
+  const card=group.children[3];
   assert.equal(card.children[2].textContent,'<script>不应执行</script>');
   assert.equal(card.children[3].href,'/app/sessions/s1/keeper#keeper-manual-narration');
   assert.equal(card.children[3].target,'_blank');assert.equal(card.children[3].rel,'noopener noreferrer');
@@ -79,10 +84,28 @@ if(scenario==='completed') {
   const event=submitEvent();await document.fire('submit',event);assert(event.defaultPrevented);assert.equal(text.value,'未提交的私密裁定');
 } else if(scenario==='invalid') {
   for(const mutate of [d=>d.session_id='wrong',d=>d.keeper_id='wrong',d=>d.read_only=false,
-    d=>d.actions[0].text={},d=>d.state_version=0,d=>d.changed='true',d=>d.waiting_names=[{},{}]]) {
+    d=>d.actions[0].text={},d=>d.state_version=0,d=>d.changed='true',d=>d.waiting_names=[{},{}],
+    d=>d.groups[0].action_ids=['a1','a1'],d=>d.groups[0].action_ids=['foreign'],
+    d=>d.groups[0].member_names=[{}],d=>d.groups[0].pending_count=0,d=>d.groups=[],
+    d=>d.groups[0].action_ids=[],d=>d.groups[0].location={},d=>d.groups[0].chase_names='林舟']) {
     data=body();mutate(data);await check();assert.equal(nodes['keeper-arrivals-items'].children.length,0);
     assert.equal(versionInput.value,'1');assert.equal(text.value,'未提交的私密裁定');
   }
+} else if(scenario==='groups') {
+  data=body();data.groups[0].combat_names=['周岚'];data.groups[0].waiting_names=[];
+  data.groups.push({location:'私人档案室',member_names:['许宁','赵秋'],waiting_names:['许宁'],absent_names:['赵秋'],
+    combat_names:[],chase_names:['许宁'],action_ids:[],pending_count:0});
+  await check();
+  const groups=nodes['keeper-arrivals-items'].children;
+  assert.equal(groups.length,2);assert.equal(groups[0].children[0].textContent,'码头 · 待裁定 1 条');
+  assert.equal(groups[0].children[2].textContent,'战斗参与：周岚');
+  assert.equal(groups[1].children[0].textContent,'私人档案室 · 待裁定 0 条');
+  assert.equal(groups[1].children[2].textContent,'尚无普通声明：许宁');
+  assert.equal(groups[1].children[3].textContent,'暂时缺席：赵秋');
+  assert.equal(groups[1].children[4].textContent,'追逐参与：许宁');
+  assert.equal(text.value,'未提交的私密裁定');assert.equal(versionInput.value,'1');
+  const previous=groups;data=body(3);data.groups[0].action_ids=[];
+  await check();assert.equal(nodes['keeper-arrivals-items'].children,previous);
 } else if(scenario==='lifecycle') {
   document.hidden=true;await document.fire('visibilitychange');await check();assert.equal(calls,0);
   document.hidden=false;data=body(1);await document.fire('visibilitychange');assert.equal(calls,1);

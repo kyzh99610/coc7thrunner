@@ -5,6 +5,53 @@ from typing import Any, Mapping
 from urllib.parse import quote
 
 
+def _arrival_groups(snapshot: Mapping[str, Any], actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    turn = snapshot.get("player_turn_status") or {}
+    waiting = set(turn.get("waiting_actor_ids") or []) if snapshot["status"] == "active" else set()
+    attendance = snapshot.get("participant_attendance") or {}
+    combat = snapshot.get("combat_context") or {}
+    combatants: set[str] = set()
+    if combat and combat.get("status", "active") == "active":
+        combatants = set(combat.get("participant_actor_ids") or [])
+        combatants.update(entry["actor_id"] for entry in combat.get("turn_order") or [])
+    chase = snapshot.get("chase_context") or {}
+    chasing: set[str] = set()
+    if chase.get("status") in {"setup", "active", "awaiting_keeper_resolution"}:
+        chasing = {p["actor_id"] for p in chase.get("pursuers") or [] if p.get("qualified", True)}
+        if chase.get("quarry_id"):
+            chasing.add(chase["quarry_id"])
+        chasing.difference_update(chase.get("withdrawn_actor_ids") or [])
+    participants = {p["actor_id"]: p for p in snapshot.get("participants") or []}
+    pending = turn.get("pending_actions") or []
+    shown = {action["action_id"] for action in actions}
+    actor_ids = dict.fromkeys([*participants, *(action["actor_id"] for action in pending)])
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for actor in actor_ids:
+        scene = (snapshot.get("investigator_scenes") or {}).get(actor) or snapshot.get("current_scene") or {}
+        location = scene.get("title") or "地点待核对"
+        key = (scene.get("scene_id") or "", location)
+        group = groups.setdefault(key, {
+            "location": location, "member_names": [], "waiting_names": [], "absent_names": [],
+            "combat_names": [], "chase_names": [], "action_ids": [], "pending_count": 0,
+        })
+        name = participants.get(actor, {}).get("display_name") or actor
+        group["member_names"].append(name)
+        if (attendance.get(actor) or {}).get("status") == "absent":
+            group["absent_names"].append(name)
+        elif actor in waiting:
+            group["waiting_names"].append(name)
+        if actor in combatants:
+            group["combat_names"].append(name)
+        if actor in chasing:
+            group["chase_names"].append(name)
+        for action in pending:
+            if action["actor_id"] == actor:
+                group["pending_count"] += 1
+                if action["action_id"] in shown:
+                    group["action_ids"].append(action["action_id"])
+    return list(groups.values())
+
+
 def keeper_arrivals_payload(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """Read-only presentation of the existing turn inspector, not a second action queue."""
     turn = snapshot.get("player_turn_status") or {}
@@ -17,10 +64,16 @@ def keeper_arrivals_payload(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         actor = action["actor_id"]
         scene = (snapshot.get("investigator_scenes") or {}).get(actor) or snapshot.get("current_scene") or {}
         scope = action["visibility_scope"]
+        audience = {"investigator_private": "仅本人和 Keeper", "public": "全桌可见",
+                    "kp_only": "仅 Keeper 可见", "hidden_clue": "隐藏信息", "system_internal": "内部信息",
+                    "shared_clue": "共享线索范围"}.get(scope, "可见范围待核对")
+        if scope == "shared_subset":
+            witnesses = "、".join(names.get(witness, witness) for witness in action.get("visible_to") or [])
+            audience = "原在场分组：" + (witnesses or "原接收人待核对")
         actions.append({
             "action_id": action["action_id"], "actor_name": names.get(actor, actor), "text": action["text"],
             "location": scene.get("title") or "地点待核对",
-            "audience": "仅本人和 Keeper" if scope == "investigator_private" else "原在场分组" if scope == "shared_subset" else "全桌可见",
+            "audience": audience,
             "stage": "草稿待审" if action["action_id"] in drafts else "等待执行检定" if action["action_id"] in checks
             else "已检定，待裁定后果" if action["action_id"] in rolled else "待 Keeper 裁定",
         })
@@ -29,6 +82,7 @@ def keeper_arrivals_payload(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         "state_version": snapshot["state_version"], "read_only": True,
         "status": snapshot["status"], "actions": actions,
         "pending_count": len(turn.get("pending_actions") or []),
+        "groups": _arrival_groups(snapshot, actions),
         "waiting_names": [names.get(actor, actor) for actor in turn.get("waiting_actor_ids") or []]
         if snapshot["status"] == "active" else [],
     }
@@ -42,13 +96,25 @@ def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
         "completed": "本局已结束，不再接收或等待新声明。可查看结局、回顾或处理幕间事项。",
     }.get(data["status"], "正在接收调查员声明；不会刷新正在填写的裁定。")
     disabled = " disabled" if data["status"] == "completed" else ""
-    waiting_copy = "尚待声明：" + ('、'.join(data['waiting_names']) or '无') if data["status"] == "active" else "当前阶段不等待新声明。"
+    waiting_copy = "尚无普通声明：" + ('、'.join(data['waiting_names']) or '无') if data["status"] == "active" else "当前阶段不等待新声明。"
     root = f'/app/sessions/{quote(data["session_id"], safe="")}/keeper'
-    cards = ''.join(
-        f'<article class="list-card"><h3>{escape(item["actor_name"])} · {escape(item["stage"])}</h3>'
+    cards = {item["action_id"]: (
+        f'<article class="list-card"><h4>{escape(item["actor_name"])} · {escape(item["stage"])}</h4>'
         f'<p>{escape(item["location"])} · {escape(item["audience"])}</p>'
-        f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(item["text"])}</p></article>'
-        for item in data["actions"]
+        f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(item["text"])}</p>'
+        f'<a class="button-link secondary" href="{root}{"#keeper-draft-review" if item["stage"] == "草稿待审" else "#keeper-manual-narration"}" '
+        'target="_blank" rel="noopener noreferrer">在新页核对这条声明</a></article>'
+    ) for item in data["actions"]}
+    groups = ''.join(
+        f'<section class="list-card"><h3>{escape(group["location"])} · 待裁定 {group["pending_count"]} 条</h3>'
+        f'<p>本组：{escape("、".join(group["member_names"]))}</p>'
+        + ''.join(f'<p class="helper">{label}：{escape("、".join(group[key]))}</p>'
+                  for key, label in (("waiting_names", "尚无普通声明"), ("absent_names", "暂时缺席"),
+                                     ("combat_names", "战斗参与"), ("chase_names", "追逐参与")) if group[key])
+        + ''.join(cards[action_id] for action_id in group["action_ids"])
+        + ('<p class="empty">本组当前没有待裁定声明。</p>' if not group["pending_count"] else '')
+        + '</section>'
+        for group in data["groups"]
     ) or '<p class="empty">当前没有待裁定声明。</p>'
     return f'''<section id="keeper-arrivals" class="surface" data-session="{escape(data['session_id'], quote=True)}"
         data-keeper="{escape(data['keeper_id'], quote=True)}" data-version="{data['state_version']}" data-status="{escape(data['status'], quote=True)}">
@@ -56,12 +122,13 @@ def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
       <p id="keeper-arrivals-status" role="status" aria-live="polite">{lifecycle_copy}</p>
       <p id="keeper-arrivals-count">待裁定声明：{data['pending_count']}</p>
       <p id="keeper-arrivals-waiting">{escape(waiting_copy)}</p>
+      <p class="helper">普通声明按地点分别接收，不要求全桌同时提交。战斗 / 追逐参与标记不是轮次待办；是否轮到行动、已经行动或仍需回应，请核对当前冲突指引与对应控件。</p>
       <div class="toolbar"><button type="button" class="button-button secondary" id="keeper-arrivals-check"{disabled}>检查新行动</button>
         <button type="button" class="button-button secondary" id="keeper-arrivals-pause"{disabled}>暂停接收</button>
         <a class="button-link secondary" id="keeper-arrivals-open" href="{root}#keeper-manual-narration"
           target="_blank" rel="noopener noreferrer">在新页核对并处理（保留本页输入）</a></div>
       <p class="helper">这里只接收消息，不更新本页表单版本、来源选择或确认勾选。桌面变化后，请在新页核对最新操作；原文字仍留在本页，可自行复制，不会自动填入或提交。</p>
-      <div id="keeper-arrivals-items" class="card-list" style="max-height:26rem;overflow:auto">{cards}</div>
+      <div id="keeper-arrivals-items" class="card-list" style="max-height:26rem;overflow:auto">{groups}</div>
       <noscript>未启用脚本；刷新前请先保留未提交文字，或在新页打开最新主持台。</noscript>
     </section>'''
 
@@ -109,11 +176,11 @@ KEEPER_ARRIVALS_SCRIPT = r"""
         !Array.isArray(data.waiting_names) || data.waiting_names.length > 4 ||
         data.waiting_names.some(name => typeof name !== "string" || name.length > 120) ||
         !["planned", "active", "paused", "completed"].includes(data.status)) throw new Error("invalid inbox");
-    const cards = data.actions.map(item => {
+    const cards = new Map(data.actions.map(item => {
       if (["action_id", "actor_name", "location", "audience", "stage", "text"].some(key =>
         typeof item[key] !== "string" || item[key].length > 4000)) throw new Error("invalid declaration");
       const card = document.createElement("article"); card.className = "list-card";
-      const heading = document.createElement("h3"); heading.textContent = item.actor_name + " · " + item.stage;
+      const heading = document.createElement("h4"); heading.textContent = item.actor_name + " · " + item.stage;
       const caption = document.createElement("p"); caption.textContent = item.location + " · " + item.audience;
       const text = document.createElement("p"); text.textContent = item.text;
       text.style.whiteSpace = "pre-wrap"; text.style.overflowWrap = "anywhere";
@@ -121,14 +188,43 @@ KEEPER_ARRIVALS_SCRIPT = r"""
       link.textContent = "在新页核对这条声明";
       link.href = base + (item.stage === "草稿待审" ? "#keeper-draft-review" : "#keeper-manual-narration");
       link.target = "_blank"; link.rel = "noopener noreferrer";
-      card.append(heading, caption, text, link); return card;
+      card.append(heading, caption, text, link); return [item.action_id, card];
+    }));
+    const seen = new Set(); let pendingCount = 0;
+    if (cards.size !== data.actions.length || !Array.isArray(data.groups) || data.groups.length > 20) throw new Error("invalid groups");
+    const groups = data.groups.map(group => {
+      if (typeof group.location !== "string" || group.location.length > 4000 ||
+          !Number.isSafeInteger(group.pending_count) || group.pending_count < 0 ||
+          ["member_names", "waiting_names", "absent_names", "combat_names", "chase_names"].some(key =>
+            !Array.isArray(group[key]) || group[key].length > 20 ||
+            group[key].some(name => typeof name !== "string" || name.length > 120)) ||
+          !Array.isArray(group.action_ids) || group.action_ids.length > 20 ||
+          group.pending_count < group.action_ids.length) throw new Error("invalid group");
+      const section = document.createElement("section"); section.className = "list-card";
+      const heading = document.createElement("h3"); heading.textContent = group.location + " · 待裁定 " + group.pending_count + " 条";
+      const members = document.createElement("p"); members.textContent = "本组：" + group.member_names.join("、");
+      section.append(heading, members);
+      for (const [key, label] of [["waiting_names", "尚无普通声明"], ["absent_names", "暂时缺席"],
+          ["combat_names", "战斗参与"], ["chase_names", "追逐参与"]]) {
+        if (group[key].length) { const text = document.createElement("p"); text.className = "helper";
+          text.textContent = label + "：" + group[key].join("、"); section.append(text); }
+      }
+      for (const id of group.action_ids) {
+        if (!cards.has(id) || seen.has(id)) throw new Error("invalid action group");
+        seen.add(id); section.append(cards.get(id));
+      }
+      if (!group.pending_count) { const empty = document.createElement("p");
+        empty.textContent = "本组当前没有待裁定声明。"; section.append(empty); }
+      pendingCount += group.pending_count;
+      return section;
     });
-    if (!cards.length) { const empty = document.createElement("p"); empty.textContent = "当前没有待裁定声明。"; cards.push(empty); }
-    items.replaceChildren(...cards);
+    if (seen.size !== cards.size || pendingCount !== data.pending_count) throw new Error("incomplete groups");
+    if (!groups.length) { const empty = document.createElement("p"); empty.textContent = "当前没有待裁定声明。"; groups.push(empty); }
+    items.replaceChildren(...groups);
     document.getElementById("keeper-arrivals-count").textContent = "待裁定声明：" + data.pending_count;
     sessionStatus = data.status;
     document.getElementById("keeper-arrivals-waiting").textContent = sessionStatus === "active"
-      ? "尚待声明：" + (data.waiting_names.join("、") || "无") : "当前阶段不等待新声明。";
+      ? "尚无普通声明：" + (data.waiting_names.join("、") || "无") : "当前阶段不等待新声明。";
     if (finished()) { check.disabled = true; pause.disabled = true; }
   }
   async function poll() {
