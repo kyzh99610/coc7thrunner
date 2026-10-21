@@ -5,6 +5,7 @@ from html import escape
 from urllib.parse import quote, urlencode
 
 from coc_runner.application.session_autosaves import AutosavePage, AutosavePreview
+from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance
 from coc_runner.domain.models import ReviewStatus
 
 
@@ -98,6 +99,7 @@ def render_autosaves(
             <p>{escape(_saved_at(preview.summary.created_at))} · {escape(state.scenario.title)} · {status}</p>
             <p>历史地点：{escape(state.current_scene.title)}；时间线 {len(state.timeline)} 条；待审草稿 {pending} 条。</p>
             <h3>当时的调查员队伍</h3><ul>{people}</ul>
+            {_historical_conflict(preview)}
             <p>恢复的是这个时点的完整状态，包括角色资源、已知信息、分队、审查记录和待办。
               此后原团的新进展不会带入；原团及其全部历史仍保留。不会重新掷骰、重放已批准动作或调用 AI。</p>
             <p>这是另一条独立的历史副本，不是撤销原团，也不是在原团中跳过审查。待审草稿仍须由 Keeper 审查。
@@ -125,3 +127,15 @@ def render_autosaves(
         <div class="card-list">{cards or '<p>当前没有可显示的自动存档。</p>'}</div>{older}
       </section>
     """
+
+
+def _historical_conflict(preview: AutosavePreview) -> str:
+    guidance = keeper_conflict_guidance(preview.session.model_dump(mode="json"), include_paused=True)
+    if guidance is None:
+        return ""
+    return (
+        '<div class="feedback-panel" id="autosave-conflict-preview"><h3>历史冲突待办</h3>'
+        f'<p>{escape(guidance.phase)} · {escape(guidance.actor_name)} · {escape(guidance.focus_label)}</p>'
+        f'<p><strong>{escape(guidance.heading)}</strong></p><p>{escape(guidance.description)}</p>'
+        '<p>这里只预览所选历史时点，不是在当前团执行这些待办。暂停状态也会原样恢复，不会自动继续。</p></div>'
+    )

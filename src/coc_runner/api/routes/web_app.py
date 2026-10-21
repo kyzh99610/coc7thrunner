@@ -3,6 +3,7 @@ from __future__ import annotations
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
+from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.session_autosave import AutosaveRestoreRequest
@@ -19181,7 +19182,7 @@ def _render_keeper_combat_controls(
         """
     )
     return f"""
-      <article class="list-card">
+      <article id="keeper-combat-control" class="list-card">
         <div class="list-head">
           <h3>Combat Control</h3>
           <span class="tag warn">round {escape(str(combat_context.get('round_number') or '—'))}</span>
@@ -20252,6 +20253,11 @@ def _render_keeper_first_turn_human_surface(
         (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID
     )
     session_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
+    conflict_guidance = keeper_conflict_guidance(snapshot)
+    if conflict_guidance is not None:
+        current_phase = conflict_guidance.phase
+        focused_investigator_name = conflict_guidance.actor_name
+        current_keeper_task = conflict_guidance.heading
     unresolved_demo_clues = [
         clue
         for clue in (snapshot.get("scenario") or {}).get("clues") or []
@@ -20335,6 +20341,8 @@ def _render_keeper_first_turn_human_surface(
             <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
           </article>
         """
+    elif conflict_guidance is not None:
+        demo_turn_control = render_keeper_conflict_guidance(conflict_guidance)
     elif waiting_check_actions and not draftable_actions:
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
@@ -20511,7 +20519,7 @@ def _render_keeper_first_turn_human_surface(
           <article class="metric">
             <p class="metric-label">当前角色 / 调查员</p>
             <strong>{escape(focused_investigator_name)}</strong>
-            <span>{'战斗行动焦点' if current_actor_id else '当前调查员焦点'}</span>
+            <span>{escape(conflict_guidance.focus_label) if conflict_guidance else '战斗行动焦点' if current_actor_id else '当前调查员焦点'}</span>
           </article>
           <article class="metric">
             <p class="metric-label">当前主持人任务</p>
