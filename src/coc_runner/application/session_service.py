@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from coc_runner.domain.action_audience import draft_result_audience_expands
+from coc_runner.domain.clue_triggers import build_triggered_clue_effect, trigger_investigator_ids
 
 from coc_runner.domain.character_background import (
     BackgroundAmendmentRequest, BackgroundDossier, BackgroundRevision, CharacterBackground, amend_background,
@@ -32213,7 +32214,7 @@ class SessionService:
                 trigger_effects.clue_state_effects.append(
                     self._build_triggered_clue_effect(
                         clue=clue,
-                        actor_id=authoritative_action.actor_id,
+                        session=session, authoritative_action=authoritative_action,
                         status=trigger.status_on_discovery,
                         reveal_to_party=trigger.reveal_to.value == "party",
                         assign_to_actor=trigger.assign_to_actor,
@@ -32236,7 +32237,7 @@ class SessionService:
                 trigger_effects.clue_state_effects.append(
                     self._build_triggered_clue_effect(
                         clue=clue,
-                        actor_id=authoritative_action.actor_id,
+                        session=session, authoritative_action=authoritative_action,
                         status=trigger.fallback_status,
                         reveal_to_party=trigger.reveal_to.value == "party",
                         assign_to_actor=trigger.assign_to_actor,
@@ -32253,30 +32254,22 @@ class SessionService:
     def _build_triggered_clue_effect(
         *,
         clue: ScenarioClue,
-        actor_id: str,
+        session: SessionState,
+        authoritative_action: AuthoritativeAction,
         status: ClueProgressState,
         reveal_to_party: bool,
         assign_to_actor: bool,
         discovered_via: str,
         activate_fail_forward: bool = False,
     ) -> ClueStateEffect:
-        if reveal_to_party:
-            return ClueStateEffect(
-                clue_id=clue.clue_id,
-                status=status,
-                add_discovered_by=[actor_id],
-                add_owner_actor_ids=[actor_id] if assign_to_actor else [],
-                discovered_via=discovered_via,
-                share_with_party=True,
-                activate_fail_forward=activate_fail_forward,
-            )
-        return ClueStateEffect(
-            clue_id=clue.clue_id,
-            status=status,
-            add_discovered_by=[actor_id],
-            add_owner_actor_ids=[actor_id] if assign_to_actor else [],
-            discovered_via=discovered_via,
-            private_to_actor_ids=[actor_id],
+        actors = trigger_investigator_ids(
+            actor_id=authoritative_action.actor_id, actor_type=authoritative_action.actor_type,
+            source_action_ids=extract_source_player_action_ids(authoritative_action.structured_action),
+            actions=session.authoritative_actions, investigator_ids=[person.actor_id for person in session.participants],
+        )
+        return build_triggered_clue_effect(
+            clue=clue, investigator_ids=actors, status=status, reveal_to_party=reveal_to_party,
+            assign_to_actor=assign_to_actor, discovered_via=discovered_via,
             activate_fail_forward=activate_fail_forward,
         )
 

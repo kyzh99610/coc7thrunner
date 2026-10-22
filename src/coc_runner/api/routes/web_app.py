@@ -707,6 +707,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "invalid-result-visibility": "请选择保留原接收范围、全桌公开或仅勾选调查员可见；状态没有改变。",
     "draft-audience-incompatible": "所选声明没有同时包含全部行动者的共同接收范围。请分别生成草稿，或明确选择扩大结果范围并在审阅时单独确认；状态没有改变。",
     "draft-audience-expansion-required": "批准会扩大原声明的接收范围。请核对正文与效果后单独确认跨组传达，或退回并重新准备保留原接收范围的草稿；状态没有改变。",
+    "clue-trigger-source-required": "自动线索无法确认来源调查员。请退回草稿并绑定原行动声明后重新准备，或由 Keeper 明确选择公开或定向发放线索；状态没有改变。",
     "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
     "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
     "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
@@ -1134,6 +1135,8 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "自动线索" in marker and "来源调查员" in marker:
+        return "clue-trigger-source-required"
     if "draft_audience_expansion_required" in marker or "扩大原声明接收范围" in marker:
         return "draft-audience-expansion-required"
     if "draft_audience_incompatible_sources" in marker:
@@ -25298,12 +25301,18 @@ def _render_investigator_turn_status(
           </article>
         """
     if latest_result is not None:
+        result_is_public = latest_result.get("visibility_scope") == VisibilityScope.PUBLIC.value
+        result_heading = "Keeper 已确认公开结果" if result_is_public else "Keeper 已确认限定范围结果"
+        result_help = (
+            "已批准的公开线索会出现在“你已知的信息”；现在可以声明下一轮行动。" if result_is_public
+            else "你可见的线索会出现在“你已知的信息”；限定范围结果不代表全桌都已知情。现在可以声明下一轮行动。"
+        )
         return f"""
           <article id="investigator-turn-status" class="investigator-first-turn-card">
             <p class="eyebrow">本轮回顾</p>
-            <h3>Keeper 已确认公开结果</h3>
+            <h3>{escape(result_heading)}</h3>
             <p>{escape(_excerpt(latest_result.get('text'), limit=260))}</p>
-            <p class="helper">已批准的公开线索会出现在“你已知的信息”；现在可以声明下一轮行动。</p>
+            <p class="helper">{escape(result_help)}</p>
           </article>
         """
     return """
