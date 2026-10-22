@@ -46,9 +46,10 @@ from coc_runner.domain.investigator_location import (
     investigator_movement_blocker,
 )
 from coc_runner.domain.scene_knowledge import (
-    KeeperSceneIntroductionRequest, extended_scene_knowledge, remember_scene_arrival, scene_disclosure_recipients,
+    KeeperSceneIntroductionRequest, extended_scene_knowledge, remember_scene_arrival,
+    scene_disclosure_recipients, plan_shared_scene_introductions,
 )
-from coc_runner.application.scene_knowledge import introduce_keeper_scene
+from coc_runner.application.scene_knowledge import append_scene_introduction, introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
@@ -6675,6 +6676,10 @@ class SessionService:
                 for actor_id in target_actor_ids
             ]
             approved = request.decision == KeeperClueShareDecision.APPROVE
+            scene_introductions = plan_shared_scene_introductions(
+                session, source_actor_id=source_actor_id, target_actor_ids=target_actor_ids,
+                scene_ids=request.scene_introduction_ids,
+            )
             if approved and any(
                 self._clue_visible_to_actor(clue, actor_id=actor_id)
                 for actor_id in target_actor_ids
@@ -6746,6 +6751,7 @@ class SessionService:
                     "target_actor_ids": target_actor_ids,
                     "keeper_note": request.keeper_note,
                     "visibility_changed": approved,
+                    **({"introduced_scene_ids": list(scene_introductions)} if scene_introductions else {}),
                     "approved_at_state_version": (
                         session.state_version + 1 if approved else None
                     ),
@@ -6788,6 +6794,13 @@ class SessionService:
                     "target_actor_ids": target_actor_ids,
                 },
             )
+            for scene_id, recipients in scene_introductions.items():
+                scene = next(item for item in session.scenario.scenes if item.scene_id == scene_id)
+                append_scene_introduction(
+                    self, session, scene, actor_ids=list(recipients), operator_id=request.operator_id,
+                    language=effective_language, current_time=current_time,
+                    clue_share_request_action_id=request_action.action_id,
+                )
             self._save_session(
                 session,
                 expected_version=expected_version,

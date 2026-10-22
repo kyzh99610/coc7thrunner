@@ -4947,6 +4947,27 @@ class KeeperClueShareDecisionRequest(BaseModel):
     keeper_note: str | None = Field(default=None, max_length=300)
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+    scene_introduction_ids: list[str] = Field(default_factory=list, max_length=12)
+    scene_introductions_confirmed: bool = Field(default=False, strict=True)
+
+    @field_validator("scene_introduction_ids")
+    @classmethod
+    def validate_scene_introduction_ids(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() or item != item.strip() or len(item) > 120 for item in value):
+            raise ValueError("clue_share_scene_introduction_invalid")
+        if len(value) != len(set(value)):
+            raise ValueError("clue_share_scene_introduction_duplicate")
+        return value
+
+    @model_validator(mode="after")
+    def validate_scene_introduction_confirmation(self) -> "KeeperClueShareDecisionRequest":
+        if bool(self.scene_introduction_ids) != self.scene_introductions_confirmed:
+            raise ValueError("clue_share_scene_introduction_confirmation_required")
+        if self.scene_introduction_ids and (
+            self.decision != KeeperClueShareDecision.APPROVE or self.expected_state_version is None
+        ):
+            raise ValueError("clue_share_scene_introduction_requires_current_approval")
+        return self
 
     @field_validator("keeper_note")
     @classmethod

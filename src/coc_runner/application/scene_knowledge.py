@@ -3,7 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from coc_runner.domain.models import ActorType, AuditActionType, EventType, SessionEvent, VisibilityScope
+from coc_runner.domain.models import (
+    ActorType, AuditActionType, EventType, LanguagePreference, ScenarioScene,
+    SessionEvent, SessionState, VisibilityScope,
+)
 from coc_runner.domain.scene_knowledge import (
     KeeperSceneIntroductionRequest, extended_scene_knowledge, is_scene_known_to_investigator,
 )
@@ -31,22 +34,35 @@ def introduce_keeper_scene(
     new_recipients = [actor for actor in request.actor_ids if not is_scene_known_to_investigator(scene, actor)]
     if not new_recipients:
         raise ValueError("所选调查员已经知道这份地点介绍，没有新内容需要发送。")
-    scene.known_to_actor_ids = extended_scene_knowledge(scene, tuple(new_recipients))
     now = datetime.now(timezone.utc)
-    event = SessionEvent(
-        event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
-        visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=new_recipients,
-        text=f"Keeper 向你介绍地点“{scene.title}”：{scene.summary}",
-        structured_payload={"type": "keeper_scene_introduction", "scene_id": scene.scene_id},
-        language_preference=language, is_authoritative=True, created_at=now,
-    )
-    session.timeline.append(event)
-    service._append_audit_log(
-        session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
-        subject_id=scene.scene_id, current_time=now,
-        details={"control_type": "keeper_scene_introduction", "actor_ids": new_recipients},
-    )
+    event = append_scene_introduction(service, session, scene, actor_ids=new_recipients,
+                                      operator_id=request.operator_id, language=language, current_time=now)
     session.state_version += 1
     session.updated_at = now
     service._save_session(session, expected_version=expected, reason="keeper_scene_introduction", language=language)
+    return event
+
+
+def append_scene_introduction(
+    service: SessionService, session: SessionState, scene: ScenarioScene, *, actor_ids: list[str],
+    operator_id: str, language: LanguagePreference, current_time: datetime,
+    clue_share_request_action_id: str | None = None,
+) -> SessionEvent:
+    """Append validated knowledge in the caller's single versioned save."""
+    scene.known_to_actor_ids = extended_scene_knowledge(scene, tuple(actor_ids))
+    event = SessionEvent(
+        event_type=EventType.MANUAL_ACTION, actor_id=operator_id, actor_type=ActorType.KEEPER,
+        visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=actor_ids,
+        text=f"Keeper 向你介绍地点“{scene.title}”：{scene.summary}",
+        structured_payload={"type": "keeper_scene_introduction", "scene_id": scene.scene_id,
+                            **({"clue_share_request_action_id": clue_share_request_action_id}
+                               if clue_share_request_action_id is not None else {})},
+        language_preference=language, is_authoritative=True, created_at=current_time,
+    )
+    session.timeline.append(event)
+    service._append_audit_log(
+        session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=operator_id,
+        subject_id=scene.scene_id, current_time=current_time,
+        details={"control_type": "keeper_scene_introduction", "actor_ids": actor_ids},
+    )
     return event

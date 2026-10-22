@@ -52,3 +52,28 @@ def remember_scene_arrival(session: SessionState, actor_ids: list[str], scene_id
                           if (placement := session.investigator_scenes.get(actor, session.current_scene)).title == scene.title
                           and placement.summary == scene.summary)
         scene.known_to_actor_ids = extended_scene_knowledge(scene, disclosed)
+
+
+def plan_shared_scene_introductions(
+    session: SessionState, *, source_actor_id: str, target_actor_ids: list[str], scene_ids: list[str],
+) -> dict[str, tuple[str, ...]]:
+    """An explicit handoff shares reviewed descriptions, not entry rights or hidden truth."""
+    if len(scene_ids) > 12 or len(scene_ids) != len(set(scene_ids)):
+        raise ValueError("clue_share_scene_introduction_invalid")
+    participants = {person.actor_id for person in session.participants}
+    if scene_ids and (source_actor_id not in participants or not target_actor_ids
+                      or not set(target_actor_ids) <= participants
+                      or len(target_actor_ids) != len(set(target_actor_ids))):
+        raise ValueError("clue_share_scene_introduction_invalid")
+    scenes = {scene.scene_id: scene for scene in session.scenario.scenes}
+    plan: dict[str, tuple[str, ...]] = {}
+    for scene_id in scene_ids:
+        scene = scenes.get(scene_id)
+        if (scene is None or scene.visibility_scope != VisibilityScope.PUBLIC
+                or not is_scene_known_to_investigator(scene, source_actor_id)):
+            raise ValueError("clue_share_scene_introduction_not_known")
+        recipients = tuple(actor for actor in target_actor_ids if not is_scene_known_to_investigator(scene, actor))
+        if not recipients:
+            raise ValueError("clue_share_scene_introduction_already_known")
+        plan[scene_id] = recipients
+    return plan

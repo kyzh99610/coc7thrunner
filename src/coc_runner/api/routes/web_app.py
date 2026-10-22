@@ -163,6 +163,7 @@ from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
 from coc_runner.api.web_scene_knowledge import render_keeper_scene_introductions
+from coc_runner.api.web_clue_share_scene import render_clue_share_scene_choices, scene_introduction_form_values
 from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.api.web_investigator_navigation import (
     investigator_href, render_investigator_sidebar,
@@ -741,6 +742,8 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "clue-share-target-visible": "至少一名目标已经能看到该线索；请刷新后重新选择。",
     "clue-share-not-active": "只有进行中的会话可以请求或裁定线索分享。",
     "clue-share-invalid": "线索分享请求不完整或无效，状态没有改变。",
+    "clue-share-scene-confirmation": "若需同时介绍地点，请选择地点并确认已审阅完整名称与描述；只分享线索时，两者均不勾选。没有保存本次决定。",
+    "clue-share-scene-invalid": "所选地点不能随本次线索分享介绍。请刷新核对分享者已知资料、接收人和当前版本；线索与地点均未改变。",
     "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持未达到要求且尚未选择孤注一掷的非大失败技能或属性检定。",
     "luck-spend-not-found": "未找到对应的失败检定回执，没有扣除幸运。",
     "luck-spend-wrong-actor": "这条失败检定不属于当前调查员，没有扣除幸运。",
@@ -1136,6 +1139,10 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "clue_share_scene_introduction_confirmation_required" in marker:
+        return "clue-share-scene-confirmation"
+    if "clue_share_scene_introduction" in marker:
+        return "clue-share-scene-invalid"
     if "rule_check_ambiguous_action" in marker or "duplicate_actor_action_in_round" in marker:
         return "declaration-ambiguous"
     if "自动线索" in marker and "来源调查员" in marker:
@@ -17934,11 +17941,17 @@ def _render_keeper_clue_share_controls(
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
               <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
-              <div class="inline-form-grid">
-                <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
-                <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝分享</button>
-              </div>
+              {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []))}
+              <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
             </form>
+            <details><summary>拒绝这次分享</summary>
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/clue-share-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision" class="form-stack">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{state_version}" />
+                <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" /></label>
+                <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝分享</button>
+              </form>
+            </details>
             """
             if session_active
             else '<p class="empty">会话当前不是进行中；请求保留，但不能裁定。</p>'
@@ -32721,6 +32734,7 @@ async def web_app_keeper_clue_share_decision(
                 decision=_normalize_form_text(form.get("decision")) or "",
                 keeper_note=_normalize_form_text(form.get("keeper_note")),
                 expected_state_version=keeper_prompt_version(form) if queue_query else _parse_optional_state_version(form.get("expected_state_version")),
+                **scene_introduction_form_values(form),
             ),
             clue_share_request_action_id=clue_share_request_action_id,
         )

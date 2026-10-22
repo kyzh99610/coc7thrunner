@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import Request
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
+from coc_runner.api.web_clue_share_scene import SCENE_FIELD_PREFIX, render_clue_share_scene_choices
 
 from coc_runner.domain.models import (
     INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
@@ -52,6 +53,8 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
             request.get("clue_title") or clue.get("title") or "待核对线索", request.get("share_note") or "没有附加说明。",
             outcome.get("decision") or "pending", action.get("created_at", ""),
             clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
+            source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
+            introduced_scene_ids=list(outcome.get("introduced_scene_ids") or []),
             search_notes=[outcome.get("keeper_note") or ""], updated_at=decision_action.get("created_at", ""))
     for record in snapshot.get("npc_conversations") or []:
         for share in record.get("shares", []):
@@ -86,6 +89,12 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
     }[kind]
     if kind == "clue_share":
         proof = '<h3>将交付的既有线索</h3>' + _paragraph(item.get("clue_text") or "来源线索不可用，请返回主持台核对。")
+        introductions = [event for event in snapshot.get("timeline") or []
+                         if (event.get("structured_payload") or {}).get("type") == "keeper_scene_introduction"
+                         and (event.get("structured_payload") or {}).get("scene_id") in item.get("introduced_scene_ids", [])
+                         and (event.get("structured_payload") or {}).get("clue_share_request_action_id") == item["collaboration_id"]]
+        if introductions:
+            proof += '<h3>本次一并介绍的地点（已保存原文）</h3>' + ''.join(_paragraph(event["text"]) for event in introductions)
     elif kind == "npc_share":
         copy = item["snapshot"]
         proof = '<h3>申请时的证言副本</h3>' + _paragraph(copy["text"])
@@ -111,7 +120,9 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         fields = (f'<label>最终摘要标题<input name="title" aria-label="最终摘要标题" maxlength="80" required value="{escape(title, quote=True)}" /></label>'
                   f'<label>最终交流文本<textarea name="text" aria-label="最终交流文本" maxlength="600" rows="4" required>{escape(item["source_text"])}</textarea></label>')
     consent = '<label><input type="checkbox" name="decision_confirmed" value="true" required />我已核对接收人和最终交付内容，确认本次决定</label>'
-    approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{consent}<button class="button-button" type="submit" name="decision" value="approve">批准本次交流</button></form>'
+    scenes = (render_clue_share_scene_choices(snapshot, source_actor_id=str(item.get("source_actor_id") or ""),
+              target_actor_ids=list(item.get("target_actor_ids") or [])) if kind == "clue_share" else '')
+    approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">批准本次交流</button></form>'
     reason = '<label>不批准原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
     reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不批准本次交流</button></form></details>'
     return detail + approve + reject
@@ -129,11 +140,15 @@ async def read_collaboration_queue_form(request: Request, kind: str) -> dict[str
         data.extend(chunk)
         if len(data) > 32 * 1024: raise ValueError("交流表单过长，尚未保存。")
     try:
-        pairs = parse_qsl(data.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=8)
+        pairs = parse_qsl(data.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=20 if kind == "clue_share" else 8)
     except (UnicodeError, ValueError) as exc:
         raise ValueError("交流表单编码或字段数量无效。") from exc
     limits = {"operator_id": 80, "expected_state_version": 12, "decision": 7, "decision_confirmed": 5}
     limits |= {"clue_share": {"keeper_note": 300}, "npc_share": {}, "notebook_share": {"title": 80, "text": 600, "reason": 400}}[kind]
+    if kind == "clue_share":
+        limits["scene_introductions_confirmed"] = 5
+        limits.update({key: 5 for key, _ in pairs if key.startswith(SCENE_FIELD_PREFIX)
+                       and 0 < len(key) - len(SCENE_FIELD_PREFIX) <= 120})
     if len({key for key, _ in pairs}) != len(pairs) or any(key not in limits or len(value) > limits[key] for key, value in pairs):
         raise ValueError("交流表单含重复、不支持的字段或过长文本。")
     form = dict(pairs)
