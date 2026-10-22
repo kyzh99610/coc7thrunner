@@ -160,8 +160,6 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
     submitted_actor_ids = tuple(
         dict.fromkeys(action.actor_id for action in source_actions)
     )
-    if len(submitted_actor_ids) != len(source_actions):
-        raise ConflictError("demo_play_loop_duplicate_actor_action_in_round")
     source_action_by_id = {action.action_id: action for action in source_actions}
     rule_check_receipts = tuple(
         action
@@ -321,12 +319,12 @@ def _require_fog_harbor_rule_check_open(
     batch = inspect_fog_harbor_demo_round(session)
     if batch.pending_draft:
         raise ConflictError("demo_play_loop_rule_check_waiting_for_keeper")
-    source_action = next(
-        (action for action in batch.source_actions if action.actor_id == actor_id),
-        None,
-    )
-    if source_action is None:
+    own_actions = [action for action in batch.source_actions if action.actor_id == actor_id]
+    if not own_actions:
         raise ConflictError("demo_play_loop_rule_check_requires_action")
+    if len(own_actions) != 1:
+        raise ConflictError("player_turn_rule_check_ambiguous_action")
+    source_action = own_actions[0]
     if any(
         receipt.structured_action.get("source_player_action_id") == source_action.action_id
         for receipt in batch.rule_check_receipts
@@ -413,6 +411,9 @@ def build_fog_harbor_demo_turn_draft(
                 if receipt.structured_action.get("source_player_action_id") in selected_ids
             ),
         )
+    # Old saves retain every declaration; automatic narration must not merge them.
+    if len({action.actor_id for action in batch.source_actions}) != len(batch.source_actions):
+        raise ConflictError("demo_play_loop_duplicate_actor_action_in_round")
     require_source_checks_finished(session, batch.source_action_ids)
     source_scene_ids = {
         investigator_scene(session, action.actor_id).scene_id

@@ -41,7 +41,7 @@ from coc_runner.application.clue_discovery_without_check import clue_discovery_w
 from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, is_keeper_declaration_author,
 )
-from coc_runner.api.web_player_declaration import render_declaration_withdrawal
+from coc_runner.api.web_player_declaration import render_declaration_withdrawal, render_pending_declaration_conflict
 from coc_runner.api.web_investigator_live import (
     investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
@@ -695,6 +695,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
     "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
     "rule-check-action-required": "请先声明本轮行动，再记录与该行动关联的技能或属性检定。",
+    "declaration-ambiguous": "同一调查员有多条待裁定声明。请先与 Keeper 核对并逐条处理；没有自动选择声明、合并结果或掷骰。",
     "rule-check-already-recorded": "本轮行动已经有一条规则检定回执，未重复掷骰。",
     "segment-completed": "已没有待生成的线索草稿；仍可继续自由行动，由 Keeper 使用正式叙事裁定，或选择并确认本局结局。",
     "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
@@ -1135,6 +1136,8 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "rule_check_ambiguous_action" in marker or "duplicate_actor_action_in_round" in marker:
+        return "declaration-ambiguous"
     if "自动线索" in marker and "来源调查员" in marker:
         return "clue-trigger-source-required"
     if "draft_audience_expansion_required" in marker or "扩大原声明接收范围" in marker:
@@ -1443,6 +1446,7 @@ def _player_turn_status_payload(
                 "action_id": action.action_id,
                 "actor_id": action.actor_id,
                 "text": action.text,
+                "created_at": action.created_at.isoformat(),
                 "visibility_scope": action.visibility_scope.value,
                 **({"visible_to": list(action.visible_to)} if viewer_id is None else {}),
                 **npc_conversation_reference_payload(action.structured_action),
@@ -14481,6 +14485,7 @@ def _render_keeper_narration_controls(
             <label class="checkbox-row keeper-pending-declaration">
               <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
               <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=220))}{receipt_copy}{draft_copy}
+              {('<span class="helper">提交时间：' + escape(str(action['created_at'])) + '</span>') if action.get('created_at') else ''}
               {render_npc_conversation_action_reference(action)}
               {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>
             </label>
@@ -14488,6 +14493,8 @@ def _render_keeper_narration_controls(
         )
     pending_actions_html = (
         "<fieldset><legend>待裁定调查员声明（可选）</legend>"
+        + ('<p class="helper">同一调查员有多条待裁定声明。请核对原文、时间与接收范围，逐条勾选裁定；未选声明继续保留，不默认采用最后一条。</p>'
+           if len({action.get("actor_id") for action in pending_actions}) < len(pending_actions) else '')
         + "".join(pending_action_controls)
         + "</fieldset>"
         if pending_action_controls
@@ -20328,6 +20335,7 @@ def _render_keeper_first_turn_human_surface(
     submitted_actor_ids = {
         str(action.get("actor_id") or "") for action in current_round_actions
     }
+    has_multiple_actor_declarations = len(submitted_actor_ids) < len(current_round_actions)
     waiting_investigators = [
         investigator
         for investigator in investigators
@@ -20452,10 +20460,12 @@ def _render_keeper_first_turn_human_surface(
                 action_item_parts.append(
                     '<li><label class="checkbox-line"><input type="checkbox" '
                     f'name="draft_source__{escape(source_action_id)}" value="true" '
-                    f'{"checked" if action_index == 0 else ""} /> '
+                    f'{"checked" if action_index == 0 and not has_multiple_actor_declarations else ""} /> '
                     f"<span><strong>{escape(display_name)}</strong>（{escape(actor_scene_label)}）："
                     f"{escape(_excerpt(action.get('text'), limit=150))}"
-                    f"</span></label>{rule_check_copy}</li>"
+                    f"</span></label>"
+                    + (('<span class="helper">提交时间：' + escape(str(action['created_at'])) + '</span>') if action.get('created_at') else '')
+                    + f"{rule_check_copy}</li>"
                 )
             action_items = "".join(action_item_parts)
             waiting_names = "、".join(
@@ -20467,7 +20477,7 @@ def _render_keeper_first_turn_human_surface(
                 for investigator in waiting_investigators
             )
             demo_turn_body = f"""
-              <p>本轮已有 {len(current_round_actions)}/{round_participant_count} 名调查员提交行动。</p>
+              <p>本轮已有 {len(submitted_actor_ids)}/{round_participant_count} 名调查员提交行动。{('共 ' + str(len(current_round_actions)) + ' 条声明，含同一调查员的多条待办。') if has_multiple_actor_declarations else ''}</p>
               {f'<p class="helper">等待指定检定：{escape(waiting_check_names)}。本次草稿不选择或收束这些声明。</p>' if waiting_check_names else ''}
               {
                   f'<p class="helper">尚未提交：{escape(waiting_names)}。Keeper 可以等待，也可以把他们视为本轮暂不行动并收束当前批次。</p>'
@@ -20479,7 +20489,7 @@ def _render_keeper_first_turn_human_surface(
                 <input type="hidden" name="select_draft_sources" value="true" />
                 <fieldset class="keeper-draft-source-picker">
                   <legend>选择本次裁定的行动</legend>
-                  <p class="helper">默认只选第一条。共同调查可多选；未选声明与检定仍保留待办，不会被本草稿结清。</p>
+                  <p class="helper">{'同一调查员有多条待裁定声明，不默认勾选。请明确选择一条后准备草稿，其余逐条处理。' if has_multiple_actor_declarations else '默认只选第一条。共同调查可多选；未选声明与检定仍保留待办，不会被本草稿结清。'}</p>
                   <ul class="meta-list">{action_items}</ul>
                 </fieldset>
                 <label>批准后的结果可见范围
@@ -24882,6 +24892,8 @@ def _fog_harbor_investigator_action_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    if (view.get("player_turn_status") or {}).get("own_pending_action_count", 0) > 1:
+        return "有多条待裁定声明，请先与 Keeper 核对并逐条处理；系统不会默认选最后一条。"
     if ((view.get("participant_attendance") or {}).get(viewer_id) or {}).get("status") == "absent":
         return "你当前暂时缺席，不能提交新的调查声明；请先让 Keeper 恢复你的在场状态。"
     scenario = view.get("scenario") or {}
@@ -24911,6 +24923,8 @@ def _fog_harbor_investigator_rule_check_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    if (view.get("player_turn_status") or {}).get("own_pending_action_count", 0) > 1:
+        return "有多条待裁定声明，普通检定不能猜选来源；请先与 Keeper 核对并逐条处理。"
     combat = view.get("combat_context") or {}
     if combat.get("status") == "active" and viewer_id in (combat.get("participant_actor_ids") or []):
         return "战斗中的调查或操作先声明意图，等 Keeper 在你的行动位核对。需要掷骰时使用“执行指定检定”；无需检定但需要时间时，由 Keeper 确认无骰操作并占用完整行动。不要自行重复掷骰。"
@@ -25036,6 +25050,9 @@ def _render_investigator_turn_status(
         return render_investigator_lifecycle_next_action(
             viewer_id=viewer_id, view=view, card_id="investigator-turn-status",
         )
+    conflict_html = render_pending_declaration_conflict(view, viewer_id)
+    if conflict_html:
+        return conflict_html
     events = [
         event
         for event in view.get("visible_events") or []
@@ -25145,18 +25162,37 @@ def _render_investigator_turn_status(
          )),
         None,
     )
-    latest_player_action_id = str(
-        ((latest_player or {}).get("structured_payload") or {}).get(
-            "authoritative_action_id"
-        )
-        or ""
-    )
-    if own_current_action is None and latest_player_action_id and any(
-        event.get("actor_id") == viewer_id
-        and (event.get("structured_payload") or {}).get("type") == PLAYER_DECLARATION_WITHDRAWAL
-        and (event.get("structured_payload") or {}).get("source_player_action_id") == latest_player_action_id
-        for event in events
-    ):
+    own_declaration_ids = {
+        str((event.get("structured_payload") or {}).get("authoritative_action_id") or "")
+        for event in events if event.get("event_type") == "player_action" and event.get("actor_id") == viewer_id
+        and (event.get("structured_payload") or {}).get("type") == "free_text_action"
+    } - {""}
+    latest_manual_resolution = None
+    latest_own_result = None
+    latest_withdrawal = None
+    # Choose the latest handling of any own declaration, not merely the last submitted one.
+    for event in reversed(events):
+        payload = event.get("structured_payload") or {}
+        if (event.get("actor_id") == viewer_id and payload.get("type") == PLAYER_DECLARATION_WITHDRAWAL
+                and payload.get("source_player_action_id") in own_declaration_ids):
+            latest_withdrawal = event
+            break
+        if not is_keeper_declaration_author(
+            actor_id=str(event.get("actor_id") or ""), actor_type=str(event.get("actor_type") or ""),
+        ) or not own_declaration_ids.intersection(extract_source_player_action_ids(payload)):
+            continue
+        if event.get("event_type") == "reviewed_action":
+            latest_own_result = latest_result = event
+            break
+        if (event.get("event_type") == "manual_action" and payload.get("resolves_player_actions") is True
+                and payload.get("type") in {
+                    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+                    KEEPER_NARRATION_ACTION_TYPE, KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+                }):
+            latest_own_result = latest_manual_resolution = event
+            break
+    if own_current_action is None and latest_withdrawal is not None:
         return """
           <article id="investigator-turn-status" class="investigator-first-turn-card">
             <p class="eyebrow">行动改口已记录</p><h3>声明已撤回，可以重新选择行动</h3>
@@ -25164,33 +25200,6 @@ def _render_investigator_turn_status(
             <a class="button-link secondary" href="#investigator-free-action">重新声明行动</a>
           </article>
         """
-    latest_manual_resolution = next(
-        (
-            event
-            for event in reversed(events)
-            if event.get("event_type") == "manual_action"
-            and is_keeper_declaration_author(
-                actor_id=str(event.get("actor_id") or ""), actor_type=str(event.get("actor_type") or ""),
-            )
-            and isinstance(event.get("structured_payload"), dict)
-            and (event.get("structured_payload") or {}).get("type")
-            in {
-                KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
-                KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-                KEEPER_NARRATION_ACTION_TYPE,
-                KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
-                KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
-                KEEPER_SCENE_TRANSITION_ACTION_TYPE,
-            }
-            and (event.get("structured_payload") or {}).get(
-                "resolves_player_actions"
-            )
-            is True
-            and latest_player_action_id
-            in extract_source_player_action_ids(event.get("structured_payload") or {})
-        ),
-        None,
-    )
     player_time = str((latest_player or {}).get("created_at") or "")
     result_time = str((latest_result or {}).get("created_at") or "")
     if is_fog_harbor and _fog_harbor_pending_round_draft(view):
@@ -25221,7 +25230,7 @@ def _render_investigator_turn_status(
     if (
         is_fog_harbor
         and teammate_current_actions
-        and latest_manual_resolution is None
+        and latest_own_result is None
     ):
         participant_by_id = _participant_map(
             [
@@ -25275,7 +25284,7 @@ def _render_investigator_turn_status(
     if (
         not is_fog_harbor
         and teammate_current_actions
-        and latest_manual_resolution is None
+        and latest_own_result is None
     ):
         participant_by_id = _participant_map(
             [
@@ -36047,9 +36056,11 @@ async def web_app_investigator_requested_check(
     form = await _read_form_payload(request)
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
-        _guard_player_turn_rule_check_write(request=request, session=session, actor_id=viewer_id,
-            expected_state_version=form.get("expected_state_version"), expected_demo_round_token=None,
-            expected_player_turn_token=None)
+        # The Keeper request names an exact source; do not infer one from actor order.
+        expected_version = _parse_optional_state_version(form.get("expected_state_version"))
+        if expected_version != session.state_version or session.status != SessionStatus.ACTIVE:
+            raise ConflictError("player_turn_stale_state")
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=expected_version)
         prompt = next((p for p in pending_check_prompts(session)
                        if p.action_id == form.get("check_prompt_action_id")
                        and p.structured_action["target_actor_id"] == viewer_id), None)
@@ -36061,7 +36072,7 @@ async def web_app_investigator_requested_check(
             _require_investigator_self_role(request, session_id, viewer_id)
         params = dict(actor_id=viewer_id, check_prompt_action_id=prompt.action_id,
                       source_player_action_id=payload["source_player_action_id"],
-                      expected_state_version=session.state_version,
+                      expected_state_version=expected_version,
                       bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
         if payload["check_kind"] == "skill":
             response = service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
