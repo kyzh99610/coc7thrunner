@@ -227,6 +227,7 @@ def test_investigator_result_label_does_not_claim_private_results_are_public(sco
     card = _render_investigator_turn_status({
         "session_status": "active", "visible_events": [{
             "event_type": "reviewed_action", "visibility_scope": scope, "text": RESULT,
+            "actor_id": "keeper-1", "actor_type": "keeper",
             "created_at": "2026-10-21T12:00:00Z",
         }],
     }, viewer_id="investigator-1")

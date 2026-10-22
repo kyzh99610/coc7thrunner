@@ -39,7 +39,7 @@ from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.application.clue_discovery_without_check import clue_discovery_without_check_block_reason
 from coc_runner.domain.player_declaration import (
-    PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest,
+    PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, is_keeper_declaration_author,
 )
 from coc_runner.api.web_player_declaration import render_declaration_withdrawal
 from coc_runner.api.web_investigator_live import (
@@ -13529,6 +13529,12 @@ def _render_draft_cards(
             for item in snapshot.get("participants", [])
             if isinstance(item, dict)
         }
+        investigator_action_notice = (
+            '<p class="helper investigator-draft-boundary">这是调查员自身行动草稿（'
+            + escape(participant_names.get(str(draft.get("actor_id")), "调查员"))
+            + '）；采纳只确认该调查员的行动，不会裁定或关闭真人调查员的声明。</p>'
+            if draft.get("actor_type") == "investigator" else ""
+        )
         result_audience = "全桌公开" if is_public_result else (
             "Keeper 与指定接收者：" + "、".join(
                 participant_names.get(str(actor_id), str(actor_id))
@@ -13572,6 +13578,7 @@ def _render_draft_cards(
                 + escape(str(draft.get('rationale_summary') or '请核对声明、规则回执与批准后的可见范围。')) + '</p></aside>')
                 if isinstance(structured_action, dict) and structured_action.get('type') == DEMO_DRAFT_ACTION_TYPE else ''}
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
+              {investigator_action_notice}
               <p class="draft-result-audience"><strong>批准后的正文可见范围：</strong>{escape(result_audience)}</p>
               {render_kp_review_workflow_boundary_copy_html()}
               <form class="keeper-review-form" data-draft-id="{escape(draft_id, quote=True)}" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
@@ -24817,6 +24824,9 @@ def _render_investigator_first_aid_form(
 def _is_fog_harbor_demo_outcome_event(event: dict[str, Any]) -> bool:
     return (
         event.get("event_type") == "reviewed_action"
+        and is_keeper_declaration_author(
+            actor_id=str(event.get("actor_id") or ""), actor_type=str(event.get("actor_type") or ""),
+        )
         and isinstance(event.get("structured_payload"), dict)
         and (event.get("structured_payload") or {}).get("type")
         == DEMO_DRAFT_ACTION_TYPE
@@ -24857,6 +24867,9 @@ def _fog_harbor_pending_round_draft(view: dict[str, Any]) -> bool:
     return any(
         isinstance(draft, dict)
         and draft.get("review_status") == "pending"
+        and is_keeper_declaration_author(
+            actor_id=str(draft.get("actor_id") or ""), actor_type=str(draft.get("actor_type") or ""),
+        )
         and isinstance(draft.get("structured_action"), dict)
         and (draft.get("structured_action") or {}).get("type")
         == DEMO_DRAFT_ACTION_TYPE
@@ -25126,7 +25139,10 @@ def _render_investigator_turn_status(
         None,
     )
     latest_result = next(
-        (event for event in reversed(events) if event.get("event_type") == "reviewed_action"),
+        (event for event in reversed(events) if event.get("event_type") == "reviewed_action"
+         and is_keeper_declaration_author(
+             actor_id=str(event.get("actor_id") or ""), actor_type=str(event.get("actor_type") or ""),
+         )),
         None,
     )
     latest_player_action_id = str(
@@ -25153,6 +25169,9 @@ def _render_investigator_turn_status(
             event
             for event in reversed(events)
             if event.get("event_type") == "manual_action"
+            and is_keeper_declaration_author(
+                actor_id=str(event.get("actor_id") or ""), actor_type=str(event.get("actor_type") or ""),
+            )
             and isinstance(event.get("structured_payload"), dict)
             and (event.get("structured_payload") or {}).get("type")
             in {

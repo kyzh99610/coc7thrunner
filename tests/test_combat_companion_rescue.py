@@ -326,7 +326,9 @@ def test_unknown_companion_cannot_be_moved(client: TestClient) -> None:
     assert service.repository.get(sid) == before
 
 
-def test_companion_pending_draft_cannot_be_bypassed_with_rescue(client: TestClient) -> None:
+@pytest.mark.parametrize('draft_actor_type', ['keeper', 'investigator'])
+def test_only_keeper_consequence_draft_blocks_companion_rescue(client: TestClient, draft_actor_type: str) -> None:
+    from coc_runner.application.player_turn_resolution import inspect_player_turn
     from coc_runner.domain.models import ActorType, DraftAction, VisibilityScope
 
     sid = _start(client)
@@ -339,7 +341,8 @@ def test_companion_pending_draft_cannot_be_bypassed_with_rescue(client: TestClie
     service = client.app.state.session_service
     state = service.repository.get(sid)
     state.draft_actions.append(DraftAction(
-        actor_id='investigator-2', actor_type=ActorType.INVESTIGATOR,
+        actor_id=state.keeper_id if draft_actor_type == 'keeper' else 'investigator-2',
+        actor_type=ActorType(draft_actor_type),
         visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=['investigator-2'],
         draft_text='仍待 Keeper 复核的结果',
         structured_action={'source_player_action_id': source_id},
@@ -348,11 +351,21 @@ def test_companion_pending_draft_cannot_be_bypassed_with_rescue(client: TestClie
     state.state_version += 1
     service.repository.save(state, reason='synthetic_pending_draft', expected_version=version)
     before = service.repository.get(sid)
-    with pytest.raises(ConflictError, match='待审草稿'):
+    if draft_actor_type == 'keeper':
+        with pytest.raises(ConflictError, match='待审草稿'):
+            service.withdraw_keeper_combat_investigator(sid, _rescue_request(
+                client, sid, source_player_action_ids=[source_id],
+            ))
+        assert service.repository.get(sid) == before
+    else:
+        assert source_id not in inspect_player_turn(before).pending_draft_source_ids
         service.withdraw_keeper_combat_investigator(sid, _rescue_request(
             client, sid, source_player_action_ids=[source_id],
         ))
-    assert service.repository.get(sid) == before
+        after = service.repository.get(sid)
+        assert investigator_scene(after, 'investigator-2').scene_id == EXIT
+        assert source_id not in inspect_player_turn(after).source_action_ids
+        assert after.draft_actions[-1].review_status == 'pending'
 
 
 def test_absent_rescuer_cannot_move_present_companion(client: TestClient) -> None:

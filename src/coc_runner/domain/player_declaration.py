@@ -11,6 +11,13 @@ if TYPE_CHECKING:
 PLAYER_DECLARATION_WITHDRAWAL = "player_declaration_withdrawal"
 
 
+def is_keeper_declaration_author(
+    *, actor_id: str, actor_type: str, keeper_id: str | None = None,
+) -> bool:
+    """Reference metadata is context, not authority over a human declaration."""
+    return actor_type == "keeper" and (keeper_id is None or actor_id == keeper_id)
+
+
 def declaration_attendance_block_reason(session: SessionState, actor_id: str) -> str | None:
     attendance = session.participant_attendance.get(actor_id)
     if attendance is not None and attendance.status == "absent":

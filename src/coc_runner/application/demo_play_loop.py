@@ -29,6 +29,7 @@ from coc_runner.application.source_check_workflow import require_source_checks_f
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.action_audience import default_draft_audience
 from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.player_declaration import is_keeper_declaration_author
 from coc_runner.domain.models import (
     ActionEffects,
     AuthoritativeAction,
@@ -143,6 +144,9 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
         reviewed
         for reviewed in session.reviewed_actions
         if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
+        and is_keeper_declaration_author(
+            actor_id=reviewed.actor_id, actor_type=reviewed.actor_type, keeper_id=session.keeper_id,
+        )
         and reviewed.final_structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
     ]
     resolved_source_ids = resolved_player_action_ids(session)
@@ -180,6 +184,9 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
     round_number = len(reviewed_outcomes) + 1
     pending_draft = any(
         draft.review_status == ReviewStatus.PENDING
+        and is_keeper_declaration_author(
+            actor_id=draft.actor_id, actor_type=draft.actor_type, keeper_id=session.keeper_id,
+        )
         and draft.structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
         and int(draft.structured_action.get("demo_round") or 0) == round_number
         for draft in session.draft_actions
@@ -418,6 +425,9 @@ def build_fog_harbor_demo_turn_draft(
         draft
         for draft in session.draft_actions
         if draft.structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
+        and is_keeper_declaration_author(
+            actor_id=draft.actor_id, actor_type=draft.actor_type, keeper_id=session.keeper_id,
+        )
         and int(draft.structured_action.get("demo_round") or 0) == round_number
     ]
     if any(draft.review_status == ReviewStatus.PENDING for draft in related_drafts):
