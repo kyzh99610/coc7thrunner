@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from coc_runner.domain.action_audience import draft_result_audience_expands
+from coc_runner.domain.models import ActionEffects, AuthoritativeAction, ScenarioClue
+
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
@@ -701,7 +704,9 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
     "invalid-action-selection": "请至少勾选一条本局尚未裁定的声明。若声明已处理，请刷新页面重新选择；状态没有改变。",
     "mixed-scene-selection": "这些声明来自不同地点。请先勾选同一地点的一组声明生成草稿，处理后再切换另一组；没有移动或裁定任何人。",
-    "invalid-result-visibility": "请选择全桌公开或仅勾选调查员可见；状态没有改变。",
+    "invalid-result-visibility": "请选择保留原接收范围、全桌公开或仅勾选调查员可见；状态没有改变。",
+    "draft-audience-incompatible": "所选声明没有同时包含全部行动者的共同接收范围。请分别生成草稿，或明确选择扩大结果范围并在审阅时单独确认；状态没有改变。",
+    "draft-audience-expansion-required": "批准会扩大原声明的接收范围。请核对正文与效果后单独确认跨组传达，或退回并重新准备保留原接收范围的草稿；状态没有改变。",
     "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
     "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
     "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
@@ -1129,6 +1134,10 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "draft_audience_expansion_required" in marker or "扩大原声明接收范围" in marker:
+        return "draft-audience-expansion-required"
+    if "draft_audience_incompatible_sources" in marker:
+        return "draft-audience-incompatible"
     if "rule_check_evidence_under_review" in marker:
         return "rule-check-under-review"
     if "rule_check_consequence_already_finalized" in marker:
@@ -13523,6 +13532,18 @@ def _render_draft_cards(
                 for actor_id in draft.get("visible_to", [])
             ) if draft.get("visible_to") else "仅 Keeper 可见"
         )
+        source_ids = set(extract_source_player_action_ids(structured_action or {}))
+        audience_sources = [AuthoritativeAction.model_validate(action)
+                            for action in snapshot.get("authoritative_actions") or []
+                            if action.get("action_id") in source_ids]
+        requires_audience_confirmation = draft_result_audience_expands(
+            audience_sources, result_scope=VisibilityScope(draft["visibility_scope"]),
+            result_visible_to=draft.get("visible_to") or [],
+            effects=ActionEffects.model_validate(draft.get("effects") or {}),
+            investigator_ids=list(participant_names),
+            clues=[ScenarioClue.model_validate(clue) for clue in (snapshot.get("scenario") or {}).get("clues", [])],
+        )
+        has_restricted_source = any(action.visibility_scope != VisibilityScope.PUBLIC for action in audience_sources)
         provenance = structured_action.get("ai_provenance") if isinstance(structured_action, dict) else None
         context_version = current_state_version
         if notebook_session is not None and isinstance(provenance, dict):
@@ -13589,6 +13610,11 @@ def _render_draft_cards(
                     )
                     else ""
                 }
+                {('<aside class="feedback-panel"><p>'
+                  + ('这份草稿的结果或效果会传给原声明接收范围以外的人。' if requires_audience_confirmation else '原声明有限定接收人，默认应保留这个范围；模组触发的实际效果也会在批准时检查。')
+                  + '请逐项核对，不要把私话或未审阅的检定上下文混入交付正文。</p>'
+                  '<label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" />'
+                  '我明确确认将审阅后的结果传给原接收范围以外的调查员；不自动转发原声明或检定摘录。</label></aside>') if requires_audience_confirmation or has_restricted_source else ''}
                 <label class="helper"><input type="checkbox" name="review_context_confirmed" value="true" required />
                   我已核对当前桌面、原草稿和批准后的可见范围。
                 </label>
@@ -20448,11 +20474,12 @@ def _render_keeper_first_turn_human_surface(
                 </fieldset>
                 <label>批准后的结果可见范围
                   <select name="draft_result_visibility">
+                    <option value="source">保留原声明的共同接收范围（默认）</option>
                     <option value="public">全桌公开</option>
                     <option value="shared_subset">仅勾选声明的调查员可见</option>
                   </select>
                 </label>
-                <p class="helper">接收人由所选声明确定。私密发现不会自动分享给队友或移动全队；之后可另行申请分享。</p>
+                <p class="helper">默认保留原声明的共同接收人，并包含所有行动者；不兼容的私密声明需分开处理。扩大到其他人须在审阅时单独确认；不会自动分享或移动全队。</p>
                 <button class="button-button secondary" type="submit">收束当前行动并准备待审草稿</button>
               </form>
               <p class="helper">deterministic、0 provider call；只裁定勾选的来源行动。公开线索须经 Keeper 批准；部分调查员的草稿不会移动全队。</p>
@@ -31122,6 +31149,7 @@ async def web_app_keeper_draft_review(
                 ),
                 final_text=final_text,
                 editor_notes=editor_notes,
+                audience_expansion_confirmed=form.get("audience_expansion_confirmed") == "true",
             ),
         )
         if demo_session:
@@ -31545,12 +31573,12 @@ async def web_app_keeper_demo_turn_draft(
         ) if form.get("select_draft_sources") == "true" or any(
             key.startswith("draft_source__") for key in form
         ) else None
-        result_visibility = form.get("draft_result_visibility", "public")
-        if result_visibility not in {"public", "shared_subset"}:
+        result_visibility = form.get("draft_result_visibility", "source")
+        if result_visibility not in {"source", "public", "shared_subset"}:
             raise ValueError("demo_play_loop_invalid_result_visibility")
         plan = build_fog_harbor_demo_turn_draft(
             session, source_action_ids=selected_sources,
-            visibility_scope=VisibilityScope(result_visibility),
+            visibility_scope=VisibilityScope(result_visibility) if result_visibility != "source" else None,
         )
         response = service.submit_kp_draft(
             session_id,

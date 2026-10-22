@@ -14,7 +14,7 @@ class Node {
 function form(id) {
   const node = new Node(); node.dataset.draftId = id;
   const fields = {};
-  for (const name of ['final_text', 'editor_notes', 'review_context_confirmed']) {
+  for (const name of ['final_text', 'editor_notes', 'review_context_confirmed', 'audience_expansion_confirmed']) {
     fields[name] = Object.assign(new Node(), {name, value: name === 'final_text' ? '原草稿' : '', checked: false});
     fields[name].defaultValue = fields[name].value;
   }
@@ -45,16 +45,36 @@ function submit(target, decision) { const e = event(target, decision); document.
 function unload() { const e = event(null); window.fire('beforeunload', e); return e; }
 if (scenario === 'restore') {
   a.field('review_context_confirmed').checked = true;
+  a.field('audience_expansion_confirmed').checked = true;
   copy.children['[data-review-copy-restore]'].fire('click');
   assert.equal(a.field('final_text').value, '未提交的修改');
   assert.equal(a.field('editor_notes').value, '未提交的说明');
   assert.equal(a.field('review_context_confirmed').checked, false);
+  assert.equal(a.field('audience_expansion_confirmed').checked, false);
   assert.equal(b.field('final_text').value, '原草稿');
   assert.equal(copy.dataset.restored, 'true');
   assert.equal(submit(a).defaultPrevented, true);
   a.field('review_context_confirmed').checked = true;
   assert.equal(submit(a).defaultPrevented, false);
   assert.equal(unload().defaultPrevented, false);
+} else if (scenario === 'audience') {
+  a.field('review_context_confirmed').checked = true;
+  a.field('audience_expansion_confirmed').checked = true;
+  a.field('final_text').value = '新的安全正文';
+  a.fire('input', {target:a.field('final_text')});
+  assert.equal(a.field('review_context_confirmed').checked, false);
+  assert.equal(a.field('audience_expansion_confirmed').checked, false);
+  a.field('audience_expansion_confirmed').checked = true;
+  a.fire('input', {target:a.field('audience_expansion_confirmed')});
+  assert.equal(a.field('audience_expansion_confirmed').checked, true);
+  assert.equal(a.field('review_context_confirmed').checked, false);
+  a.field('review_context_confirmed').checked = true;
+  a.fire('input', {target:a.field('review_context_confirmed')});
+  assert.equal(a.field('audience_expansion_confirmed').checked, true);
+  assert.equal(submit(a).defaultPrevented, false);
+  a.children['[data-review-reset]'].fire('click');
+  assert.equal(a.field('review_context_confirmed').checked, false);
+  assert.equal(a.field('audience_expansion_confirmed').checked, false);
 } else if (scenario === 'approve') {
   a.field('review_context_confirmed').checked = true;
   a.field('final_text').value = '修改后的正文';

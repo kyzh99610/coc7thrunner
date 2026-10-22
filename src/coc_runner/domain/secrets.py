@@ -420,6 +420,15 @@ def _sanitize_event_for_investigator(
         "final_structured_action",
         "learn_from_final",
         "review_summary",
+        "player_action_excerpt",
+        "player_action_excerpts",
+        "rule_check_receipts",
+        "effects",
+        "effect_contract_origin",
+        "applied_effects",
+        "applied_beat_transitions",
+        "execution_summary",
+        "applied_state_changes",
     ):
         sanitized_event.structured_payload.pop(key, None)
     rules_grounding_payload = sanitized_event.structured_payload.get("rules_grounding")

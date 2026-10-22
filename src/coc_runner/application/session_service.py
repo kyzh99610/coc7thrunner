@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+from coc_runner.domain.action_audience import draft_result_audience_expands
+
 from coc_runner.domain.character_background import (
     BackgroundAmendmentRequest, BackgroundDossier, BackgroundRevision, CharacterBackground, amend_background,
 )
@@ -31328,6 +31330,36 @@ class SessionService:
         ):
             raise ConflictError("原行动声明已由玩家撤回，不能再批准关联结果；请退回草稿并依据新声明裁定。")
 
+        source_ids = set(extract_source_player_action_ids(draft_action.structured_action))
+        source_ids.update(extract_source_player_action_ids(final_structured_action))
+        sources = [action for action in session.authoritative_actions if action.action_id in source_ids]
+        final_structured_action = dict(final_structured_action)
+        final_structured_action.pop("audience_expansion_confirmed", None)
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.REVIEWED_DRAFT,
+            actor_id=draft_action.actor_id, actor_type=draft_action.actor_type,
+            visibility_scope=draft_action.visibility_scope, visible_to=draft_action.visible_to,
+            text=final_text, structured_action=final_structured_action,
+            effects=final_effects, effect_contract_origin=final_effect_contract_origin,
+            rules_grounding=draft_action.rules_grounding, language_preference=effective_language,
+            created_at=current_time, draft_id=draft_action.draft_id,
+            review_summary=self._build_review_summary(draft_action.rules_grounding),
+        )
+        # Preview automatic module triggers too, before committing any review or effects.
+        disclosure_effects = self._expand_effects_with_triggers(
+            session=session, authoritative_action=authoritative_action,
+        )
+        expands_audience = draft_result_audience_expands(
+            sources, result_scope=draft_action.visibility_scope, result_visible_to=draft_action.visible_to,
+            effects=disclosure_effects, investigator_ids=[person.actor_id for person in session.participants],
+            clues=session.scenario.clues,
+        )
+        if expands_audience and not request.audience_expansion_confirmed:
+            raise ValueError("批准后的叙事或效果会扩大原声明接收范围；请单独明确确认跨组传达，或退回并准备保留原接收范围的草稿。")
+        if expands_audience:
+            final_structured_action["audience_expansion_confirmed"] = True
+        authoritative_action.structured_action = final_structured_action
+
         draft_action.review_status = review_status
         decision = ReviewDecision(
             decision=request.decision,
@@ -31354,23 +31386,7 @@ class SessionService:
             language_preference=effective_language,
             created_at=current_time,
         )
-        authoritative_action = self._build_authoritative_action(
-            source_type=AuthoritativeActionSource.REVIEWED_DRAFT,
-            actor_id=draft_action.actor_id,
-            actor_type=draft_action.actor_type,
-            visibility_scope=draft_action.visibility_scope,
-            visible_to=draft_action.visible_to,
-            text=final_text,
-            structured_action=final_structured_action,
-            effects=final_effects,
-            effect_contract_origin=final_effect_contract_origin,
-            rules_grounding=draft_action.rules_grounding,
-            language_preference=effective_language,
-            created_at=current_time,
-            draft_id=draft_action.draft_id,
-            review_id=reviewed_action.review_id,
-            review_summary=reviewed_action.review_summary,
-        )
+        authoritative_action.review_id = reviewed_action.review_id
         canonical_event = self._apply_authoritative_action(
             session=session,
             authoritative_action=authoritative_action,

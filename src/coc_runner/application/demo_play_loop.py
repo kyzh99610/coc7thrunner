@@ -27,6 +27,7 @@ from coc_runner.application.push_check_workflow import (
 from coc_runner.application.player_turn_resolution import inspect_player_turn, resolved_player_action_ids
 from coc_runner.application.source_check_workflow import require_source_checks_finished
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.action_audience import default_draft_audience
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     ActionEffects,
@@ -364,9 +365,9 @@ def build_fog_harbor_demo_turn_draft(
     session: SessionState,
     *,
     source_action_ids: tuple[str, ...] | None = None,
-    visibility_scope: VisibilityScope = VisibilityScope.PUBLIC,
+    visibility_scope: VisibilityScope | None = None,
 ) -> DemoTurnDraftPlan:
-    if visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
+    if visibility_scope is not None and visibility_scope not in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET}:
         raise ValueError("demo_play_loop_invalid_result_visibility")
     if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
         raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
@@ -426,12 +427,15 @@ def build_fog_harbor_demo_turn_draft(
     clue = next((clue for clue in session.scenario.clues if clue.clue_id == clue_id), None)
     source_actor_ids = batch.submitted_actor_ids
     source_action_ids = batch.source_action_ids
-    private_result = visibility_scope == VisibilityScope.SHARED_SUBSET
-    result_scope = (
-        VisibilityScope.INVESTIGATOR_PRIVATE
-        if private_result and len(source_actor_ids) == 1
-        else visibility_scope
-    )
+    if visibility_scope is None:
+        result_scope, result_visible_to = default_draft_audience(
+            batch.source_actions, [person.actor_id for person in session.participants],
+        )
+    else:
+        result_visible_to = list(source_actor_ids) if visibility_scope == VisibilityScope.SHARED_SUBSET else []
+        result_scope = (VisibilityScope.INVESTIGATOR_PRIVATE
+                        if result_visible_to and len(result_visible_to) == 1 else visibility_scope)
+    private_result = result_scope != VisibilityScope.PUBLIC
     review_notes = [
         "根据所选调查员声明整理的确定性叙事草稿；只有 Keeper 明确批准或编辑后，"
         "才会应用所列线索与场景效果。",
@@ -515,7 +519,7 @@ def build_fog_harbor_demo_turn_draft(
                 add_owner_actor_ids=list(source_actor_ids),
                 discovered_via=f"keeper_reviewed_demo_round_{round_number}",
                 share_with_party=not private_result,
-                private_to_actor_ids=list(source_actor_ids) if private_result else [],
+                private_to_actor_ids=result_visible_to if private_result else [],
             )
         ] if clue_id is not None else [],
         scene_transitions=[scene_transition] if scene_transition is not None else [],
@@ -572,7 +576,7 @@ def build_fog_harbor_demo_turn_draft(
             structured_action=structured_action,
             effects=effects,
             visibility_scope=result_scope,
-            visible_to=list(source_actor_ids) if private_result else [],
+            visible_to=result_visible_to,
             rationale_summary="\n".join(review_notes),
         ),
     )

@@ -11,6 +11,7 @@ from coc_runner.application.demo_play_loop import build_fog_harbor_demo_turn_dra
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.source_check_workflow import pending_check_source_ids
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.action_audience import default_draft_audience
 from coc_runner.domain.models import (
     CreateCheckpointRequest, DraftAction, InvestigatorSkillCheckRequest, KeeperCheckPromptCancelRequest,
     KeeperCheckPromptRequest, KeeperCombinedSkillCheckPromptCancelRequest, KeeperNarrationRequest,
@@ -60,8 +61,14 @@ def _cancel(client: TestClient, sid: str, prompt: str, kind: str) -> None:
 
 
 def _draft(client: TestClient, sid: str, sources: list[str]) -> DraftAction:
+    state = _state(client, sid)
+    scope, recipients = default_draft_audience(
+        [action for action in state.authoritative_actions if action.action_id in sources],
+        [person.actor_id for person in state.participants],
+    )
     draft = client.app.state.session_service.submit_kp_draft(sid, KPDraftRequest(
         draft_text='Keeper 待审结果，不应先于已经指定的检定。',
+        visibility_scope=scope, visible_to=recipients,
         expected_state_version=_state(client, sid).state_version,
         structured_action={'type': 'generic_supervised_outcome', 'source_player_action_ids': sources},
     )).draft_action

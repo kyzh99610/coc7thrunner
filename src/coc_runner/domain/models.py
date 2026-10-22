@@ -7307,6 +7307,7 @@ class ReviewDraftRequest(BaseModel):
     final_structured_action: dict[str, Any] | None = None
     final_effects: ActionEffects | None = None
     editor_notes: str | None = Field(default=None, max_length=1200)
+    audience_expansion_confirmed: bool = Field(default=False, strict=True)
     allow_stale_ai_provenance_override: bool = False
     stale_ai_override_reason: str | None = None
     learn_from_final: bool = True

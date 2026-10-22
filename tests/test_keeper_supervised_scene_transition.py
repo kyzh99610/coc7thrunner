@@ -758,12 +758,14 @@ def test_reviewed_scene_effect_requires_all_moving_sources_and_allows_explicit_e
     response = client.post(endpoint, json={
         "reviewer_id": KEEPER_ID, "decision": "approve",
         "expected_state_version": before["state_version"],
+        "audience_expansion_confirmed": True,
     })
     assert response.status_code == 409, response.text
     assert _get_snapshot(client, session_id) == before
     edited = client.post(endpoint, json={
         "reviewer_id": KEEPER_ID, "decision": "edit",
         "expected_state_version": before["state_version"],
+        "audience_expansion_confirmed": True,
         "final_text": "Keeper 确认两人的移动声明，全员前往档案室。",
         "final_structured_action": {
             **draft["structured_action"],

@@ -61,9 +61,11 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
     const output = form.querySelector('[data-review-status]');
     if (output) output.textContent = text;
   };
-  const clearConfirmation = form => {
+  const clearConfirmation = (form, preserveAudience = false) => {
     const checked = field(form, 'review_context_confirmed');
     if (checked) checked.checked = false;
+    const audience = field(form, 'audience_expansion_confirmed');
+    if (audience && !preserveAudience) audience.checked = false;
   };
   const block = event => {
     event.preventDefault();
@@ -71,7 +73,9 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
   };
   forms.forEach(form => {
     form.addEventListener('input', event => {
-      if (event.target.name !== 'review_context_confirmed') clearConfirmation(form);
+      if (event.target.name !== 'review_context_confirmed') {
+        clearConfirmation(form, event.target.name === 'audience_expansion_confirmed');
+      }
     });
     const reset = form.querySelector('[data-review-reset]');
     reset?.addEventListener('click', () => {

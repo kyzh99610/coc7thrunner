@@ -231,7 +231,7 @@ def test_non_demo_ui_also_requires_revision_and_preserves_failed_edit(client: Te
     assert service.snapshot_session(session_id) == before
 
 
-@pytest.mark.parametrize("scenario", ["restore", "approve", "other_edits", "navigation", "back", "canceled_navigation", "blocked_propagation"])
+@pytest.mark.parametrize("scenario", ["restore", "audience", "approve", "other_edits", "navigation", "back", "canceled_navigation", "blocked_propagation"])
 def test_shipped_review_script_behavior(scenario: str) -> None:
     node = shutil.which("node")
     if node is None:

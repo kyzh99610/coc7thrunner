@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Collection, Mapping, Sequence
+from typing import Mapping
+
+from coc_runner.domain.action_audience import expands_source_action_audience
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
@@ -74,25 +76,6 @@ def extract_source_player_action_ids(
             return normalized
     legacy_id = str(structured_action.get("source_player_action_id") or "").strip()
     return (legacy_id,) if legacy_id else ()
-
-
-def expands_source_action_audience(
-    sources: Sequence[AuthoritativeAction],
-    *,
-    result_scope: VisibilityScope,
-    result_visible_to: Collection[str],
-    investigator_ids: Collection[str],
-) -> bool:
-    result_recipients = (
-        set(investigator_ids)
-        if result_scope == VisibilityScope.PUBLIC
-        else set(result_visible_to)
-    )
-    return any(
-        source.visibility_scope != VisibilityScope.PUBLIC
-        and not result_recipients.issubset({source.actor_id, *source.visible_to})
-        for source in sources
-    )
 
 
 def action_resolved_player_action_ids(action: AuthoritativeAction) -> tuple[str, ...]:

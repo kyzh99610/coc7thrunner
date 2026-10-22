@@ -1165,11 +1165,9 @@ def test_review_metadata_is_filtered_from_investigator_view_after_high_risk_edit
     assert investigator_state["visible_authoritative_actions"] == []
     assert investigator_event["event_id"] == keeper_event["event_id"]
     assert investigator_event["text"] == edited_text
-    assert investigator_event["structured_payload"]["effects"]["clue_state_effects"][0]["status"] == "shared_with_party"
-    assert (
-        investigator_event["structured_payload"]["effects"]["clue_state_effects"][0]["discovered_via"]
-        == "keeper_revised_cellar_whisper"
-    )
+    assert "effects" not in investigator_event["structured_payload"]
+    assert "applied_effects" not in investigator_event["structured_payload"]
+    assert keeper_event["structured_payload"]["effects"]["clue_state_effects"][0]["status"] == "shared_with_party"
     assert "review_id" not in investigator_event["structured_payload"]
     assert "draft_id" not in investigator_event["structured_payload"]
     assert "review_status" not in investigator_event["structured_payload"]
