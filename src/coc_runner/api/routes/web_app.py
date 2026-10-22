@@ -31455,6 +31455,7 @@ def web_app_investigator_recap(
     session_id: str,
     viewer_id: str,
     page: int = Query(default=1, ge=1, le=999999),
+    q: str = Query(default="", max_length=120),
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     try:
@@ -31479,7 +31480,9 @@ def web_app_investigator_recap(
             eyebrow="调查员回顾 / Investigator Recap",
             title=f"{own['display_name']} 的调查回顾",
             summary="只整理你已获知的信息，不公开主持人手册或其他调查员的私人记录。",
-            actions=[("继续我的调查", workspace, ""), ("我的私人笔记", workspace + "#investigator-notebook", "ghost")],
+            actions=[("继续我的调查", workspace, ""),
+                     ("查找旧发言或裁定", workspace + "/recap#investigator-recap-history", "ghost"),
+                     ("我的私人笔记", workspace + "#investigator-notebook", "ghost")],
         )
         + _render_public_scenario_resolution(view.get("scenario_resolution"))
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
@@ -31487,7 +31490,7 @@ def web_app_investigator_recap(
         + render_investigator_clues(clues)
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
         + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
-        + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page)
+        + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page, query=q)
         + render_record_downloads(session_id, actor_id=viewer_id)
     )
     response = render_web_app_shell(

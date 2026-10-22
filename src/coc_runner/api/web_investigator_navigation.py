@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 
 def investigator_href(session_id: str, viewer_id: str) -> str:
@@ -88,10 +88,13 @@ def render_investigator_session_card(entry: dict[str, str]) -> str:
 
 
 def render_investigator_history(
-    *, session_id: str, viewer_id: str, view: dict[str, Any], page: int,
+    *, session_id: str, viewer_id: str, view: dict[str, Any], page: int, query: str = "",
 ) -> str:
+    query = query.strip()
+    needle = query.casefold()
     events = [event for event in reversed(view.get("visible_events") or [])
-              if event.get("is_authoritative") is True]
+              if event.get("is_authoritative") is True
+              and needle in str(event.get("text") or "").casefold()]
     page_size = 20
     page_count = max(1, (len(events) + page_size - 1) // page_size)
     selected_page = min(max(1, page), page_count)
@@ -102,10 +105,19 @@ def render_investigator_history(
         f'<p class="list-meta">{escape(str(event.get("created_at") or ""))} · '
         f'{"团队公开" if event.get("visibility_scope") == "public" else "已授权可见"}</p></article>'
         for event in items
-    ) or '<p class="empty">还没有可见记录；等待开场或主持人裁定。</p>'
+    )
+    if not cards:
+        message = "没有找到匹配的可见记录；可换个关键词，或清空搜索查看全部历史。" if query else "还没有可见记录；等待开场或主持人裁定。"
+        cards = f'<p class="empty" role="status">{message}</p>'
     recap = investigator_href(session_id, viewer_id) + "/recap"
+    clear = (
+        f'<a class="button-link ghost" href="{escape(recap, quote=True)}#investigator-recap-history">清空搜索，查看全部</a>'
+        if query else ""
+    )
     links = "".join(
-        f'<a class="button-link ghost" href="{escape(recap, quote=True)}?page={number}#investigator-recap-history">{label}</a>'
+        '<a class="button-link ghost" href="'
+        + escape(recap + "?" + urlencode({"page": number, **({"q": query} if query else {})}), quote=True)
+        + f'#investigator-recap-history">{label}</a>'
         for label, number, available in (
             ("较新的记录", selected_page - 1, selected_page > 1),
             ("较早的记录", selected_page + 1, selected_page < page_count),
@@ -115,7 +127,14 @@ def render_investigator_history(
       <section id="investigator-recap-history" class="surface">
         <div class="surface-header"><div><h2>我的可见历史</h2>
           <p>行动声明和骰点是已记录的尝试，不等同成功；以主持人确认的结果为准。未批准草稿不会进入此回顾。</p>
-        </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(events)} 条</span></div>
+        </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(events)} 条{"匹配记录" if query else ""}</span></div>
+        <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索我的可见历史">
+          <label for="investigator-history-query">查找旧发言或裁定</label>
+          <p class="helper" id="investigator-history-search-help">按正文搜索本局所有可见历史，而不只当前页；不会搜索未获知信息或未审草稿。</p>
+          <input id="investigator-history-query" name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
+                 placeholder="例如：钟楼、目击时间、侦查" aria-describedby="investigator-history-search-help">
+          <div class="toolbar"><button class="button-button" type="submit">查找记录</button>{clear}</div>
+        </form>
         <div class="card-list">{cards}</div><div class="toolbar">{links}</div>
       </section>
     """

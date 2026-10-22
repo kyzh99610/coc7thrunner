@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -142,7 +143,9 @@ def test_recap_has_complete_known_clues_and_scoped_history_without_drafts(role_c
     assert "未发现的公开证据" not in combined
     assert "第 1 / 3 页" in pages[0].text and "较早的记录" in pages[0].text
     assert "第 3 / 3 页" in pages[2].text and "较新的记录" in pages[2].text
-    assert "<form" not in combined
+    assert all(page.text.count('<form method="get"') == 1 for page in pages)
+    assert all('<button class="button-button" type="submit">查找记录</button>' in page.text for page in pages)
+    assert '<form method="post"' not in combined
     assert "行动声明和骰点是已记录的尝试，不等同成功" in combined
 
 
@@ -251,3 +254,114 @@ def test_all_lifecycle_states_have_only_accessible_player_recap_links(role_clien
     for href in _links(page.text):
         if href.startswith("/") and "/playtest/" not in href:
             assert players[0].get(href).status_code == 200, href
+
+
+def _history(html: str) -> str:
+    return html.split('<section id="investigator-recap-history"', 1)[1].split('</section>', 1)[0]
+
+
+def test_search_finds_older_history_across_all_pages_and_keeps_query_when_paging(role_clients) -> None:
+    keeper, players, _, _ = role_clients
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
+    before = keeper.app.state.session_service.snapshot_session(SESSION_ID)
+    exact = players[0].get(recap, params={"q": "  公开历史00  ", "page": 999999})
+    assert exact.status_code == 200
+    assert "第 1 / 1 页 · 1 条匹配记录" in exact.text
+    assert _history(exact.text).count('<article') == 1
+    assert "公开历史00</p>" in exact.text
+    assert 'value="公开历史00"' in exact.text
+    assert "清空搜索，查看全部" in exact.text
+    page = players[0].get(recap, params={"q": "公开历史"})
+    seen: list[str] = []
+    for index in range(3):
+        history = _history(page.text)
+        assert f"第 {index + 1} / 3 页 · 45 条匹配记录" in history
+        seen.extend(f"公开历史{i:02}" for i in range(45) if f"公开历史{i:02}</p>" in history)
+        links = [link for link in _links(history) if "?" in link]
+        assert all(parse_qs(urlsplit(link).query).get("q") == ["公开历史"] for link in links)
+        if index < 2:
+            next_page = next(link for link in links if parse_qs(urlsplit(link).query)["page"] == [str(index + 2)])
+            page = players[0].get(next_page)
+            assert page.status_code == 200
+    assert len(seen) == len(set(seen)) == 45
+    clear = next(link for link in _links(history) if link.endswith("/recap#investigator-recap-history"))
+    assert "第 1 / 3 页 · 47 条" in players[0].get(clear).text
+    assert keeper.app.state.session_service.snapshot_session(SESSION_ID) == before
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_search_only_counts_current_roles_visible_authoritative_text(role_clients, index: int) -> None:
+    keeper, players, _, _ = role_clients
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-{index + 1}/recap"
+    own = players[index].get(recap, params={"q": f"专属历史{index + 1}"})
+    assert own.status_code == 200 and "1 条匹配记录" in own.text
+    assert _history(own.text).count('<article') == 1
+    for query in (SECRET, UNAPPROVED, "never_render", "私人笔记", "不存在的发言",
+                  *(f"专属历史{i}" for i in range(1, 5) if i != index + 1)):
+        response = players[index].get(recap, params={"q": query, "page": 99})
+        assert response.status_code == 200
+        history = _history(response.text)
+        assert "第 1 / 1 页 · 0 条匹配记录" in history
+        assert '<article' not in history
+        assert "没有找到匹配的可见记录" in history
+        assert response.headers["cache-control"] == "no-store"
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def test_search_is_literal_case_insensitive_escaped_and_links_preserve_special_characters(role_clients) -> None:
+    keeper, players, _, _ = role_clients
+    service = keeper.app.state.session_service
+    session = service.repository.get(SESSION_ID)
+    version = session.state_version
+    query = 'Café + A&B? "证词" <img src="https://external.invalid/x">'
+    session.timeline.extend(SessionEvent(event_type="manual_action", text=f"{query} · 证词编号{i}") for i in range(21))
+    session.state_version += 1
+    service.repository.save(session, reason="test_search_safe_literal", expected_version=version)
+    before = service.snapshot_session(SESSION_ID)
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
+    response = players[0].get(recap, params={"q": query.upper()})
+    assert response.status_code == 200
+    history = _history(response.text)
+    assert "第 1 / 2 页 · 21 条匹配记录" in history
+    assert '<img' not in history and '&lt;IMG' in history and '&amp;B' in history
+    older = next(link for link in _links(history) if parse_qs(urlsplit(link).query).get("page") == ["2"])
+    assert parse_qs(urlsplit(older).query)["q"] == [query.upper()]
+    last = players[0].get(older)
+    assert last.status_code == 200 and _history(last.text).count('<article') == 1
+    literal = players[0].get(recap, params={"q": ".*"})
+    assert "0 条匹配记录" in literal.text
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def test_search_remains_scoped_read_only_after_restart_and_does_not_call_models(role_clients, monkeypatch) -> None:
+    keeper, players, _, settings = role_clients
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    restarted = create_app(settings)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("history search must not access Keeper projection, write a snapshot, or call a model")
+    with _network_client(restarted) as returning:
+        monkeypatch.setattr(restarted.state.session_service, "get_keeper_workspace", forbidden)
+        monkeypatch.setattr(restarted.state.session_service.repository, "save", forbidden)
+        monkeypatch.setattr(restarted.state.local_llm_service, "generate_assistant", forbidden)
+        _copy_cookies(players[0], returning)
+        response = returning.get(f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap", params={"q": "专属历史1"})
+        assert response.status_code == 200 and "1 条匹配记录" in response.text
+        assert SECRET not in response.text and UNAPPROVED not in response.text
+        assert "专属历史2" not in response.text
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def test_search_validation_and_role_impersonation_fail_without_writes(role_clients) -> None:
+    keeper, players, stranger, _ = role_clients
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
+    assert players[0].get(recap, params={"q": "字" * 121}).status_code == 422
+    assert players[0].get(recap, params={"q": "字" * 120}).status_code == 200
+    assert stranger.get(recap, params={"q": SECRET}).status_code == 403
+    forged = players[0].get(recap.replace("investigator-1", "investigator-2"), params={"q": "专属历史2", "viewer_id": "investigator-1"})
+    assert forged.status_code == 403
+    assert service.snapshot_session(SESSION_ID) == before
