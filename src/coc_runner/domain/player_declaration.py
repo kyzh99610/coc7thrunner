@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -77,7 +78,7 @@ def withdrawn_player_action_ids(session: SessionState) -> frozenset[str]:
 def declaration_withdrawal_block_reason(
     session: SessionState, source: AuthoritativeAction, *,
     pending_action_ids: tuple[str, ...], has_rule_evidence: bool,
-    under_review: bool, check_requested: bool,
+    under_review: bool, check_requested: bool, current_time: datetime,
 ) -> str | None:
     if session.status != "active":
         return "仅进行中的会话可以撤回未裁定行动；暂停时请先等 Keeper 恢复。"
@@ -86,6 +87,9 @@ def declaration_withdrawal_block_reason(
     if (source.source_type != "human_player" or source.actor_type != "investigator"
             or source.structured_action.get("type") != "free_text_action"):
         return "只能撤回本人尚未裁定的自由行动声明。"
+    if (source.created_at.utcoffset() is None or current_time.utcoffset() is None
+            or source.created_at > current_time):
+        return "这条声明的提交时间与本机时钟不一致，暂不撤回；请与 Keeper 核对存档和时钟，原文与待办保持不变。"
     if declaration_has_consequences(source):
         return "这条声明已带有状态变化，不能自行撤回；请交给 Keeper 处理。"
     if has_rule_evidence:

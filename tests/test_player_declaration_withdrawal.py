@@ -525,6 +525,7 @@ def test_domain_rejects_declared_or_applied_consequences(client: TestClient, con
     assert "状态变化" in declaration_withdrawal_block_reason(
         _state(client), source, pending_action_ids=(source.action_id,),
         has_rule_evidence=False, under_review=False, check_requested=False,
+        current_time=source.created_at,
     )
 
 

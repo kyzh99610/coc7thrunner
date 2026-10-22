@@ -4330,10 +4330,10 @@ class SessionService:
                        and action.actor_id == request.actor_id), None)
         if source is None:
             raise PermissionError("没有可由你撤回的这条声明。")
-        blocked = withdrawal_block_reason(session, source)
+        now = datetime.now(timezone.utc)
+        blocked = withdrawal_block_reason(session, source, current_time=now)
         if blocked:
             raise ConflictError(blocked)
-        now = datetime.now(timezone.utc)
         text = (f"{participant.display_name} 撤回了未裁定的行动声明：「{request.reason}」；原文保留，尚未产生行动结果。"
                 if language == LanguagePreference.ZH_CN else
                 f'{participant.display_name} withdrew an unresolved declaration: "{request.reason}". '
