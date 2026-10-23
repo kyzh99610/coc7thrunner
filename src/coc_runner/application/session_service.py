@@ -149,6 +149,8 @@ from coc_runner.domain.canonical_state import (
     NpcRuntimeState,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
+from coc_runner.application.wound_consciousness import record_keeper_wound_consciousness
 from coc_runner.domain.session_record import SessionRecord, build_session_record
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
@@ -18821,6 +18823,12 @@ class SessionService:
                 )
             ) from exc
 
+    def record_keeper_wound_consciousness(
+        self, session_id: str, actor_id: str, request: KeeperWoundConsciousnessRequest,
+    ) -> str:
+        with self._ordinary_check_lock:
+            return record_keeper_wound_consciousness(self, session_id, actor_id, request)
+
     def record_keeper_wound_treatment(
         self, session_id: str, actor_id: str, request: KeeperWoundTreatmentRequest,
     ) -> str:
@@ -30631,6 +30639,7 @@ class SessionService:
                 assigned_to=session.keeper_id,
                 combat_actor_id=target_actor_id,
                 combat_actor_name=target_actor_name,
+                wound_consciousness_pending=hp_after > 0,
                 trigger_reason=(
                     f"{pending_context.attack_label}命中{location_label}，造成 {final_damage} 点伤害，"
                     f"HP {hp_before} -> {hp_after}，重伤阈值 {threshold}。"

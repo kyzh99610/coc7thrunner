@@ -36,6 +36,8 @@ from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_acti
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
+from coc_runner.api.web_wound_consciousness import render_wound_consciousness
+from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.application.clue_discovery_without_check import clue_discovery_without_check_block_reason
@@ -648,6 +650,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "wound-consciousness-recorded": (
+        frozenset({WOUND_CONSCIOUSNESS_RECEIPT}), "重伤意识检定已记录",
+    ),
     "keeper-npc-registered": (
         frozenset({"keeper_npc_registered", "keeper_npc_introduced"}), "NPC 已登记",
     ),
@@ -13468,6 +13473,7 @@ def _render_prompt_cards(
                 <div class="divider"></div>
               <p class="meta-line">当前备注</p>
               {f'<ul class="meta-list">{notes_html}</ul>' if notes_html else '<p class="empty">当前还没有 keeper 备注。</p>'}
+              {render_wound_consciousness(session_id, snapshot, prompt)}
               {_render_prompt_generation_preview(prompt, local_context=prompt_local_context)}
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/prompts/{escape(prompt_id)}/assistant">
                 <button class="button-button secondary" type="submit">为这条 Prompt 生成备注草稿</button>
@@ -34240,6 +34246,28 @@ async def web_app_keeper_chase_melee_defense(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/consciousness", response_class=HTMLResponse)
+async def web_app_keeper_wound_consciousness(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    try:
+        form = await _read_form_payload(request)
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
+        payload = dict(form)
+        payload["check_confirmed"] = form.get("check_confirmed") == "true"
+        event_id = service.record_keeper_wound_consciousness(
+            session_id, actor_id, KeeperWoundConsciousnessRequest.model_validate(payload),
+        )
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="wound-consciousness-recorded",
+                                   receipt_event_id=event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+                                             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/resolve", response_class=HTMLResponse)

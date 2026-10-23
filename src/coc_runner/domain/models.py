@@ -1199,6 +1199,7 @@ class QueuedKPPrompt(BaseModel):
     )
     combat_actor_id: str | None = Field(default=None, max_length=80)
     combat_actor_name: str | None = Field(default=None, max_length=80)
+    wound_consciousness_pending: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     notes: list[str] = Field(default_factory=list)
     status: KeeperPromptStatus = KeeperPromptStatus.PENDING
     trigger_reason: str | None = None

@@ -6,6 +6,7 @@ from typing import Any, Literal, Mapping
 from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field
+from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.api.keeper_collaboration_queue import (
     COLLABORATION_LABELS, collaboration_queue_items, render_collaboration_detail,
 )
@@ -178,7 +179,8 @@ def _prompt_detail(session_id: str, snapshot: Mapping[str, Any], selected: Mappi
            if selected.get('aftermath_label') else '')
         + ('<p class="helper">此条已结束，仅供回顾；没有重新执行任何处理。</p>' if terminal else
            '<p class="helper">本场已续接到后续会话，来源记录只读，不能在此补改。</p>' if read_only else
-           _processing_form(session_id, snapshot, selected, effective)))
+           render_wound_consciousness(session_id, snapshot, selected)
+           + _processing_form(session_id, snapshot, selected, effective)))
 
 
 def _render_queue_page(session_id: str, query: KeeperPromptQueueQuery, effective: KeeperPromptQueueQuery,
