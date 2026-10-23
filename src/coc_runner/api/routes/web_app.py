@@ -669,6 +669,18 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     "keeper-location-state-recorded": (
         frozenset({"update_location_state", "adopt_campaign_location_memory"}), "地点状况已由 Keeper 更新",
     ),
+    "keeper-time-initialized": (
+        frozenset({"keeper_world_time_initialized"}), "游戏内时钟已设置",
+    ),
+    "keeper-time-advanced": (
+        frozenset({"keeper_world_time_advanced"}), "游戏内耗时已记录",
+    ),
+    "keeper-campaign-time-adopted": (
+        frozenset({"keeper_campaign_world_time_adopted"}), "前案结案时间已采纳",
+    ),
+    "keeper-character-state-recorded": (
+        frozenset({"adjust_character_state"}), "人物当前状态已由 Keeper 修正",
+    ),
 }
 
 KEEPER_COMBAT_RECEIPTS = {
@@ -962,7 +974,7 @@ def _saved_keeper_control_receipt(
         return None
     payload = event.get("structured_payload") or {}
     control_type = payload.get("control_type") or (payload.get("type") if result == "keeper-npc-registered" else None)
-    if control_type not in expected[0]:
+    if not isinstance(control_type, str) or control_type not in expected[0]:
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
@@ -979,6 +991,18 @@ def _saved_keeper_control_receipt(
         lines.extend([
             _clue_discovery_check_summary(payload),
             f"Keeper 裁定：{_clue_discovery_outcome_label(payload.get('outcome'))}",
+        ])
+    if result == "keeper-character-state-recorded":
+        before, after = payload.get("before"), payload.get("after")
+        fields = (("HP", "current_hit_points"), ("SAN", "current_sanity"),
+                  ("MP", "current_magic_points"), ("Luck", "current_luck"))
+        if not all(isinstance(value, dict) for value in (before, after)):
+            return None
+        if any(type(value.get(key)) is not int for value in (before, after) for _, key in fields):
+            return None
+        lines.extend([
+            " · ".join(f"{label} {before[key]}→{after[key]}" for label, key in fields),
+            "该记录只对 Keeper 与目标调查员可见；没有调用 AI，也没有绕过伤势或 SAN 专用流程。",
         ])
     return {"kind": "saved_keeper_control", "payload": {"title": expected[1], "lines": lines}}
 
@@ -34381,7 +34405,7 @@ async def web_app_keeper_world_time_initialize(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.initialize_keeper_world_time(
@@ -34398,15 +34422,9 @@ async def web_app_keeper_world_time_initialize(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "world_time_initialized",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-time-initialized",
+            fragment="keeper-world-time", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -34427,7 +34445,7 @@ async def web_app_keeper_campaign_world_time_adopt(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.adopt_keeper_campaign_world_time(
@@ -34444,15 +34462,9 @@ async def web_app_keeper_campaign_world_time_adopt(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "campaign_world_time_adopted",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-campaign-time-adopted",
+            fragment="keeper-world-time", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -34496,7 +34508,7 @@ async def web_app_keeper_world_time_advance(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         elapsed_minutes = (
@@ -34515,15 +34527,9 @@ async def web_app_keeper_world_time_advance(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "world_time_advanced",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-time-advanced",
+            fragment="keeper-world-time", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -35110,7 +35116,7 @@ async def web_app_keeper_adjust_character_state(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.adjust_keeper_character_state(
@@ -35143,15 +35149,9 @@ async def web_app_keeper_adjust_character_state(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "keeper_character_state",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-character-state-recorded",
+            fragment="keeper-live-controls", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
