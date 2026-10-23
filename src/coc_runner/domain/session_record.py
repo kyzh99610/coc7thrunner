@@ -35,7 +35,10 @@ _EVENT_CATEGORIES: dict[EventType, RecordCategory] = {
 }
 
 
-def _entry_category(event: SessionEvent) -> RecordCategory:
+def session_history_category(event: SessionEvent) -> RecordCategory | None:
+    """Classify recorded play, excluding unconfirmed content and administrative events."""
+    if not event.is_authoritative or event.event_type not in _EVENT_CATEGORIES:
+        return None
     kind = event.structured_payload.get("type")
     if isinstance(kind, str) and kind in _RULE_RECEIPT_TYPES:
         return "规则结果"
@@ -94,12 +97,12 @@ def build_session_record(session: SessionState, *, actor_id: str | None = None) 
         raise LookupError("找不到此调查员，未生成记录。")
     entries = [
         RecordEntry(
-            created_at=event.created_at, category=_entry_category(event),
+            created_at=event.created_at, category=category,
             author=names.get(event.actor_id or "", "Keeper" if event.actor_id == session.keeper_id else "桌面记录"),
             text=event.text,
         )
         for event in session.timeline
-        if event.is_authoritative and event.event_type in _EVENT_CATEGORIES
+        if (category := session_history_category(event)) is not None
         and is_visible_to_viewer(
             visibility_scope=event.visibility_scope, visible_to=event.visible_to,
             viewer_id=actor_id, viewer_role=ViewerRole.INVESTIGATOR,

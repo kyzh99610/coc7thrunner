@@ -6,6 +6,7 @@ from coc_runner.domain.models import ActionEffects, AuthoritativeAction, Scenari
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
+from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
@@ -7428,6 +7429,7 @@ def _render_sidebar(
               <a class="context-link" href="/app/sessions/{session_id}/keeper"><span>主持人工作区</span><span class="nav-meta">Keeper Workspace</span></a>
               {investigator_links or '<p class="empty">当前没有可进入的调查员工作区。</p>'}
               <a class="context-link" href="/app/sessions/{session_id}/recap"><span>回顾 / 审查</span><span class="nav-meta">Recap / Review</span></a>
+              <a class="context-link" href="{escape(keeper_history_href(session_id), quote=True)}"><span>本局完整记录</span><span class="nav-meta">仅 Keeper</span></a>
             </div>
           </section>
         """
@@ -21588,6 +21590,7 @@ def _render_keeper_workspace_page(
         ("会话总览", f"/app/sessions/{session_id}", "ghost"),
         ("本团主持手册", f"/app/sessions/{session_id}/keeper/module", "secondary"),
         ("完整待办", f"/app/sessions/{session_id}/keeper/prompts", "secondary"),
+        ("本局完整记录", keeper_history_href(session_id), "ghost"),
         ("角色加入码", f"/app/sessions/{session_id}/access", "ghost"),
         ("切换或退出角色", f"/app/sessions/{session_id}/join", "ghost"),
         ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
@@ -26910,6 +26913,7 @@ def _render_recap_page(
             actions=[
                 ("会话总览", f"/app/sessions/{session_id}", "ghost"),
                 ("主持人工作区", f"/app/sessions/{session_id}/keeper", "secondary"),
+                ("本局完整记录（仅 Keeper）", keeper_history_href(session_id), "ghost"),
                 ("旧版回顾", f"/playtest/sessions/{session_id}/recap", ""),
             ],
         )
@@ -26933,7 +26937,7 @@ def _render_recap_page(
             </ul>
           </div>
         </details>
-        <details class="surface collapsible-surface">
+        <details id="keeper-recap-internal-records" class="surface collapsible-surface">
           <summary class="collapsible-summary">
             <div>
               <p class="eyebrow">高级 / Debug</p>
@@ -31353,6 +31357,53 @@ def _history_archive_response(
 ) -> HTMLResponse:
     response = render_web_app_shell(title=title, sidebar_html=sidebar, body_html=body, status_code=status_code)
     response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
+    return response
+
+
+@router.get("/sessions/{session_id}/keeper/history", response_class=HTMLResponse)
+def web_app_keeper_history(
+    session_id: str,
+    q: str = Query(default="", max_length=120),
+    actor_id: str = Query(default="", max_length=120),
+    kind: HistoryKind = "all", scope: HistoryScope = "all",
+    page: int = Query(default=1, ge=1, le=999999),
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    context = None
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        context = {
+            "session_id": session.session_id, "keeper_id": session.keeper_id,
+            "keeper_name": session.keeper_name, "status": session.status.value,
+            "playtest_group": session.playtest_group, "scenario": {"title": session.scenario.title},
+            "current_scene": session.current_scene.model_dump(mode="json"),
+            "participants": [{"actor_id": person.actor_id, "display_name": person.display_name,
+                              "kind": person.kind.value} for person in session.participants],
+        }
+        history = render_keeper_history(session, query=q, actor_id=actor_id, kind=kind, scope=scope, page=page)
+    except (LookupError, ValueError) as exc:
+        response = _history_archive_response(
+            title="本局记录不可用", sidebar=_render_sidebar(active_section="recap", session_snapshot=context),
+            body=_detail_block(extract_error_detail(exc)) + _page_head(
+                eyebrow="Keeper 记录", title="无法打开本局记录",
+                summary="请核对会话与筛选条件；这里不会修改存档。",
+                actions=[("清除筛选", keeper_history_href(session_id), "ghost"), ("我的会话", "/app/sessions", "")]),
+            status_code=_exception_status_code(exc),
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+    response = _history_archive_response(
+        title=f"{session.scenario.title} - 本局完整记录",
+        sidebar=_render_sidebar(active_section="recap", session_snapshot=context),
+        body=_page_head(
+            eyebrow="Keeper · 本局历史", title="本局完整记录",
+            summary="仅主持人查阅：包含未向全桌共享的记录，不要直接投屏或转发给调查员。",
+            actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", ""),
+                     ("返回公开回顾", f"/app/sessions/{quote(session_id, safe='')}/recap#session-public-recap", "ghost"),
+                     ("管理审计（回顾高级区）", f"/app/sessions/{quote(session_id, safe='')}/recap#keeper-recap-internal-records", "ghost")])
+            + history,
+    )
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
