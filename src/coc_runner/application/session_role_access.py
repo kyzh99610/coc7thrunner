@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import logging
 import secrets
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Protocol
 
 
@@ -88,3 +88,20 @@ class SessionRoleAccessService:
         roles = ["keeper", *investigator_ids]
         matches = [role for role in roles if self.verify_code(session_id, role, code)]
         return matches[0] if len(matches) == 1 else None
+
+    def find_join_session(
+        self,
+        code: str,
+        investigator_ids_for: Callable[[str], Iterable[str]],
+    ) -> str | None:
+        """Locate an existing credential without granting or changing any role."""
+        if len(code) != 64 or any(char not in "0123456789abcdef" for char in code):
+            return None
+        matches: list[str] = []
+        for session_id in self.protected_session_ids():
+            for role in ("keeper", *investigator_ids_for(session_id)):
+                if self.verify_code(session_id, role, code):
+                    matches.append(session_id)
+                    if len(matches) > 1:
+                        return None
+        return matches[0] if matches else None

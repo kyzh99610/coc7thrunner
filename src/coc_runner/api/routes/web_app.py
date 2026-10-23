@@ -163,6 +163,7 @@ from coc_runner.api.session_role_visibility import keeper_session_directory, vis
 from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
+from coc_runner.api.web_session_reentry import render_session_reentry
 from coc_runner.api.web_scene_knowledge import render_keeper_scene_introductions
 from coc_runner.api.web_clue_share_scene import render_clue_share_scene_choices, scene_introduction_form_values
 from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
@@ -12667,6 +12668,7 @@ def _render_sessions_page(
         {render_unreadable_sessions(unreadable_session_ids or [])}
         {sections}
         """
+        + render_session_reentry()
     )
     return render_web_app_shell(
         title="会话工作区",
@@ -28939,6 +28941,52 @@ def web_app_session_overview(
     return _render_session_overview_page(session_id=session_id, snapshot=snapshot)
 
 
+def _render_session_reentry_page(*, invalid_code: bool = False) -> HTMLResponse:
+    response = render_web_app_shell(
+        title="重新加入本地团",
+        sidebar_html=render_investigator_directory_sidebar(),
+        body_html=render_session_reentry(invalid_code=invalid_code)
+        + '<p><a href="/app/sessions">返回会话工作区</a></p>',
+        status_code=403 if invalid_code else 200,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
+
+
+@router.get("/join", response_class=HTMLResponse)
+def web_app_session_reentry() -> HTMLResponse:
+    return _render_session_reentry_page()
+
+
+@router.post("/join", response_class=HTMLResponse)
+async def web_app_session_reentry_submit(
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    code = str(form.get("code") or "").strip()
+    access = request.app.state.session_role_access
+
+    def investigator_ids_for(session_id: str) -> list[str]:
+        try:
+            snapshot = service.snapshot_session(session_id)
+        except (LookupError, ValueError):
+            # A valid keeper code may still enter the existing autosave recovery flow.
+            return []
+        return [
+            str(participant["actor_id"])
+            for participant in snapshot.get("participants") or []
+            if participant.get("kind") == "human"
+        ]
+
+    session_id = await run_in_threadpool(access.find_join_session, code, investigator_ids_for)
+    if session_id is None:
+        return _render_session_reentry_page(invalid_code=True)
+    response = await run_in_threadpool(_join_session_with_code, session_id, request, service, code)
+    return response if response.status_code == 303 else _render_session_reentry_page(invalid_code=True)
+
+
 def _render_session_join_page(
     session_id: str,
     *,
@@ -29044,6 +29092,13 @@ async def web_app_session_join_submit(
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
     code = str(form.get("code") or "")[:129].strip()
+    return await run_in_threadpool(_join_session_with_code, session_id, request, service, code)
+
+
+def _join_session_with_code(
+    session_id: str, request: Request, service: SessionService, code: str,
+) -> Response:
+    access = request.app.state.session_role_access
     recovering_unreadable_session = False
     try:
         snapshot = service.snapshot_session(session_id)
