@@ -75,7 +75,7 @@ def test_approved_recipient_keeps_clue_without_becoming_discoverer(
     child = _follow_up(client, sid, completed)
     assert _follow_up(client, sid, completed) == child
     snapshot = clues._snapshot(client, child)
-    expected = [{"title": shared_clue["title"], "summary": shared_clue["text"], "shared_with_party": False}]
+    expected = [{"title": shared_clue["title"], "summary": shared_clue["text"], "full_text": shared_clue["text"], "shared_with_party": False}]
     for index in range(1, players + 1):
         actor = f"investigator-{index}"
         assert _memory(snapshot, actor) == (expected if index <= 2 else [])

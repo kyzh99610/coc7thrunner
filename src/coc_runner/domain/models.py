@@ -1470,6 +1470,7 @@ class SessionInvestigatorFinancialState(BaseModel):
 class ArchivedClueMemory(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=600)
+    full_text: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     shared_with_party: bool = False
 
     @field_validator("title", "summary")
@@ -1479,6 +1480,13 @@ class ArchivedClueMemory(BaseModel):
         if not normalized:
             raise ValueError("archived clue memory text must not be blank")
         return normalized
+
+    @field_validator("full_text")
+    @classmethod
+    def preserve_archived_clue_document(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("archived clue original must not be blank")
+        return value
 
 
 class ArchivedInvestigationFinding(BaseModel):

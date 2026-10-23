@@ -6,7 +6,7 @@ from coc_runner.domain.clue_discovery import (
     ClueDiscoveryOutcomeKind,
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
 )
-from coc_runner.domain.clue_correction import CLUE_CORRECTION
+from coc_runner.domain.clue_correction import CLUE_CORRECTION, MAX_CLUE_CORRECTION_TEXT
 from coc_runner.domain.models import (
     ActorType,
     AuditActionType,
@@ -42,12 +42,13 @@ def _scoped_corrections(
                 or event.event_type != EventType.MANUAL_ACTION or event.actor_id != session.keeper_id
                 or event.actor_type != ActorType.KEEPER or not event.is_authoritative or event.hallucination_flag
                 or payload.get("type") != CLUE_CORRECTION or payload.get("text") != clue.text
-                or not 0 < len(clue.text) <= 600 or proof.subject_id != clue_id
+                or not 0 < len(clue.text) <= MAX_CLUE_CORRECTION_TEXT or proof.subject_id != clue_id
                 or proof.details.get("text") != clue.text or proof.created_at != event.created_at
                 or not is_visible_to_viewer(visibility_scope=event.visibility_scope, visible_to=event.visible_to,
                     viewer_id=actor_id, viewer_role=ViewerRole.INVESTIGATOR)):
             continue
-        corrections[clue_id] = (index, clue.text)
+        text = " ".join(clue.text.split())
+        corrections[clue_id] = (index, text if len(text) <= 600 else text[:599].rstrip() + "…")
     return corrections
 
 

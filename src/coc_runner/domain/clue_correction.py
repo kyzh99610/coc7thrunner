@@ -12,13 +12,14 @@ from coc_runner.domain.secrets import is_clue_known_to_investigator
 
 
 CLUE_CORRECTION = "keeper_clue_text_corrected"
+MAX_CLUE_CORRECTION_TEXT = 8192
 
 
 class KeeperClueCorrectionRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     expected_state_version: int = Field(ge=1, strict=True)
-    text: str = Field(min_length=1, max_length=600)
+    text: str = Field(min_length=1, max_length=MAX_CLUE_CORRECTION_TEXT)
     reason: str = Field(min_length=1, max_length=400)
     correction_confirmed: bool = Field(strict=True)
 

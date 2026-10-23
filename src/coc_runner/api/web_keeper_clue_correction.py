@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, quote
 from fastapi import Request
 
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
-from coc_runner.domain.clue_correction import CLUE_CORRECTION, clue_correction_audience
+from coc_runner.domain.clue_correction import CLUE_CORRECTION, MAX_CLUE_CORRECTION_TEXT, clue_correction_audience
 from coc_runner.domain.models import ActorType, SessionState, SessionStatus, VisibilityScope
 
 
@@ -45,7 +45,8 @@ def render_clue_correction(
         form = f'''<form class="form-stack" method="post" action="{escape(clue_correction_href(session.session_id, clue_id), quote=True)}">
           <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{session.state_version}" />
-          <label>更正后的完整正文<textarea name="text" rows="5" maxlength="600" required>{escape(copy.get('text', clue.text))}</textarea></label>
+          <label>更正后的完整正文<textarea name="text" rows="8" maxlength="{MAX_CLUE_CORRECTION_TEXT}" required>{escape(copy.get('text', clue.text))}</textarea></label>
+          <p class="helper">最多 {MAX_CLUE_CORRECTION_TEXT:,} 字，保留段落与换行。不会自动截断正文。</p>
           <label>更正原因（仅 Keeper 保存）<textarea name="reason" rows="3" maxlength="400" required>{escape(copy.get('reason', ''))}</textarea></label>
           <label class="checkbox-line"><input type="checkbox" name="correction_confirmed" value="true" required /><span>我已核对完整正文和原知情范围，确认更正当前线索，不改写旧历史</span></label>
           <button class="button-button" type="submit">确认更正线索正文</button></form>'''
@@ -67,13 +68,13 @@ async def read_clue_correction_form(request: Request) -> dict[str, str]:
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body) > 32 * 1024:
+        if len(body) > 128 * 1024:
             raise ValueError("更正表单过长，尚未保存。")
     try:
         pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=5)
     except (ValueError, UnicodeError) as exc:
         raise ValueError("更正表单编码或字段数量无效。") from exc
-    limits = {"operator_id": 80, "expected_state_version": 12, "text": 600, "reason": 400, "correction_confirmed": 5}
+    limits = {"operator_id": 80, "expected_state_version": 12, "text": MAX_CLUE_CORRECTION_TEXT, "reason": 400, "correction_confirmed": 5}
     if len({key for key, _ in pairs}) != len(pairs) or any(key not in limits or len(value) > limits[key] for key, value in pairs):
         raise ValueError("表单含重复、额外字段或过长内容，尚未保存。")
     form = dict(pairs)

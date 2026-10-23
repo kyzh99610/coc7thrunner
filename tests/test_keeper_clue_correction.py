@@ -120,7 +120,7 @@ def test_invalid_confirmation_version_fields_and_unknown_clue_never_write(client
     before = _session(client, sid).model_copy(deep=True)
     for fields in [
         {"correction_confirmed": "false"}, {"expected_state_version": ""}, {"expected_state_version": "1"},
-        {"operator_id": actors[0]}, {"text": "   "}, {"reason": ""}, {"text": "长" * 601}, {"extra": "x"},
+        {"operator_id": actors[0]}, {"text": "   "}, {"reason": ""}, {"text": "长" * 8193}, {"extra": "x"},
     ]:
         response = submit(client, sid, cid, **fields)
         assert response.status_code in {400, 403, 409}

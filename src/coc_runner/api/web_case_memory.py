@@ -20,9 +20,29 @@ def _clue_summary(value: Any, *, full_text: bool) -> str:
     return text if full_text or len(text) <= 420 else text[:419].rstrip() + "…"
 
 
+def _clue_document(clue: dict[str, Any], *, expanded: bool, query: str) -> str:
+    original = clue.get("full_text")
+    if not expanded:
+        return f'<span>{escape(_clue_summary(clue.get("summary"), full_text=False))}</span>'
+    if not isinstance(original, str) or not original.strip():
+        return (
+            f'<span>{escape(_clue_summary(clue.get("summary"), full_text=True))}</span>'
+            '<p class="helper">此档案仅保留线索摘要，未单独保存完整原文；这里不会从前案读取或补写内容。</p>'
+        )
+    matched = bool(query and query.casefold() in " ".join(original.split()).casefold())
+    return (
+        f'<span>{escape(_clue_summary(clue.get("summary"), full_text=False))}</span>'
+        f'<details{" open" if matched else ""} class="case-memory-original">'
+        '<summary>查看归档原文</summary>'
+        '<p class="helper">保留此调查员在交接时已知的正文，不包含未获知的获取路径或主持人备注。</p>'
+        f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(original)}</p></details>'
+    )
+
+
 def render_case_memory_cards(
     history: list[dict[str, Any]], *, limit: int,
     include_source_recap_link: bool, full_text: bool = False,
+    query: str = "",
 ) -> str:
     cards = []
     for memory in reversed(history[-limit:]):
@@ -31,7 +51,7 @@ def render_case_memory_cards(
             f'<span class="tag {"success" if clue.get("shared_with_party") else ""}">'
             f'{"队伍共享" if clue.get("shared_with_party") else "个人记忆"}</span> '
             f'<strong>{escape(str(clue.get("title") or "未命名线索"))}</strong> '
-            f'<span>{escape(_clue_summary(clue.get("summary"), full_text=full_text))}</span></li>'
+            f'{_clue_document(clue, expanded=full_text, query=query)}</li>'
             for clue in memory.get("known_clues") or [] if isinstance(clue, dict)
         )
         findings = "".join(
@@ -80,6 +100,8 @@ def _searchable_case_text(memory: dict[str, Any]) -> str:
     for clue in memory.get("known_clues") or []:
         if isinstance(clue, dict):
             values.extend((clue.get("title"), clue.get("summary")))
+            if isinstance(clue.get("full_text"), str):
+                values.append(clue["full_text"])
     for finding in memory.get("investigation_findings") or []:
         if isinstance(finding, dict):
             values.extend((finding.get("summary"), finding.get("correction_summary")))
@@ -99,7 +121,7 @@ def render_case_history_archive(
     items = newest[start:start + CASE_HISTORY_PAGE_SIZE]
     # Stored history and the shared card renderer both use chronological input.
     cards = render_case_memory_cards(list(reversed(items)), limit=CASE_HISTORY_PAGE_SIZE,
-                                     include_source_recap_link=False, full_text=True)
+                                     include_source_recap_link=False, full_text=True, query=query)
     params = {"actor_id": selected_actor_id} if selected_actor_id is not None else {}
     clear_href = base_href + ("?" + urlencode(params) if params else "")
     actor_selector = ""
