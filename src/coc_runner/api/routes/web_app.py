@@ -38,8 +38,11 @@ from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.domain.investigator_activity import (
-    InvestigatorActionUnavailable, InvestigatorCheckUnavailable, active_action_block_reason, active_check_block_reason,
+    InvestigatorActionUnavailable, InvestigatorCheckUnavailable, InvestigatorDefenseUnavailable,
+    active_action_block_reason, active_check_block_reason, active_defense_block_reason,
 )
+from coc_runner.domain.npc_attack_cancellation import KeeperNpcAttackCancelRequest, npc_attack_cancellation_choices
+from coc_runner.api.web_npc_attack_cancellation import render_keeper_npc_attack_cancellations
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest, pending_attack_choices
 from coc_runner.api.web_pending_attack_cancellation import render_keeper_pending_attack_cancellations
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
@@ -716,6 +719,7 @@ KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
     ),
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
+    "investigator-defense-unavailable": "本次防御未执行，未掷新骰或耗弹。请先处理伤势；Keeper 可核对并撤回待结算 NPC 声明。不会自动视为闪避成功或命中。",
     "investigator-action-unavailable": "本次主动行动未执行，未消耗新的战斗行动位、弹药或追逐 AP。请先处理伤势待办；同伴救助仍可继续。",
     "investigator-check-unavailable": "未掷骰、未消耗检定请求。当前无法进行主动检定，请核对下方伤势说明并联系 Keeper；伤势处理与同伴救助仍可继续。",
     "rule-check-finalized": "Keeper 已正式裁定这条行动；不能再消耗幸运或孤注一掷改写旧检定。请在下一轮声明新的行动。",
@@ -1179,6 +1183,8 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 def _demo_loop_error_code(exc: BaseException) -> str:
     if isinstance(exc, InvestigatorCheckUnavailable):
         return "investigator-check-unavailable"
+    if isinstance(exc, InvestigatorDefenseUnavailable):
+        return "investigator-defense-unavailable"
     if isinstance(exc, InvestigatorActionUnavailable):
         return "investigator-action-unavailable"
     marker = str(exc)
@@ -18722,6 +18728,10 @@ def _render_keeper_combat_controls(
                         == "keeper_absence_proxy"
                         else "已由本人回应"
                     )
+                    if target_actor_id in (snapshot.get('defense_blocked_actor_ids') or []):
+                        response_status += '；伤势变化，整段攻击结算前需 Keeper 核对'
+                elif target_actor_id in (snapshot.get('defense_blocked_actor_ids') or []):
+                    response_status = '伤势待核对，不能提交或代管防御；可由 Keeper 撤回声明'
                 elif absent_proxy_enabled:
                     response_status = "等待 Keeper 缺席防御代管回应"
                     sweep_proxy_forms.append(
@@ -21700,6 +21710,7 @@ def _render_keeper_workspace_page(
         + f"""
         <section id="keeper-live-controls" class="surface">
           {render_keeper_pending_attack_cancellations(session_id, snapshot)}
+          {render_keeper_npc_attack_cancellations(session_id, snapshot)}
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">会话状态</p>
@@ -24130,7 +24141,17 @@ def _render_investigator_supervised_combat_controls(
     own_sweep_proxy_enabled = bool(
         own_attendance.get("keeper_npc_sweep_defense_proxy_enabled")
     )
-    if pending and pending_sweep_targets:
+    owns_pending_defense = (
+        (bool(pending_sweep_targets) and any(t.get('target_actor_id') == viewer_id for t in pending_sweep_targets))
+        or (bool(pending) and not pending_sweep_targets and pending.get('target_actor_id') == viewer_id)
+        or (bool(pending_npc_maneuver) and pending_npc_maneuver.get('target_actor_id') == viewer_id)
+    )
+    if owns_pending_defense and view.get('active_defense_block_reason'):
+        action_html = ('<div class="feedback-panel"><h4>当前无法提交战斗防御</h4>'
+            f'<p>{escape(str(view["active_defense_block_reason"]))}</p>'
+            '<p>未掷新骰、未扣弹，也不会替你选择防御。已保存的回应仍保留；请先由 Keeper 核对伤势，'
+            '必要时明确撤回待结算 NPC 声明，再另行裁定现场后果。</p></div>')
+    elif pending and pending_sweep_targets:
         own_sweep_target = next(
             (
                 target
@@ -27494,6 +27515,9 @@ def _render_app_keeper_from_service(
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
+    snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
+    snapshot['defense_blocked_actor_ids'] = [p.actor_id for p in session.participants
+                                            if active_defense_block_reason(session, p.actor_id)]
     if session.status == SessionStatus.COMPLETED:
         snapshot["follow_up_sessions"] = [
             {"session_id": child.session_id, "title": child.scenario.title}
@@ -28304,6 +28328,7 @@ def _load_investigator_web_view(service: SessionService, session_id: str, viewer
     view = scoped_view.model_dump(mode="json")
     view["active_check_block_reason"] = active_check_block_reason(session, viewer_id)
     view['active_action_block_reason'] = active_action_block_reason(session, viewer_id)
+    view['active_defense_block_reason'] = active_defense_block_reason(session, viewer_id)
     view["player_turn_status"] = _player_turn_status_payload(session, viewer_id=viewer_id)
     view["first_aid_target_actor_ids"] = [
         participant.actor_id for participant in session.participants
@@ -32980,6 +33005,25 @@ async def web_app_keeper_push_check_authorization_cancel(
             error=_demo_loop_error_code(exc),
             fragment="keeper-push-check-control",
         )
+
+
+@router.post('/sessions/{session_id}/keeper/npc-conflict-action/cancel', response_class=HTMLResponse)
+async def web_app_keeper_cancel_npc_attack(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get('expected_state_version'))
+        values: dict[str, Any] = dict(form)
+        values['round_number'] = int(values.get('round_number') or 0)
+        values['target_actor_ids'] = json.loads(str(values.get('target_actor_ids') or 'null'))
+        service.cancel_keeper_npc_attack(session_id, KeeperNpcAttackCancelRequest.model_validate(values))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='pending-attack-returned',
+                                   fragment='keeper-live-controls')
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post('/sessions/{session_id}/keeper/conflict-action/cancel', response_class=HTMLResponse)

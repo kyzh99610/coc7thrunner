@@ -16,7 +16,13 @@ class InvestigatorCheckUnavailable(InvestigatorActionUnavailable):
     """An active investigation check cannot precede the actor's saved condition."""
 
 
-def _activity_block_reason(session: SessionState, actor_id: str, label: str) -> str | None:
+class InvestigatorDefenseUnavailable(InvestigatorActionUnavailable):
+    """A saved injury prevents a new combat response, not incoming damage."""
+
+
+def _activity_block_reason(
+    session: SessionState, actor_id: str, label: str, *, check_attendance: bool = True,
+) -> str | None:
     state = session.character_states.get(actor_id)
     if state is None:
         return f'你的当前伤势记录缺失，请先由 Keeper 检查存档；未进行{label}。'
@@ -35,7 +41,7 @@ def _activity_block_reason(session: SessionState, actor_id: str, label: str) -> 
     ):
         return f'你的重伤意识尚待 Keeper 裁定，暂不能执行{label}；请先处理本次伤势待办。'
     attendance = session.participant_attendance.get(actor_id)
-    if attendance is not None and attendance.status == 'absent':
+    if check_attendance and attendance is not None and attendance.status == 'absent':
         return f'你当前暂时缺席，不能执行{label}；请先让 Keeper 核对在场状态。'
     return None
 
@@ -46,6 +52,17 @@ def active_action_block_reason(session: SessionState, actor_id: str) -> str | No
 
 def active_check_block_reason(session: SessionState, actor_id: str) -> str | None:
     return _activity_block_reason(session, actor_id, '主动检定')
+
+
+def active_defense_block_reason(session: SessionState, actor_id: str) -> str | None:
+    # Attendance/proxy authorization belongs to the response workflow. Injury
+    # checks apply even when an absent player's response is explicitly delegated.
+    return _activity_block_reason(session, actor_id, '防御回应', check_attendance=False)
+
+
+def require_active_investigator_defense(session: SessionState, actor_id: str) -> None:
+    if reason := active_defense_block_reason(session, actor_id):
+        raise InvestigatorDefenseUnavailable(reason)
 
 
 def require_active_investigator_action(session: SessionState, actor_id: str) -> None:

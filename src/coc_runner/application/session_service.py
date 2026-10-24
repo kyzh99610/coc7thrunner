@@ -154,7 +154,10 @@ from coc_runner.domain.investigator_activity import (
     InvestigatorCheckUnavailable,
     require_active_investigator_action,
     require_active_investigator_check,
+    require_active_investigator_defense,
 )
+from coc_runner.domain.npc_attack_cancellation import KeeperNpcAttackCancelRequest
+from coc_runner.application.npc_attack_cancellation import record_npc_attack_cancellation
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest
 from coc_runner.application.pending_attack_cancellation import record_pending_attack_cancellation
@@ -8011,6 +8014,10 @@ class SessionService:
         with self._ordinary_check_lock:
             return record_pending_attack_cancellation(self, session_id, request)
 
+    def cancel_keeper_npc_attack(self, session_id: str, request: KeeperNpcAttackCancelRequest) -> str:
+        with self._ordinary_check_lock:
+            return record_npc_attack_cancellation(self, session_id, request)
+
     def start_combat_context(
         self,
         session_id: str,
@@ -14412,6 +14419,14 @@ class SessionService:
         session_id: str,
         request: KeeperNpcAttackDeclarationRequest,
     ) -> KeeperNpcAttackDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_keeper_npc_attack(session_id, request)
+
+    def _declare_keeper_npc_attack(
+        self,
+        session_id: str,
+        request: KeeperNpcAttackDeclarationRequest,
+    ) -> KeeperNpcAttackDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -14684,6 +14699,14 @@ class SessionService:
         session_id: str,
         request: KeeperNpcAutomaticFireSweepDeclarationRequest,
     ) -> KeeperNpcAutomaticFireSweepDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_keeper_npc_automatic_fire_sweep(session_id, request)
+
+    def _declare_keeper_npc_automatic_fire_sweep(
+        self,
+        session_id: str,
+        request: KeeperNpcAutomaticFireSweepDeclarationRequest,
+    ) -> KeeperNpcAutomaticFireSweepDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -14933,6 +14956,14 @@ class SessionService:
         )
 
     def declare_keeper_npc_fighting_maneuver(
+        self,
+        session_id: str,
+        request: KeeperNpcFightingManeuverDeclarationRequest,
+    ) -> KeeperNpcFightingManeuverDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_keeper_npc_fighting_maneuver(session_id, request)
+
+    def _declare_keeper_npc_fighting_maneuver(
         self,
         session_id: str,
         request: KeeperNpcFightingManeuverDeclarationRequest,
@@ -15593,6 +15624,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcDefenseRequest,
     ) -> InvestigatorNpcDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_investigator_npc_defense(session_id, request)
+
+    def _resolve_investigator_npc_defense(
+        self,
+        session_id: str,
+        request: InvestigatorNpcDefenseRequest,
+    ) -> InvestigatorNpcDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -15636,6 +15675,7 @@ class SessionService:
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
             raise ConflictError("目标调查员当前无法进行闪避或反击。")
+        require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             pending.npc_id,
@@ -16000,6 +16040,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcFightingManeuverDefenseRequest,
     ) -> InvestigatorNpcFightingManeuverDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_investigator_npc_fighting_maneuver_defense(session_id, request)
+
+    def _resolve_investigator_npc_fighting_maneuver_defense(
+        self,
+        session_id: str,
+        request: InvestigatorNpcFightingManeuverDefenseRequest,
+    ) -> InvestigatorNpcFightingManeuverDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -16041,6 +16089,7 @@ class SessionService:
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
             raise ConflictError("目标调查员当前无法进行闪避或反击。")
+        require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             pending.npc_id,
@@ -16357,6 +16406,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcFirearmResponseRequest,
     ) -> InvestigatorNpcFirearmResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_investigator_npc_firearm_response(session_id, request)
+
+    def _resolve_investigator_npc_firearm_response(
+        self,
+        session_id: str,
+        request: InvestigatorNpcFirearmResponseRequest,
+    ) -> InvestigatorNpcFirearmResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -16402,6 +16459,7 @@ class SessionService:
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
             raise ConflictError("目标调查员当前无法回应这次枪击。")
+        require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
         if firearm is None or pending.weapon_id != firearm.weapon_id:
@@ -16758,6 +16816,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcAutomaticFireResponseRequest,
     ) -> InvestigatorNpcAutomaticFireResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_investigator_npc_automatic_fire_response(session_id, request)
+
+    def _resolve_investigator_npc_automatic_fire_response(
+        self,
+        session_id: str,
+        request: InvestigatorNpcAutomaticFireResponseRequest,
+    ) -> InvestigatorNpcAutomaticFireResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -16806,6 +16872,7 @@ class SessionService:
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
             raise ConflictError("目标调查员当前无法回应这次自动射击。")
+        require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
         if firearm is None or pending.weapon_id != firearm.weapon_id:
@@ -17219,6 +17286,19 @@ class SessionService:
         _keeper_proxy_operator_id: str | None = None,
         _absence_and_proxy_confirmed: bool = False,
     ) -> InvestigatorNpcAutomaticFireSweepDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_investigator_npc_automatic_fire_sweep_response(
+                session_id, request, _keeper_proxy_operator_id=_keeper_proxy_operator_id,
+                _absence_and_proxy_confirmed=_absence_and_proxy_confirmed)
+
+    def _resolve_investigator_npc_automatic_fire_sweep_response(
+        self,
+        session_id: str,
+        request: InvestigatorNpcAutomaticFireSweepResponseRequest,
+        *,
+        _keeper_proxy_operator_id: str | None = None,
+        _absence_and_proxy_confirmed: bool = False,
+    ) -> InvestigatorNpcAutomaticFireSweepDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -17304,6 +17384,13 @@ class SessionService:
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
             raise ConflictError("目标调查员当前无法回应这次扫射。")
+        require_active_investigator_defense(session, defender.actor_id)
+
+        # The final response executes the whole sweep. Recheck earlier targets
+        # before even rolling this player's cover, not after consuming new dice.
+        if all(t.response_mode is not None or t.target_actor_id == request.actor_id for t in pending.sweep_targets):
+            for target in pending.sweep_targets:
+                require_active_investigator_defense(session, target.target_actor_id)
 
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
