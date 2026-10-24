@@ -6,7 +6,9 @@ from urllib.parse import quote, urlencode
 
 from coc_runner.application.session_autosaves import AutosavePage, AutosavePreview
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance
+from coc_runner.api.web_session_restore_copy import render_restore_copy_identity
 from coc_runner.domain.models import ReviewStatus
+from coc_runner.domain.investigator_activity import active_defense_block_reason
 
 
 def autosaves_href(session_id: str, **query: str) -> str:
@@ -91,6 +93,14 @@ def render_autosaves(
                 f"MP {resources.current_magic_points} / 幸运 {resources.current_luck}"
                 if resources else "未记录角色资源"
             )
+            if resources is not None:
+                conditions = [label for enabled, label in (
+                    (resources.death_confirmed, '已确认死亡'), (resources.is_unconscious, '昏迷'),
+                    (resources.heavy_wound_active, '重伤'), (resources.is_dying, '濒死'),
+                    (resources.rescue_window_open, '抢救待办'),
+                ) if enabled]
+                if conditions:
+                    values += ' · ' + '、'.join(conditions)
             place = state.investigator_scenes.get(person.actor_id, state.current_scene)
             people += f'<li>{escape(person.display_name)} · {escape(place.title)} · {values}</li>'
         detail = f"""
@@ -105,10 +115,12 @@ def render_autosaves(
             <p>这是另一条独立的历史副本，不是撤销原团，也不是在原团中跳过审查。待审草稿仍须由 Keeper 审查。
               恢复后请在新会话中继续，并为调查员分发新会话的角色加入码。</p>
             <form class="form-stack" method="post" action="{escape(autosaves_href(session_id), quote=True)}/{quote(preview.summary.snapshot_id, safe='')}/restore">
+              {render_restore_copy_identity(preview.summary.snapshot_id)}
               <input type="hidden" name="expected_snapshot_version" value="{preview.summary.version}" />
               <label class="checkbox-line"><input type="checkbox" name="restore_as_new_session_confirmed" value="true" required />
                 我已核对这个历史时点，确认创建独立恢复副本，不覆盖原团</label>
               <button class="button-button primary" type="submit">从这个时点创建恢复副本</button>
+              <p>同一份确认重复发送，只打开已创建的副本，不重置它的后续进度。若要另建一份，请重新查看历史时点后确认。</p>
             </form>
           </section>
         """
@@ -130,7 +142,10 @@ def render_autosaves(
 
 
 def _historical_conflict(preview: AutosavePreview) -> str:
-    guidance = keeper_conflict_guidance(preview.session.model_dump(mode="json"), include_paused=True)
+    snapshot = preview.session.model_dump(mode="json")
+    snapshot['defense_blocked_actor_ids'] = [person.actor_id for person in preview.session.participants
+        if active_defense_block_reason(preview.session, person.actor_id)]
+    guidance = keeper_conflict_guidance(snapshot, include_paused=True)
     if guidance is None:
         return ""
     return (

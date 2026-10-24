@@ -8,6 +8,7 @@ from threading import Barrier
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from tests.restore_helpers import restore_form
 
 from coc_runner.application.session_continuity import (
     FOLLOW_UP_CHARACTER_SHEET_REFERENCE,
@@ -851,7 +852,7 @@ def test_continued_source_allows_checkpoint_and_independent_restore_not_in_place
     assert client.post(f'/app/sessions/{sid}/keeper/checkpoints/create', data={'label': '续团后的只读档案'}).status_code == 200
     restored = client.post(
         f'/app/sessions/{sid}/keeper/checkpoints/{checkpoint["checkpoint_id"]}/restore',
-        data={'restore_as_new_session_confirmed': 'true'}, follow_redirects=False,
+        data=restore_form(client, sid, 'checkpoint', checkpoint['checkpoint_id'])[1], follow_redirects=False,
     )
     assert restored.status_code == 303, restored.text
     restored_id = restored.headers['location'].split('/sessions/', 1)[1].split('/', 1)[0]

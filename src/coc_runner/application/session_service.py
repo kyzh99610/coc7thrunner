@@ -161,6 +161,7 @@ from coc_runner.application.npc_attack_cancellation import record_npc_attack_can
 from coc_runner.domain.unopposed_npc_attack import KeeperUnopposedNpcAttackRequest, UnopposedAttackCalculation
 from coc_runner.application.unopposed_npc_attack import resolve_unopposed_npc_attack
 from coc_runner.domain.injury_after_damage import injury_after_damage
+from coc_runner.domain.session_restore_copy import RestoreCopyReceipt, restoration_source_digest
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest
 from coc_runner.application.pending_attack_cancellation import record_pending_attack_cancellation
@@ -3855,6 +3856,7 @@ class SessionService:
         *,
         language_preference: LanguagePreference | None = None,
         new_session_id: str | None = None,
+        restore_copy_receipt: RestoreCopyReceipt | None = None,
     ) -> SessionImportResponse:
         requested_language = self._resolve_language(language_preference)
         original_session_id_hint = (
@@ -3874,6 +3876,11 @@ class SessionService:
             ) from exc
         original_session_id = imported_session.session_id
         original_version = imported_session.state_version
+        if restore_copy_receipt is not None:
+            if (new_session_id != restore_copy_receipt.destination_session_id
+                    or original_version != restore_copy_receipt.source_version
+                    or restoration_source_digest(payload) != restore_copy_receipt.source_sha256):
+                raise ValueError('恢复副本与来源确认不一致，没有导入。')
         current_time = datetime.now(timezone.utc)
         diagnostics_language = self._resolve_language(
             language_preference,
@@ -3911,6 +3918,8 @@ class SessionService:
                 details={
                     "original_session_id": original_session_id,
                     "original_version": original_version,
+                    **({'restore_copy_receipt': restore_copy_receipt.model_dump(mode='json')}
+                       if restore_copy_receipt is not None else {}),
                 },
                 created_at=current_time,
             )

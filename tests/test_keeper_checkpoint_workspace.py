@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
+from tests.restore_helpers import restore_form
 
 
 KEEPER_ID = "keeper-checkpoint-workspace"
@@ -221,7 +222,7 @@ def test_keeper_workspace_imports_same_session_backup_without_advancing_state(
 
     restored = client.post(
         f"/app/sessions/{session_id}/keeper/checkpoints/{imported_checkpoint['checkpoint_id']}/restore",
-        data={"restore_as_new_session_confirmed": "true"},
+        data=restore_form(client, session_id, 'checkpoint', imported_checkpoint['checkpoint_id'])[1],
         follow_redirects=False,
     )
     assert restored.status_code == 303
@@ -471,7 +472,7 @@ def test_keeper_workspace_restore_requires_confirmation_and_preserves_source(
 
     restored = client.post(
         f"/app/sessions/{source_session_id}/keeper/checkpoints/{checkpoint['checkpoint_id']}/restore",
-        data={"restore_as_new_session_confirmed": "true"},
+        data=restore_form(client, source_session_id, 'checkpoint', checkpoint['checkpoint_id'])[1],
         follow_redirects=False,
     )
 
@@ -509,7 +510,7 @@ def test_restored_checkpoint_session_survives_restart_and_can_continue(
         checkpoint, _ = _create_checkpoint(client, source_session_id)
         restored = client.post(
             f"/app/sessions/{source_session_id}/keeper/checkpoints/{checkpoint['checkpoint_id']}/restore",
-            data={"restore_as_new_session_confirmed": "true"},
+            data=restore_form(client, source_session_id, 'checkpoint', checkpoint['checkpoint_id'])[1],
             follow_redirects=False,
         )
         assert restored.status_code == 303

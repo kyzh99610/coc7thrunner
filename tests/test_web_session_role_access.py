@@ -10,6 +10,7 @@ from coc_runner.config import Settings
 from coc_runner.domain.models import SessionStartRequest
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
+from tests.restore_helpers import restore_form
 
 
 LOCAL_ORIGIN = "http://127.0.0.1:8765"
@@ -476,7 +477,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         assert keeper.get(f"/app/sessions/{source_id}/keeper").status_code == 200
         web_restored = keeper.post(
             f"/app/sessions/{source_id}/keeper/checkpoints/{checkpoint_id}/restore",
-            data={"restore_as_new_session_confirmed": "true"},
+            data=restore_form(keeper, source_id, 'checkpoint', checkpoint_id)[1],
             headers={"origin": LOCAL_ORIGIN},
             follow_redirects=False,
         )

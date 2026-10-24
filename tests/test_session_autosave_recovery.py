@@ -16,6 +16,7 @@ from coc_runner.domain.session_autosave import AutosaveRestoreRequest
 from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
+from tests.restore_helpers import restore_form
 
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -110,6 +111,7 @@ def test_restore_preserves_snapshot_without_replaying_effects_and_leaves_source_
     _add_action(client, session_id)
     before = _all_rows(client)
     response = client.post(f"{_base(session_id)}/{saved.snapshot_id}/restore", data={
+        **restore_form(client, session_id, 'autosave', saved.snapshot_id)[1],
         "expected_snapshot_version": saved.version, "restore_as_new_session_confirmed": "true",
     }, follow_redirects=False)
     assert response.status_code == 303
@@ -207,6 +209,7 @@ def test_valid_history_can_recover_even_if_current_payload_is_unreadable(client:
     assert client.get(_base(session_id)).status_code == 200
     assert client.get(_base(session_id), params={"selected": saved.snapshot_id}).status_code == 200
     restored = client.post(f"{_base(session_id)}/{saved.snapshot_id}/restore", data={
+        **restore_form(client, session_id, 'autosave', saved.snapshot_id)[1],
         "expected_snapshot_version": 1, "restore_as_new_session_confirmed": "true",
     }, follow_redirects=False)
     assert restored.status_code == 303
@@ -251,6 +254,7 @@ def test_keeper_only_restore_has_fresh_role_boundary_and_survives_restart(tmp_pa
             "expected_snapshot_version": 1, "restore_as_new_session_confirmed": "true",
         }, headers={"origin": "http://untrusted.example"}).status_code == 403
         restored = keeper.post(f"{_base(session_id)}/{saved.snapshot_id}/restore", data={
+            **restore_form(keeper, session_id, 'autosave', saved.snapshot_id)[1],
             "expected_snapshot_version": 1, "restore_as_new_session_confirmed": "true",
         }, headers={"origin": ORIGIN}, follow_redirects=False)
         assert restored.status_code == 303
@@ -334,6 +338,7 @@ def test_keeper_recovery_code_can_reenter_damaged_session_after_restart(tmp_path
         assert "需要检查的存档" not in stranger_directory.text
         assert keeper.get(_base(session_id), params={"selected": saved.snapshot_id}).status_code == 200
         restored = keeper.post(f"{_base(session_id)}/{saved.snapshot_id}/restore", data={
+            **restore_form(keeper, session_id, 'autosave', saved.snapshot_id)[1],
             "expected_snapshot_version": 1, "restore_as_new_session_confirmed": "true",
         }, headers={"origin": ORIGIN}, follow_redirects=False)
         assert restored.status_code == 303

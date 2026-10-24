@@ -11,6 +11,9 @@ from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.session_autosave import AutosaveRestoreRequest
+from coc_runner.api.web_session_restore_copy import render_restore_copy_identity
+from coc_runner.application.session_restore_copy import restore_session_copy
+from coc_runner.domain.session_restore_copy import RestoreCopyConflict, RestoreCopyIdentity
 
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
@@ -707,6 +710,7 @@ KEEPER_COMBAT_RECEIPTS = {
 
 KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
     "autosave-restored": "已从自动存档创建独立恢复副本；原团和全部历史保持不变。请在这个新会话中继续游戏，并分发新的角色加入码。",
+    "restore-copy-reopened": "这份恢复确认已经处理，现已打开原先创建的副本。没有再建一份、重置进度或重放任何行动；请核对当前状态后继续。",
     "autosave-restored-with-warnings": "已从自动存档创建独立恢复副本；原团保持不变。恢复结果包含外部引用提示，请先查看下方 Warnings，并分发新的角色加入码。",
     "checkpoint-created": "命名存档已创建；当前会话状态没有被推进。",
     "checkpoint-imported": "备份文件已导入为新的命名存档；当前会话状态没有被推进。",
@@ -21443,11 +21447,14 @@ def _render_keeper_checkpoint_cards(
                 <a class="button-link ghost" download href="/sessions/{escape(session_id, quote=True)}/checkpoints/{escape(checkpoint_path, quote=True)}/export">导出备份 JSON</a>
               </div>
               <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/checkpoints/{escape(checkpoint_path, quote=True)}/restore">
+                {render_restore_copy_identity(checkpoint_id)}
+                <input type="hidden" name="expected_source_version" value="{escape(source_version, quote=True)}">
                 <label class="checkbox-row">
                   <input type="checkbox" name="restore_as_new_session_confirmed" value="true" required />
                   我确认恢复会创建一个独立的新会话，不覆盖当前会话，也不会删除当前存档。
                 </label>
                 <button class="button-button secondary" type="submit">恢复为新会话</button>
+                <p>同一份确认重复发送只打开原副本；要另建一份，请重新查看存档并确认。</p>
               </form>
               <details class="web-shell-advanced">
                 <summary>修改或删除这个存档</summary>
@@ -29760,18 +29767,14 @@ async def web_app_keeper_restore_checkpoint(
                     checkpoint_id=checkpoint_id,
                 )
             )
-        new_session_id = reserve_restored_session_role(request)
-        response = service.restore_checkpoint(
-            session_id,
-            checkpoint_id,
-            RestoreCheckpointRequest(),
-            new_session_id=new_session_id,
-        )
-        save_result = (
-            "checkpoint-restored-with-warnings"
-            if response.warnings
-            else "checkpoint-restored"
-        )
+        restored = restore_session_copy(service, request.app.state.session_role_access,
+            session_id=session_id, source_kind='checkpoint', source_id=checkpoint_id,
+            identity=RestoreCopyIdentity(restore_request_id=form.get('restore_request_id') or '',
+                restore_source_id=form.get('restore_source_id') or '',
+                expected_source_version=form.get('expected_source_version') or 0))
+        response = restored.response
+        save_result = ('restore-copy-reopened' if restored.reused else
+                       'checkpoint-restored-with-warnings' if response.warnings else 'checkpoint-restored')
         query = urlencode({"save_result": save_result})
         return set_session_role_cookie(
             RedirectResponse(
@@ -29792,7 +29795,8 @@ async def web_app_keeper_restore_checkpoint(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=("恢复确认信息不完整；请重新打开命名存档，核对后确认。没有创建任何恢复副本。"
+                    if isinstance(exc, ValidationError) else extract_error_detail(exc)),
             status_code=_exception_status_code(exc),
         )
 
@@ -29847,11 +29851,14 @@ async def web_app_keeper_restore_autosave(
         )
         autosaves = SessionAutosaveService(service)
         autosaves.preview(session_id, snapshot_id, expected_version=restore_request.expected_snapshot_version)
-        new_session_id = reserve_restored_session_role(request)
-        restored = autosaves.restore(
-            session_id, snapshot_id, restore_request, new_session_id=new_session_id,
-        )
-        result = "autosave-restored-with-warnings" if restored.warnings else "autosave-restored"
+        copied = restore_session_copy(service, request.app.state.session_role_access,
+            session_id=session_id, source_kind='autosave', source_id=snapshot_id,
+            identity=RestoreCopyIdentity(restore_request_id=form.get('restore_request_id') or '',
+                restore_source_id=form.get('restore_source_id') or '',
+                expected_source_version=restore_request.expected_snapshot_version))
+        restored = copied.response
+        result = ('restore-copy-reopened' if copied.reused else
+                  'autosave-restored-with-warnings' if restored.warnings else 'autosave-restored')
         return set_session_role_cookie(
             RedirectResponse(
                 f"/app/sessions/{quote(restored.new_session_id, safe='')}/keeper?save_result={result}#keeper-checkpoints",
@@ -29863,7 +29870,7 @@ async def web_app_keeper_restore_autosave(
         error = str(exc)
         if isinstance(exc, ValidationError):
             error = "请核对所选版本，并明确确认创建独立恢复副本；没有恢复任何游戏状态。"
-        elif isinstance(exc, ConflictError):
+        elif isinstance(exc, ConflictError) and not isinstance(exc, RestoreCopyConflict):
             error = "恢复副本创建冲突，原团未改变。请重新查看历史后再操作。"
         return _render_autosaves_response(
             service, session_id, render_autosaves(session_id, error=error),
