@@ -170,9 +170,11 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
         if payload["target_actor_id"] != viewer_id:
             continue
         url = f'/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/requested-check'
-        disabled = '' if (view.get("session_status") or view.get("status")) == "active" else ' disabled'
+        blocked = view.get('active_check_block_reason')
+        disabled = '' if not blocked and (view.get("session_status") or view.get("status")) == "active" else ' disabled'
         parts.append(f'''<article class="list-card"><h3>Keeper 指定的检定</h3>
           <p>{escape(prompt["text"])}</p>
+          {f'<p>{escape(str(blocked))} 原检定请求仍保留；未执行，可由 Keeper 取消。</p>' if blocked else ''}
           {'<p>预留本次完整行动：掷骰后无论成功或失败，本行动位均已使用。先等待 Keeper 裁定后果，再进入下一行动位；不会自动解锁线索、开门或造成伤害。</p>' if payload.get('combat_action_context') else ''}
           {f'<p>预留 {int(payload["chase_action_context"]["action_point_cost"])} AP：未掷骰可请 Keeper 取消；掷骰后不返还，先等待 Keeper 裁定后果，再继续追逐。不会自动移动、开门或公开线索。</p>' if payload.get('chase_action_context') else ''}
           <p>奖励骰 {int(payload["bonus_dice"])} / 惩罚骰 {int(payload["penalty_dice"])}；不可自行降低难度或换技能。</p>

@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING
 from coc_runner.domain.check_difficulty import meets_difficulty
 from coc_runner.application.dice_execution import DiceCheckKind
 from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.investigator_activity import active_check_block_reason
 from coc_runner.domain.first_aid import first_aid_combat_action
 from coc_runner.domain.models import (
-    ActorType, EventType, KeeperWoundTreatmentRequest, ParticipantAttendanceStatus, ParticipantKind,
+    ActorType, EventType, KeeperPromptStatus, KeeperWoundTreatmentRequest, ParticipantAttendanceStatus, ParticipantKind,
     SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.wound_treatment import (
@@ -49,6 +50,8 @@ def record_keeper_wound_treatment(
                 or caregiver_state.is_dying or caregiver_state.is_unconscious or caregiver_state.current_hit_points == 0
                 or attendance and attendance.status == ParticipantAttendanceStatus.ABSENT):
             raise ValueError("治疗者缺席或无法行动，请更换治疗者或另行人工裁定。")
+        if active_check_block_reason(session, caregiver.actor_id):
+            raise ValueError("治疗者的伤势或重伤意识尚待裁定，请先处理其伤势待办或更换治疗者。")
         if investigator_scene(session, actor_id).scene_id != investigator_scene(session, caregiver.actor_id).scene_id:
             raise ValueError("治疗者与伤者须在同一地点。")
         skill_value = int(service._current_skill_scores(caregiver, caregiver_state).get(METHOD_LABELS[request.method], 0))
@@ -106,6 +109,17 @@ def record_keeper_wound_treatment(
         dying=result.dying_after, stable=result.temporary_hit_point or (state.is_stable and not result.wake_up and not result.dying_after),
         rescue_window_open=result.dying_after, death_confirmed=False, current_time=now,
     )
+    resolved_consciousness_prompts: list[str] = []
+    if result.clears_major_wound and not state.is_unconscious and not state.is_dying:
+        for prompt in session.progress_state.queued_kp_prompts:
+            if (prompt.category == 'combat_follow_up' and prompt.combat_actor_id == actor_id
+                    and prompt.wound_consciousness_pending is True
+                    and prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}):
+                prompt.wound_consciousness_pending = False
+                prompt.notes.append('Keeper 确认的治疗已解除本次重伤，且伤者清醒；不再补掷旧的保持清醒检定。')
+                service._transition_keeper_prompt(prompt, status=KeeperPromptStatus.COMPLETED,
+                                                 current_time=now, language=language)
+                resolved_consciousness_prompts.append(prompt.prompt_id)
     if caregiver:
         service._record_skill_development_mark(
             session=session, actor_id=caregiver.actor_id, skill_name=METHOD_LABELS[request.method], skill_value=skill_value,
@@ -131,6 +145,7 @@ def record_keeper_wound_treatment(
         structured_payload={"control_type": WOUND_TREATMENT_RECEIPT, "target_actor_id": actor_id,
                             "target_actor_name": target.display_name, "record": record.model_dump(mode="json"),
                             "rules_reference": RULE_REFERENCE, "boundary": boundary,
+                            "resolved_consciousness_prompt_ids": resolved_consciousness_prompts,
                             "combat_action_consumed": combat_action_consumed,
                             "combat_round_number": combat_round_number},
         language_preference=language, created_at=now,

@@ -87,6 +87,11 @@ def render_active_investigator_next_action(
     if attendance.get("status") == "absent":
         title = "暂时缺席，等待恢复在场"
         description = "返回后请让 Keeper 恢复你的在场状态；系统不会替你声明行动。"
+    elif view.get("active_check_block_reason"):
+        title = "先由 Keeper 核对伤势与行动能力"
+        description = str(view["active_check_block_reason"])
+        links = (("查看伤势与保留的检定", "#investigator-action-tools"),)
+        helper = "没有掷骰或消耗已有请求。仍可留下待恢复后的意图；同伴可继续救助，专用伤势裁定不受限制。"
     elif any(state.get(key) for key in ("death_confirmed", "is_dying", "is_unconscious")):
         title = "当前无法行动，请等待 Keeper 处理"
         description = "请先确认伤势与角色状态，不要重新声明或重复检定。"

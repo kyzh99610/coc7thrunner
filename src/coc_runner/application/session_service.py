@@ -149,6 +149,10 @@ from coc_runner.domain.canonical_state import (
     NpcRuntimeState,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_activity import (
+    InvestigatorCheckUnavailable,
+    require_active_investigator_check,
+)
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 from coc_runner.application.wound_consciousness import record_keeper_wound_consciousness
 from coc_runner.domain.session_record import SessionRecord, build_session_record
@@ -4498,6 +4502,7 @@ class SessionService:
         self, session: SessionState, request: InvestigatorSkillCheckRequest | InvestigatorAttributeCheckRequest,
         *, kind: str, name: str, value: int,
     ) -> tuple[int, dict[str, Any]]:
+        require_active_investigator_check(session, request.actor_id)
         prompt = require_check_prompt(
             session, actor_id=request.actor_id, prompt_id=request.check_prompt_action_id,
             source_id=request.source_player_action_id, check_kind=kind, check_name=name,
@@ -4689,6 +4694,8 @@ class SessionService:
                 authoritative_event=authoritative_event,
                 authoritative_action=authoritative_action,
             )
+        except InvestigatorCheckUnavailable:
+            raise
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "state_conflict",
@@ -5180,6 +5187,7 @@ class SessionService:
                         effective_language,
                     )
                 )
+            require_active_investigator_check(session, request.actor_id)
             reject_unbound_combat_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             current_time = datetime.now(timezone.utc)
@@ -5494,6 +5502,8 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+        except InvestigatorCheckUnavailable:
+            raise
         except ConflictError as exc:
             marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
             code = (
@@ -5674,6 +5684,8 @@ class SessionService:
                 authoritative_event=authoritative_event,
                 authoritative_action=authoritative_action,
             )
+        except InvestigatorCheckUnavailable:
+            raise
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "state_conflict",
@@ -6892,6 +6904,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("push_check_session_completed")
+            require_active_investigator_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             if request.expected_state_version is None:
                 raise ValueError("push_check_expected_version_required")
@@ -7028,6 +7041,8 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+        except InvestigatorCheckUnavailable:
+            raise
         except ConflictError as exc:
             marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
             code = (
@@ -7515,6 +7530,7 @@ class SessionService:
                 raise ValueError("opposed_check_prompt_human_investigator_required")
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError("opposed_check_prompt_session_not_active")
+            require_active_investigator_check(session, request.actor_id)
             reject_unbound_combat_check(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
             prompt_action = require_pending_opposed_check_prompt(
@@ -7831,6 +7847,8 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+        except InvestigatorCheckUnavailable:
+            raise
         except ConflictError as exc:
             marker = str(exc)
             code = (
@@ -7900,6 +7918,7 @@ class SessionService:
             self._get_participant(session, request.actor_id, language=error_language)
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("opposed_check_session_completed", effective_language))
+            require_active_investigator_check(session, request.actor_id)
             reject_unbound_combat_check(session, request.actor_id)
             actor_label = request.actor_label.strip()
             opponent_label = request.opponent_label.strip()

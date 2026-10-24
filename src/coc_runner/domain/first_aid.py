@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.investigator_activity import active_check_block_reason
 from coc_runner.domain.combat import CombatActorKind, CombatStatus, FightingManeuverEffect
 from coc_runner.domain.models import (
     ParticipantAttendanceStatus, ParticipantKind, SessionParticipant, SessionState, SessionStatus,
@@ -66,6 +67,8 @@ def validate_emergency_first_aid(
         or healer_state.is_dying or healer_state.death_confirmed
     ):
         raise ValueError("first_aid_healer_unavailable")
+    if reason := active_check_block_reason(session, healer.actor_id):
+        raise ValueError(reason)
     if healer.actor_id == target.actor_id:
         raise ValueError("first_aid_self_rescue_invalid")
     if investigator_scene(session, healer.actor_id).scene_id != investigator_scene(session, target.actor_id).scene_id:

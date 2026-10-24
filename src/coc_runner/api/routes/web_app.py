@@ -37,6 +37,7 @@ from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LA
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
+from coc_runner.domain.investigator_activity import InvestigatorCheckUnavailable, active_check_block_reason
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
@@ -710,6 +711,7 @@ KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
     ),
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
+    "investigator-check-unavailable": "未掷骰、未消耗检定请求。当前无法进行主动检定，请核对下方伤势说明并联系 Keeper；伤势处理与同伴救助仍可继续。",
     "rule-check-finalized": "Keeper 已正式裁定这条行动；不能再消耗幸运或孤注一掷改写旧检定。请在下一轮声明新的行动。",
     "rule-check-under-review": "检定已有待审草稿。请先由 Keeper 拒绝旧草稿，再消耗幸运或申请孤注一掷。",
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -1169,6 +1171,8 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 
 
 def _demo_loop_error_code(exc: BaseException) -> str:
+    if isinstance(exc, InvestigatorCheckUnavailable):
+        return "investigator-check-unavailable"
     marker = str(exc)
     if "clue_share_scene_introduction_confirmation_required" in marker:
         return "clue-share-scene-confirmation"
@@ -23709,7 +23713,15 @@ def _render_investigator_push_check_controls(
     session_status: str,
     state_version: int,
     workflow: dict[str, list[dict[str, Any]]],
+    block_reason: str | None = None,
 ) -> str:
+    if block_reason:
+        return (
+            '<article id="investigator-push-check-control" class="list-card"><h3>孤注一掷</h3>'
+            f'<p>{escape(block_reason)}</p>'
+            '<p>若已有原失败回执与已批准请求，仍保留且未执行；没有重掷或应用失败后果。'
+            '恢复后请刷新并与 Keeper 核对。</p></article>'
+        )
     eligible = [
         item
         for item in workflow.get("eligible_receipts") or []
@@ -24843,9 +24855,12 @@ def _render_investigator_first_aid_form(
     session_status: str,
     state_version: int,
     combat_action: dict[str, Any] | None = None,
+    block_reason: str | None = None,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的紧急急救。</p>'
+    if block_reason:
+        return f'<p class="helper">{escape(block_reason)} 当前不能由你施救；同伴仍可救助你。</p>'
     if not skill_options:
         return '<p class="empty">当前角色没有急救或医学技能可用于紧急急救。</p>'
     if combat_action and combat_action.get("blocked_reason"):
@@ -24971,6 +24986,8 @@ def _fog_harbor_investigator_rule_check_block_reason(
     *,
     viewer_id: str,
 ) -> str | None:
+    if view.get("active_check_block_reason"):
+        return str(view["active_check_block_reason"])
     if (view.get("player_turn_status") or {}).get("own_pending_action_count", 0) > 1:
         return "有多条待裁定声明，普通检定不能猜选来源；请先与 Keeper 核对并逐条处理。"
     combat = view.get("combat_context") or {}
@@ -26017,6 +26034,8 @@ def _render_investigator_workspace_page(
                 session_status=session_status,
             )}
             <section id="investigator-action-tools" class="surface">
+              {('<article class="feedback-panel"><h3>主动检定暂不可执行</h3><p>' + escape(str(view['active_check_block_reason']))
+                + '</p><p>仍可向 Keeper 留下待恢复后的行动意图，不代表角色已经行动。专用伤势裁定与同伴救助不受此入口限制。</p></article>') if view.get('active_check_block_reason') else ''}
               {render_investigator_check_requests(session_id, viewer_id, view)}
               <div class="surface-header">
                 <div>
@@ -26165,6 +26184,7 @@ def _render_investigator_workspace_page(
                   session_status=session_status,
                   state_version=int(view.get('state_version') or 0),
                   workflow=push_check_workflow,
+                  block_reason=view.get('active_check_block_reason'),
               )}
             </section>
           </div>
@@ -26183,7 +26203,7 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>紧急急救</h3>
-                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status, state_version=view["state_version"], combat_action=view.get("first_aid_combat_action"))}
+                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status, state_version=view["state_version"], combat_action=view.get("first_aid_combat_action"), block_reason=view.get("active_check_block_reason"))}
                 </article>
               </div>
               <div class="toolbar">
@@ -28261,6 +28281,7 @@ def _render_experimental_ai_demo_live_playthrough_from_service(
 def _load_investigator_web_view(service: SessionService, session_id: str, viewer_id: str) -> dict[str, Any]:
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
+    view["active_check_block_reason"] = active_check_block_reason(session, viewer_id)
     view["player_turn_status"] = _player_turn_status_payload(session, viewer_id=viewer_id)
     view["first_aid_target_actor_ids"] = [
         participant.actor_id for participant in session.participants
