@@ -150,10 +150,14 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_activity import (
+    InvestigatorActionUnavailable,
     InvestigatorCheckUnavailable,
+    require_active_investigator_action,
     require_active_investigator_check,
 )
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
+from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest
+from coc_runner.application.pending_attack_cancellation import record_pending_attack_cancellation
 from coc_runner.application.wound_consciousness import record_keeper_wound_consciousness
 from coc_runner.domain.session_record import SessionRecord, build_session_record
 from coc_runner.domain.chase import (
@@ -8003,6 +8007,10 @@ class SessionService:
         session.timeline.append(event)
         return event.event_id
 
+    def cancel_keeper_pending_attack(self, session_id: str, request: KeeperPendingAttackCancelRequest) -> str:
+        with self._ordinary_check_lock:
+            return record_pending_attack_cancellation(self, session_id, request)
+
     def start_combat_context(
         self,
         session_id: str,
@@ -9219,6 +9227,8 @@ class SessionService:
                 authoritative_event=authoritative_event,
                 authoritative_action=authoritative_action,
             )
+        except InvestigatorActionUnavailable:
+            raise
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "state_conflict",
@@ -10549,6 +10559,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorChaseNpcFirearmAttackRequest,
     ) -> InvestigatorChaseNpcFirearmAttackDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_investigator_chase_npc_firearm_attack(session_id, request)
+
+    def _declare_investigator_chase_npc_firearm_attack(
+        self,
+        session_id: str,
+        request: InvestigatorChaseNpcFirearmAttackRequest,
+    ) -> InvestigatorChaseNpcFirearmAttackDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -10743,6 +10761,14 @@ class SessionService:
         session_id: str,
         request: KeeperChaseNpcFirearmResolutionRequest,
     ) -> KeeperChaseNpcFirearmResolutionResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_keeper_chase_npc_firearm_attack(session_id, request)
+
+    def _resolve_keeper_chase_npc_firearm_attack(
+        self,
+        session_id: str,
+        request: KeeperChaseNpcFirearmResolutionRequest,
+    ) -> KeeperChaseNpcFirearmResolutionResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -10797,6 +10823,7 @@ class SessionService:
         )
         if attacker.kind != ParticipantKind.HUMAN:
             raise PermissionError("待结算射击必须来自明确行动的人类调查员。")
+        require_active_investigator_action(session, attacker.actor_id)
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             attacker,
@@ -11104,6 +11131,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorChaseNpcMeleeAttackRequest,
     ) -> InvestigatorChaseNpcMeleeAttackDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_investigator_chase_npc_melee_attack(session_id, request)
+
+    def _declare_investigator_chase_npc_melee_attack(
+        self,
+        session_id: str,
+        request: InvestigatorChaseNpcMeleeAttackRequest,
+    ) -> InvestigatorChaseNpcMeleeAttackDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -11264,6 +11299,14 @@ class SessionService:
         session_id: str,
         request: KeeperChaseNpcMeleeDefenseRequest,
     ) -> KeeperChaseNpcMeleeDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_keeper_chase_npc_melee_defense(session_id, request)
+
+    def _resolve_keeper_chase_npc_melee_defense(
+        self,
+        session_id: str,
+        request: KeeperChaseNpcMeleeDefenseRequest,
+    ) -> KeeperChaseNpcMeleeDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -11308,6 +11351,7 @@ class SessionService:
         )
         if attacker.kind != ParticipantKind.HUMAN:
             raise PermissionError("待结算攻击必须来自明确行动的人类调查员。")
+        require_active_investigator_action(session, attacker.actor_id)
         attacker_state = self._ensure_character_state(
             session,
             actor_id=attacker.actor_id,
@@ -11505,6 +11549,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcMeleeAttackRequest,
     ) -> InvestigatorNpcMeleeAttackDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_investigator_npc_melee_attack(session_id, request)
+
+    def _declare_investigator_npc_melee_attack(
+        self,
+        session_id: str,
+        request: InvestigatorNpcMeleeAttackRequest,
+    ) -> InvestigatorNpcMeleeAttackDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -11523,7 +11575,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -11649,6 +11701,14 @@ class SessionService:
         session_id: str,
         request: InvestigatorNpcFightingManeuverRequest,
     ) -> InvestigatorNpcFightingManeuverDeclarationResponse:
+        with self._ordinary_check_lock:
+            return self._declare_investigator_npc_fighting_maneuver(session_id, request)
+
+    def _declare_investigator_npc_fighting_maneuver(
+        self,
+        session_id: str,
+        request: InvestigatorNpcFightingManeuverRequest,
+    ) -> InvestigatorNpcFightingManeuverDeclarationResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -11667,7 +11727,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -11827,6 +11887,14 @@ class SessionService:
         session_id: str,
         request: KeeperNpcFightingManeuverDefenseRequest,
     ) -> KeeperNpcFightingManeuverDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_keeper_npc_fighting_maneuver_defense(session_id, request)
+
+    def _resolve_keeper_npc_fighting_maneuver_defense(
+        self,
+        session_id: str,
+        request: KeeperNpcFightingManeuverDefenseRequest,
+    ) -> KeeperNpcFightingManeuverDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -11863,7 +11931,7 @@ class SessionService:
         if pending.target_npc_id != request.npc_id:
             raise ValueError("所选 NPC 不是当前待结算战技的目标。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -12424,6 +12492,14 @@ class SessionService:
         session_id: str,
         request: KeeperNpcMeleeDefenseRequest,
     ) -> KeeperNpcMeleeDefenseResponse:
+        with self._ordinary_check_lock:
+            return self._resolve_keeper_npc_melee_defense(session_id, request)
+
+    def _resolve_keeper_npc_melee_defense(
+        self,
+        session_id: str,
+        request: KeeperNpcMeleeDefenseRequest,
+    ) -> KeeperNpcMeleeDefenseResponse:
         session = self._load_session(
             session_id,
             language=self._resolve_language(request.language_preference),
@@ -12460,7 +12536,7 @@ class SessionService:
         if pending.target_npc_id != request.npc_id:
             raise ValueError("所选 NPC 不是当前待结算攻击的目标。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -13027,7 +13103,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -13159,7 +13235,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -13455,7 +13531,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -13786,7 +13862,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -14232,7 +14308,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         current_entry = self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.actor_id,
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
@@ -14367,7 +14443,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -14639,7 +14715,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -14893,7 +14969,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -15071,7 +15147,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -15224,7 +15300,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -15356,7 +15432,7 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -15541,7 +15617,7 @@ class SessionService:
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被攻击的调查员可以选择闪避或反击。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -15946,7 +16022,7 @@ class SessionService:
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有战技目标调查员可以选择闪避或反击。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -16307,7 +16383,7 @@ class SessionService:
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被射击的调查员可以决定是否卧倒寻找掩护。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -16711,7 +16787,7 @@ class SessionService:
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被自动射击的调查员可以决定是否卧倒寻找掩护。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -17196,7 +17272,7 @@ class SessionService:
         ):
             raise ValueError("待回应行动不是 NPC 全自动多目标扫射。")
         self._require_current_combat_entry(
-            combat,
+            session,
             actor_id=pending.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
@@ -17941,6 +18017,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("melee_attack_session_completed", effective_language))
+            require_active_investigator_action(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
@@ -18008,6 +18085,8 @@ class SessionService:
                 attack_resolution=attack_resolution,
                 success=attack_resolution == AttackResolution.HIT,
             )
+        except InvestigatorActionUnavailable:
+            raise
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "state_conflict",
@@ -18078,6 +18157,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("ranged_attack_session_completed", effective_language))
+            require_active_investigator_action(session, request.actor_id)
             self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
@@ -18134,6 +18214,8 @@ class SessionService:
                 attack_resolution=attack_resolution,
                 success=attack_resolution == AttackResolution.HIT,
             )
+        except InvestigatorActionUnavailable:
+            raise
         except ConflictError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "state_conflict",
@@ -30059,11 +30141,12 @@ class SessionService:
 
     @staticmethod
     def _require_current_combat_entry(
-        combat: CombatContext,
+        session: SessionState,
         *,
         actor_id: str,
         actor_kind: CombatActorKind,
     ) -> CombatTurnEntry:
+        combat = SessionService._require_active_combat_context(session)
         if combat.current_actor_id != actor_id:
             raise PermissionError("现在不是该角色的行动位。")
         entry = next(
@@ -30072,6 +30155,8 @@ class SessionService:
         )
         if entry is None or entry.actor_kind != actor_kind:
             raise PermissionError("当前行动者类型与请求不匹配。")
+        if actor_kind == CombatActorKind.INVESTIGATOR:
+            require_active_investigator_action(session, actor_id)
         return entry
 
     @staticmethod

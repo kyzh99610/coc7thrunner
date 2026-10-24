@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from coc_runner.domain.combat import CombatStatus
+from coc_runner.domain.investigator_activity import require_active_investigator_action
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import CombatContext, ParticipantAttendanceStatus, SessionState
 from coc_runner.domain.chase_investigation import reject_unbound_chase_check
@@ -42,6 +43,7 @@ def ordinary_combat_action_slot(
     if (state.current_hit_points == 0 or state.is_unconscious or state.is_dying or state.death_confirmed
             or (attendance is not None and attendance.status != ParticipantAttendanceStatus.PRESENT)):
         raise ValueError("调查员当前不能执行这次战斗行动。")
+    require_active_investigator_action(session, actor_id)
     if any((combat.pending_npc_attack, combat.pending_npc_fighting_maneuver,
             combat.pending_investigator_npc_melee_attack,
             combat.pending_investigator_npc_fighting_maneuver)):

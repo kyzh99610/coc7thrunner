@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from coc_runner.domain.chase import ChaseRulesProfile, ChaseStatus
 from coc_runner.domain.combat import FightingManeuverEffect
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_activity import require_active_investigator_action
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ChaseContext, KeeperChaseParticipantExitRequest, ParticipantKind, SessionState, SessionStatus,
@@ -24,6 +25,7 @@ def validate_chase_investigator(session: SessionState, actor_id: str) -> None:
     state = session.character_states[actor_id]
     if state.current_hit_points == 0 or state.is_unconscious or state.is_dying or state.death_confirmed:
         raise ValueError("调查员已经失去行动能力，请先处理伤势或由 Keeper 确认退出追逐。")
+    require_active_investigator_action(session, actor_id)
     if state.pending_damage_context is not None:
         raise ValueError("请先结算调查员待处理的伤害，再继续追逐。")
     if any(effect.effect in {FightingManeuverEffect.RESTRAIN, FightingManeuverEffect.KNOCK_DOWN}

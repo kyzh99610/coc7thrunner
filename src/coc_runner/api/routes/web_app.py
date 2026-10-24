@@ -37,7 +37,11 @@ from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LA
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
-from coc_runner.domain.investigator_activity import InvestigatorCheckUnavailable, active_check_block_reason
+from coc_runner.domain.investigator_activity import (
+    InvestigatorActionUnavailable, InvestigatorCheckUnavailable, active_action_block_reason, active_check_block_reason,
+)
+from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest, pending_attack_choices
+from coc_runner.api.web_pending_attack_cancellation import render_keeper_pending_attack_cancellations
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
@@ -601,6 +605,7 @@ router = APIRouter(prefix="/app", tags=["web-app"])
 router.include_router(character_sheet_review_router)
 
 DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
+    "pending-attack-returned": "已返回主持台。请核对最新声明状态和正式记录；刷新不会再次撤回攻击。",
     "lifecycle-updated": "会话状态已更新。刷新当前页面不会重复执行该操作。",
     "action-submitted": "行动已提交给 Keeper。刷新或返回本页不会重复提交。",
     "rule-check-recorded": "确定性规则检定已记录并关联到本轮行动；叙事后果仍待 Keeper 审查。",
@@ -711,6 +716,7 @@ KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
     ),
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
+    "investigator-action-unavailable": "本次主动行动未执行，未消耗新的战斗行动位、弹药或追逐 AP。请先处理伤势待办；同伴救助仍可继续。",
     "investigator-check-unavailable": "未掷骰、未消耗检定请求。当前无法进行主动检定，请核对下方伤势说明并联系 Keeper；伤势处理与同伴救助仍可继续。",
     "rule-check-finalized": "Keeper 已正式裁定这条行动；不能再消耗幸运或孤注一掷改写旧检定。请在下一轮声明新的行动。",
     "rule-check-under-review": "检定已有待审草稿。请先由 Keeper 拒绝旧草稿，再消耗幸运或申请孤注一掷。",
@@ -1173,6 +1179,8 @@ def _saved_conflict_control_receipt(events: list[dict[str, Any]], *, event_id: s
 def _demo_loop_error_code(exc: BaseException) -> str:
     if isinstance(exc, InvestigatorCheckUnavailable):
         return "investigator-check-unavailable"
+    if isinstance(exc, InvestigatorActionUnavailable):
+        return "investigator-action-unavailable"
     marker = str(exc)
     if "clue_share_scene_introduction_confirmation_required" in marker:
         return "clue-share-scene-confirmation"
@@ -19860,6 +19868,13 @@ def _render_investigator_chase_controls(
         return ('<section id="investigator-chase-control" class="surface"><h2>追逐现场</h2>'
                 '<p>你已退出本场追逐。原骰点与位置记录保留，不会获得新行动点，也不会自动成功脱身或移动地点。</p>'
                 '<p>其余成员的追逐可以继续；你的处境、照护或去向请向 Keeper 说明并分别裁定。</p></section>')
+    if (chase.get('status') in {'setup', 'active', 'awaiting_keeper_resolution'}
+            and view.get('active_action_block_reason')
+            and (chase.get('quarry_id') == viewer_id
+                 or any(p.get('actor_id') == viewer_id for p in chase.get('pursuers') or []))):
+        return ('<section id="investigator-chase-control" class="surface"><h2>追逐现场</h2>'
+                f'<p>{escape(str(view["active_action_block_reason"]))}</p>'
+                '<p>未掷骰、未使用新 AP。请先处理伤势；已有未掷骰攻击可请 Keeper 撤回，再确认退出或救助，不会替你移动。</p></section>')
     own_state = view.get('own_character_state') or {}
     own_attendance = (view.get('participant_attendance') or {}).get(viewer_id) or {}
     if (chase.get('status') in {'setup', 'active'}
@@ -21684,6 +21699,7 @@ def _render_keeper_workspace_page(
         )
         + f"""
         <section id="keeper-live-controls" class="surface">
+          {render_keeper_pending_attack_cancellations(session_id, snapshot)}
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">会话状态</p>
@@ -24354,6 +24370,10 @@ def _render_investigator_supervised_combat_controls(
         action_html = (
             '<p class="empty">另一名调查员的战技正在等待 Keeper 选择 NPC 防御；当前不能代替任何一方回应。</p>'
         )
+    elif view.get('active_action_block_reason') and current_actor_id == viewer_id:
+        action_html = ('<div class="feedback-panel"><h4>战斗主动行动暂不可执行</h4>'
+                       f'<p>{escape(str(view["active_action_block_reason"]))}</p>'
+                       '<p>没有掷骰、耗弹或使用新的行动位。请先由 Keeper 处理伤势；同伴仍可救助。</p></div>')
     elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
         if combat.get("current_turn_action_recorded"):
             action_html = (
@@ -27473,6 +27493,7 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     if session.status == SessionStatus.COMPLETED:
         snapshot["follow_up_sessions"] = [
             {"session_id": child.session_id, "title": child.scenario.title}
@@ -28282,6 +28303,7 @@ def _load_investigator_web_view(service: SessionService, session_id: str, viewer
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
     view["active_check_block_reason"] = active_check_block_reason(session, viewer_id)
+    view['active_action_block_reason'] = active_action_block_reason(session, viewer_id)
     view["player_turn_status"] = _player_turn_status_payload(session, viewer_id=viewer_id)
     view["first_aid_target_actor_ids"] = [
         participant.actor_id for participant in session.participants
@@ -32958,6 +32980,24 @@ async def web_app_keeper_push_check_authorization_cancel(
             error=_demo_loop_error_code(exc),
             fragment="keeper-push-check-control",
         )
+
+
+@router.post('/sessions/{session_id}/keeper/conflict-action/cancel', response_class=HTMLResponse)
+async def web_app_keeper_cancel_pending_attack(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get('expected_state_version'))
+        values: dict[str, Any] = dict(form)
+        values['round_number'] = int(values.get('round_number') or 0)
+        service.cancel_keeper_pending_attack(session_id, KeeperPendingAttackCancelRequest.model_validate(values))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='pending-attack-returned',
+                                   fragment='keeper-live-controls')
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/combat/start", response_class=HTMLResponse)
