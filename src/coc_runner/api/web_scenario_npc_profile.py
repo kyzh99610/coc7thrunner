@@ -41,6 +41,10 @@ def parse_npc_profile_fields(row: dict[str, str], number: int) -> dict[str, obje
     if not enabled:
         return None
     result: dict[str, object] = {field: row[field] for field in CORE_FIELDS}
+    if row.get('melee_impaling', '') not in {'', 'true'}:
+        raise ValueError(f'NPC {number} 的近战贯穿选项无效。')
+    if row.get('melee_impaling') == 'true':
+        result['melee_impaling'] = True
     if armed:
         try:
             bands = parse_firearm_damage_profile(damage_notation=row["firearm_damage"], range_notation=row["firearm_range"])
@@ -61,6 +65,7 @@ def npc_profile_form_values(profile: ScenarioNpcCombatProfile | None) -> dict[st
         return {}
     fields = {field: str(getattr(profile, field)) for field in CORE_FIELDS}
     fields["combat_enabled"] = "true"
+    fields['melee_impaling'] = 'true' if profile.melee_impaling else ''
     gun = profile.firearm_profile
     if gun is not None:
         fields.update({field: "" if getattr(gun, key) is None else str(getattr(gun, key)) for key, field in GUN_FIELDS.items()})
@@ -101,7 +106,8 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
             + '不会自动介绍 NPC 或开始战斗；继续同一人物请使用跨场次回忆与生命值裁定。</p>'
             + checkbox('combat_enabled', '我已核对并启用此 NPC 的战斗资料')
             + f'<div class="form-grid">{"".join(control(field) for field in CORE_FIELDS)}</div>'
-            '<details><summary>枪械与初始弹药（可选）</summary><p>按人物卡武器栏填写；霰弹伤害与射程可成对填写，如 4d6/2d6/1d6 与 10/20/50。'
+            + checkbox('melee_impaling', '我已核对：这件近战武器可贯穿（不按名称推断）')
+            + '<details><summary>枪械与初始弹药（可选）</summary><p>按人物卡武器栏填写；霰弹伤害与射程可成对填写，如 4d6/2d6/1d6 与 10/20/50。'
             '枪械伤害不加 db。全自动必须同时核对对应技能名称与技能值。</p>'
             + checkbox('firearm_enabled', '我已核对此 NPC 的枪械与初始弹药')
             + f'<input type="hidden" name="npc_{number}_firearm_weapon_id" value="{weapon_id}" />'
@@ -113,6 +119,8 @@ def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
     if profile is None:
         return '<p>战斗资料：未配置；不会自动补数值。</p>'
     rows = [('初始 HP', str(profile.max_hit_points))] + [(PROFILE_LABELS[field], str(getattr(profile, field))) for field in CORE_FIELDS]
+    if profile.melee_impaling:
+        rows.append(('近战贯穿', '已核对，可贯穿'))
     gun = profile.firearm_profile
     if gun is not None:
         damage, distance = format_firearm_damage_profile(damage_expression=gun.damage_expression,

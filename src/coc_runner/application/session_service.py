@@ -158,6 +158,9 @@ from coc_runner.domain.investigator_activity import (
 )
 from coc_runner.domain.npc_attack_cancellation import KeeperNpcAttackCancelRequest
 from coc_runner.application.npc_attack_cancellation import record_npc_attack_cancellation
+from coc_runner.domain.unopposed_npc_attack import KeeperUnopposedNpcAttackRequest, UnopposedAttackCalculation
+from coc_runner.application.unopposed_npc_attack import resolve_unopposed_npc_attack
+from coc_runner.domain.injury_after_damage import injury_after_damage
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest
 from coc_runner.application.pending_attack_cancellation import record_pending_attack_cancellation
@@ -8018,6 +8021,12 @@ class SessionService:
         with self._ordinary_check_lock:
             return record_npc_attack_cancellation(self, session_id, request)
 
+    def resolve_keeper_unopposed_npc_attack(
+        self, session_id: str, request: KeeperUnopposedNpcAttackRequest,
+    ) -> UnopposedAttackCalculation:
+        with self._ordinary_check_lock:
+            return resolve_unopposed_npc_attack(self, session_id, request)
+
     def start_combat_context(
         self,
         session_id: str,
@@ -12079,14 +12088,10 @@ class SessionService:
                     size=profile.size,
                 ),
             )
-            final_damage = raw_damage
+            final_damage = max(0, raw_damage - attacker.character.armor_value)
             hp_before = attacker_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
-            wound = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=attacker.character.max_hit_points,
-            )
+            hp_after, wound = injury_after_damage(attacker_state, final_damage=final_damage,
+                max_hit_points=attacker.character.max_hit_points)
             attacker_state.current_hit_points = hp_after
             if hp_after != hp_before:
                 self._anchor_wound_recovery_to_current_world_time(
@@ -15786,20 +15791,18 @@ class SessionService:
             damage_target_id = defender.actor_id
             damage_target_name = defender.display_name
             damage_expression = profile.damage_expression
-            final_damage = roll_damage_expression(
-                damage_expression,
-                db_expression=compute_damage_bonus_expression(
-                    strength=profile.strength,
-                    size=profile.size,
-                ),
-            )
+            db = compute_damage_bonus_expression(strength=profile.strength, size=profile.size)
+            extreme_damage_applied = dice_result.roll.outcome in {RollOutcome.CRITICAL_SUCCESS, RollOutcome.EXTREME_SUCCESS}
+            raw_damage = (maximum_damage_expression(damage_expression, db_expression=db) if extreme_damage_applied
+                          else roll_damage_expression(damage_expression, db_expression=db))
+            impaling = profile.melee_impaling
+            if extreme_damage_applied and impaling:
+                raw_damage += roll_damage_expression(profile.melee_impaling_extra_expression)
+                impaling_extra_damage_applied = True
+            final_damage = max(0, raw_damage - defender.character.armor_value)
             hp_before = defender_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
-            wound = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=defender.character.max_hit_points,
-            )
+            hp_after, wound = injury_after_damage(defender_state, final_damage=final_damage,
+                max_hit_points=defender.character.max_hit_points)
             defender_state.current_hit_points = hp_after
             if hp_after != hp_before:
                 self._anchor_wound_recovery_to_current_world_time(
@@ -30452,14 +30455,10 @@ class SessionService:
                 damage_expression,
                 db_expression=npc_damage_bonus_expression,
             )
-            final_damage = raw_damage
+            final_damage = max(0, raw_damage - attacker.character.armor_value)
             hp_before = attacker_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
-            wound = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=attacker.character.max_hit_points,
-            )
+            hp_after, wound = injury_after_damage(attacker_state, final_damage=final_damage,
+                max_hit_points=attacker.character.max_hit_points)
             attacker_state.current_hit_points = hp_after
             if hp_after != hp_before:
                 self._anchor_wound_recovery_to_current_world_time(
@@ -30830,7 +30829,7 @@ class SessionService:
                 assigned_to=session.keeper_id,
                 combat_actor_id=target_actor_id,
                 combat_actor_name=target_actor_name,
-                wound_consciousness_pending=hp_after > 0,
+                wound_consciousness_pending=hp_after > 0 and not session.character_states[target_actor_id].is_unconscious,
                 trigger_reason=(
                     f"{pending_context.attack_label}命中{location_label}，造成 {final_damage} 点伤害，"
                     f"HP {hp_before} -> {hp_after}，重伤阈值 {threshold}。"

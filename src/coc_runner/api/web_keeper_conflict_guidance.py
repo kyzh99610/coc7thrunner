@@ -56,6 +56,18 @@ def keeper_conflict_guidance(
         outgoing = (combat.get("pending_investigator_npc_melee_attack")
                     or combat.get("pending_investigator_npc_fighting_maneuver"))
         if incoming:
+            targets = incoming.get("sweep_targets") or [incoming]
+            blocked = set(snapshot.get("defense_blocked_actor_ids") or [])
+            if any(target.get("target_actor_id") in blocked for target in targets):
+                links = [("核对或撤回原攻击", "#keeper-npc-attack-cancellations")]
+                if snapshot.get("unopposed_npc_attack_choices"):
+                    links.insert(0, ("核对无法防御攻击", "#keeper-unopposed-attacks"))
+                return KeeperConflictGuidance(
+                    "先由 Keeper 处理无法防御的攻击",
+                    "目标伤势已阻止防御回应。请先处理意识与伤势，或明确撤回原声明；"
+                    "已确认昏迷且仍有 HP 的单目标攻击，可核对专用裁定表单。不能要求玩家补选防御或伪造防御骰。",
+                    phase, name, "Keeper 攻击裁定", tuple(links),
+                )
             unanswered = [target for target in incoming.get("sweep_targets") or [] if not target.get("response_mode")]
             target = str((unanswered[0] if unanswered else incoming).get("target_actor_id") or "")
             target_name = str(people.get(target) or incoming.get("target_display_name") or "目标调查员")

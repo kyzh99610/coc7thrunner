@@ -43,6 +43,8 @@ from coc_runner.domain.investigator_activity import (
 )
 from coc_runner.domain.npc_attack_cancellation import KeeperNpcAttackCancelRequest, npc_attack_cancellation_choices
 from coc_runner.api.web_npc_attack_cancellation import render_keeper_npc_attack_cancellations
+from coc_runner.domain.unopposed_npc_attack import KeeperUnopposedNpcAttackRequest, unopposed_attack_choices
+from coc_runner.api.web_unopposed_npc_attack import render_unopposed_npc_attacks
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest, pending_attack_choices
 from coc_runner.api.web_pending_attack_cancellation import render_keeper_pending_attack_cancellations
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
@@ -608,6 +610,7 @@ router = APIRouter(prefix="/app", tags=["web-app"])
 router.include_router(character_sheet_review_router)
 
 DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
+    "unopposed-attack-returned": "已返回主持台。请核对最新战斗记录与伤势；刷新不会再次执行攻击。",
     "pending-attack-returned": "已返回主持台。请核对最新声明状态和正式记录；刷新不会再次撤回攻击。",
     "lifecycle-updated": "会话状态已更新。刷新当前页面不会重复执行该操作。",
     "action-submitted": "行动已提交给 Keeper。刷新或返回本页不会重复提交。",
@@ -21711,6 +21714,7 @@ def _render_keeper_workspace_page(
         <section id="keeper-live-controls" class="surface">
           {render_keeper_pending_attack_cancellations(session_id, snapshot)}
           {render_keeper_npc_attack_cancellations(session_id, snapshot)}
+          {render_unopposed_npc_attacks(session_id, snapshot)}
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">会话状态</p>
@@ -27516,6 +27520,7 @@ def _render_app_keeper_from_service(
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
+    snapshot['unopposed_npc_attack_choices'] = unopposed_attack_choices(session)
     snapshot['defense_blocked_actor_ids'] = [p.actor_id for p in session.participants
                                             if active_defense_block_reason(session, p.actor_id)]
     if session.status == SessionStatus.COMPLETED:
@@ -33005,6 +33010,22 @@ async def web_app_keeper_push_check_authorization_cancel(
             error=_demo_loop_error_code(exc),
             fragment="keeper-push-check-control",
         )
+
+
+@router.post('/sessions/{session_id}/keeper/combat/unopposed-attack', response_class=HTMLResponse)
+async def web_app_keeper_unopposed_attack(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get('expected_state_version'))
+        service.resolve_keeper_unopposed_npc_attack(session_id, KeeperUnopposedNpcAttackRequest.model_validate(dict(form)))
+        return _demo_loop_redirect(f'/app/sessions/{session_id}/keeper', result='unopposed-attack-returned',
+                                   fragment='keeper-live-controls')
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post('/sessions/{session_id}/keeper/npc-conflict-action/cancel', response_class=HTMLResponse)

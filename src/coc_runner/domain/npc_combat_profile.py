@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, computed_field, field_validator, model_validator
 
 from coc_runner.domain.automatic_fire import FirearmFiringMode, resolve_reviewed_automatic_fire_skill
+from coc_runner.domain.combat import melee_impaling_extra_damage_expression, parse_melee_damage_profile
 from coc_runner.domain.firearm_profiles import (
     FIREARM_DAMAGE_EXPRESSION_PATTERN, FirearmDamageBand, validate_firearm_damage_bands,
 )
@@ -69,12 +70,25 @@ class ScenarioNpcCombatProfile(BaseModel):
     attack_label: str = Field(default="格斗（斗殴）", min_length=1, max_length=80)
     damage_expression: str = Field(default="1d3+db", min_length=1, max_length=40,
                                    pattern=r"^(?:\d+d\d+|\d+)(?:[+-](?:db|\d+d\d+|\d+))*$")
+    melee_impaling: bool = Field(default=False, exclude_if=lambda value: not value)
     firearm_profile: ScenarioNpcFirearmProfile | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @computed_field
     @property
     def max_hit_points(self) -> int:
         return max(1, (self.constitution + self.size) // 10)
+
+    @property
+    def melee_impaling_extra_expression(self) -> str | None:
+        if not self.melee_impaling:
+            return None
+        return melee_impaling_extra_damage_expression(parse_melee_damage_profile(self.damage_expression).damage_expression)
+
+    @model_validator(mode='after')
+    def validate_melee_impaling(self) -> ScenarioNpcCombatProfile:
+        if self.melee_impaling and self.melee_impaling_extra_expression is None:
+            raise ValueError('可贯穿近战武器必须有已核对的额外伤害骰。')
+        return self
 
 
 def preparation_fields_only(value: object) -> object:
