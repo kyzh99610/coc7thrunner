@@ -4,6 +4,7 @@ from coc_runner.domain.action_audience import draft_result_audience_expands
 from coc_runner.domain.models import ActionEffects, AuthoritativeAction, ScenarioClue
 
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
+from coc_runner.api.web_keeper_tools import KEEPER_TOOLS_SCRIPT, keeper_tool_defaults, render_keeper_tool_group
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
@@ -21670,6 +21671,80 @@ def _render_keeper_workspace_page(
     ]
     if (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
         keeper_head_actions.insert(1, ("打开主持手册", "/app/scenario-scaffold#scenario-run-sheet", "secondary"))
+    tool_defaults = keeper_tool_defaults(
+        snapshot,
+        pending_checks=bool(
+            pending_san_check_prompts or pending_combined_skill_check_prompts
+            or pending_opposed_check_prompts or push_check_workflow.get("pending_requests")
+            or push_check_workflow.get("pending_authorizations")
+        ),
+        investigation_feedback=bool(narration_working_copy or clue_discovery_working_copy),
+        npc_feedback=bool(npc_registration_values),
+    )
+    assistance_expanded = bool(
+        selected_narrative_task or selected_assistant_task or narrative_completion_notice
+        or any(result is not None and result.status != "disabled" for result in (narrative_result, assistant_result))
+    )
+    operation_tools = "".join((
+        render_keeper_tool_group("investigation", "调查与叙事", "场景、地点、线索与人工裁定。", "".join((
+            _render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot),
+            render_keeper_scene_introductions(session_id, snapshot),
+            _render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot),
+            render_keeper_local_turn_draft(snapshot),
+            _render_keeper_narration_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
+            _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
+        )), expanded=tool_defaults["investigation"]),
+        render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
+            render_keeper_check_requests(session_id, snapshot),
+            _render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow),
+            _render_keeper_combined_skill_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_combined_skill_check_prompts, competing_prompts=pending_opposed_check_prompts),
+            _render_keeper_opposed_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_opposed_check_prompts, competing_prompts=pending_combined_skill_check_prompts),
+            _render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts),
+            _render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow),
+            f'''<article class="list-card">
+              <div class="list-head"><h3>Prompt / Rules / Knowledge</h3>
+                <span class="tag">{len(workflow.get('active_prompts') or [])}</span></div>
+              <p>待处理提示与规则资料仍可单独打开；展开工具不会提交任何操作。</p>
+              <div class="toolbar">
+                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#prompt-targets">处理 prompts</a>
+                <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts">完整待办 / 处理记录</a>
+                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/rules">规则查询</a>
+                <a class="button-link secondary" href="/app/knowledge?{escape(urlencode({'session_id': session_id}), quote=True)}">打开 Knowledge</a>
+              </div></article>''',
+        )), expanded=tool_defaults["checks"]),
+        render_keeper_tool_group("npcs", "NPC 与对话", "交涉、人物状态、伤势与对话记录。", "".join((
+            _render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow),
+            _render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values),
+            render_keeper_npc_health(session_id, snapshot),
+            render_keeper_npc_conversations(session_id, snapshot),
+            render_keeper_notebooks(session_id, snapshot),
+            render_keeper_notebook_shares(session_id, snapshot),
+        )), expanded=tool_defaults["npcs"]),
+        render_keeper_tool_group("party", "队伍、物品与共享", "出席、角色调整、物品交接、采购与线索共享。", "".join((
+            _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
+            _render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
+            render_keeper_weapon_transfers(session_id, snapshot),
+            _render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
+            _render_keeper_clue_share_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=clue_share_workflow),
+        )), expanded=tool_defaults["party"] or bool(clue_share_workflow.get("pending_requests"))),
+        render_keeper_tool_group("combat", "战斗", "当前行动、战斗推进与战斗中的武器交接。", "".join((
+            _render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
+            render_keeper_combat_weapon_transfers(session_id, snapshot),
+        )), expanded=tool_defaults["combat"]),
+        render_keeper_tool_group("chase", "追逐", "设置追逐、处理移动与障碍。", _render_keeper_chase_controls(
+            session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id,
+        ), expanded=tool_defaults["chase"]),
+        render_keeper_tool_group("time", "时间与成长", "确认游戏内时间与阶段成长；不会自动推进。", "".join((
+            _render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
+        ))),
+        render_keeper_tool_group("ending", "结局与续场", "人工确认结局，或从已结束案件继续下一场。", "".join((
+            _render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot),
+        )), expanded=tool_defaults["ending"]),
+    ))
     body = (
         _page_head(
             eyebrow="主持人工作区 / Keeper Workspace",
@@ -21789,56 +21864,25 @@ def _render_keeper_workspace_page(
           <div class="surface-header">
             <div>
               <h2>主操作区</h2>
-              <p>开始或暂停本局，再按桌面需要处理调查、检定、战斗与恢复；每项操作仍需明确确认。</p>
+              <p>当前阶段相关工具优先展开，其余按需打开；收起不会清空已填文字，每项操作仍需明确确认。</p>
             </div>
           </div>
           <div class="surface-grid keeper-operations-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
-            {render_keeper_check_requests(session_id, snapshot)}
-            {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
-            {render_keeper_scene_introductions(session_id, snapshot)}
-            {_render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
-            {render_keeper_local_turn_draft(snapshot)}
-            {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy)}
-            {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
-            {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values)}
-            {render_keeper_npc_health(session_id, snapshot)}
-            {render_keeper_npc_conversations(session_id, snapshot)}
-            {render_keeper_notebooks(session_id, snapshot)}
-            {render_keeper_notebook_shares(session_id, snapshot)}
-            {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {render_keeper_weapon_transfers(session_id, snapshot)}
-            {render_keeper_combat_weapon_transfers(session_id, snapshot)}
-            {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {_render_keeper_combined_skill_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_combined_skill_check_prompts, competing_prompts=pending_opposed_check_prompts)}
-            {_render_keeper_opposed_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_opposed_check_prompts, competing_prompts=pending_combined_skill_check_prompts)}
-            {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
-            {_render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow)}
-            {_render_keeper_clue_share_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=clue_share_workflow)}
-            <article class="list-card">
-              <div class="list-head">
-                <h3>Prompt / Rules / Knowledge</h3>
-                <span class="tag">{escape(str(len(workflow.get('active_prompts') or [])))}</span>
-              </div>
-              <p>待处理 prompt、规则查询和知识资料继续挂在同一工作区，复杂内容保留旧页承接。</p>
-              <div class="toolbar">
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#prompt-targets">处理 prompts</a>
-                <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts">完整待办 / 处理记录</a>
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/rules">规则查询</a>
-                <a class="button-link secondary" href="/app/knowledge?{escape(urlencode({'session_id': session_id}), quote=True)}">打开 Knowledge</a>
-              </div>
-            </article>
+            <nav class="toolbar" aria-label="主持工具分类">
+              <a class="button-link ghost" href="#keeper-tools-investigation">调查与叙事</a>
+              <a class="button-link ghost" href="#keeper-tools-checks">检定</a>
+              <a class="button-link ghost" href="#keeper-tools-npcs">NPC</a>
+              <a class="button-link ghost" href="#keeper-tools-party">队伍与物品</a>
+              <a class="button-link ghost" href="#keeper-tools-combat">战斗</a>
+              <a class="button-link ghost" href="#keeper-tools-chase">追逐</a>
+              <a class="button-link ghost" href="#keeper-tools-time">时间与成长</a>
+              <a class="button-link ghost" href="#keeper-tools-ending">结局与续场</a>
+              <a class="button-link ghost" href="#keeper-tools-wounds">伤势与恢复</a>
+              <a class="button-link ghost" href="#keeper-tools-sanity">理智后续</a>
+              <a class="button-link ghost" href="#keeper-checkpoints">存档</a>
+            </nav>
+            {operation_tools}
           </div>
         </section>
         <section class="content-grid">
@@ -21933,14 +21977,10 @@ def _render_keeper_workspace_page(
                 </article>
               </div>
             </section>
-            <section class="surface">
-              <div class="surface-header">
-                <div>
-                  <h2>战斗与伤势</h2>
-                  <p>combat / wound / first aid 不是独立孤岛，而是 keeper 工作区的常驻操作层。</p>
-                </div>
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#combat-flow">旧版战斗骨架</a>
-              </div>
+            <details id="keeper-tools-wounds" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['wounds'] else ''}>
+              <summary class="collapsible-summary"><span><strong>战斗与伤势</strong>
+                <span class="keeper-tool-caption">急救、伤势跟进与魔法值恢复；危急伤势时优先展开。</span></span></summary>
+              <div class="collapsible-body">
               <div class="surface-grid">
                 <article class="list-card">
                   <h3>Combat Context</h3>
@@ -21986,9 +22026,14 @@ def _render_keeper_workspace_page(
                   </div>
                 </article>
               </div>
-            </section>
+              </div>
+            </details>
           </div>
           <div class="card-list">
+            <details id="keeper-tools-assistance" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if assistance_expanded else ''}>
+              <summary class="collapsible-summary"><span><strong>可选叙事与规则辅助</strong>
+                <span class="keeper-tool-caption">上下文、草稿与知识建议；展开不会调用 AI。</span></span></summary>
+              <div class="collapsible-body">
             {
                 _render_keeper_compressed_context_block(compressed_context=compressed_context)
                 if compressed_context is not None
@@ -22032,6 +22077,12 @@ def _render_keeper_workspace_page(
               </div>
               {_render_runtime_assistance(runtime_assistance, session_id=session_id)}
             </section>
+              </div>
+            </details>
+            <details id="keeper-tools-sanity" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['sanity'] or suggestion_count else ''}>
+              <summary class="collapsible-summary"><span><strong>理智后续与治疗</strong>
+                <span class="keeper-tool-caption">有待处理理智后续或未康复状态时优先展开。</span></span></summary>
+              <div class="collapsible-body">
             {_render_keeper_san_aftermath_workspace(
                 session_id=session_id,
                 operator_id=operator_id,
@@ -22049,6 +22100,8 @@ def _render_keeper_workspace_page(
             {render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot)}
             {render_keeper_sanity_conditions(snapshot=snapshot)}
             {render_keeper_sanity_treatments(snapshot=snapshot)}
+              </div>
+            </details>
             <section class="surface">
               <div class="surface-header">
                 <div>
@@ -22119,7 +22172,7 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        page_script=KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT,
+        page_script=KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT,
     )
 
 

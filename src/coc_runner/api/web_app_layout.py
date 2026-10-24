@@ -8632,6 +8632,21 @@ a {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
 }
+.keeper-tool-group {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.keeper-tool-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.keeper-tool-caption {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
 .keeper-character-state-control {
   grid-column: 1 / -1;
 }
@@ -9672,6 +9687,9 @@ code,
     grid-template-columns: 1fr;
   }
   .keeper-operations-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .keeper-tool-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .experimental-workspace-strip {

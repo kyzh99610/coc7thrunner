@@ -199,6 +199,7 @@ KEEPER_NARRATION_COPY_SCRIPT = r"""
     for (const source of fields) form.elements.namedItem(source.dataset.narrationCopyField).value = source.value;
     adopted = true;
     output.textContent = '已填回文字，尚未提交。请重新核对当前场景，选择来源与可见范围，并重新确认；NPC 和剧情结果不会自动采用。';
+    window.CocKeeperTools?.reveal(form);
     form.scrollIntoView({block: 'center', behavior: 'smooth'});
     form.elements.namedItem('narration_text').focus();
   });
