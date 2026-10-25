@@ -7110,7 +7110,10 @@ def test_web_app_keeper_draft_review_submit_requires_manual_post_after_adoption_
     html = response.text
     assert "Draft Review 已提交" in html
     assert "采用这条草稿，但仍由 Keeper 手工确认后提交。" in html
-    assert "当前草稿审阅已人工提交，对象卡已恢复默认状态，不再显示上一轮待提交提示。" in html
+    assert len(response.history) == 1 and response.history[0].status_code == 303
+    assert response.request.method == "GET"
+    assert "刷新不会再次审稿" in html
+    assert "此回执不会改变其他草稿；当前待审对象仍需逐项核对。" in html
     assert "本次已生成的来源回显" not in html
     assert "当前尚未带入。若采纳，将带入草稿审阅说明" not in html
     assert "已带入：草稿审阅说明框" not in html

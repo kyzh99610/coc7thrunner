@@ -5,6 +5,9 @@ from coc_runner.domain.models import ActionEffects, AuthoritativeAction, Scenari
 
 from coc_runner.api.web_keeper_arrivals import KEEPER_ARRIVALS_SCRIPT, keeper_arrivals_payload, render_keeper_arrivals
 from coc_runner.api.web_keeper_tools import KEEPER_TOOLS_SCRIPT, keeper_tool_defaults, render_keeper_tool_group
+from coc_runner.api.web_keeper_review_receipt import (
+    REVIEW_RECEIPT_RESULTS, review_receipt_audit_id, saved_review_receipt,
+)
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
@@ -805,6 +808,7 @@ def _demo_loop_redirect(
     fragment: str | None = None,
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
+    receipt_review_audit_id: str | None = None,
 ) -> RedirectResponse:
     query = urlencode(
         {
@@ -813,6 +817,7 @@ def _demo_loop_redirect(
                 ("demo_result", result), ("demo_error", error),
                 ("receipt_action_id", receipt_action_id),
                 ("receipt_event_id", receipt_event_id),
+                ("receipt_review_audit_id", receipt_review_audit_id),
             )
             if value
         }
@@ -16736,6 +16741,12 @@ def _render_review_decision_feedback_panel(
             "没有额外调用 provider",
         )
         visibility_copy = "拒绝结果不会把这条草稿公开给玩家；调查员可见内容不会因该草稿而增加。"
+    elif decision == "regenerate":
+        title = "替代草稿已保存，尚待审查"
+        result_copy = "原草稿已标记重写，替代草稿仍须由 Keeper 单独审查。"
+        changed_copy = "仅保存替代草稿与审计记录，没有采用为正式结果。"
+        unchanged_items = ("没有自动批准", "没有自动公开给玩家", "没有额外调用 provider")
+        visibility_copy = "替代草稿不会因刷新回执自动公开或获批。"
     else:
         title = "等待 Keeper 审查"
         result_copy = "请先检查 AI 草稿，再决定编辑后采纳或退回。"
@@ -16757,6 +16768,7 @@ def _render_review_decision_feedback_panel(
             <p class="eyebrow">审查结果</p>
             <h2>{escape(title)}</h2>
             <p>{escape(result_copy)}</p>
+            {('<p class="helper">这是已保存的审稿回执，显示当时的决定；刷新不会再次审稿。当前待办以最新工作区为准。</p>' if payload.get('historical_receipt') else '')}
           </div>
           <span class="tag {tone}">{'已完成' if decision else '待处理'}</span>
         </div>
@@ -16764,6 +16776,7 @@ def _render_review_decision_feedback_panel(
           <article class="list-card">
             <h3>这次操作改变了什么</h3>
             <p>{escape(changed_copy)}</p>
+            {f'<p class="preserve-lines" data-review-receipt-final>{escape(str(payload["final_text"]))}</p>' if payload.get('historical_receipt') and 'final_text' in payload else ''}
             {f'<p class="helper">Keeper 审阅说明：{escape(editor_notes)}</p>' if editor_notes else ''}
           </article>
           <article class="list-card">
@@ -16776,7 +16789,9 @@ def _render_review_decision_feedback_panel(
           </article>
         </div>
         {
-            '<p class="helper assistant-completion-status">当前草稿审阅已人工提交，对象卡已恢复默认状态，不再显示上一轮待提交提示。</p>'
+            ('<p class="helper">此回执不会改变其他草稿；当前待审对象仍需逐项核对。</p>'
+             if payload.get('historical_receipt') else
+             '<p class="helper assistant-completion-status">当前草稿审阅已人工提交，对象卡已恢复默认状态，不再显示上一轮待提交提示。</p>')
             if decision
             else ''
         }
@@ -27544,6 +27559,7 @@ def _render_app_keeper_from_service(
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "scene_transition",
+    receipt_review_audit_id: str | None = None,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
     npc_registration_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
@@ -27610,6 +27626,10 @@ def _render_app_keeper_from_service(
         )
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
+    if receipt_review_audit_id is not None:
+        action_result = saved_review_receipt(session, receipt_review_audit_id)
+        notice = (action_result["payload"]["message"] if action_result is not None else
+                  "这条审稿回执已不在当前有效记录中；可能已回滚或不属于本局。页面没有重新执行审稿，请以当前状态为准。")
     if receipt_event_id is not None:
         events = [event.model_dump(mode="json") for event in keeper_view.visible_events]
         if receipt_event_kind in KEEPER_COMBAT_RECEIPTS:
@@ -29532,10 +29552,13 @@ def web_app_keeper_workspace(
     follow_up_created: bool = False,
     receipt_action_id: str | None = Query(default=None, max_length=96),
     receipt_event_id: str | None = Query(default=None, max_length=96),
+    receipt_review_audit_id: str | None = Query(default=None, max_length=96),
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
+    if demo_result in set(REVIEW_RECEIPT_RESULTS.values()):
+        notice = "未找到可核对的审稿回执；页面没有执行审稿，请查看当前待审草稿与正式记录。"
     checkpoint_notice = KEEPER_CHECKPOINT_NOTICE_COPY.get(save_result or "")
     if checkpoint_notice:
         notice = " ".join(value for value in (notice, checkpoint_notice) if value)
@@ -29549,6 +29572,8 @@ def web_app_keeper_workspace(
         local_llm_service=local_llm_service,
         notice=notice,
         detail=detail,
+        receipt_review_audit_id=(receipt_review_audit_id
+                                if demo_result in set(REVIEW_RECEIPT_RESULTS.values()) else None),
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
         receipt_event_id=receipt_event_id if demo_result in {"scene-transitioned", "conflict-control-recorded", "wound-treatment-recorded", *KEEPER_CONTROL_RECEIPTS, *KEEPER_COMBAT_RECEIPTS} else None,
         receipt_event_kind=(demo_result if demo_result in {*KEEPER_CONTROL_RECEIPTS, *KEEPER_COMBAT_RECEIPTS} else
@@ -31386,7 +31411,7 @@ async def web_app_keeper_draft_review(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     access = request.app.state.session_role_access
     role = session_role_from_request(request, access, session_id)
@@ -31436,31 +31461,19 @@ async def web_app_keeper_draft_review(
                 audience_expansion_confirmed=form.get("audience_expansion_confirmed") == "true",
             ),
         )
-        if demo_session:
-            decision = str(form.get("decision") or "")
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/keeper",
-                result={
-                    "approve": "review-approved",
-                    "edit": "review-edited",
-                    "reject": "review-rejected",
-                }.get(decision, "lifecycle-updated"),
-                fragment="keeper-draft-review",
-            )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "draft_review",
-                "target_id": draft_id,
-                "decision": str(form.get("decision") or ""),
-                "payload": response.model_dump(mode="json"),
-                "editor_notes": editor_notes,
-                "final_text": final_text,
-            },
+        decision = str(form.get("decision") or "")
+        saved_session = service.repository.get(session_id)
+        receipt_id = (review_receipt_audit_id(
+            saved_session, draft_id=draft_id, decision=decision, state_version=response.state_version,
+        ) if saved_session is not None else None)
+        redirect = _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result=REVIEW_RECEIPT_RESULTS.get(decision, "review-rejected"),
+            receipt_review_audit_id=receipt_id,
+            fragment="review-decision-feedback",
         )
+        redirect.headers["Cache-Control"] = "no-store"
+        return redirect
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session and not keep_copy:
             return _demo_loop_redirect(

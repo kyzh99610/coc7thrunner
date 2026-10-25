@@ -134,7 +134,9 @@ def test_mixed_review_and_pending_check_guide_each_actor_without_resolving_eithe
         "reviewer_id": before["keeper_id"], "expected_state_version": before["state_version"],
         "decision": "reject", "keep_review_draft": "true", "review_context_confirmed": "true",
     }, follow_redirects=False)
-    assert rejected.status_code == 200
+    assert rejected.status_code == 303
+    receipt = client.get(rejected.headers["location"])
+    assert receipt.status_code == 200 and "刷新不会再次审稿" in receipt.text
     after = service.snapshot_session(sid)
     assert next(item for item in after["draft_actions"] if item["draft_id"] == draft["draft_id"])["review_status"] == "rejected"
     next_step = card(client.get(f"/app/sessions/{sid}/keeper").text)

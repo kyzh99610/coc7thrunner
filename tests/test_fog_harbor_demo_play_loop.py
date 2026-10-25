@@ -127,11 +127,13 @@ def _review_draft(
         follow_redirects=False,
     )
     assert response.status_code == 303
+    assert "receipt_review_audit_id=" in response.headers["location"]
     page = client.get(response.headers["location"])
+    assert "刷新不会再次审稿" in page.text
     if decision == "reject":
         assert "草稿已退回" in page.text
     else:
-        assert "写入当前 demo 会话历史" in page.text
+        assert "已采纳并写入当前会话历史" in page.text
 
 
 def _clue(snapshot: dict[str, object], clue_id: str) -> dict[str, object]:
