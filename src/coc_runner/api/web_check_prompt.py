@@ -3,7 +3,9 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
+from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.check_difficulty import difficulty_label
+from coc_runner.domain.models import CharacterAttributes
 
 ATTRIBUTE_LABELS = {
     "strength": "力量", "constitution": "体质", "size": "体型",
@@ -59,10 +61,15 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
                 forms.append(_render_no_roll_combat_action(session_id, snapshot, source, hidden))
             actor = participants.get(source["actor_id"], {})
             char = actor.get("character") or {}
-            scores = dict(char.get("skills") or {})
             state = (snapshot.get("character_states") or {}).get(source["actor_id"], {})
-            scores.update(state.get("skill_baseline") or {})
-            options: list[str] = []
+            raw_attributes = char.get("attributes")
+            scores = effective_investigator_skill_scores(
+                attributes=CharacterAttributes.model_validate(raw_attributes) if raw_attributes else None,
+                listed_skills=char.get("skills") or {},
+                current_skills=state.get("skill_baseline") or {},
+            )
+            scores = dict(sorted(scores.items(), key=lambda item: (-item[1], item[0])))
+            options = ['<option value="" selected disabled>请选择技能或属性</option>']
             for kind, values in (("skill", scores), ("attribute", char.get("attributes") or {})):
                 for name, value in values.items():
                     if not isinstance(value, int) or value < 1:
@@ -74,7 +81,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
               <p>{escape(source["text"])}</p>{hidden}
               <input type="hidden" name="target_actor_id" value="{escape(source["actor_id"], quote=True)}">
               <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-              <label>指定技能或属性<select name="check_selection">{''.join(options)}</select></label>
+              <label>指定技能或属性<select name="check_selection" required>{''.join(options)}</select></label>
               <label>要求难度<select name="difficulty"><option value="regular">常规 · 完整值</option>
                 <option value="hard">困难 · 二分之一</option><option value="extreme">极难 · 五分之一</option></select></label>
               <label>奖励／惩罚骰<select name="dice_modifier"><option value="normal">无调整</option>
@@ -84,6 +91,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
               <button type="submit">锁定检定并交给调查员</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
             '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
+            '<p>未加点的常规技能沿用空白人物卡基础值；已登记的当前值优先。不会补造时代专用技能或未登记专长。</p>'
             + ('<h4>战斗中的其他行动</h4><p>调查、撬锁或临场操作同样需要行动位。仅为当前行动者锁定单项检定，预留本次完整行动；掷骰后先裁定声明的后果，再推进战斗。未掷骰前可取消预留。</p>'
                if combat_active else '')
             + ('<h4>追逐中的其他行动</h4><p>先声明调查、开锁或临场操作，再由 Keeper 在你的行动位核对 AP 消耗。预留后不移动；未掷骰可取消返还，掷骰后须先裁定后果才能继续追逐。行动点不会借自下一轮。</p>' if positioned else '')
