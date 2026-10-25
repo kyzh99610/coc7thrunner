@@ -132,6 +132,6 @@ def test_keeper_first_turn_surface_has_honest_empty_event_fallback() -> None:
     )
 
     assert "最近桌面事件" in html
-    assert "暂无可显示事件；开始一轮人工监督草稿后会在这里看到可审查结果。" in html
+    assert "暂无可显示事件；开始本局或保存人工裁定后，可在这里回看桌面记录。" in html
     assert "当前没有待审 AI 草稿" in html
     assert "查看桌面状态并决定下一步" in html

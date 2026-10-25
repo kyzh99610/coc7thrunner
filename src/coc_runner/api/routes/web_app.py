@@ -20363,6 +20363,8 @@ def _render_keeper_first_turn_human_surface(
     collaboration_count = sum(item["status"] == "pending" for item in collaboration_queue_items(snapshot))
     if collaboration_count and not focus_prompts:
         current_keeper_task = f"审阅 {collaboration_count} 条玩家交流申请"
+    if visible_drafts and not focus_prompts:
+        current_keeper_task = f"审查 {len(visible_drafts)} 条待审草稿"
     current_phase = _current_phase_label(snapshot, fallback="会话准备")
     review_status = (
         f"{len(visible_drafts)} 条草稿待人工审查"
@@ -20471,6 +20473,19 @@ def _render_keeper_first_turn_human_surface(
         """
     elif conflict_guidance is not None:
         demo_turn_control = render_keeper_conflict_guidance(conflict_guidance)
+    elif visible_drafts:
+        demo_turn_control = f"""
+          <article id="keeper-demo-turn" class="keeper-next-action-card">
+            <div>
+              <p class="eyebrow">下一步建议 · 人工审查</p>
+              <h3>先审查当前草稿</h3>
+              <p>当前已有待审草稿。先完成编辑、批准或退回，不会重复生成。</p>
+              <p class="helper">共 {len(visible_drafts)} 条待审；审阅前不会写入正式叙事或收束来源声明。其他人的行动仍可分别处理。</p>
+              {f'<p class="helper">另有待执行检定：{escape(waiting_check_names)}。审稿不会代替他们掷骰或结束这些声明。</p>' if waiting_check_names else ''}
+            </div>
+            <a class="button-link secondary" href="#keeper-draft-review">审查当前草稿</a>
+          </article>
+        """
     elif waiting_check_actions and not draftable_actions:
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
@@ -20481,12 +20496,7 @@ def _render_keeper_first_turn_human_surface(
           </article>
         """
     elif is_fog_harbor:
-        if visible_drafts:
-            demo_turn_body = (
-                "<p>当前已有待审草稿。先完成编辑、批准或退回，不会重复生成。</p>"
-                '<a class="button-link secondary" href="#keeper-draft-review">审查当前草稿</a>'
-            )
-        elif not unresolved_demo_clues:
+        if not unresolved_demo_clues:
             if current_round_actions:
                 pending_names = "、".join(
                     str(
@@ -20606,7 +20616,11 @@ def _render_keeper_first_turn_human_surface(
             )
             generic_turn_heading = "裁定调查员本轮声明"
             generic_turn_link = "前往人工裁定"
-            generic_optional_draft_link = ""
+            generic_optional_draft_link = (
+                '<a class="button-link ghost" href="#keeper-local-turn-draft">选择当前行动准备本地 AI 草稿</a>'
+                '<p class="helper">可选：需已配置的本地模型，并在表单中明确确认本次请求。也可直接人工裁定。</p>'
+                if draftable_actions else ""
+            )
         else:
             generic_turn_copy = (
                 "当前没有待裁定声明。让调查员从各自工作区提交下一步；"
@@ -20614,17 +20628,14 @@ def _render_keeper_first_turn_human_surface(
             )
             generic_turn_heading = "等待调查员声明行动"
             generic_turn_link = "查看 Keeper 正式叙事"
-            generic_optional_draft_link = f"""
-              <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">
-                开始一轮人工监督草稿
-              </a>
-            """
+            generic_optional_draft_link = ""
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
             <div>
               <p class="eyebrow">下一步建议 · 通用人工回合</p>
               <h3>{escape(generic_turn_heading)}</h3>
               <p>{escape(generic_turn_copy)}</p>
+              {f'<p class="helper">等待指定检定：{escape(waiting_check_names)}。请勿先收束这些声明；可分别裁定其他已就绪行动。</p>' if waiting_check_names else ''}
             </div>
             <a class="button-link secondary" href="#keeper-manual-narration">{escape(generic_turn_link)}</a>
             {generic_optional_draft_link}
@@ -20682,7 +20693,7 @@ def _render_keeper_first_turn_human_surface(
             </div>
           </div>
           <div class="card-list">
-            {_render_event_cards(recent_events, empty_text='暂无可显示事件；开始一轮人工监督草稿后会在这里看到可审查结果。', limit=3)}
+            {_render_event_cards(recent_events, empty_text='暂无可显示事件；开始本局或保存人工裁定后，可在这里回看桌面记录。', limit=3)}
           </div>
         </section>
         <details class="web-shell-advanced">
@@ -20693,6 +20704,7 @@ def _render_keeper_first_turn_human_surface(
             <li>beat id：<span class="mono">{escape(str(beat_id or '无'))}</span></li>
             <li>current actor id：<span class="mono">{escape(current_actor_id or '无')}</span></li>
             <li>技术入口：one-shot-control / bounded / rerun / fresh</li>
+            <li><a href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">开始一轮人工监督草稿（实验入口）</a>；不替代本局当前声明的裁定。</li>
           </ul>
         </details>
       </section>
