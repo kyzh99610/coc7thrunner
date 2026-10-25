@@ -78,7 +78,7 @@ def npc_profile_form_values(profile: ScenarioNpcCombatProfile | None) -> dict[st
     return fields
 
 
-def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool = False) -> str:
+def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool = False, revision: bool = False) -> str:
     def checkbox(field: str, label: str) -> str:
         return (f'<label class="checkbox-line"><input type="checkbox" name="npc_{number}_{field}" value="true" '
                 + ('checked ' if values.get(f'npc_{number}_{field}') == 'true' else '') + f'/>{label}</label>')
@@ -101,9 +101,15 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
     weapon_id = escape(values.get(f'npc_{number}_firearm_weapon_id', ''), quote=True)
     explanation = ('登记时按体质与体型计算初始 HP；只初始化这个新人物，不修改其他 NPC 的伤势或弹药。'
                    if live else '创建新团时按体质与体型计算初始 HP；此处是剧本初始配置，不是旧团伤势记录。')
-    return (f'<details class="list-card" {"open" if enabled else ""}><summary>战斗资料（可选，仅 Keeper）</summary>'
+    if revision:
+        explanation = ('只在首次补齐资料时按体质与体型初始化 HP；首次添枪时核对初始弹药。'
+                       '已有 HP、弹药、故障与伤势保留，不会按初始值重发；不能借此换枪或删除既有枪械。')
+    continuation = ('这是原 NPC 的资料修订，不会新建、介绍或移动人物。' if revision else
+                    '继续同一人物请使用跨场次回忆与生命值裁定。')
+    heading = '战斗资料（仅 Keeper）' if revision else '战斗资料（可选，仅 Keeper）'
+    return (f'<details class="list-card" {"open" if enabled or revision else ""}><summary>{heading}</summary>'
             '<p>普通人物可不填写。勾选后须核对数值。' + explanation
-            + '不会自动介绍 NPC 或开始战斗；继续同一人物请使用跨场次回忆与生命值裁定。</p>'
+            + '不会自动介绍 NPC 或开始战斗；' + continuation + '</p>'
             + checkbox('combat_enabled', '我已核对并启用此 NPC 的战斗资料')
             + f'<div class="form-grid">{"".join(control(field) for field in CORE_FIELDS)}</div>'
             + checkbox('melee_impaling', '我已核对：这件近战武器可贯穿（不按名称推断）')

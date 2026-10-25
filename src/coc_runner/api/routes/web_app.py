@@ -88,6 +88,9 @@ from coc_runner.domain.investigator_location import (
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.api.web_npc_health import render_keeper_npc_health
+from coc_runner.api.web_npc_profile_revision import (
+    npc_profile_href, profile_request, read_profile_form, render_keeper_npc_profile,
+)
 from coc_runner.api.web_keeper_npc_registration import (
     read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
 )
@@ -15688,6 +15691,7 @@ def _render_keeper_npc_state_controls(
               <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
               {controls}
               {relocation_controls}
+              <a class="button-link ghost" href="{escape(npc_profile_href(session_id, npc_id), quote=True)}">{'核对 / 修正战斗资料' if npc.get('combat_profile') else '补齐战斗资料'} · 仅 Keeper</a>
             </article>
             """
         )
@@ -18313,7 +18317,7 @@ def _render_keeper_combat_controls(
                   {npc_options}
                 </select>
               </label>
-              {'<p class="meta-line">当前没有已公开、在场且具备战斗资料的 NPC。可先在“NPC 状态与在场”中登记。</p>' if not combat_npc_candidates else ''}
+              {'<p class="meta-line">当前没有已公开、在场且具备战斗资料的 NPC。<a href="#keeper-npc-state-control">先核对 NPC 状态与战斗资料</a>；可为原人物补齐，不必重复登记。</p>' if not combat_npc_candidates else ''}
               <label>
                 所选 NPC 当前距离（英尺）
                 <input type="number" name="npc_distance_feet" min="0" max="12000" value="30" />
@@ -35668,6 +35672,51 @@ async def web_app_keeper_recall_campaign_npc(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
+
+
+@router.get("/sessions/{session_id}/keeper/npcs/{npc_id}/combat-profile", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/keeper/npcs/{npc_id}/combat-profile", response_class=HTMLResponse)
+async def web_app_keeper_npc_profile(
+    session_id: str, npc_id: str, request: Request,
+    receipt_event_id: str | None = Query(default=None, max_length=96),
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if access.is_protected(session_id) and session_role_from_request(request, access, session_id) != "keeper":
+        return HTMLResponse("只能由主持人核对 NPC 战斗资料。", status_code=403, headers={"Cache-Control": "no-store"})
+    values = None
+    sidebar_snapshot = None
+    detail = ""
+    response_status = 200
+    try:
+        if request.method == "POST":
+            values = await read_profile_form(request)
+            event = service.revise_keeper_npc_profile(session_id, npc_id, profile_request(values))
+            return RedirectResponse(
+                npc_profile_href(session_id, npc_id) + "?" + urlencode({"receipt_event_id": event.event_id}),
+                status_code=303, headers={"Cache-Control": "no-store"},
+            )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        message = (registration_error_copy(exc).replace("人物尚未登记", "资料尚未保存")
+                   if isinstance(exc, ValidationError) else extract_error_detail(exc))
+        detail = _detail_block(message)
+        response_status = _exception_status_code(exc)
+    try:
+        session = service.repository.get(session_id)
+        if session is None:
+            raise LookupError("本团存档不可用。")
+        sidebar_snapshot = session.model_dump(mode="json")
+        body = render_keeper_npc_profile(session, npc_id, values=values,
+                                         receipt_event_id=receipt_event_id if request.method == "GET" else None)
+    except (LookupError, ValueError) as exc:
+        body = _detail_block(extract_error_detail(exc))
+        response_status = _exception_status_code(exc)
+    response = _history_archive_response(title="NPC 战斗资料 · 仅 Keeper",
+        sidebar=_render_sidebar(active_section="keeper", session_snapshot=sidebar_snapshot),
+        body=detail + body, status_code=response_status)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 @router.post("/sessions/{session_id}/keeper/npcs/{npc_id}/health", response_class=HTMLResponse)
