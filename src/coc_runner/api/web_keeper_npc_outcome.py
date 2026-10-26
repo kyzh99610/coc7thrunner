@@ -20,6 +20,7 @@ def render_keeper_npc_outcome_fields(session: SessionState) -> str:
       <fieldset id="keeper-narration-npc-outcome">
         <legend>随叙事同步 NPC 结果（可选）</legend>
         <p class="helper">例如救援后将“被困”改为“已脱险，愿意配合”。只有明确选人、填写状态并确认才会更新；不从文字或 AI 草稿猜测结果。</p>
+        <p class="helper">首次向当前地点的调查员介绍尚未公开的 NPC，且保持原态度时，可保留未决声明继续交谈；不会替他们结清行动。实质状态变化、救援结果与剧情确认仍需先处理对应流程。</p>
         <label>本次涉及的 NPC<select name="npc_outcome_id">{''.join(options)}</select></label>
         <label>本次接收者可知的状态 / 态度<input name="npc_outcome_stance" maxlength="120" placeholder="例如：已脱险，疲惫但愿意配合" /></label>
         <label class="checkbox-row"><input type="checkbox" name="npc_outcome_present" value="true" /> 该 NPC 实际位于 Keeper 当前地点（不勾选表示离场，不会移动调查员）</label>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.domain.canonical_state import CanonicalVisibilityScope
+from coc_runner.domain.investigator_location import investigators_at_scene
 from coc_runner.domain.models import (
     ActorType, AuthoritativeAction, AuthoritativeActionSource,
     KeeperNarrationNpcOutcome, NpcStateEffect, SessionState, VisibilityScope,
@@ -16,6 +17,27 @@ def is_keeper_npc_outcome(action: AuthoritativeAction) -> bool:
         and action.actor_type == ActorType.KEEPER
         and action.structured_action.get("type") == "keeper_narration"
         and action.structured_action.get(NARRATION_NPC_OUTCOME_KEY) is True
+    )
+
+
+def is_initial_local_npc_introduction(
+    session: SessionState, outcome: KeeperNarrationNpcOutcome,
+    scope: VisibilityScope, visible_to: list[str],
+) -> bool:
+    """Introducing a local speaker need not finish the questions awaiting that speaker."""
+    runtime = session.canonical_state.npc_runtime.get(outcome.npc_id) if session.canonical_state else None
+    if runtime is None or not outcome.update_confirmed or scope == VisibilityScope.KP_ONLY:
+        return False
+    audience = ({actor.actor_id for actor in session.participants}
+                if scope == VisibilityScope.PUBLIC else set(visible_to))
+    return bool(
+        audience and audience <= set(investigators_at_scene(session))
+        and not runtime.known_to_investigators
+        and runtime.visibility_scope == CanonicalVisibilityScope.KP_ONLY
+        and not runtime.visible_to
+        and outcome.present_in_current_scene
+        and runtime.active_scene_id in {None, session.current_scene.scene_id}
+        and outcome.stance == runtime.stance
     )
 
 

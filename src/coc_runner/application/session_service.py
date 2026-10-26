@@ -841,7 +841,8 @@ from coc_runner.domain.scenario_pressure import (
     scenario_pressure,
 )
 from coc_runner.domain.narration_npc_outcome import (
-    NARRATION_NPC_OUTCOME_KEY, is_keeper_npc_outcome, narration_npc_effect,
+    NARRATION_NPC_OUTCOME_KEY, is_initial_local_npc_introduction, is_keeper_npc_outcome,
+    narration_npc_effect,
 )
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
@@ -21206,7 +21207,9 @@ class SessionService:
         if request.npc_outcome is not None:
             blockers = set(collect_scenario_resolution_runtime_blockers(session))
             pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
-            if pending_ids <= set(source_player_action_ids):
+            if pending_ids <= set(source_player_action_ids) or is_initial_local_npc_introduction(
+                session, request.npc_outcome, request.visibility_scope, visible_to,
+            ):
                 blockers.discard("unresolved_player_turn")
             if blockers:
                 raise ConflictError("同步 NPC 结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
