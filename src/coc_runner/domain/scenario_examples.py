@@ -1064,8 +1064,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_tower_mechanism",
                 title="旧钟楼机械层",
                 summary=(
-                    "停摆的钟锤下方仍有一组被潮气侵蚀的传动杆。新换过的铜销连接着"
-                    "通往礁岸的细钢索，刻度盘则把第三声钟响对准最低潮前二十分钟。"
+                    "窄楼梯通向停摆钟锤旁的平台，传动杆上覆着盐霜。"
+                    "墙边有一面难辨的刻度盘；装置的连接方式与用途仍需近距离检查。"
                 ),
                 revealed=False,
                 linked_clue_ids=[
@@ -1080,15 +1080,17 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "机械不是超自然装置；有人用它在雾中向潮洞传递撤离信号。"
+                    "机械不是超自然装置；有人用它在雾中向潮洞传递撤离信号。",
+                    "实际检查可核验新铜销、通往礁岸的钢索与最低潮前二十分钟的刻度关系；"
+                    "这些细节不能仅通过地点介绍取得，仍需按调查行动裁定线索。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.fog_harbor_tide_cave",
                 title="退潮潮洞",
                 summary=(
-                    "礁岸下的潮洞只在最低潮前后短暂露出。洞内回声混着三短一长的敲击，"
-                    "搁浅小艇旁散落着受潮货签与一盏仍有余温的信号灯。"
+                    "礁岸下的潮洞在退潮时露出一段湿滑入口。海浪回声掩住深处动静，"
+                    "小艇的轮廓时隐时现；洞内状况与安全路线仍待现场探查。"
                 ),
                 phase="finale",
                 revealed=False,
@@ -1109,7 +1111,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     ),
                 ],
                 keeper_notes=[
-                    "林守潮因拒绝继续协助搬运而被困；完整名单只存在于货签夹层中。"
+                    "林守潮因拒绝继续协助搬运而被困；完整名单只存在于货签夹层中。",
+                    "实际靠近后可检查受潮货签与仍有余温的信号灯；三短一长的敲击须通过现场探查核验，"
+                    "不能从地点介绍直接宣布已找到失踪者或完成救援。",
                 ],
             ),
         ],
