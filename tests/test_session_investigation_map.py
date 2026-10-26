@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -233,6 +234,29 @@ def test_historical_claim_and_remote_npc_do_not_get_invented_scene_relations(cli
     assert "不是本局新发生的对话" in html and "不代表当前位置" in html
     empty = graph.model_copy(update={"nodes": [], "edges": []})
     assert "尚无可绘制的资料" in render_investigation_map(empty, base_href="/map")
+
+
+def test_map_edges_do_not_pass_through_unrelated_nodes_or_imply_extra_relations(clients) -> None:
+    keeper, _, _ = clients
+    graph = build_investigation_map(keeper.app.state.session_service.get_session_view(
+        SID, viewer_id=None, viewer_role=ViewerRole.KEEPER,
+    ))
+    html = render_investigation_map(graph, base_href=investigation_map_href(SID))
+    rectangles = [(int(x), int(y), int(width), int(height)) for x, y, width, height in re.findall(
+        r'<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"', html)]
+    paths = re.findall(r'<path class="map-relation" d="([^"]+)"', html)
+    assert len(paths) == len(graph.edges) and len(rectangles) == len(graph.nodes)
+    for path in paths:
+        points = [(int(x), int(y)) for x, y in re.findall(r'[ML] (\d+) (\d+)', path)]
+        assert len(points) >= 4
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            assert x1 == x2 or y1 == y2
+            for x, y, width, height in rectangles:
+                if x1 == x2:
+                    assert not (x < x1 < x + width and max(y1, y2) > y and min(y1, y2) < y + height)
+                else:
+                    assert not (y < y1 < y + height and max(x1, x2) > x and min(x1, x2) < x + width)
+    assert 'marker-end="url(#map-edge-arrow)"' in html and 'stroke-dasharray="6 4"' in html
 
 
 def test_map_entries_are_reachable_without_entering_debug_or_changing_role(clients) -> None:

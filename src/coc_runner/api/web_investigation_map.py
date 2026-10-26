@@ -28,19 +28,25 @@ def _diagram(graph: InvestigationMap, selected: str) -> str:
         x = 24 + column * 290
         labels.append(f'<text x="{x}" y="30" fill="#513d31" font-size="19">{label}</text>')
         for row, node in enumerate(item for item in graph.nodes if item.kind == kind):
-            positions[node.node_id] = (x, 58 + row * 100)
+            positions[node.node_id] = (x, 110 + row * 100)
     height = max((y + 100 for _, y in positions.values()), default=150)
     lines = []
-    for edge in graph.edges:
+    for index, edge in enumerate(graph.edges):
         x1, y1 = positions[edge.source]
         x2, y2 = positions[edge.target]
+        lane = 48 + index % 8 * 6
         if x1 == x2:
-            path = f"M {x1 + 248} {y1 + 34} C {x1 + 280} {y1 + 34}, {x2 + 280} {y2 + 34}, {x2 + 248} {y2 + 34}"
+            path = f"M {x1 + 248} {y1 + 34} L {x1 + 266} {y1 + 34} L {x1 + 266} {y2 + 34} L {x2 + 248} {y2 + 34}"
         else:
             a, b = (x1 + 248, x2) if x1 < x2 else (x1, x2 + 248)
-            mid = (a + b) // 2
-            path = f"M {a} {y1 + 34} C {mid} {y1 + 34}, {mid} {y2 + 34}, {b} {y2 + 34}"
-        lines.append(f'<path d="{path}" fill="none" stroke="#9c8878" stroke-width="2"><title>{escape(edge.label)}</title></path>')
+            source_gap = a + (12 if x1 < x2 else -12)
+            target_gap = b + (-12 if x1 < x2 else 12)
+            # Use column gutters and lanes above the cards, never through unrelated nodes.
+            path = (f"M {a} {y1 + 34} L {source_gap} {y1 + 34} L {source_gap} {lane} "
+                    f"L {target_gap} {lane} L {target_gap} {y2 + 34} L {b} {y2 + 34}")
+        dashed = ' stroke-dasharray="6 4"' if edge.relation == "scene_clue" else ""
+        lines.append(f'<path class="map-relation" d="{path}" fill="none" stroke="#7b6757" stroke-width="2" '
+                     f'marker-end="url(#map-edge-arrow)"{dashed}><title>{escape(edge.label)}</title></path>')
     boxes = []
     for node in graph.nodes:
         x, y = positions[node.node_id]
@@ -61,6 +67,8 @@ def _diagram(graph: InvestigationMap, selected: str) -> str:
         f'viewBox="0 0 1184 {height}" role="group" aria-labelledby="map-diagram-title map-diagram-desc">'
         '<title id="map-diagram-title">本局调查关系图</title>'
         '<desc id="map-diagram-desc">按地点、人物、线索、证言分列。点击节点跳到下方完整资料；每条关系也在文字区列出。</desc>'
+        '<defs><marker id="map-edge-arrow" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">'
+        '<path d="M 0 0 L 6 3 L 0 6" fill="none" stroke="#7b6757"/></marker></defs>'
         + "".join(labels + lines + boxes) + '</svg></div>'
     )
 
@@ -125,7 +133,7 @@ def render_investigation_map(graph: InvestigationMap, *, base_href: str, query: 
         <p class="helper">当前视图：{len(graph.nodes)} 项资料 · {len(graph.edges)} 条明确关联。点击节点查看完整正文；窄屏可在图内滚动，或使用文字目录。</p>
         {_diagram(graph, selected.node_id if selected else '') if graph.nodes else '<p class="empty">尚无可绘制的资料；等待主持人开场或明确公开信息。</p>'}
         <details><summary>文字目录</summary><ul class="map-directory">{directory}</ul></details>
-        <p class="helper">地点资料关联不代表在此发现；人物在场与上次见面分开记录。证言及约定不是自动裁定结果。</p>
+        <p class="helper">虚线表示地点资料关联，不代表在此发现；实线表示已登记的在场或对话关系。人物在场与上次见面分开记录。证言及约定不是自动裁定结果。</p>
         <a href="{escape(base_href, quote=True)}.json">查看当前角色的结构化关系图 JSON</a>
       </section>
       <section class="surface"><h2>资料与关系详情</h2><div class="card-list">{''.join(cards) or '<p class="empty">目前没有可见资料。</p>'}</div></section>
