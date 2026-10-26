@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -163,6 +164,37 @@ def test_world_time_rule_crosses_midnight_and_formats_both_locales() -> None:
             elapsed_minutes_total=0,
             elapsed_minutes=MAX_KEEPER_TIME_ADVANCE_MINUTES + 1,
         )
+
+
+def test_modern_time_form_requires_duration_and_does_not_add_a_default_hour(client: TestClient) -> None:
+    sid = _start_session(client, participant_count=2)
+    before = _get_snapshot(client, sid)
+    _initialize_clock(client, sid, expected_state_version=before["state_version"], hour=18)
+    page = client.get(f"/app/sessions/{sid}/keeper")
+    match = re.search(r'<form[^>]*action="[^"]*/world-time/advance".*?</form>', page.text, re.S)
+    assert match is not None
+    defaults = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', match.group()))
+    assert defaults["elapsed_hours"] == defaults["elapsed_minutes_remainder"] == "0"
+    assert "默认不预填经过时长" in page.text
+    defaults["elapsed_interval_confirmed"] = "true"
+    before = _get_snapshot(client, sid)
+    zero = client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=defaults)
+    assert zero.status_code in {400, 422}
+    assert _get_snapshot(client, sid) == before
+    submitted = {**defaults, "elapsed_minutes_remainder": "35", "reason": "核对记录经过三十五分钟"}
+    result = client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=submitted,
+                         follow_redirects=False)
+    assert result.status_code == 303
+    after = _get_snapshot(client, sid)
+    clock = after["canonical_state"]["world_time_state"]
+    assert clock["minute_of_day"] == 18 * 60 + 35
+    assert clock["last_advance_minutes"] == clock["elapsed_minutes_total"] == 35
+    assert after["character_states"] == before["character_states"]
+    saved = _get_snapshot(client, sid)
+    assert client.get(result.headers["location"]).status_code == 200
+    assert _get_snapshot(client, sid) == saved
+    assert client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=submitted).status_code == 409
+    assert _get_snapshot(client, sid) == saved
 
 
 def test_keeper_initializes_and_advances_public_clock_without_implicit_effects(

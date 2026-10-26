@@ -14082,9 +14082,10 @@ def _render_keeper_world_time_controls(
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
             <div class="field-grid compact">
-              <label>经过小时<input type="number" name="elapsed_hours" value="1" min="0" max="168" required /></label>
+              <label>经过小时<input type="number" name="elapsed_hours" value="0" min="0" max="168" required /></label>
               <label>额外分钟<input type="number" name="elapsed_minutes_remainder" value="0" min="0" max="59" required /></label>
             </div>
+            <p class="helper">默认不预填经过时长；只推进分钟时，小时保持 0。合计必须大于 0。</p>
             <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="调查与移动" maxlength="200" required /></label>
             <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
             <button class="button-button secondary" type="submit">推进游戏内时间</button>
