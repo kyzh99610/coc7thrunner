@@ -11,6 +11,8 @@ from coc_runner.api.web_keeper_review_receipt import (
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
+from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
+from coc_runner.domain.investigation_map import build_investigation_map
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
@@ -7494,6 +7496,7 @@ def _render_sidebar(
               {investigator_links or '<p class="empty">当前没有可进入的调查员工作区。</p>'}
               <a class="context-link" href="/app/sessions/{session_id}/recap"><span>回顾 / 审查</span><span class="nav-meta">Recap / Review</span></a>
               <a class="context-link" href="{escape(keeper_history_href(session_id), quote=True)}"><span>本局完整记录</span><span class="nav-meta">仅 Keeper</span></a>
+              <a class="context-link" href="{escape(investigation_map_href(session_id), quote=True)}"><span>调查关系图</span><span class="nav-meta">仅 Keeper</span></a>
             </div>
           </section>
         """
@@ -31604,6 +31607,47 @@ def _history_archive_response(
 ) -> HTMLResponse:
     response = render_web_app_shell(title=title, sidebar_html=sidebar, body_html=body, status_code=status_code)
     response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
+    return response
+
+
+@router.get("/sessions/{session_id}/keeper/investigation-map", response_class=HTMLResponse)
+@router.get("/sessions/{session_id}/keeper/investigation-map.json", response_class=JSONResponse)
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/investigation-map", response_class=HTMLResponse)
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/investigation-map.json", response_class=JSONResponse)
+def web_app_investigation_map(
+    session_id: str, request: Request, viewer_id: str | None = None,
+    q: str = Query(default="", max_length=120),
+    focus: str = Query(default="", max_length=200),
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
+    try:
+        view = service.get_session_view(
+            session_id, viewer_id=viewer_id,
+            viewer_role=ViewerRole.INVESTIGATOR if viewer_id is not None else ViewerRole.KEEPER,
+        )
+        graph = build_investigation_map(view)
+    except (LookupError, ValueError) as exc:
+        return JSONResponse({"message": "当前角色的调查资料不可用，请从自己的会话重新进入。"},
+                            status_code=_exception_status_code(exc), headers=headers)
+    if request.url.path.endswith(".json"):
+        return JSONResponse(graph.model_dump(mode="json"), headers=headers)
+    base = investigation_map_href(session_id, viewer_id)
+    safe_view = view.model_dump(mode="json")
+    safe_view["status"] = view.session_status.value
+    sidebar = (
+        render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=safe_view,
+                                    active_section="investigation-map")
+        if viewer_id is not None else _render_sidebar(active_section="keeper", session_snapshot=safe_view)
+    )
+    response = _history_archive_response(
+        title=f"{graph.title} - 调查关系图", sidebar=sidebar,
+        body=_page_head(eyebrow="本局调查资料", title="把已有发现连起来",
+                        summary=graph.title,
+                        actions=[("返回我的工作区", base.removesuffix("/investigation-map"), "")])
+             + render_investigation_map(graph, base_href=base, query=q, focus=focus),
+    )
+    response.headers.update(headers)
     return response
 
 
