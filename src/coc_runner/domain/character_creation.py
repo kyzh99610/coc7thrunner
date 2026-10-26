@@ -179,6 +179,8 @@ _ERA_SPECIFIC_OR_ALIAS_SKILLS = frozenset(
 
 def _effective_skill_key(skill_name: str) -> str:
     key = _skill_key(skill_name)
+    if key == "驾驶（汽车）":
+        return "汽车驾驶"
     if key.startswith(("射击（", "格斗（")) and key.endswith("）"):
         key = key[3:-1]
     return "手枪" if key == "handgun" else key

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.models import (
@@ -45,6 +46,41 @@ def test_missing_attributes_keeps_legacy_explicit_skill_view() -> None:
         listed_skills={"侦查": 70},
         current_skills={"侦查": 80},
     ) == {"侦查": 80}
+
+
+@pytest.mark.parametrize("label", ["驾驶（汽车）", "驾驶(汽车)", " 驾驶 （ 汽车 ） "])
+@pytest.mark.parametrize("current", [None, 72, 0])
+def test_trained_driving_replaces_car_base_without_merging_other_specializations(
+    label: str, current: int | None,
+) -> None:
+    attributes = CharacterAttributes(
+        strength=50, constitution=55, size=60, dexterity=65,
+        appearance=45, intelligence=70, power=60, education=75,
+    )
+    listed = {label: 65, "驾驶（船）": 1, "操作重型机械": 8}
+    overrides = {} if current is None else {"汽车驾驶": current}
+    scores = effective_investigator_skill_scores(
+        attributes=attributes, listed_skills=listed, current_skills=overrides,
+    )
+    driving = {name: score for name, score in scores.items()
+               if name == "汽车驾驶" or "汽车" in name}
+    assert driving == ({label: 65} if current is None else {"汽车驾驶": current})
+    assert scores["驾驶（船）"] == 1 and scores["操作重型机械"] == 8
+    assert listed[label] == 65 and overrides == ({} if current is None else {"汽车驾驶": current})
+
+
+def test_untrained_car_driving_keeps_sheet_base_and_reverse_alias_override() -> None:
+    attributes = CharacterAttributes(
+        strength=50, constitution=55, size=60, dexterity=65,
+        appearance=45, intelligence=70, power=60, education=75,
+    )
+    assert effective_investigator_skill_scores(
+        attributes=attributes, listed_skills={},
+    )["汽车驾驶"] == 20
+    assert effective_investigator_skill_scores(
+        attributes=None, listed_skills={"汽车驾驶": 65},
+        current_skills={"驾驶（汽车）": 0},
+    ) == {"驾驶（汽车）": 0}
 
 
 def test_quick_character_can_use_sheet_base_skill_in_chase(client: TestClient) -> None:
