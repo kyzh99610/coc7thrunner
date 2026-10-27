@@ -51,16 +51,21 @@ class AuthoredClue(AuthoringFields):
     key: int = Field(ge=1, le=16)
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=1200)
+    core_clue_flag: bool = Field(default=True, strict=True)
     primary_scene: int = Field(ge=1, le=8)
-    alternate_scene: int = Field(ge=1, le=8)
+    alternate_scene: int | None = Field(default=None, ge=1, le=8)
     primary_method: str = Field(min_length=1, max_length=400)
-    alternate_method: str = Field(min_length=1, max_length=400)
-    fail_forward: str = Field(min_length=1, max_length=600)
+    alternate_method: str = Field(default="", max_length=400)
+    fail_forward: str = Field(default="", max_length=600)
 
     @model_validator(mode="after")
     def distinct_paths(self) -> Self:
-        if self.primary_scene == self.alternate_scene or self.primary_method == self.alternate_method:
-            raise ValueError("核心线索需要两个不同场景中的不同获取方法。")
+        if self.core_clue_flag and (self.alternate_scene is None or not self.alternate_method or not self.fail_forward):
+            raise ValueError("核心线索需要两个不同场景的获取方法，以及失败时的方向与代价。")
+        if (self.alternate_scene is not None) != bool(self.alternate_method):
+            raise ValueError("备用获取场景与备用方法必须一起填写；普通线索可将两项同时留空。")
+        if self.alternate_scene is not None and (self.primary_scene == self.alternate_scene or self.primary_method == self.alternate_method):
+            raise ValueError("备用路径需要不同场景中的不同获取方法。")
         return self
 
 
@@ -106,8 +111,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError("场景、线索、NPC 与结局的序号不能重复。")
         scenes = {entry.key for entry in self.scenes}
         clues = {entry.key for entry in self.clues}
+        core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
         for clue in self.clues:
-            if not {clue.primary_scene, clue.alternate_scene}.issubset(scenes):
+            if not {key for key in (clue.primary_scene, clue.alternate_scene) if key is not None}.issubset(scenes):
                 raise ValueError(f"线索 {clue.key} 指向了未填写的场景。")
         for npc in self.npcs:
             if npc.initial_scene is not None and npc.initial_scene not in scenes:
@@ -115,6 +121,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
         for scene in self.scenes:
             if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
                 raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
+            if not set(scene.required_clues).issubset(core_clues):
+                raise ValueError("普通线索不能作为场景或结局的必要条件；请改为核心线索并补齐双路径与失败推进。")
         if self.scenes[0].entry_policy == "clues":
             raise ValueError("首个场景是开场地点，不能以尚未取得的线索作为进入前提。")
         # Manual locations are deliberately reachable with a Keeper decision.
@@ -136,12 +144,14 @@ class ScenarioAuthoringDraft(AuthoringFields):
             raise ValueError("场景进入条件形成无法取证的循环：" + "、".join(map(str, sorted(blocked)))
                              + "。请把至少一条取证路径放在已可达场景。")
         for clue in self.clues:
-            if not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
+            if clue.core_clue_flag and not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
                                  "请让两处取证地点在尚未取得这条线索时也能抵达。")
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
+            if not set(ending.required_clues).issubset(core_clues):
+                raise ValueError("普通线索不能作为场景或结局的必要条件；请改为核心线索并补齐双路径与失败推进。")
         return self
 
     def compile(self, namespace: str) -> ScenarioScaffold:
@@ -173,14 +183,15 @@ class ScenarioAuthoringDraft(AuthoringFields):
         # Clues remain Keeper-only until explicitly revealed through the existing review workflow.
         clues = [ScenarioClue(
             clue_id=clue_id(clue.key), title=clue.title, text=clue.text,
-            visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
-            alternate_paths=[clue.primary_method, clue.alternate_method], fail_forward_text=clue.fail_forward,
+            visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=clue.core_clue_flag,
+            alternate_paths=[method for method in (clue.primary_method, clue.alternate_method) if method],
+            fail_forward_text=clue.fail_forward or None,
         ) for clue in self.clues]
         beats = [ScenarioBeat(
             beat_id=f"{prefix}.beat.{clue.key}", title=f"核对：{clue.title}"[:120],
             start_unlocked=True, scene_objective=clue.primary_method,
             complete_conditions=BeatCondition.model_validate({"clue_discovered": {"clue_id": clue_id(clue.key)}}),
-        ) for clue in self.clues]
+        ) for clue in self.clues if clue.core_clue_flag]
         return ScenarioScaffold(
             scenario_id=prefix, title=self.title, hook=self.hook,
             starting_location=first.title, start_scene_id=scene_id(first.key),

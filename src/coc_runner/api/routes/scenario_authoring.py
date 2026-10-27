@@ -53,6 +53,7 @@ LABELS = {
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
     "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
     "initial_attitude": "初始可见态度（可空，请勿填写隐藏动机）",
+    "core_clue_flag": "线索类型",
 }
 
 
@@ -108,8 +109,14 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             row: dict[str, Any] = {field: form.get(f"{kind}_{number}_{field}", "").strip() for field in fields}
             # Select defaults alone do not activate an otherwise empty optional row.
             profile = parse_npc_profile_fields(row, number) if kind == "npc" else None
-            if not profile and not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "entry_policy", "initial_scene", *NPC_COMBAT_FIELDS}):
+            if not profile and not any(value for field, value in row.items() if field not in {"outcome", "primary_scene", "alternate_scene", "core_clue_flag", "entry_policy", "initial_scene", *NPC_COMBAT_FIELDS}):
                 continue
+            if kind == "clue":
+                if row["core_clue_flag"] not in {"", "true", "false"}:
+                    raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
+                row["core_clue_flag"] = row["core_clue_flag"] != "false"
+                if not row["alternate_scene"]:
+                    row["alternate_scene"] = None
             if kind in {"scene", "ending"}:
                 try:
                     row["required_clues"] = [int(part.strip()) for part in row["required_clues"].split(",") if part.strip()]
@@ -144,6 +151,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     continue
                 value = getattr(row, field)
                 values[f"{kind}_{row.key}_{field}"] = ("" if value is None else
+                    str(value).lower() if isinstance(value, bool) else
                     ",".join(map(str, value)) if isinstance(value, list) else str(value))
             if kind == "npc":
                 values.update({f"npc_{row.key}_{field}": value for field, value in npc_profile_form_values(row.combat_profile).items()})
@@ -183,7 +191,9 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
                       + (f'<p>初始驻留 NPC（仅 Keeper）：{escape("、".join(npc.name for npc in resident_npcs))}。'
                          '到场后仍须 Keeper 单独介绍；不会自动交给其他分组。</p>' if resident_npcs else '')
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
-                                f'<p>可达路径：{escape("；".join(clue.alternate_paths))}</p><p>失败推进：{escape(clue.fail_forward_text or "由 Keeper 裁定")}</p></article>' for clue in clues)
+                                f'<p>{"核心线索 · 双路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
+                                f'<p>可达路径：{escape("；".join(clue.alternate_paths))}</p>'
+                                f'<p>{"失败推进" if clue.core_clue_flag else "失败处理"}：{escape(clue.fail_forward_text or "由 Keeper 按实际行动裁定；不影响核心调查路径。")}</p></article>' for clue in clues)
                       + '</section>')
     pieces.append('<section class="surface"><h3>NPC 动机与底线</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(npc.name)}</h4><p>{escape(npc.role or "")}</p>'
@@ -212,7 +222,7 @@ def render_editor(
     groups = []
     order_fields = []
     for kind, fields in ROW_FIELDS.items():
-        label = {"scene": "场景", "clue": "核心线索", "npc": "NPC", "ending": "结局"}[kind]
+        label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局"}[kind]
         rows = []
         try:
             order = ordered_row_keys(kind, values)
@@ -226,15 +236,19 @@ def render_editor(
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
-                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene"}:
+                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
                                if item == "outcome" else {str(index): f"场景 {index}" for index in range(1, 9)})
+                    if item == "core_clue_flag":
+                        options = {"true": "核心线索 · 推进调查所必需", "false": "普通线索 · 可选补充"}
+                    elif item == "alternate_scene":
+                        options = {"": "无备用路径（仅普通线索可选）", **options}
                     if item == "initial_scene":
                         options = {"": "开团后由 Keeper 安排", **{
                             str(index): f"场景 {index}" + (f" · {values[f'scene_{index}_title']}" if values.get(f'scene_{index}_title') else "")
                             for index in range(1, 9)}}
-                    default = "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
+                    default = "true" if item == "core_clue_flag" else "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
                 else:
@@ -291,7 +305,7 @@ def render_editor(
     party_instruction = ('先预览主持手册，再核对沿用人物与队伍并确认下一场；无需写代码或调用本地模型。'
                          if follow_up_source is not None else
                          '先预览主持手册，再填写 1–4 名调查员并确认开团；无需写代码或调用本地模型。')
-    body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心线索、NPC 与结局。'
+    body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心与普通线索、NPC 与结局。'
             + party_instruction + '</p></header>'
             + context
             + (f'<section class="surface" role="status"><p>{escape(notice)}</p></section>' if notice else '')
@@ -299,7 +313,7 @@ def render_editor(
             + (render_run_sheet(preview) if preview else '')
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
-                      (("scene", "场景"), ("clue", "核心线索"), ("npc", "NPC"), ("ending", "结局"), ("party", "队伍与开团")))
+                      (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
@@ -314,6 +328,7 @@ def render_editor(
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
+            + '<p>普通线索是可选补充，可只填写主要获取场景与方法，并把备用场景和方法同时留空。普通线索不能作为场景或结局的必要条件；发现它不会自动推进核心调查节点。</p>'
             + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
@@ -329,7 +344,7 @@ def render_editor(
 
 def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
-        names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "核心线索", "npcs": "NPC", "endings": "结局"}
+        names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索", "npcs": "NPC", "endings": "结局"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:
             location = " / ".join(str(part + 1) if isinstance(part, int) else

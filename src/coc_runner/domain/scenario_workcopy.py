@@ -21,7 +21,7 @@ NPC_COMBAT_LIMITS = {field: 12 for field in NPC_COMBAT_FIELDS} | {
 }
 ROW_FIELDS = {
     "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues"),
-    "clue": ("title", "text", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
+    "clue": ("title", "text", "core_clue_flag", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
 }
@@ -35,7 +35,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
-                    "outcome": 16, "entry_policy": 16, "required_clues": 120}
+                    "outcome": 16, "entry_policy": 16, "required_clues": 120, "core_clue_flag": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = 64
