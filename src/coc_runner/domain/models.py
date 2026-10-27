@@ -978,6 +978,7 @@ class SceneObjective(BaseModel):
     text: str = Field(min_length=1)
     beat_id: str | None = None
     notes: str | None = None
+    keeper_only: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
 
 class SuggestionHookMaterial(BaseModel):
@@ -7576,6 +7577,22 @@ class KeeperObjectiveControlRequest(KeeperLiveControlRequest):
     def require_confirmation(self) -> "KeeperObjectiveControlRequest":
         if not self.objective_confirmed:
             raise ValueError("请核对实际调查经过，并单独确认本次目标状态变更。")
+        return self
+
+
+class KeeperObjectiveCreateRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    target_scene_id: str = Field(min_length=1, max_length=160)
+    objective_text: str = Field(min_length=1, max_length=400)
+    reason: str = Field(min_length=5, max_length=300)
+    registration_confirmed: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def require_registration_confirmation(self) -> "KeeperObjectiveCreateRequest":
+        if not self.registration_confirmed:
+            raise ValueError("请单独确认登记此临场调查目标；它不会替玩家行动或推进剧情。")
         return self
 
 

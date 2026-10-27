@@ -242,6 +242,10 @@ def build_objective_runtime_state(
         bound_scene_ids.append(scene.scene_id)
         visibility_scope = to_canonical_visibility_scope(scene.visibility_scope)
         visible_to = list(scene.visible_to)
+        definition = next((item for item in scene.scene_objectives if item.objective_id == objective.objective_id), None)
+        if definition is not None and definition.keeper_only:
+            visibility_scope = CanonicalVisibilityScope.KP_ONLY
+            visible_to = []
     return ObjectiveRuntimeState(
         objective_id=objective.objective_id,
         text=objective.text,

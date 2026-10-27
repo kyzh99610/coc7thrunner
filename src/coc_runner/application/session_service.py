@@ -9,6 +9,8 @@ from coc_runner.domain.character_background import (
     BackgroundAmendmentRequest, BackgroundDossier, BackgroundRevision, CharacterBackground, amend_background,
 )
 from coc_runner.application.clue_correction import correct_keeper_clue
+from coc_runner.application.keeper_objective_registration import register_keeper_objective
+from coc_runner.domain.models import KeeperObjectiveCreateRequest
 from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
 
 from coc_runner.domain.weapon_transfer import (
@@ -24214,6 +24216,11 @@ class SessionService:
                 continue
             candidates.append(target_beat)
         return candidates
+
+    def create_keeper_objective(
+        self, session_id: str, request: KeeperObjectiveCreateRequest,
+    ) -> KeeperLiveControlResponse:
+        return register_keeper_objective(self, session_id, request)
 
     def complete_keeper_objective(
         self,

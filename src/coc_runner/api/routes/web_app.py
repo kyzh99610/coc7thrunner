@@ -9,7 +9,9 @@ from coc_runner.api.web_keeper_review_receipt import (
     REVIEW_RECEIPT_RESULTS, review_receipt_audit_id, saved_review_receipt,
 )
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
-from coc_runner.api.web_keeper_objectives import read_objective_form, objective_request, render_keeper_objectives
+from coc_runner.api.web_keeper_objectives import (
+    read_objective_form, objective_request, objective_creation_request, render_keeper_objectives,
+)
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
@@ -679,6 +681,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-objective-registered": (frozenset({"objective_register"}), "临场调查目标已登记"),
     "keeper-objective-completed": (frozenset({"objective_complete"}), "调查目标已确认完成"),
     "keeper-objective-reopened": (frozenset({"objective_reopen"}), "调查目标已重新打开"),
     "wound-consciousness-recorded": (
@@ -1020,7 +1023,7 @@ def _saved_keeper_control_receipt(
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
-    if result in {"keeper-objective-completed", "keeper-objective-reopened"}:
+    if result in {"keeper-objective-completed", "keeper-objective-reopened", "keeper-objective-registered"}:
         lines.extend([f"当时依据：{payload.get('reason') or '未填写'}", "这是当时的主持记录；当前目标状态请以下方进度为准。"])
     if result in {"keeper-development-opened", "keeper-development-closed"}:
         phase_status = "open" if result == "keeper-development-opened" else "closed"
@@ -32124,6 +32127,31 @@ async def web_app_keeper_scenario_resolution(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/objectives", response_class=HTMLResponse)
+async def web_app_keeper_objective_registration(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        form = await read_objective_form(request, registration=True)
+        response = service.create_keeper_objective(session_id, objective_creation_request(form))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-objective-registered",
+            receipt_event_id=response.receipt_event_id, fragment="keeper-objectives",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            objective_form_values={**form, "operation": "register"},
+            notice="临场调查目标未登记；已接收的文字仅在当前返回页保留，请核对后重新勾选确认。",
+            detail=({"message": "请填写地点、目标、至少 5 字的依据和当前版本，并单独确认登记。"}
+                    if isinstance(exc, ValidationError) else extract_error_detail(exc)),
+            status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
 
 
