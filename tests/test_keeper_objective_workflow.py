@@ -15,6 +15,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import KeeperLiveControlRequest, KeeperObjectiveControlRequest, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.web_keeper_objectives import render_keeper_objectives
 from coc_runner.main import create_app
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
 from tests.test_original_scenario_follow_up import _completed_source, _counts, _create_follow_up, _form as follow_up_form
@@ -327,3 +328,47 @@ def test_unversioned_programmatic_objective_request_is_rejected(client: TestClie
     with pytest.raises(ValueError, match="旧表单未执行"):
         service.complete_keeper_objective(sid, objective, KeeperLiveControlRequest(operator_id=before.keeper_id))
     assert service.repository.get(sid) == before
+
+
+@pytest.mark.parametrize("operation", ["complete", "reopen"])
+def test_conflicting_objective_keeps_unsent_reason_without_reversing_intent(client: TestClient, operation: str) -> None:
+    sid, objective = _active(client)
+    service = client.app.state.session_service
+    if operation == "reopen":
+        assert client.post(_path(sid, objective), data=_form(client, sid), follow_redirects=False).status_code == 303
+    unsent = '<img src=x onerror="privateReason()"> 另一窗口前写下的私密目标依据。'
+    stale = _form(client, sid) | {"reason": unsent}
+    assert client.post(_path(sid, objective, operation), data=_form(client, sid), follow_redirects=False).status_code == 303
+    before, counts = service.repository.get(sid), _counts(client)
+    response = client.post(_path(sid, objective, operation), data=stale)
+    assert response.status_code == 409
+    copy = re.search(r'<section[^>]*id="keeper-objective-unsent-reason"[^>]*>(.*?)</section>', response.text, re.S)
+    assert copy is not None
+    assert "未提交的目标依据" in copy.group(1) and "readonly" in copy.group(1)
+    assert escape(unsent) in copy.group(1) and unsent not in response.text
+    assert 'name="reason"' not in copy.group(1) and "<form" not in copy.group(1)
+    assert "当前返回页" in copy.group(1) and "不自动" in copy.group(1)
+    opposite = "reopen" if operation == "complete" else "complete"
+    form = re.search(r'<form[^>]*action="' + re.escape(_path(sid, objective, opposite)) + r'"[^>]*>(.*?)</form>', response.text, re.S)
+    assert form is not None and escape(unsent) not in form.group(1)
+    assert "checked" not in form.group(1)
+    assert service.repository.get(sid) == before and _counts(client) == counts
+    assert unsent not in service.repository.get(sid).model_dump_json()
+    fresh = client.get(f"/app/sessions/{sid}/keeper")
+    assert unsent not in fresh.text and "keeper-objective-unsent-reason" not in fresh.text
+
+
+def test_unavailable_objective_still_shows_read_only_unsent_reason() -> None:
+    html = render_keeper_objectives({"session_id": "session-test", "keeper_id": "keeper-1", "state_version": 5,
+        "status": "completed", "progress_state": {"active_scene_objectives": []}, "scenario": {"scenes": []}},
+        values={"objective_id": "objective-gone", "operation": "reopen", "reason": "仍需保留的未提交私密依据。"})
+    assert "未提交的目标依据" in html and "仍需保留的未提交私密依据。" in html
+    assert "readonly" in html and "<form" not in html
+
+
+def test_rejected_unreadable_objective_form_does_not_claim_input_was_preserved(client: TestClient) -> None:
+    sid, objective = _active(client)
+    before = client.app.state.session_service.repository.get(sid)
+    result = client.post(_path(sid, objective), json={"reason": "这个请求未作为表单接收。"})
+    assert result.status_code == 400 and "已保留依据" not in result.text
+    assert client.app.state.session_service.repository.get(sid) == before

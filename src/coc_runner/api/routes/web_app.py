@@ -32148,7 +32148,8 @@ async def web_app_keeper_objective_control(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             objective_form_values={**form, "objective_id": objective_id, "operation": operation},
-            notice="目标变更未提交；已保留依据。请核对当前进度，并重新勾选人工确认。",
+            notice=("目标变更未提交；已保留依据（仅当前返回页）。请核对当前进度，并重新勾选人工确认。"
+                    if form.get("reason", "").strip() else "目标变更未提交；未接收到可保留的依据。请核对当前进度与表单。"),
             detail=({"message": "请填写至少 5 字的目标依据、有效版本和主持人身份，并勾选人工确认。"}
                     if isinstance(exc, ValidationError) else extract_error_detail(exc)),
             status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),

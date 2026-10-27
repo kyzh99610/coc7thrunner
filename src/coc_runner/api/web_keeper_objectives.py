@@ -44,11 +44,24 @@ def render_keeper_objectives(
     snapshot: Mapping[str, Any], *, values: Mapping[str, str] | None = None,
 ) -> str:
     objectives = (snapshot.get("progress_state") or {}).get("active_scene_objectives") or []
-    if not objectives:
-        return ""
     values = values or {}
+    if not objectives and not values.get("reason", "").strip():
+        return ""
     scenes = {scene["scene_id"]: scene["title"] for scene in (snapshot.get("scenario") or {}).get("scenes") or []}
     enabled = snapshot.get("status") in {"active", "paused"}
+    matching_intent = any(
+        objective["objective_id"] == values.get("objective_id")
+        and ("reopen" if objective.get("resolved") else "complete") == values.get("operation")
+        for objective in objectives
+    )
+    unsent = ""
+    if values.get("reason", "").strip() and not (enabled and matching_intent):
+        operation = {"complete": "确认目标完成", "reopen": "重新打开目标"}.get(values.get("operation", ""), "未识别的目标操作")
+        unsent = (f'<section class="list-card" id="keeper-objective-unsent-reason"><h4>未提交的目标依据</h4>'
+                  f'<p>原操作：{escape(operation)}。当前目标状态或可操作范围已经变化；原提交没有执行。</p>'
+                  f'<label>原依据（只读，仅 Keeper 可见）<textarea rows="3" readonly>{escape(values["reason"])}</textarea></label>'
+                  '<p class="helper">文字只在当前返回页保留；刷新或离开会丢弃，不写入存档，不自动填入相反操作。'
+                  '请先核对当前目标，再决定是否填写新的依据并重新确认。</p></section>')
     pending: list[str] = []
     completed: list[str] = []
     for objective in objectives:
@@ -57,7 +70,7 @@ def render_keeper_objectives(
         objective_id = str(objective["objective_id"])
         label = "重新打开目标" if resolved else "确认目标完成"
         confirmation = "重新打开此目标" if resolved else "标记此目标完成"
-        reason = values.get("reason", "") if (values.get("objective_id"), values.get("operation")) == (objective_id, operation) else ""
+        reason = values.get("reason", "") if enabled and (values.get("objective_id"), values.get("operation")) == (objective_id, operation) else ""
         card = f"""<article class="list-card" data-objective-id="{escape(objective_id, quote=True)}">
           <div class="list-head"><h4>{escape(str(objective['text']))}</h4><span class="tag">{'已完成' if resolved else '待核对'}</span></div>
           <p class="helper">地点：{escape(str(scenes.get(objective.get('scene_id'), '当前调查')))}</p>
@@ -71,7 +84,9 @@ def render_keeper_objectives(
             </fieldset>
           </form></article>"""
         (completed if resolved else pending).append(card)
-    expanded = bool(values.get("operation") == "reopen")
+    expanded = values.get("operation") == "reopen" or any(
+        objective.get("resolved") and objective["objective_id"] == values.get("objective_id") for objective in objectives
+    )
     completed_html = (f'<details{" open" if expanded else ""}><summary>已完成的目标（{len(completed)}）</summary>'
                       f'<div class="form-stack">{"".join(completed)}</div></details>') if completed else ""
     availability = "" if enabled else '<p class="helper">本局未开始或已经结束，目标仅供查看；不会修改旧案或已创建的后续场次。</p>'
@@ -79,4 +94,4 @@ def render_keeper_objectives(
             f'<p>待核对 {len(pending)} 项 · 已完成 {len(completed)} 项</p>'
             '<p class="helper">发现线索不等于已完成调查目标。请根据实际经过逐项核对。'
             '这里不公开线索、不替玩家完成行动，也不撤销已发生的剧情后果；依据只向 Keeper 显示。</p>'
-            + availability + '<div class="form-stack">' + ''.join(pending) + '</div>' + completed_html + '</article>')
+            + unsent + availability + '<div class="form-stack">' + ''.join(pending) + '</div>' + completed_html + '</article>')
