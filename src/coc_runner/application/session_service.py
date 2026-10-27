@@ -24219,7 +24219,7 @@ class SessionService:
         self,
         session_id: str,
         objective_id: str,
-        request: KeeperLiveControlRequest,
+        request: KeeperObjectiveControlRequest,
     ) -> KeeperLiveControlResponse:
         session, effective_language, error_context = self._load_keeper_live_control_context(
             session_id,
@@ -24280,7 +24280,7 @@ class SessionService:
                     "scene_id": objective.scene_id,
                     "beat_id": objective.beat_id,
                     "result": "completed",
-                    **({"reason": request.reason} if isinstance(request, KeeperObjectiveControlRequest) else {}),
+                    "reason": request.reason,
                 },
             )
             receipt_event_id = session.timeline[-1].event_id
@@ -24356,7 +24356,7 @@ class SessionService:
         language: LanguagePreference,
     ) -> int:
         if not isinstance(request, KeeperObjectiveControlRequest):
-            return session.state_version
+            raise ValueError("目标操作必须包含当前版本、实际依据与单独人工确认；旧表单未执行。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -24370,7 +24370,7 @@ class SessionService:
         self,
         session_id: str,
         objective_id: str,
-        request: KeeperLiveControlRequest,
+        request: KeeperObjectiveControlRequest,
     ) -> KeeperLiveControlResponse:
         session, effective_language, error_context = self._load_keeper_live_control_context(
             session_id,
@@ -24421,7 +24421,7 @@ class SessionService:
                     "scene_id": objective.scene_id,
                     "beat_id": objective.beat_id,
                     "result": "reopened",
-                    **({"reason": request.reason} if isinstance(request, KeeperObjectiveControlRequest) else {}),
+                    "reason": request.reason,
                 },
             )
             receipt_event_id = session.timeline[-1].event_id

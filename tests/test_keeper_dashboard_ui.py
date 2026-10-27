@@ -74,6 +74,12 @@ def _start_keeper_dashboard_session(client: TestClient, *, legacy_lifecycle: boo
     return response.json()["session_id"]
 
 
+def _objective_control_form(client: TestClient, session_id: str) -> dict[str, str]:
+    snapshot = _get_snapshot(client, session_id)
+    return {"operator_id": KEEPER_ID, "expected_state_version": str(snapshot["state_version"]),
+            "reason": "Keeper 已根据实际调查记录核对本次目标状态。", "objective_confirmed": "true"}
+
+
 def _keeper_progression_scenario() -> dict:
     return make_scenario(
         clues=[
@@ -1898,7 +1904,7 @@ def test_keeper_dashboard_completed_session_rejects_objective_control_without_mu
 
     response = client.post(
         f"/playtest/sessions/{session_id}/keeper/objectives/{objective_id}/complete",
-        data={"operator_id": KEEPER_ID},
+        data=_objective_control_form(client, session_id),
     )
 
     assert response.status_code == 400
@@ -2038,10 +2044,12 @@ def test_keeper_dashboard_objective_complete_and_reopen_controls_rerender_with_f
 ) -> None:
     session_id = _start_keeper_dashboard_session(client)
     objective_id = "objective.lobby.observe_keeper"
+    assert client.post(f"/playtest/sessions/{session_id}/keeper/lifecycle",
+                       data={"operator_id": KEEPER_ID, "target_status": "active"}).status_code == 200
 
     complete_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/objectives/{objective_id}/complete",
-        data={"operator_id": KEEPER_ID},
+        data=_objective_control_form(client, session_id),
     )
 
     assert complete_response.status_code == 200
@@ -2061,7 +2069,7 @@ def test_keeper_dashboard_objective_complete_and_reopen_controls_rerender_with_f
 
     reopen_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/objectives/{objective_id}/reopen",
-        data={"operator_id": KEEPER_ID},
+        data=_objective_control_form(client, session_id),
     )
 
     assert reopen_response.status_code == 200
@@ -2082,11 +2090,13 @@ def test_keeper_dashboard_invalid_objective_control_renders_structured_error_wit
     client: TestClient,
 ) -> None:
     session_id = _start_keeper_dashboard_session(client)
+    assert client.post(f"/playtest/sessions/{session_id}/keeper/lifecycle",
+                       data={"operator_id": KEEPER_ID, "target_status": "active"}).status_code == 200
     before_snapshot = _get_snapshot(client, session_id)
 
     response = client.post(
         f"/playtest/sessions/{session_id}/keeper/objectives/objective.missing/complete",
-        data={"operator_id": KEEPER_ID},
+        data=_objective_control_form(client, session_id),
     )
 
     assert response.status_code == 404

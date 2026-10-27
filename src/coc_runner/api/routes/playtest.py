@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
+from coc_runner.api.web_keeper_objectives import read_objective_form, objective_request
 from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version, keeper_prompt_error
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import reserve_restored_session_role
@@ -1240,6 +1241,12 @@ def _render_keeper_live_control_panel(
     operator_id: str,
 ) -> str:
     state_version = int(keeper_view.get("state_version") or 0)
+    objective_guard_fields = f'''
+      <input type="hidden" name="expected_state_version" value="{state_version}" />
+      <label>目标依据（仅 Keeper 可见）<textarea name="reason" minlength="5" maxlength="300" required></textarea></label>
+      <label><input type="checkbox" name="objective_confirmed" value="true" required />我已核对实际调查经过，确认本次目标状态变更</label>
+    '''
+    objective_disabled = " disabled" if keeper_view.get("session_status") not in {"active", "paused"} else ""
     workflow = keeper_view.get("keeper_workflow") or {}
     summary = workflow.get("summary") or {}
     unresolved_objectives = workflow.get("unresolved_objectives") or []
@@ -1273,7 +1280,8 @@ def _render_keeper_live_control_panel(
               <p class="meta-line">objective_id: <span class="mono">{escape(str(objective.get('objective_id', '')))}</span></p>
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/objectives/{escape(str(objective.get('objective_id', '')))}/complete#live-control" data-submit-label="提交中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <button type="submit">标记完成</button>
+                {objective_guard_fields}
+                <button type="submit"{objective_disabled}>标记完成</button>
               </form>
             </article>
             """
@@ -1294,7 +1302,8 @@ def _render_keeper_live_control_panel(
               <p class="meta-line">objective_id: <span class="mono">{escape(str(objective.get('objective_id', '')))}</span></p>
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/objectives/{escape(str(objective.get('objective_id', '')))}/reopen#live-control" data-submit-label="提交中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <button type="submit" class="danger">取消完成</button>
+                {objective_guard_fields}
+                <button type="submit" class="danger"{objective_disabled}>取消完成</button>
               </form>
             </article>
             """
@@ -5990,12 +5999,12 @@ async def complete_objective_via_keeper_dashboard(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
     try:
+        form = await read_objective_form(request)
         response = service.complete_keeper_objective(
             session_id,
             objective_id,
-            KeeperLiveControlRequest(operator_id=form.get("operator_id", "")),
+            objective_request(form),
         )
         return _render_keeper_dashboard_from_service(
             service=service,
@@ -6018,12 +6027,12 @@ async def reopen_objective_via_keeper_dashboard(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
     try:
+        form = await read_objective_form(request)
         response = service.reopen_keeper_objective(
             session_id,
             objective_id,
-            KeeperLiveControlRequest(operator_id=form.get("operator_id", "")),
+            objective_request(form),
         )
         return _render_keeper_dashboard_from_service(
             service=service,

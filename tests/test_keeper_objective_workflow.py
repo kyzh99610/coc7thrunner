@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import KeeperObjectiveControlRequest, ViewerRole
+from coc_runner.domain.models import KeeperLiveControlRequest, KeeperObjectiveControlRequest, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.api.routes.scenario_authoring import draft_form_values
 from coc_runner.main import create_app
@@ -194,7 +194,8 @@ def test_service_itself_rejects_stale_objective_decision(client: TestClient) -> 
     assert service.repository.get(sid) == before
 
 
-def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(tmp_path: Path) -> None:
+@pytest.mark.parametrize("prefix", ["/app", "/playtest"])
+def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(tmp_path: Path, prefix: str) -> None:
     app = create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'objectives.sqlite').as_posix()}", local_llm_enabled=False))
     with _network_client(app) as keeper, _network_client(app) as player:
         keeper.get("/app/setup")
@@ -210,13 +211,14 @@ def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(
         player.get(f"/app/sessions/{sid}/join")
         assert player.post(f"/app/sessions/{sid}/join", data={"code": code}, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
         counts = _counts(keeper)
-        blocked = player.post(_path(sid, objective), data=_form(keeper, sid), headers={"origin": LOCAL_ORIGIN})
+        path = _path(sid, objective).replace("/app/", prefix + "/", 1)
+        blocked = player.post(path, data=_form(keeper, sid), headers={"origin": LOCAL_ORIGIN})
         assert blocked.status_code == 403 and _counts(keeper) == counts
-        response = keeper.post(_path(sid, objective), data=_form(keeper, sid), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
-        assert response.status_code == 303
+        response = keeper.post(path, data=_form(keeper, sid), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert response.status_code == (303 if prefix == "/app" else 200)
         own = player.get(f"/app/sessions/{sid}/investigator/investigator-1").text
         assert REASON not in own and "/keeper/objectives/" not in own
-        assert player.get(response.headers["location"]).status_code == 403
+        assert player.get(response.headers["location"] if prefix == "/app" else f"/playtest/sessions/{sid}/keeper").status_code == 403
 
 
 def test_private_scene_objective_stays_private_after_keeper_completion(client: TestClient) -> None:
@@ -280,3 +282,48 @@ def test_saved_objective_receipt_does_not_survive_rollback_or_accept_forged_even
     forged = client.get(f"/app/sessions/{sid}/keeper?demo_result=keeper-objective-completed&receipt_event_id=event-not-real")
     assert "调查目标已确认完成" not in forged.text
     assert service.repository.get(sid) == state
+
+
+@pytest.mark.parametrize("change", [
+    {"expected_state_version": ""}, {"expected_state_version": "1"},
+    {"objective_confirmed": ""}, {"reason": ""},
+])
+def test_legacy_objective_post_cannot_bypass_current_version_and_confirmation(client: TestClient, change: dict[str, str]) -> None:
+    sid, objective = _active(client)
+    service = client.app.state.session_service
+    before, counts = service.repository.get(sid), _counts(client)
+    legacy = _path(sid, objective).replace("/app/", "/playtest/", 1)
+    response = client.post(legacy, data=_form(client, sid) | change)
+    assert response.status_code in {400, 409, 422}
+    assert service.repository.get(sid) == before and _counts(client) == counts
+
+
+def test_legacy_goal_form_and_default_form_share_the_same_state_guard(client: TestClient) -> None:
+    sid, objective = _active(client)
+    service = client.app.state.session_service
+    form = _form(client, sid)
+    html = client.get(f"/playtest/sessions/{sid}/keeper").text
+    legacy_path = _path(sid, objective).replace("/app/", "/playtest/", 1)
+    block = re.search(r'<form[^>]*action="' + re.escape(legacy_path) + r'#live-control"[^>]*>(.*?)</form>', html, re.S)
+    assert block is not None
+    assert 'name="expected_state_version"' in block.group(1)
+    assert 'name="reason"' in block.group(1) and 'name="objective_confirmed"' in block.group(1)
+    assert client.post(_path(sid, objective), data=form, follow_redirects=False).status_code == 303
+    completed = service.repository.get(sid)
+    assert client.post(legacy_path, data=form).status_code == 409
+    assert service.repository.get(sid) == completed
+    stale_reopen = _form(client, sid)
+    legacy_reopen = _path(sid, objective, "reopen").replace("/app/", "/playtest/", 1)
+    assert client.post(legacy_reopen, data=stale_reopen).status_code == 200
+    reopened = service.repository.get(sid)
+    assert client.post(_path(sid, objective, "reopen"), data=stale_reopen).status_code == 409
+    assert service.repository.get(sid) == reopened
+
+
+def test_unversioned_programmatic_objective_request_is_rejected(client: TestClient) -> None:
+    sid, objective = _active(client)
+    service = client.app.state.session_service
+    before = service.repository.get(sid)
+    with pytest.raises(ValueError, match="旧表单未执行"):
+        service.complete_keeper_objective(sid, objective, KeeperLiveControlRequest(operator_id=before.keeper_id))
+    assert service.repository.get(sid) == before
