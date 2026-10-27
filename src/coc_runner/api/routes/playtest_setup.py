@@ -306,6 +306,8 @@ def _default_playtest_setup_form_values() -> dict[str, Any]:
         "investigator_luck": ["50", "50", "50", "50"],
         "investigator_profiles": _default_playtest_investigator_profile_ids(),
         "investigator_source_ids": ["", "", "", ""],
+        "investigator_inventory": ["", "", "", ""],
+        "starting_inventory_confirmed": "",
     }
 
 
@@ -339,7 +341,33 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
         form.get(f"investigator_{index}_source_id", "")
         for index in range(1, 5)
     ]
+    values["investigator_inventory"] = [
+        form.get(f"investigator_{index}_inventory", "") for index in range(1, 5)
+    ]
+    values["starting_inventory_confirmed"] = form.get("starting_inventory_confirmed", "")
     return values
+
+
+def _render_starting_inventory_input(index: int, values: dict[str, Any]) -> str:
+    inventories = values.get("investigator_inventory") or ["", "", "", ""]
+    value = str(inventories[index - 1] if index <= len(inventories) else "")
+    return f"""
+      <label>开局随身物品（快速人物卡，可选）
+        <textarea name="investigator_{index}_inventory" rows="3" maxlength="7320"
+          placeholder="手电&#10;记录本">{escape(value)}</textarea>
+      </label>
+      <p class="helper">每行一项，数量写在同一项中；留空不发放默认装备。最多 60 项，每项 120 字；填写后须由 Keeper 在下方确认。
+      导入卡请在原人物卡中复核装备，这里留空。</p>
+    """
+
+
+def _render_starting_inventory_confirmation(values: dict[str, Any]) -> str:
+    checked = ' checked' if values.get("starting_inventory_confirmed") == "true" else ""
+    return f"""
+      <label class="checkbox-row"><input type="checkbox" name="starting_inventory_confirmed"
+        value="true"{checked} /> Keeper 已核对以上开局物品的归属、时代和取得依据；
+        仅登记物品，不代替购买、武器或规则数值确认。</label>
+    """
 
 
 def _build_playtest_setup_error_detail(
@@ -430,14 +458,22 @@ def _build_playtest_setup_request(
         or _default_playtest_investigator_profile_ids()
     )
     raw_source_values = list(form_values.get("investigator_source_ids") or [])
-    investigator_rows: list[tuple[str, int, str, str]] = []
+    raw_inventory_values = list(form_values.get("investigator_inventory") or [])
+    investigator_rows: list[tuple[str, int, str, str, list[str]]] = []
     selected_source_ids: set[str] = set()
     for index in range(4):
         name = investigator_names[index] if index < len(investigator_names) else ""
         source_id = _normalize_form_text(
             str(raw_source_values[index] if index < len(raw_source_values) else "")
         ) or ""
+        inventory = [line.strip() for line in str(
+            raw_inventory_values[index] if index < len(raw_inventory_values) else ""
+        ).splitlines() if line.strip()]
         if not name and not source_id:
+            if inventory:
+                raise ValueError(_build_playtest_setup_error_detail(
+                    message=f"调查员 {index + 1} 的席位为空，不能为此席位登记开局物品。",
+                ))
             continue
         profile_id = _normalize_form_text(
             str(
@@ -485,6 +521,7 @@ def _build_playtest_setup_request(
                 starting_luck,
                 profile_id,
                 source_id,
+                inventory,
             )
         )
     if not investigator_rows:
@@ -495,7 +532,7 @@ def _build_playtest_setup_request(
             )
         )
     participants: list[dict[str, Any]] = []
-    for index, (name, starting_luck, profile_id, source_id) in enumerate(
+    for index, (name, starting_luck, profile_id, source_id, inventory) in enumerate(
         investigator_rows,
         start=1,
     ):
@@ -511,6 +548,11 @@ def _build_playtest_setup_request(
         }
         if source_id:
             participant["imported_character_source_id"] = source_id
+        if inventory:
+            participant["starting_inventory"] = inventory
+            participant["starting_inventory_confirmed"] = (
+                form_values.get("starting_inventory_confirmed") == "true"
+            )
         participants.append(participant)
     start_request_id = _normalize_form_text(
         str(form_values.get("start_request_id") or "")
@@ -525,20 +567,32 @@ def _build_playtest_setup_request(
                 scenario_template=scenario_template,
             )
         )
-    return SessionStartRequest.model_validate(
-        {
-            "session_id": (
-                f"session-web-{start_request_id}" if start_request_id else None
-            ),
-            "keeper_name": str(form_values.get("keeper_name") or ""),
-            "playtest_group": _normalize_form_text(
-                str(form_values.get("playtest_group") or "")
-            ),
-            "scenario": scenario if scenario is not None else template["builder"](),
-            "participants": participants,
-            "campaign_settings": campaign_settings,
-        }
-    )
+    payload = {
+        "session_id": (
+            f"session-web-{start_request_id}" if start_request_id else None
+        ),
+        "keeper_name": str(form_values.get("keeper_name") or ""),
+        "playtest_group": _normalize_form_text(
+            str(form_values.get("playtest_group") or "")
+        ),
+        "scenario": scenario if scenario is not None else template["builder"](),
+        "participants": participants,
+        "campaign_settings": campaign_settings,
+    }
+    try:
+        return SessionStartRequest.model_validate(payload)
+    except ValidationError as exc:
+        messages: list[str] = []
+        for error in exc.errors(include_input=False, include_url=False):
+            message = error["msg"].removeprefix("Value error, ")
+            if "starting_inventory" in error["loc"] and error["type"] == "too_long":
+                message = "开局物品最多 60 项，请合并同类物品的数量。"
+            if message not in messages:
+                messages.append(message)
+        raise ValueError(_build_playtest_setup_error_detail(
+            message="请检查开场配置：" + "；".join(messages),
+            scenario_template=scenario_template,
+        )) from exc
 
 
 def _render_playtest_session_create_page(
@@ -640,6 +694,7 @@ def _render_playtest_session_create_page(
               value="{escape(str(investigator_luck[index - 1] or '50'))}"
             />
           </label>
+          {_render_starting_inventory_input(index, values)}
         </article>
         """
         for index in range(1, 5)
@@ -698,6 +753,7 @@ def _render_playtest_session_create_page(
           <div class="summary-grid">
             {investigator_inputs}
           </div>
+          {_render_starting_inventory_confirmation(values)}
           </fieldset>
           <p class="help">至少填写 1 名调查员。创建成功后会直接进入 launcher。</p>
           <button type="submit">创建新局</button>

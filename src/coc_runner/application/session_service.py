@@ -35169,6 +35169,7 @@ class SessionService:
         return {
             participant.actor_id: SessionCharacterState(
                 actor_id=participant.actor_id,
+                inventory=list(participant.starting_inventory),
                 current_hit_points=participant.character.max_hit_points,
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,

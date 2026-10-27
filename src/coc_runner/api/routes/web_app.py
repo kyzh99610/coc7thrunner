@@ -223,6 +223,8 @@ from coc_runner.api.routes.playtest_setup import (
     _normalize_playtest_setup_form_values,
     _playtest_investigator_profiles,
     _playtest_scenario_templates,
+    _render_starting_inventory_confirmation,
+    _render_starting_inventory_input,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
@@ -9477,6 +9479,7 @@ def _render_setup_page(
               value="{escape(str(investigator_luck[index - 1] or '50'))}"
             />
           </label>
+          {_render_starting_inventory_input(index, values)}
         </article>
         """
         for index in range(1, 5)
@@ -9614,6 +9617,7 @@ def _render_setup_page(
               <div class="card-grid investigator-setup-grid">
                 {investigator_inputs}
               </div>
+              {_render_starting_inventory_confirmation(values)}
             </fieldset>
             <p class="helper">{escape(helper_text)}</p>
             <button class="button-button" type="submit">{escape(submit_label)}</button>

@@ -4019,6 +4019,31 @@ class SessionParticipant(BaseModel):
     )
     secrets: CharacterSecrets = Field(default_factory=CharacterSecrets)
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
+    starting_inventory: list[str] = Field(
+        default_factory=list, max_length=60, exclude_if=lambda value: not value,
+    )
+    starting_inventory_confirmed: bool = Field(
+        default=False, exclude_if=lambda value: not value,
+    )
+
+    @field_validator("starting_inventory")
+    @classmethod
+    def validate_starting_inventory(cls, items: list[str]) -> list[str]:
+        normalized = [item.strip() for item in items]
+        if any(
+            not item or len(item) > 120 or any(ord(char) < 32 for char in item)
+            for item in normalized
+        ):
+            raise ValueError("每项开局物品须为 1–120 个字符，不能包含换行或控制字符。")
+        if len({item.casefold() for item in normalized}) != len(normalized):
+            raise ValueError("开局物品不能重复；同类物品的数量请写在同一项中。")
+        return normalized
+
+    @model_validator(mode="after")
+    def require_starting_inventory_confirmation(self) -> "SessionParticipant":
+        if bool(self.starting_inventory) != self.starting_inventory_confirmed:
+            raise ValueError("填写开局物品须由 Keeper 明确确认；没有物品时不附带确认。")
+        return self
 
 
 class ParticipantAttendanceState(BaseModel):
@@ -4467,6 +4492,15 @@ class SessionStartRequest(BaseModel):
     scenario: ScenarioScaffold
     participants: list[SessionParticipant]
 
+    @model_validator(mode="after")
+    def require_single_initial_inventory_source(self) -> "SessionStartRequest":
+        if any(
+            item.starting_inventory and item.imported_character_source_id
+            for item in self.participants
+        ):
+            raise ValueError("导入人物卡的装备须在原人物卡中复核；开局物品栏请留空。")
+        return self
+
     @field_validator("playtest_group")
     @classmethod
     def normalize_playtest_group(cls, value: str | None) -> str | None:
@@ -4504,6 +4538,11 @@ class KeeperFollowUpSessionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_roster_confirmation(self) -> "KeeperFollowUpSessionRequest":
+        if any(
+            item.starting_inventory and item.imported_character_source_id
+            for item in self.new_participants
+        ):
+            raise ValueError("导入人物卡的装备须在原人物卡中复核；开局物品栏请留空。")
         if bool(self.retirements or self.new_participants) != self.roster_change_confirmed:
             raise ValueError("队伍变更须单独确认；没有变更时不要附带确认。")
         actor_ids = [item.actor_id for item in self.retirements] + [item.actor_id for item in self.new_participants]
