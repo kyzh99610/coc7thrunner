@@ -490,6 +490,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperGroupSkillCheckResolutionResponse,
     KeeperLiveControlRequest,
+    KeeperObjectiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
     KeeperNarrationRequest,
@@ -24226,6 +24227,7 @@ class SessionService:
         )
         error_context["objective_id"] = objective_id
         try:
+            expected_version = self._objective_control_expected_version(session, request, effective_language)
             objective = self._get_active_scene_objective(session, objective_id)
             if objective is None:
                 raise LookupError(
@@ -24244,7 +24246,6 @@ class SessionService:
                     )
                 )
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
             source_action_id = f"keeper-control-{uuid4().hex}"
             completed_objectives = self._mark_scene_objective_complete(
                 session=session,
@@ -24279,8 +24280,10 @@ class SessionService:
                     "scene_id": objective.scene_id,
                     "beat_id": objective.beat_id,
                     "result": "completed",
+                    **({"reason": request.reason} if isinstance(request, KeeperObjectiveControlRequest) else {}),
                 },
             )
+            receipt_event_id = session.timeline[-1].event_id
             self.canonical_state_service.synchronize_session_state(
                 session=session,
                 current_time=current_time,
@@ -24345,7 +24348,23 @@ class SessionService:
             language_preference=effective_language,
             target_id=objective.objective_id,
             target_type="objective",
+            receipt_event_id=receipt_event_id,
         )
+
+    def _objective_control_expected_version(
+        self, session: SessionState, request: KeeperLiveControlRequest,
+        language: LanguagePreference,
+    ) -> int:
+        if not isinstance(request, KeeperObjectiveControlRequest):
+            return session.state_version
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("请先开始本局，再核对实际调查经过；未开局不能确认目标完成或重开。")
+        if not request.objective_confirmed:
+            raise ValueError("请单独确认本次调查目标状态变更。")
+        return expected_version
 
     def reopen_keeper_objective(
         self,
@@ -24359,6 +24378,7 @@ class SessionService:
         )
         error_context["objective_id"] = objective_id
         try:
+            expected_version = self._objective_control_expected_version(session, request, effective_language)
             objective = self._get_active_scene_objective(session, objective_id)
             if objective is None:
                 raise LookupError(
@@ -24377,7 +24397,6 @@ class SessionService:
                     )
                 )
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
             self._reopen_scene_objective(
                 session=session,
                 objective=objective,
@@ -24402,8 +24421,10 @@ class SessionService:
                     "scene_id": objective.scene_id,
                     "beat_id": objective.beat_id,
                     "result": "reopened",
+                    **({"reason": request.reason} if isinstance(request, KeeperObjectiveControlRequest) else {}),
                 },
             )
+            receipt_event_id = session.timeline[-1].event_id
             self.canonical_state_service.synchronize_session_state(
                 session=session,
                 current_time=current_time,
@@ -24468,6 +24489,7 @@ class SessionService:
             language_preference=effective_language,
             target_id=objective.objective_id,
             target_type="objective",
+            receipt_event_id=receipt_event_id,
         )
 
     def record_keeper_purchase(

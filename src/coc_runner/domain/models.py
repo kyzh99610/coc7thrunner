@@ -7565,6 +7565,20 @@ class KeeperLiveControlRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class KeeperObjectiveControlRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=300)
+    objective_confirmed: bool
+
+    @model_validator(mode="after")
+    def require_confirmation(self) -> "KeeperObjectiveControlRequest":
+        if not self.objective_confirmed:
+            raise ValueError("请核对实际调查经过，并单独确认本次目标状态变更。")
+        return self
+
+
 class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

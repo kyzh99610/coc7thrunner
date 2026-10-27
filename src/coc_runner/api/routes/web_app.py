@@ -9,6 +9,7 @@ from coc_runner.api.web_keeper_review_receipt import (
     REVIEW_RECEIPT_RESULTS, review_receipt_audit_id, saved_review_receipt,
 )
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
+from coc_runner.api.web_keeper_objectives import read_objective_form, objective_request, render_keeper_objectives
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
@@ -152,7 +153,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from typing import Any, Callable, Mapping, TypedDict
+from typing import Any, Callable, Literal, Mapping, TypedDict
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -678,6 +679,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-objective-completed": (frozenset({"objective_complete"}), "调查目标已确认完成"),
+    "keeper-objective-reopened": (frozenset({"objective_reopen"}), "调查目标已重新打开"),
     "wound-consciousness-recorded": (
         frozenset({WOUND_CONSCIOUSNESS_RECEIPT}), "重伤意识检定已记录",
     ),
@@ -1017,6 +1020,8 @@ def _saved_keeper_control_receipt(
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
+    if result in {"keeper-objective-completed", "keeper-objective-reopened"}:
+        lines.extend([f"当时依据：{payload.get('reason') or '未填写'}", "这是当时的主持记录；当前目标状态请以下方进度为准。"])
     if result in {"keeper-development-opened", "keeper-development-closed"}:
         phase_status = "open" if result == "keeper-development-opened" else "closed"
         lines.append(f"阶段状态：{phase_status}")
@@ -21594,6 +21599,7 @@ def _render_keeper_workspace_page(
     *,
     session_id: str,
     follow_up_form_values: Mapping[str, str] | None = None,
+    objective_form_values: Mapping[str, str] | None = None,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -21723,7 +21729,7 @@ def _render_keeper_workspace_page(
             or pending_opposed_check_prompts or push_check_workflow.get("pending_requests")
             or push_check_workflow.get("pending_authorizations")
         ),
-        investigation_feedback=bool(narration_working_copy or clue_discovery_working_copy),
+        investigation_feedback=bool(narration_working_copy or clue_discovery_working_copy or objective_form_values),
         npc_feedback=bool(npc_registration_values),
     )
     assistance_expanded = bool(
@@ -21735,6 +21741,7 @@ def _render_keeper_workspace_page(
             _render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot),
             render_keeper_scene_introductions(session_id, snapshot),
             _render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot),
+            render_keeper_objectives(snapshot, values=objective_form_values),
             render_keeper_local_turn_draft(snapshot),
             _render_keeper_narration_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
@@ -27556,6 +27563,7 @@ def _render_app_keeper_from_service(
     service: SessionService,
     session_id: str,
     follow_up_form_values: Mapping[str, str] | None = None,
+    objective_form_values: Mapping[str, str] | None = None,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27672,6 +27680,7 @@ def _render_app_keeper_from_service(
     response = _render_keeper_workspace_page(
         session_id=session_id,
         follow_up_form_values=follow_up_form_values,
+        objective_form_values=objective_form_values,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32115,6 +32124,34 @@ async def web_app_keeper_scenario_resolution(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/objectives/{objective_id}/{operation}", response_class=HTMLResponse)
+async def web_app_keeper_objective_control(
+    session_id: str, objective_id: str, operation: Literal["complete", "reopen"], request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        form = await read_objective_form(request)
+        payload = objective_request(form)
+        control = service.complete_keeper_objective if operation == "complete" else service.reopen_keeper_objective
+        response = control(session_id, objective_id, payload)
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="keeper-objective-completed" if operation == "complete" else "keeper-objective-reopened",
+            receipt_event_id=response.receipt_event_id, fragment="keeper-objectives",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            objective_form_values={**form, "objective_id": objective_id, "operation": operation},
+            notice="目标变更未提交；已保留依据。请核对当前进度，并重新勾选人工确认。",
+            detail=({"message": "请填写至少 5 字的目标依据、有效版本和主持人身份，并勾选人工确认。"}
+                    if isinstance(exc, ValidationError) else extract_error_detail(exc)),
+            status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
 
 
