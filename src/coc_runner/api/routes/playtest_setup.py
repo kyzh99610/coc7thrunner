@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -348,12 +348,15 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     return values
 
 
-def _render_starting_inventory_input(index: int, values: dict[str, Any]) -> str:
-    inventories = values.get("investigator_inventory") or ["", "", "", ""]
+def _render_starting_inventory_input(
+    index: int, values: dict[str, Any], *, prefix: Literal["investigator", "replacement"] = "investigator",
+) -> str:
+    inventories = values.get(f"{prefix}_inventory") or ["", "", "", ""]
     value = str(inventories[index - 1] if index <= len(inventories) else "")
+    label = "入团随身物品" if prefix == "replacement" else "开局随身物品"
     return f"""
-      <label>开局随身物品（快速人物卡，可选）
-        <textarea name="investigator_{index}_inventory" rows="3" maxlength="7320"
+      <label>{label}（快速人物卡，可选）
+        <textarea name="{prefix}_{index}_inventory" rows="3" maxlength="7320"
           placeholder="手电&#10;记录本">{escape(value)}</textarea>
       </label>
       <p class="helper">每行一项，数量写在同一项中；留空不发放默认装备。最多 60 项，每项 120 字；填写后须由 Keeper 在下方确认。
@@ -361,11 +364,15 @@ def _render_starting_inventory_input(index: int, values: dict[str, Any]) -> str:
     """
 
 
-def _render_starting_inventory_confirmation(values: dict[str, Any]) -> str:
-    checked = ' checked' if values.get("starting_inventory_confirmed") == "true" else ""
+def _render_starting_inventory_confirmation(
+    values: dict[str, Any], *, prefix: Literal["investigator", "replacement"] = "investigator",
+) -> str:
+    field = "replacement_inventory_confirmed" if prefix == "replacement" else "starting_inventory_confirmed"
+    label = "新调查员入团物品" if prefix == "replacement" else "开局物品"
+    checked = ' checked' if values.get(field) == "true" else ""
     return f"""
-      <label class="checkbox-row"><input type="checkbox" name="starting_inventory_confirmed"
-        value="true"{checked} /> Keeper 已核对以上开局物品的归属、时代和取得依据；
+      <label class="checkbox-row"><input type="checkbox" name="{field}"
+        value="true"{checked} /> Keeper 已核对以上{label}的归属、时代和取得依据；
         仅登记物品，不代替购买、武器或规则数值确认。</label>
     """
 

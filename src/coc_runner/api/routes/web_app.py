@@ -78,7 +78,9 @@ from coc_runner.api.web_keeper_narration_copy import (
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
-from coc_runner.api.web_campaign_roster import parse_follow_up_roster, render_follow_up_roster, render_follow_up_time_notice
+from coc_runner.api.web_campaign_roster import (
+    parse_follow_up_roster, render_follow_up_roster, render_follow_up_time_notice, roster_validation_copy,
+)
 from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
@@ -17069,7 +17071,9 @@ def _render_keeper_follow_up_session_controls(
     *,
     session_id: str,
     snapshot: dict[str, Any],
+    form_values: Mapping[str, str] | None = None,
 ) -> str:
+    values = dict(form_values or {})
     if snapshot.get("status") != SessionStatus.COMPLETED.value:
         return ""
     resolution = snapshot.get("scenario_resolution")
@@ -17132,7 +17136,8 @@ def _render_keeper_follow_up_session_controls(
         != current_scenario_id
     ] or templates
     options_html = "".join(
-        f'<option value="{escape(str(template["template_id"]), quote=True)}">'
+        f'<option value="{escape(str(template["template_id"]), quote=True)}"'
+        f'{" selected" if values.get("scenario_template") == template["template_id"] else ""}>'
         f'{escape(str(template["title"]))} · {escape(str(template["experience_hint"]))}'
         "</option>"
         for template in preferred_templates
@@ -17177,7 +17182,7 @@ def _render_keeper_follow_up_session_controls(
           <label>下一场剧本
             <select name="scenario_template" required>{options_html}</select>
           </label>
-          {render_follow_up_roster(session, imported_cards=snapshot.get('follow_up_character_options') or [])}
+          {render_follow_up_roster(session, imported_cards=snapshot.get('follow_up_character_options') or [], form_values=values)}
           {render_follow_up_time_notice(session)}
           <label class="checkbox-row"><input type="checkbox" name="carryover_confirmed" value="true" required /> 我已核对人物当前 HP / MP / SAN / Luck、成长、财务、物品、武器与持续伤势，以及已确认的游戏时间与恢复进度，并确认创建下一场。</label>
           <button class="button-button" type="submit"{disabled}>创建连续团子场次</button>
@@ -21588,6 +21593,7 @@ def _render_rollback_invalidation_history(records: list[dict[str, Any]]) -> str:
 def _render_keeper_workspace_page(
     *,
     session_id: str,
+    follow_up_form_values: Mapping[str, str] | None = None,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -21781,7 +21787,7 @@ def _render_keeper_workspace_page(
         ))),
         render_keeper_tool_group("ending", "结局与续场", "人工确认结局，或从已结束案件继续下一场。", "".join((
             _render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot),
-            _render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot, form_values=follow_up_form_values),
         )), expanded=tool_defaults["ending"]),
     ))
     body = (
@@ -27549,6 +27555,7 @@ def _render_app_keeper_from_service(
     *,
     service: SessionService,
     session_id: str,
+    follow_up_form_values: Mapping[str, str] | None = None,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27664,6 +27671,7 @@ def _render_app_keeper_from_service(
         )
     response = _render_keeper_workspace_page(
         session_id=session_id,
+        follow_up_form_values=follow_up_form_values,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32169,7 +32177,10 @@ async def web_app_keeper_follow_up_session(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            follow_up_form_values={**form, "roster_change_confirmed": "", "replacement_inventory_confirmed": ""},
+            notice="下一场尚未创建；已保留名单与物品输入。请核对当前人物状态，并重新勾选确认后再提交。",
+            detail=({"code": "keeper_follow_up_invalid", "scope": "keeper_follow_up", "message": roster_validation_copy(exc)}
+                    if isinstance(exc, ValidationError) else extract_error_detail(exc)),
             status_code=_exception_status_code(exc),
         )
 

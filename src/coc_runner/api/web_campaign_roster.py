@@ -4,9 +4,30 @@ from html import escape
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from coc_runner.api.routes.playtest_setup import _build_playtest_setup_request, _playtest_investigator_profiles
+from pydantic import ValidationError
+
+from coc_runner.api.routes.playtest_setup import (
+    _build_playtest_setup_request, _playtest_investigator_profiles,
+    _render_starting_inventory_confirmation, _render_starting_inventory_input,
+)
 from coc_runner.domain.models import InvestigatorRetirementDecision, ParticipantKind, SessionParticipant, SessionState
 from coc_runner.domain.world_time import format_world_time
+
+
+def roster_validation_copy(error: ValidationError) -> str:
+    messages: list[str] = []
+    for item in error.errors(include_input=False, include_url=False):
+        if item["type"] == "value_error":
+            message = item["msg"].removeprefix("Value error, ")
+        elif item["type"] == "string_too_short":
+            message = f'退场依据等必填内容至少需要 {(item.get("ctx") or {}).get("min_length", 1)} 字。'
+        elif item["type"] == "string_too_long":
+            message = "名单内容过长，请缩短后重新核对。"
+        else:
+            message = "请核对名单、人物卡、原场次版本与各项人工确认。"
+        if message not in messages:
+            messages.append(message)
+    return "请核对下一场名单：" + "；".join(messages)
 
 
 def render_follow_up_time_notice(session: SessionState) -> str:
@@ -23,6 +44,8 @@ def render_follow_up_roster(
     form_values: dict[str, str] | None = None,
 ) -> str:
     values = form_values or {}
+    gear_values = {"replacement_inventory": [values.get(f"replacement_{slot}_inventory", "") for slot in range(1, 5)],
+                   "replacement_inventory_confirmed": values.get("replacement_inventory_confirmed", "")}
     existing: list[str] = []
     for participant in session.participants:
         if participant.kind != ParticipantKind.HUMAN:
@@ -43,18 +66,21 @@ def render_follow_up_roster(
         return ''.join(f'<option value="{escape(card["source_id"], quote=True)}" {"selected" if values.get(f"replacement_{slot}_source_id") == card["source_id"] else ""}>{escape(card["investigator_name"])} · '
                     f'{escape(card["occupation"])}{" · 待人工复核" if card["manual_review_required"] else ""}</option>'
                     for card in imported_cards)
-    new_slots = ''.join(f'''<details class="list-card" {"open" if values.get(f"replacement_{slot}_name") or values.get(f"replacement_{slot}_source_id") else ""}><summary>新调查员 {slot}（可留空）</summary>
+    new_slots = ''.join(f'''<details class="list-card" {"open" if values.get(f"replacement_{slot}_name") or values.get(f"replacement_{slot}_source_id") or values.get(f"replacement_{slot}_inventory") else ""}><summary>新调查员 {slot}（可留空）</summary>
       <label>姓名<input name="replacement_{slot}_name" maxlength="80" value="{escape(values.get(f'replacement_{slot}_name', ''), quote=True)}" /></label>
       <label>快速人物卡<select name="replacement_{slot}_profile">{profiles(slot)}</select></label>
       <label>已导入人物卡（优先；可留空姓名）<select name="replacement_{slot}_source_id"><option value="">不使用导入卡</option>{cards(slot)}</select></label>
       <label>快速人物卡初始幸运<input type="number" name="replacement_{slot}_luck" min="0" max="99" value="{escape(values.get(f'replacement_{slot}_luck', '50'), quote=True)}" /></label>
+      {_render_starting_inventory_input(slot, gear_values, prefix="replacement")}
     </details>''' for slot in range(1, 5))
     return ('<section id="follow-up-roster"><h4>下一场队伍与替补</h4>'
             '<p>默认保留全部角色。死亡、SAN 归零或永久疯狂的角色不能直接继续，须明确选择退场；'
             '这不会复活、治愈、删除旧记录或公开退场原因。替补使用新身份，不继承旧角色秘密、笔记、线索或资源。</p>'
             + ''.join(existing) + '<h4>加入新调查员</h4>'
             '<p>下一场合计 1–4 人。可使用快速人物卡，或先<a href="/app/investigators/new" target="_blank" rel="noopener">创建独立人物卡</a>，保存后刷新此页选择。</p>'
-            + new_slots + '<label class="checkbox-row"><input type="checkbox" name="roster_change_confirmed" value="true" '
+            + new_slots + _render_starting_inventory_confirmation(gear_values, prefix="replacement")
+            + '<p class="helper">这里只登记新角色的入团物品，不改动继续角色的现有物品，也不从退场角色复制装备或秘密。</p>'
+            + '<label class="checkbox-row"><input type="checkbox" name="roster_change_confirmed" value="true" '
             + ('checked' if values.get('roster_change_confirmed') == 'true' else '') + ' />'
             '仅在退场或加入新人时勾选：我已核对名单与人物卡，并明确确认本次队伍变更。</label></section>')
 
@@ -62,6 +88,11 @@ def render_follow_up_roster(
 def parse_follow_up_roster(
     form: dict[str, str], source: SessionState,
 ) -> tuple[list[InvestigatorRetirementDecision], list[SessionParticipant]]:
+    allowed_replacement_fields = {f"replacement_{slot}_{field}" for slot in range(1, 5)
+                                  for field in ("name", "profile", "source_id", "luck", "inventory")}
+    allowed_replacement_fields.add("replacement_inventory_confirmed")
+    if any(key.startswith("replacement_") and key not in allowed_replacement_fields for key in form):
+        raise ValueError("新调查员字段不受支持或超出 1–4 席范围；未创建下一场。")
     retirements: list[InvestigatorRetirementDecision] = []
     for participant in source.participants:
         if participant.kind != ParticipantKind.HUMAN:
@@ -75,13 +106,16 @@ def parse_follow_up_roster(
             ))
     names = [form.get(f"replacement_{slot}_name", "").strip() for slot in range(1, 5)]
     source_ids = [form.get(f"replacement_{slot}_source_id", "").strip() for slot in range(1, 5)]
-    if not any(names + source_ids):
+    inventories = [form.get(f"replacement_{slot}_inventory", "").strip() for slot in range(1, 5)]
+    if not any(names + source_ids + inventories):
         return retirements, []
     setup = _build_playtest_setup_request({
         "keeper_name": source.keeper_name, "scenario_template": form.get("scenario_template"),
         "investigator_names": names, "investigator_source_ids": source_ids,
         "investigator_profiles": [form.get(f"replacement_{slot}_profile", "field_investigator") for slot in range(1, 5)],
         "investigator_luck": [form.get(f"replacement_{slot}_luck", "50") for slot in range(1, 5)],
+        "investigator_inventory": inventories,
+        "starting_inventory_confirmed": form.get("replacement_inventory_confirmed", ""),
     })
     newcomers: list[SessionParticipant] = []
     for slot, participant in enumerate(setup.participants, start=1):
