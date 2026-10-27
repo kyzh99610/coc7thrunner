@@ -20,7 +20,9 @@ from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request, _normalize_playtest_setup_form_values,
     _playtest_investigator_profiles, _list_playtest_imported_character_options,
     _default_playtest_investigator_profile_ids,
+    _render_starting_inventory_confirmation, _render_starting_inventory_input,
 )
+from coc_runner.api.web_campaign_settings import render_campaign_settings_form
 from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.api.web_scenario_npc_profile import (
     PROFILE_LABELS, npc_profile_form_values, parse_npc_profile_fields,
@@ -72,8 +74,9 @@ async def read_authoring_form(
         raise ValueError("表单含重复字段，未创建任何游戏。")
     allowed = {"title", "hook", "keeper_truth", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if follow_up_source is None:
-        allowed.update({"start_request_id", "keeper_name", "playtest_group"})
-        allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck"))
+        allowed.update({"start_request_id", "keeper_name", "playtest_group", "starting_inventory_confirmed",
+                        "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"})
+        allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory"))
     else:
         allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed"})
         allowed.update(f"{prefix}_{participant.actor_id}" for participant in follow_up_source.participants
@@ -247,6 +250,7 @@ def render_editor(
         groups.append(f'<section class="form-stack" id="authoring-{kind}"><h2>{label}</h2>{"".join(rows)}</section>')
     profiles = _playtest_investigator_profiles()
     default_profiles = _default_playtest_investigator_profile_ids()
+    setup_values = _normalize_playtest_setup_form_values(values)
     party = []
     for index in range(1, 5):
         profile_name = f"investigator_{index}_profile"
@@ -257,10 +261,13 @@ def render_editor(
                          f'<option value="{profile["profile_id"]}" {"selected" if values.get(profile_name, default_profiles[index - 1]) == profile["profile_id"] else ""}>{escape(profile["label"])}</option>' for profile in profiles) + '</select></label>'
                      + f'<label>已创建或导入的人物卡<select name="{card_name}"><option value="">使用快速人物卡</option>' + ''.join(
                          f'<option value="{escape(card["source_id"], quote=True)}" {"selected" if values.get(card_name) == card["source_id"] else ""}>{escape(card["investigator_name"])}</option>' for card in cards) + '</select></label>'
-                     + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label></article>')
+                     + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label>'
+                     + _render_starting_inventory_input(index, setup_values) + '</article>')
     prefix = "/app/scenarios"
     party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
-                  + field("playtest_group", "团名 / 分组（可空）", limit=80) + ''.join(party))
+                  + field("playtest_group", "团名 / 分组（可空）", limit=80)
+                  + render_campaign_settings_form(values) + ''.join(party)
+                  + _render_starting_inventory_confirmation(setup_values))
     request_identity = f'<input type="hidden" name="start_request_id" value="{escape(values.get("start_request_id", ""), quote=True)}" />'
     confirmation = '我已审阅本剧本的公开内容、隐藏真相、NPC 动机与核心线索备用路径，确认用此剧本创建独立的新团。'
     submit_label = "确认剧本并创建新团"
@@ -309,7 +316,7 @@ def render_editor(
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
             + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
             + ''.join(groups)
-            + '<button class="button-button secondary" type="submit">预览 / 更新主持手册（不保存、不调用 AI）</button>'
+            + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + party_html
             + '<label class="checkbox-line"><input type="checkbox" name="authoring_confirmed" value="true" />'
             + confirmation + '</label>'
