@@ -122,6 +122,9 @@ from coc_runner.api.web_npc_conversation import (
     render_npc_conversation_action_reference,
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
+from coc_runner.api.web_npc_conversation_submission import (
+    NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
+)
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
 from coc_runner.api.web_investigator_notebook import (
@@ -21616,6 +21619,7 @@ def _render_keeper_workspace_page(
     objective_form_values: Mapping[str, str] | None = None,
     environmental_damage_values: Mapping[str, str] | None = None,
     wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
+    npc_conversation_working_copy: NpcConversationWorkingCopy | None = None,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -21782,13 +21786,14 @@ def _render_keeper_workspace_page(
               </div></article>''',
         )), expanded=tool_defaults["checks"]),
         render_keeper_tool_group("npcs", "NPC 与对话", "交涉、人物状态、伤势与对话记录。", "".join((
+            render_npc_conversation_working_copy(snapshot, npc_conversation_working_copy),
             _render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow),
             _render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values),
             render_keeper_npc_health(session_id, snapshot),
             render_keeper_npc_conversations(session_id, snapshot),
             render_keeper_notebooks(session_id, snapshot),
             render_keeper_notebook_shares(session_id, snapshot),
-        )), expanded=tool_defaults["npcs"]),
+        )), expanded=tool_defaults["npcs"] or npc_conversation_working_copy is not None),
         render_keeper_tool_group("party", "队伍、物品与共享", "出席、角色调整、物品交接、采购与线索共享。", "".join((
             _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
@@ -27585,6 +27590,7 @@ def _render_app_keeper_from_service(
     objective_form_values: Mapping[str, str] | None = None,
     environmental_damage_values: Mapping[str, str] | None = None,
     wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
+    npc_conversation_working_copy: NpcConversationWorkingCopy | None = None,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27704,6 +27710,7 @@ def _render_app_keeper_from_service(
         objective_form_values=objective_form_values,
         environmental_damage_values=environmental_damage_values,
         wound_treatment_working_copy=wound_treatment_working_copy,
+        npc_conversation_working_copy=npc_conversation_working_copy,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -27730,6 +27737,9 @@ def _render_app_keeper_from_service(
         clue_discovery_working_copy=clue_discovery_working_copy,
         npc_registration_values=npc_registration_values,
     )
+    if npc_conversation_working_copy is not None:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "same-origin"
     response.status_code = status_code
     return response
 
@@ -35920,8 +35930,9 @@ async def web_app_keeper_record_npc_conversation(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await read_npc_conversation_form(request, "record")
         service.record_keeper_npc_conversation(
             session_id, _normalize_form_text(form.get("npc_id")) or "",
             KeeperNpcConversationRequest(
@@ -35940,6 +35951,7 @@ async def web_app_keeper_record_npc_conversation(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            npc_conversation_working_copy=NpcConversationWorkingCopy("record", form) if form else None,
         )
 
 
@@ -35949,8 +35961,9 @@ async def web_app_keeper_resolve_npc_dialogue(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await read_npc_conversation_form(request, "reply")
         service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
@@ -35962,7 +35975,8 @@ async def web_app_keeper_resolve_npc_dialogue(
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            npc_conversation_working_copy=NpcConversationWorkingCopy("reply", form) if form else None)
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/notebook", response_class=HTMLResponse)
@@ -36066,8 +36080,9 @@ async def web_app_keeper_follow_up_npc_conversation(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await read_npc_conversation_form(request, "follow_up")
         service.follow_up_keeper_npc_conversation(
             session_id, record_id,
             KeeperNpcConversationFollowUpRequest(
@@ -36085,6 +36100,7 @@ async def web_app_keeper_follow_up_npc_conversation(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            npc_conversation_working_copy=NpcConversationWorkingCopy("follow_up", form, record_id) if form else None,
         )
 
 
