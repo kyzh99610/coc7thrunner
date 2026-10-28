@@ -4,11 +4,30 @@ from coc_runner.domain.canonical_state import CanonicalVisibilityScope
 from coc_runner.domain.investigator_location import investigators_at_scene
 from coc_runner.domain.models import (
     ActorType, AuthoritativeAction, AuthoritativeActionSource,
-    KeeperNarrationNpcOutcome, NpcStateEffect, SessionState, VisibilityScope,
+    KeeperNarrationNpcOutcome, KeeperPromptStatus, NpcStateEffect, QueuedKPPrompt,
+    SessionState, VisibilityScope,
 )
 
 
 NARRATION_NPC_OUTCOME_KEY = "keeper_narration_npc_outcome_confirmed"
+
+
+def is_remote_npc_reminder(session: SessionState, prompt: QueuedKPPrompt) -> bool:
+    """Only ordinary reminders elsewhere may wait during an unchanged local introduction."""
+    if (
+        prompt.status not in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}
+        or prompt.category not in {"npc_pressure", "npc_reaction"}
+        or prompt.scene_id == session.current_scene.scene_id
+        or prompt.scene_id not in {scene.scene_id for scene in session.scenario.scenes}
+        or prompt.assigned_to not in {None, session.keeper_id}
+    ):
+        return False
+    # A narrative category cannot disguise a structured rules follow-up.
+    return not any(
+        value is not None for name, value in prompt.model_dump().items()
+        if name.startswith(("san_", "combat_"))
+        or name in {"wound_consciousness_pending", "aftermath_label", "duration_rounds"}
+    )
 
 
 def is_keeper_npc_outcome(action: AuthoritativeAction) -> bool:

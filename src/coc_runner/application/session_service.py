@@ -819,6 +819,7 @@ from coc_runner.application.clue_share_workflow import (
 )
 from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
+    scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_continuity import (
     build_campaign_world_memory,
@@ -847,6 +848,7 @@ from coc_runner.domain.scenario_pressure import (
 )
 from coc_runner.domain.narration_npc_outcome import (
     NARRATION_NPC_OUTCOME_KEY, is_initial_local_npc_introduction, is_keeper_npc_outcome,
+    is_remote_npc_reminder,
     narration_npc_effect,
 )
 from coc_runner.application.session_projection_service import SessionProjectionService
@@ -21211,10 +21213,16 @@ class SessionService:
         if request.npc_outcome is not None:
             blockers = set(collect_scenario_resolution_runtime_blockers(session))
             pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
-            if pending_ids <= set(source_player_action_ids) or is_initial_local_npc_introduction(
+            initial_introduction = is_initial_local_npc_introduction(
                 session, request.npc_outcome, request.visibility_scope, visible_to,
-            ):
+            )
+            if pending_ids <= set(source_player_action_ids) or initial_introduction:
                 blockers.discard("unresolved_player_turn")
+            if initial_introduction and all(
+                is_remote_npc_reminder(session, prompt)
+                for prompt in scenario_resolution_blocking_prompts(session)
+            ):
+                blockers.discard("active_keeper_prompt")
             if blockers:
                 raise ConflictError("同步 NPC 结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
             npc_effects.append(narration_npc_effect(session, request.npc_outcome, request.visibility_scope, visible_to))

@@ -19,9 +19,24 @@ from coc_runner.domain.models import (
     DevelopmentPhaseStatus,
     KeeperPromptStatus,
     ReviewStatus,
+    QueuedKPPrompt,
     SessionState,
     SessionStatus,
 )
+
+
+def scenario_resolution_blocking_prompts(session: SessionState) -> tuple[QueuedKPPrompt, ...]:
+    continuation_prompt_ids = {
+        continuation.prompt_id for continuation in session.campaign_thread_continuations
+    }
+    return tuple(
+        prompt for prompt in session.progress_state.queued_kp_prompts
+        if prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}
+        and not (
+            prompt.category == CAMPAIGN_THREAD_CONTINUATION_CATEGORY
+            and prompt.prompt_id in continuation_prompt_ids
+        )
+    )
 
 
 def collect_scenario_resolution_runtime_blockers(
@@ -65,16 +80,6 @@ def collect_scenario_resolution_runtime_blockers(
         blockers.append("pending_clue_share_request")
     if any(share.decision == "pending" for record in session.npc_conversations for share in record.shares):
         blockers.append("pending_npc_conversation_share")
-    continuation_prompt_ids = {
-        continuation.prompt_id for continuation in session.campaign_thread_continuations
-    }
-    if any(
-        prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}
-        and not (
-            prompt.category == CAMPAIGN_THREAD_CONTINUATION_CATEGORY
-            and prompt.prompt_id in continuation_prompt_ids
-        )
-        for prompt in session.progress_state.queued_kp_prompts
-    ):
+    if scenario_resolution_blocking_prompts(session):
         blockers.append("active_keeper_prompt")
     return tuple(blockers)
