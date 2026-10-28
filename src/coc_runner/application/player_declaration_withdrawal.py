@@ -9,11 +9,14 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.san_check_workflow import pending_san_check_prompts
 from coc_runner.domain.models import AuthoritativeAction, SessionState
 from coc_runner.domain.player_declaration import declaration_withdrawal_block_reason
+from coc_runner.domain.environmental_damage import environmental_damage_source_ids
 
 
 def withdrawal_block_reason(
     session: SessionState, source: AuthoritativeAction, *, current_time: datetime | None = None,
 ) -> str | None:
+    if source.action_id in environmental_damage_source_ids(session):
+        return "这条声明已有 Keeper 确认的环境伤害后果，不能撤回后改口；请由 Keeper 继续裁定。"
     batch = inspect_player_turn(session)
     check_requested = (
         any(prompt.structured_action.get("source_player_action_id") == source.action_id

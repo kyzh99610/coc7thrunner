@@ -8,6 +8,7 @@ from typing import Mapping
 from coc_runner.domain.action_audience import expands_source_action_audience
 
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.environmental_damage import environmental_damage_source_ids
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.player_declaration import is_keeper_declaration_author, withdrawn_player_action_ids
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
@@ -203,7 +204,7 @@ def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
 
 def finalized_rule_check_receipt_ids(session: SessionState) -> frozenset[str]:
     """An approved consequence closes adjustment of its original rule evidence."""
-    resolved = resolved_player_action_ids(session)
+    resolved = resolved_player_action_ids(session) | environmental_damage_source_ids(session)
     return frozenset(
         action.action_id
         for action in session.authoritative_actions

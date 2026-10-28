@@ -9,6 +9,8 @@ from coc_runner.domain.character_background import (
     BackgroundAmendmentRequest, BackgroundDossier, BackgroundRevision, CharacterBackground, amend_background,
 )
 from coc_runner.application.clue_correction import correct_keeper_clue
+from coc_runner.application.environmental_damage import record_environmental_damage
+from coc_runner.domain.environmental_damage import KeeperEnvironmentalDamageRequest
 from coc_runner.application.keeper_objective_registration import register_keeper_objective
 from coc_runner.domain.models import KeeperObjectiveCreateRequest
 from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
@@ -18408,6 +18410,8 @@ class SessionService:
                 language=effective_language,
             )
             pending_context = attacker_state.pending_damage_context
+            if target_state.death_confirmed:
+                raise ValueError("目标已确认死亡，不能通过伤害结算改写其状态。")
             if pending_context is None:
                 raise ValueError(self._message("damage_resolution_requires_hit", effective_language))
             if pending_context.target_actor_id != target.actor_id:
@@ -18430,7 +18434,9 @@ class SessionService:
             armor_absorbed = min(request.armor_value, raw_damage)
             final_damage = max(0, raw_damage - armor_absorbed)
             hp_before = target_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
+            hp_after, wound_aftermath = injury_after_damage(
+                target_state, final_damage=final_damage, max_hit_points=target.character.max_hit_points,
+            )
             if request.skip_hit_location:
                 hit_location_status = HitLocationStatus.KP_OVERRIDE
                 hit_location_roll = None
@@ -18439,11 +18445,6 @@ class SessionService:
                 hit_location_roll, hit_location = roll_hit_location()
                 hit_location_status = HitLocationStatus.ROLLED
             heavy_wound_threshold = max(1, (target.character.max_hit_points + 1) // 2)
-            wound_aftermath = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=target.character.max_hit_points,
-            )
             target_state.current_hit_points = hp_after
             if hp_after != hp_before:
                 self._anchor_wound_recovery_to_current_world_time(
@@ -24221,6 +24222,10 @@ class SessionService:
         self, session_id: str, request: KeeperObjectiveCreateRequest,
     ) -> KeeperLiveControlResponse:
         return register_keeper_objective(self, session_id, request)
+
+    def record_keeper_environmental_damage(self, session_id: str, request: KeeperEnvironmentalDamageRequest) -> str:
+        with self._ordinary_check_lock:
+            return record_environmental_damage(self, session_id, request)
 
     def complete_keeper_objective(
         self,

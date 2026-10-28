@@ -9,6 +9,8 @@ from coc_runner.api.web_keeper_review_receipt import (
     REVIEW_RECEIPT_RESULTS, review_receipt_audit_id, saved_review_receipt,
 )
 from coc_runner.api.web_keeper_local_draft import render_keeper_local_turn_draft
+from coc_runner.api.web_environmental_damage import read_damage_form, damage_request, render_environmental_damage
+from coc_runner.domain.environmental_damage import ENVIRONMENTAL_DAMAGE
 from coc_runner.api.web_keeper_objectives import (
     read_objective_form, objective_request, objective_creation_request, render_keeper_objectives,
 )
@@ -681,6 +683,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    "keeper-environmental-damage-recorded": (frozenset({ENVIRONMENTAL_DAMAGE}), "环境伤害已结算"),
     "keeper-objective-registered": (frozenset({"objective_register"}), "临场调查目标已登记"),
     "keeper-objective-completed": (frozenset({"objective_complete"}), "调查目标已确认完成"),
     "keeper-objective-reopened": (frozenset({"objective_reopen"}), "调查目标已重新打开"),
@@ -1023,6 +1026,10 @@ def _saved_keeper_control_receipt(
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
+    if result == "keeper-environmental-damage-recorded":
+        lines = [str(payload.get("result_text") or event.get("text") or "")]
+        lines.extend([f"当时公式：{payload.get('damage_expression')}；骰子来源：{payload.get('dice_source')}",
+                      f"Keeper 当时依据：{payload.get('reason') or '未填写'}"])
     if result in {"keeper-objective-completed", "keeper-objective-reopened", "keeper-objective-registered"}:
         lines.extend([f"当时依据：{payload.get('reason') or '未填写'}", "这是当时的主持记录；当前目标状态请以下方进度为准。"])
     if result in {"keeper-development-opened", "keeper-development-closed"}:
@@ -21603,6 +21610,7 @@ def _render_keeper_workspace_page(
     session_id: str,
     follow_up_form_values: Mapping[str, str] | None = None,
     objective_form_values: Mapping[str, str] | None = None,
+    environmental_damage_values: Mapping[str, str] | None = None,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -22032,11 +22040,12 @@ def _render_keeper_workspace_page(
                 </article>
               </div>
             </section>
-            <details id="keeper-tools-wounds" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['wounds'] else ''}>
+            <details id="keeper-tools-wounds" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['wounds'] or environmental_damage_values else ''}>
               <summary class="collapsible-summary"><span><strong>战斗与伤势</strong>
                 <span class="keeper-tool-caption">急救、伤势跟进与魔法值恢复；危急伤势时优先展开。</span></span></summary>
               <div class="collapsible-body">
               <div class="surface-grid">
+                {render_environmental_damage(snapshot, environmental_damage_values)}
                 <article class="list-card">
                   <h3>Combat Context</h3>
                   <ul class="meta-list">
@@ -27567,6 +27576,7 @@ def _render_app_keeper_from_service(
     session_id: str,
     follow_up_form_values: Mapping[str, str] | None = None,
     objective_form_values: Mapping[str, str] | None = None,
+    environmental_damage_values: Mapping[str, str] | None = None,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27684,6 +27694,7 @@ def _render_app_keeper_from_service(
         session_id=session_id,
         follow_up_form_values=follow_up_form_values,
         objective_form_values=objective_form_values,
+        environmental_damage_values=environmental_damage_values,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32127,6 +32138,31 @@ async def web_app_keeper_scenario_resolution(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/environmental-damage", response_class=HTMLResponse)
+async def web_app_keeper_environmental_damage(
+    session_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form: dict[str, str] = {}
+    try:
+        form = await read_damage_form(request)
+        receipt = service.record_keeper_environmental_damage(session_id, damage_request(form))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-environmental-damage-recorded",
+            receipt_event_id=receipt, fragment="keeper-environmental-damage",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            environmental_damage_values=form,
+            notice="本次环境伤害未提交；已接收文字仅在当前返回页保留，请核对后重新确认。",
+            detail=({"message": "请核对伤者、公式、骰点、护甲、当前版本及人工确认。"}
+                    if isinstance(exc, ValidationError) else extract_error_detail(exc)),
+            status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
 
 

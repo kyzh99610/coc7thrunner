@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import re
 from fastapi.testclient import TestClient
 
 import coc_runner.application.session_service as session_service_module
@@ -246,11 +247,25 @@ def test_web_flow_keeps_npc_defense_on_keeper_side(
     assert 'name="response_confirmed"' in keeper_page.text
     assert 'name="defense_mode" value="dodge"' in keeper_page.text
     assert 'name="defense_mode" value="counterattack"' in keeper_page.text
-    assert 'name="attack_target_value"' not in keeper_page.text
-    assert 'name="defense_target_value"' not in keeper_page.text
-    assert 'name="damage_expression"' not in keeper_page.text
+    defense_forms = re.findall(
+        rf'<form\b[^>]*action="/app/sessions/{re.escape(session_id)}/keeper/combat/npc-melee-defense"[^>]*>(.*?)</form>',
+        keeper_page.text, re.S,
+    )
+    assert defense_forms
+    for body in defense_forms:
+        for locked_field in ("attack_target_value", "defense_target_value", "damage_expression"):
+            assert f'name="{locked_field}"' not in body
 
     pending = _get_snapshot(client, session_id)
+    environmental_bypass = client.post(
+        f"/app/sessions/{session_id}/keeper/environmental-damage",
+        data={"operator_id": KEEPER_ID, "expected_state_version": pending["state_version"],
+              "target_actor_id": "investigator-1", "damage_label": "不能替代未结算攻击的环境伤害",
+              "damage_expression": "1d3", "damage_total": "2", "dice_source": "table",
+              "armor_mode": "ignore", "reason": "试图绕过正在等待 NPC 防御的攻击。", "damage_confirmed": "true"},
+    )
+    assert environmental_bypass.status_code == 400
+    assert _get_snapshot(client, session_id) == pending
     missing_confirmation = client.post(
         f"/app/sessions/{session_id}/keeper/combat/npc-melee-defense",
         data={
