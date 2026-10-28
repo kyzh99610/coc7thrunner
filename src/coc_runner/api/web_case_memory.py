@@ -12,6 +12,7 @@ FINDING_LABELS = {
     "no_new_information": "未取得新信息",
     "private_to_investigator": "个人发现",
     "shared_with_party": "共享发现",
+    "shared_with_selected_investigators": "指定小组发现",
 }
 
 

@@ -98,7 +98,7 @@ def archive_investigation_findings(
             continue
         # A linked final action must agree with the public-safe event projection.
         keys = ("outcome", "result_narration", "source_actor_id",
-                "source_player_action_ids", "rule_check_receipt_action_id")
+                "source_player_action_ids", "rule_check_receipt_action_id", "recipient_actor_ids")
         if any(payload.get(key) != action.structured_action.get(key) for key in keys):
             continue
         summary = payload.get("result_narration")
@@ -117,10 +117,15 @@ def archive_investigation_findings(
                 or source.actor_type != ActorType.INVESTIGATOR
                 or source.actor_id != payload.get("source_actor_id")):
             continue
+        recipients = action.structured_action.get("recipient_actor_ids") or []
+        if not isinstance(recipients, list):
+            continue
         try:
             audience = clue_discovery_audience(
                 source, outcome,
                 audience_expansion_confirmed=action.structured_action.get("audience_expansion_confirmed") is True,
+                recipient_actor_ids=tuple(recipients),
+                participant_actor_ids=tuple(person.actor_id for person in session.participants),
             )
         except ValueError:
             continue

@@ -7914,6 +7914,7 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
     result_narration: str = Field(min_length=1, max_length=600)
     resolution_confirmed: bool
     audience_expansion_confirmed: bool = False
+    recipient_actor_ids: list[str] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
 
     @field_validator(
         "source_player_action_id",
@@ -7937,6 +7938,13 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
                 raise ValueError("无需检定必须填写 Keeper 理由，且不能附带检定回执。")
         elif self.rule_check_receipt_action_id is None or self.no_check_reason is not None:
             raise ValueError("请提供最终检定回执，或明确确认无需检定并填写理由。")
+        if self.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS:
+            recipients = self.recipient_actor_ids
+            if (not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients)
+                    or any(not actor.strip() or actor != actor.strip() or len(actor) > 80 for actor in recipients)):
+                raise ValueError("指定接收者须为 2–4 名不重复的调查员，并包含本次行动者。")
+        elif self.recipient_actor_ids:
+            raise ValueError("只有“仅指定调查员可见”可以填写接收者；其他结果请清空选择。")
         return self
 
 

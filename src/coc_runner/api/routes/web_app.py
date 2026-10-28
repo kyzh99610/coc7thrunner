@@ -14838,11 +14838,13 @@ def _clue_discovery_outcome_options(
     check_succeeded: bool | None,
     selected_outcome: str = "",
     original_group_available: bool = False,
+    selected_recipients_available: bool = False,
 ) -> str:
     labels = {
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY: "完整发现并公开给全桌",
         ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR: "完整发现，仅行动者可见",
         ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP: "完整发现，仅原行动小组可见",
+        ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS: "完整发现，仅指定调查员可见",
         ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD: "部分信息 / fail-forward",
         ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION: "暂无新信息（线索仍保留）",
     }
@@ -14852,6 +14854,8 @@ def _clue_discovery_outcome_options(
     ]
     if original_group_available:
         outcomes.append(ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP)
+    if selected_recipients_available:
+        outcomes.append(ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS)
     if clue.get("fail_forward_text") or clue.get("alternate_paths"):
         outcomes.append(ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD)
     if not (bool(clue.get("core_clue_flag")) and check_succeeded is False):
@@ -14870,6 +14874,7 @@ def _clue_discovery_outcome_label(value: Any) -> str:
         ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY.value: "完整发现并公开给全桌",
         ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR.value: "完整发现，仅行动者可见",
         ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP.value: "完整发现，仅原行动小组可见",
+        ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS.value: "完整发现，仅指定调查员可见",
         ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD.value: "部分信息 / fail-forward",
         ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION.value: "暂无新信息，线索仍保留",
     }
@@ -14989,7 +14994,7 @@ def _render_keeper_clue_discovery_resolution_controls(
         )
         expansion_control = (
             '<label class="checkbox-line"><input type="checkbox" name="audience_expansion_confirmed" value="true" />'
-            '<span>若选择完整发现并公开给全桌，我明确确认把本次审阅后的结果传给原可见范围以外的调查员</span></label>'
+            '<span>若本次接收者超出原可见范围，我明确确认把本次审阅后的结果（含检定摘要）传给新增调查员或全桌；不公开原声明全文</span></label>'
             if source_action.get("visibility_scope") != "public" else ""
         )
         private_guidance = (
@@ -15013,6 +15018,24 @@ def _render_keeper_clue_discovery_resolution_controls(
             '仅原小组发现会同时加入这些调查员的已知线索；范围按声明时固定，'
             '不按当前所在地重新计算，晚到者不会自动获知。</p>'
             if original_group_available else ""
+        )
+        selected_recipients_available = len(participant_by_id) >= 2
+        recipient_rows = "".join(
+            '<label class="checkbox-line">'
+            f'<input type="checkbox" name="discovery_recipient__{escape(member, quote=True)}" value="true" />'
+            f'<span>{escape(str(person.get("display_name") or member))}'
+            f'{"（行动者，必须包含）" if member == actor_id else ""} · '
+            f'{escape(str(((snapshot.get("investigator_scenes") or {}).get(member) or snapshot.get("current_scene") or {}).get("title") or "地点未记录"))}'
+            '</span></label>'
+            for member, person in participant_by_id.items()
+        )
+        recipient_controls = (
+            '<details class="clue-discovery-recipients"><summary>指定接收者（仅“仅指定调查员可见”时填写）</summary>'
+            '<p class="helper">明确选择 2–4 名实际获得本次结果的调查员，必须包含行动者。'
+            '不会按原声明或当前地点自动勾选；只交付本次结果与完整线索，不公开原声明全文，也不移动人物。'
+            '选择其他结果时，请清空这里的勾选。</p>'
+            f'<fieldset><legend>本次结果接收者</legend>{recipient_rows}</fieldset></details>'
+            if selected_recipients_available else ""
         )
         receipt_action_id = str(receipt.get("action_id") or "") if receipt is not None else ""
         base_receipt_action_id = str(
@@ -15071,7 +15094,7 @@ def _render_keeper_clue_discovery_resolution_controls(
             )
             preserved_notice = (
                 '<p class="helper">上次提交未应用；已保留叙事与结果选择。'
-                '请核对当前线索和检定回执后重新确认，不会自动重试或公开。</p>'
+                '请核对当前线索和检定回执，重新选择接收者并确认，不会自动重试或公开。</p>'
                 if preserved else ""
             )
             clue_title = str(clue.get("title") or clue_id)
@@ -15140,8 +15163,9 @@ def _render_keeper_clue_discovery_resolution_controls(
                   {independent_guidance}
                   {guidance}
                   <label>Keeper 线索裁定
-                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''), original_group_available=original_group_available)}</select>
+                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded, selected_outcome=preserved.get('outcome', ''), original_group_available=original_group_available, selected_recipients_available=selected_recipients_available)}</select>
                   </label>
+                  {recipient_controls}
                   <label>本次可见结果叙事
                     <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写调查员此刻真正获得或观察到的信息；部分 fail-forward 不要复制完整隐藏线索正文。" required>{escape(preserved.get('result_narration', '')[:600])}</textarea>
                   </label>
@@ -35508,6 +35532,10 @@ async def web_app_keeper_resolve_clue_discovery(
                 no_check_required_confirmed=form.get("no_check_required_confirmed") == "true",
                 no_check_reason=_normalize_form_text(form.get("no_check_reason")) or None,
                 outcome=_normalize_form_text(form.get("outcome")) or "",
+                recipient_actor_ids=[
+                    str(key).removeprefix("discovery_recipient__") for key, value in form.items()
+                    if str(key).startswith("discovery_recipient__") and value == "true"
+                ],
                 result_narration=(
                     _normalize_form_text(form.get("result_narration")) or ""
                 ),

@@ -24907,13 +24907,16 @@ class SessionService:
                 audience = clue_discovery_audience(
                     source_action, request.outcome,
                     audience_expansion_confirmed=request.audience_expansion_confirmed,
+                    recipient_actor_ids=tuple(request.recipient_actor_ids),
+                    participant_actor_ids=tuple(person.actor_id for person in session.participants),
                 )
             except ValueError as exc:
                 raise ValueError(
                     self._message(
-                        "keeper_clue_discovery_original_group_required"
-                        if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP
-                        else "keeper_clue_discovery_audience_expansion_unconfirmed",
+                        {
+                            "clue_discovery_original_group_required": "keeper_clue_discovery_original_group_required",
+                            "clue_discovery_recipients_invalid": "keeper_clue_discovery_recipients_invalid",
+                        }.get(str(exc), "keeper_clue_discovery_audience_expansion_unconfirmed"),
                         effective_language,
                     )
                 ) from exc
@@ -25123,6 +25126,7 @@ class SessionService:
             elif request.outcome in {
                 ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
                 ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP,
+                ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS,
             }:
                 clue_effects.append(
                     ClueStateEffect(
@@ -25183,6 +25187,8 @@ class SessionService:
                     "control_type": "resolve_clue_discovery",
                     "resolves_player_actions": True,
                     "audience_expansion_confirmed": request.audience_expansion_confirmed,
+                    **({"recipient_actor_ids": list(audience["visible_to"])}
+                       if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS else {}),
                     "source_player_action_ids": [source_action.action_id],
                     "source_actor_id": source_action.actor_id,
                     "clue_id": clue.clue_id,
@@ -25240,6 +25246,8 @@ class SessionService:
                 **check_context,
                 "outcome": request.outcome.value,
                 "result_narration": request.result_narration,
+                **({"recipient_actor_ids": list(audience["visible_to"])}
+                   if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS else {}),
                 "keeper_decided": True,
                 "automatic_clue_outcome_applied": False,
                 "fail_forward_applied": (
@@ -25251,6 +25259,7 @@ class SessionService:
                 ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
                 ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
                 ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP,
+                ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS,
             }:
                 visible_payload.update(
                     {
@@ -35789,7 +35798,8 @@ class SessionService:
             "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
             "keeper_clue_discovery_source_not_public": "线索裁定只能绑定调查员的公开、小组或本人私密声明。",
             "keeper_clue_discovery_original_group_required": "本次声明没有包含行动者的多人原小组；请选择仅行动者发现，或单独确认公开给全桌。",
-            "keeper_clue_discovery_audience_expansion_unconfirmed": "这条声明只在局部小组或本人可见；公开线索结果前，请单独明确确认扩大到全桌。",
+            "keeper_clue_discovery_recipients_invalid": "请明确选择本团 2–4 名不重复的调查员，并包含本次行动者；不会按当前地点猜测接收者。",
+            "keeper_clue_discovery_audience_expansion_unconfirmed": "本次结果超出原声明可见范围；请单独明确确认把审阅后的结果与检定摘要交给新增接收者或全桌，不自动公开原声明全文。",
             "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
             "keeper_clue_discovery_check_required": "线索裁定必须绑定技能、组合技能或属性检定回执。",
@@ -36366,7 +36376,8 @@ class SessionService:
             "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
             "keeper_clue_discovery_source_not_public": "Clue rulings require public, group or self-private investigator declarations.",
             "keeper_clue_discovery_original_group_required": "This declaration has no original multi-investigator group including its author; choose private discovery or explicitly publish to the party.",
-            "keeper_clue_discovery_audience_expansion_unconfirmed": "This declaration is group-scoped or private; separately confirm publishing the clue result to the whole table.",
+            "keeper_clue_discovery_recipients_invalid": "Select 2-4 unique investigators in this session, including the acting investigator. Recipients are never inferred from current locations.",
+            "keeper_clue_discovery_audience_expansion_unconfirmed": "Separately confirm sharing the reviewed result and check summary beyond the declaration's original audience. The original declaration text is not published.",
             "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
             "keeper_clue_discovery_check_required": "Clue rulings require a skill, combined-skill, or attribute check receipt.",

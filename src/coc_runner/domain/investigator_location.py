@@ -111,8 +111,34 @@ def clue_discovery_audience(
     outcome: ClueDiscoveryOutcomeKind,
     *,
     audience_expansion_confirmed: bool = False,
+    recipient_actor_ids: tuple[str, ...] = (),
+    participant_actor_ids: tuple[str, ...] = (),
 ) -> SceneEventAudience:
     """Keep investigation results scoped unless the Keeper explicitly publishes them."""
+    if outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS:
+        recipients = list(recipient_actor_ids)
+        if (any(not isinstance(actor, str) or not actor.strip() or actor != actor.strip()
+                or len(actor) > 80 for actor in recipients)
+                or not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients)
+                or source_action.actor_id not in recipients
+                or not set(recipients).issubset(participant_actor_ids)
+                or source_action.visibility_scope not in {
+                    VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET, VisibilityScope.INVESTIGATOR_PRIVATE,
+                }
+                or (source_action.visibility_scope == VisibilityScope.SHARED_SUBSET
+                    and source_action.actor_id not in source_action.visible_to)):
+            raise ValueError("clue_discovery_recipients_invalid")
+        original = (
+            set(participant_actor_ids) if source_action.visibility_scope == VisibilityScope.PUBLIC
+            else {source_action.actor_id} if source_action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE
+            else set(source_action.visible_to) if source_action.visibility_scope == VisibilityScope.SHARED_SUBSET
+            else set()
+        )
+        if not set(recipients).issubset(original) and not audience_expansion_confirmed:
+            raise ValueError("clue_discovery_audience_expansion_unconfirmed")
+        return {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": recipients}
+    if recipient_actor_ids:
+        raise ValueError("clue_discovery_recipients_invalid")
     if outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
         if source_action.visibility_scope != VisibilityScope.PUBLIC and not audience_expansion_confirmed:
             raise ValueError("clue_discovery_audience_expansion_unconfirmed")
