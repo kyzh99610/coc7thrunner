@@ -49,7 +49,9 @@ from coc_runner.domain.models import ClueProgressState, KeeperWeaponTransferRequ
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_action
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT, METHOD_LABELS as WOUND_TREATMENT_LABELS
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
-from coc_runner.api.web_wound_treatment import keeper_treatment_form, treatment_summary
+from coc_runner.api.web_wound_treatment import (
+    keeper_treatment_form, read_treatment_form, render_treatment_working_copy, treatment_summary,
+)
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.domain.investigator_activity import (
     InvestigatorActionUnavailable, InvestigatorCheckUnavailable, InvestigatorDefenseUnavailable,
@@ -13795,6 +13797,7 @@ def _render_wound_cards(
     state_version: int,
     recovery_blocked_reason: str | None,
     world_time: dict[str, Any],
+    session_status: str,
 ) -> str:
     rows: list[str] = []
     for actor_id, state in character_states.items():
@@ -13977,7 +13980,8 @@ def _render_wound_cards(
               {action_toolbar}
               <p class="helper">“判定为稳定昏迷”是 Keeper 人工例外裁定：解除临时稳定的医学衔接限制，不额外恢复 HP；并非成功医学检定。</p>
               {keeper_treatment_form(session_id=session_id, actor_id=actor_id, operator_id=operator_id,
-                  state_version=state_version, state=state, participants=participant_by_id, world_time=world_time)}
+                  state_version=state_version, state=state, participants=participant_by_id, world_time=world_time,
+                  session_status=session_status)}
               <div class="divider"></div>
               <h4>Keeper 监督的伤势恢复</h4>
               <p class="meta-line">规则锚点：COC7th核心规则书v1.2.1.pdf · p96（PDF p104）；COC七版规则空白卡.xlsx · 人物卡 B125:L129。</p>
@@ -21611,6 +21615,7 @@ def _render_keeper_workspace_page(
     follow_up_form_values: Mapping[str, str] | None = None,
     objective_form_values: Mapping[str, str] | None = None,
     environmental_damage_values: Mapping[str, str] | None = None,
+    wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -22040,11 +22045,12 @@ def _render_keeper_workspace_page(
                 </article>
               </div>
             </section>
-            <details id="keeper-tools-wounds" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['wounds'] or environmental_damage_values else ''}>
+            <details id="keeper-tools-wounds" class="surface collapsible-surface keeper-tool-group" data-keeper-tool{' open' if tool_defaults['wounds'] or environmental_damage_values or wound_treatment_working_copy else ''}>
               <summary class="collapsible-summary"><span><strong>战斗与伤势</strong>
                 <span class="keeper-tool-caption">急救、伤势跟进与魔法值恢复；危急伤势时优先展开。</span></span></summary>
               <div class="collapsible-body">
               <div class="surface-grid">
+                {render_treatment_working_copy(snapshot, wound_treatment_working_copy)}
                 {render_environmental_damage(snapshot, environmental_damage_values)}
                 <article class="list-card">
                   <h3>Combat Context</h3>
@@ -22070,6 +22076,7 @@ def _render_keeper_workspace_page(
                             state_version=int(snapshot.get("state_version") or 0),
                             recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
                             world_time=world_time,
+                            session_status=str(snapshot.get("status") or ""),
                         )}
                   </div>
                 </article>
@@ -27577,6 +27584,7 @@ def _render_app_keeper_from_service(
     follow_up_form_values: Mapping[str, str] | None = None,
     objective_form_values: Mapping[str, str] | None = None,
     environmental_damage_values: Mapping[str, str] | None = None,
+    wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27695,6 +27703,7 @@ def _render_app_keeper_from_service(
         follow_up_form_values=follow_up_form_values,
         objective_form_values=objective_form_values,
         environmental_damage_values=environmental_damage_values,
+        wound_treatment_working_copy=wound_treatment_working_copy,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -34734,8 +34743,9 @@ async def web_app_keeper_wound_treatment(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await read_treatment_form(request)
         session, _, _, _ = service.get_keeper_workspace(session_id)
         _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
         payload = {key: value for key, value in form.items() if value != ""}
@@ -34750,7 +34760,8 @@ async def web_app_keeper_wound_treatment(
                                    receipt_event_id=event_id, fragment=f"wound-treatment-{actor_id}")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
-                                             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+                                             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+                                             wound_treatment_working_copy=(actor_id, form) if form else None)
 
 
 @router.post(
