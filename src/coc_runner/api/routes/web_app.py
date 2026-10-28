@@ -125,6 +125,7 @@ from coc_runner.domain.npc_conversation import npc_conversation_reference_payloa
 from coc_runner.api.web_npc_conversation_submission import (
     NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
 )
+from coc_runner.api.web_development_history import render_keeper_development_history
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
 from coc_runner.api.web_investigator_notebook import (
@@ -17418,11 +17419,13 @@ def _render_keeper_purchase_controls(
 
 
 def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
+    history_html = render_keeper_development_history(snapshot)
     if snapshot.get("follow_up_sessions"):
-        return """
+        return f"""
           <article id="keeper-development-phase" class="list-card">
             <div class="list-head"><h3>幕间成长</h3><span class="tag">本场只读</span></div>
             <p>下一场已创建；本场人物卡已冻结。请在下一场的合适幕间处理成长，不会追改已经交接的人物状态。</p>
+            {history_html}
           </article>
         """
     operator_id = _keeper_operator_id(snapshot)
@@ -17442,20 +17445,25 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
         if status_value not in {SessionStatus.PAUSED.value, SessionStatus.COMPLETED.value}:
             action_html = '<p class="empty">先暂停或完成当前会话，再由 Keeper 开启幕间成长。</p>'
         else:
+            label_value = "" if history_html else "本次游戏结束"
+            interval_copy = ("已确认这是新的、尚未处理的游戏聚会或章节结束时点" if history_html else
+                             "已确认本次是一段游戏、章节或剧本结束后的成长时点")
+            open_label = "开启下一次幕间成长" if history_html else "开启幕间成长"
             action_html = f"""
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/development/open" class="form-stack">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <label>成长时点<input name="interval_label" maxlength="120" required value="本次游戏结束" /></label>
-                <label class="checkbox-row"><input type="checkbox" name="interval_confirmed" value="true" required /> 已确认本次是一段游戏、章节或剧本结束后的成长时点</label>
+                <label>成长时点<input name="interval_label" maxlength="120" required value="{label_value}" placeholder="例如：下一章调查结束" /></label>
+                <label class="checkbox-row"><input type="checkbox" name="interval_confirmed" value="true" required /> {interval_copy}</label>
                 <label class="checkbox-row"><input type="checkbox" name="luck_recovery_enabled" value="true" /> 本次游戏聚会也已结束，启用可选幸运恢复（每位调查员一次）</label>
-                <button class="button-button secondary" type="submit">开启幕间成长</button>
+                <button class="button-button secondary" type="submit">{open_label}</button>
               </form>
             """
         return f"""
           <article id="keeper-development-phase" class="list-card">
-            <div class="list-head"><h3>幕间成长</h3><span class="tag">未开启</span></div>
+            <div class="list-head"><h3>幕间成长</h3><span class="tag">{'当前没有开放阶段' if history_html else '未开启'}</span></div>
             <p>按核心规则书逐项处理人物卡“成长”勾与可选幸运恢复；不会调用 AI。</p>
+            {history_html}
             <p class="meta-line">当前待处理成长勾：{escape(str(total_marks))}</p>
             {action_html}
             <p class="helper">规则锚点：核心规则书 5.11（PDF p79 / 印刷页71）与幸运恢复（PDF p83 / 印刷页75）；空白人物卡“成长 / 技能增长 / 幸运”栏。</p>
@@ -17488,6 +17496,7 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
           <button class="button-button secondary" type="submit">关闭幕间成长</button>
         </form>
         <p class="helper">未全部处理时，必须勾选明确放弃；否则关闭请求会被拒绝。恢复正常游戏前必须先关闭本阶段。</p>
+        {history_html}
         <p class="helper">规则锚点：核心规则书 5.11（PDF p79 / 印刷页71）与幸运恢复（PDF p83 / 印刷页75）；空白人物卡“成长 / 技能增长 / 幸运”栏。</p>
       </article>
     """
@@ -23510,6 +23519,8 @@ def _render_investigator_development_controls(
         else '<p class="empty">还没有幕间成长记录。</p>'
     )
     if not isinstance(phase, dict) or phase.get("status") != "open":
+        saved_notice = ('<p class="helper">已保存的结果仍然有效，不会因关闭幕间而重置。当前数值以人物卡为准；'
+                        '下一次机会仍需 Keeper 在新的成长时点开启。</p>' if history_items else '')
         return f"""
           <section id="investigator-development-phase" class="surface">
             <div class="surface-header">
@@ -23518,14 +23529,14 @@ def _render_investigator_development_controls(
                 <h2>幕间成长</h2>
                 <p>成功使用技能后保留人物卡“成长”勾；由 Keeper 在一段游戏、章节或剧本结束后统一开启。</p>
               </div>
-              <span class="tag">等待 Keeper 开启</span>
+              <span class="tag">{'等待 Keeper 开启下一次' if history_items else '等待 Keeper 开启'}</span>
             </div>
             <article class="list-card">
               <h3>你的待处理成长勾（{escape(str(len(marks))) }）</h3>
               <ul class="meta-list">{mark_summary or '<li>当前没有成长勾。</li>'}</ul>
               <p class="helper">普通成功可勾选；奖励骰检定、信用评级与克苏鲁神话不产生成长勾。</p>
             </article>
-            <article class="list-card"><h3>最近记录</h3>{history_html}</article>
+            <article class="list-card"><h3>最近记录</h3>{history_html}{saved_notice}</article>
           </section>
         """
 
