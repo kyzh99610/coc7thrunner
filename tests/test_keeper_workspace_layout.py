@@ -41,6 +41,54 @@ def test_long_keeper_forms_do_not_use_the_six_column_summary_card_grid() -> None
     assert "minmax(220px, 1fr)" in _css_rule(desktop, ".surface-grid")
 
 
+def test_confirmation_rows_pair_normal_sized_controls_with_wrapping_labels() -> None:
+    selector = "label:is(.checkbox-row, .checkline)"
+    row = _css_rule(WEB_APP_SHELL_STYLES, selector)
+    assert "display: flex;" in row and "align-items: flex-start;" in row
+    assert "min-height: 44px;" in row and "overflow-wrap: anywhere;" in row
+    control = _css_rule(WEB_APP_SHELL_STYLES, selector + ' input:is([type="checkbox"], [type="radio"])')
+    assert "flex: 0 0 18px;" in control
+    assert "width: 18px;" in control and "height: 18px;" in control
+    assert "padding: 0;" in control and "width: 100%" not in control
+    assert "outline:" in _css_rule(WEB_APP_SHELL_STYLES, selector + " input:focus-visible")
+    assert "width: auto;" in _css_rule(WEB_APP_SHELL_STYLES, ".checkbox-line input")
+
+
+@pytest.mark.parametrize("field", ["damage_confirmed", "timing_confirmed", "treatment_confirmed"])
+def test_confirmation_layout_does_not_replace_labels_or_preselect_consent(
+    client: TestClient, field: str,
+) -> None:
+    from tests.test_wound_treatment import _prepare
+
+    sid, calls = _prepare(client)
+    before = client.app.state.session_service.snapshot_session(sid)
+    response = client.get(f"/app/sessions/{sid}/keeper")
+    match = re.search(r'<label class="checkbox-row">\s*(<input\b[^>]*name="' + field + r'"[^>]*>)(.*?)</label>',
+                      response.text, re.S)
+    assert match is not None
+    control, caption = match.groups()
+    assert 'type="checkbox"' in control and 'value="true"' in control and "required" in control
+    assert "checked" not in control and re.sub(r"<[^>]*>", "", caption).strip()
+    assert client.app.state.session_service.snapshot_session(sid) == before and not calls
+
+
+def test_legacy_thread_confirmation_is_still_an_explicit_required_checkbox(client: TestClient) -> None:
+    from tests.test_keeper_supervised_campaign_world_memory import _follow_up, _start_seeded_source
+    from tests.test_keeper_supervised_returning_npc_reentry import _activate
+
+    child = _activate(client, _follow_up(client, _start_seeded_source(client)))
+    sid = child["session_id"]
+    before = client.app.state.session_service.snapshot_session(sid)
+    response = client.get(f"/app/sessions/{sid}/keeper")
+    labels = re.findall(r'<label class="checkline">\s*(<input\b[^>]*name="continuation_confirmed"[^>]*>)(.*?)</label>',
+                        response.text, re.S)
+    assert labels
+    for control, caption in labels:
+        assert 'type="checkbox"' in control and 'value="true"' in control and "required" in control
+        assert "checked" not in control and "我确认" in caption
+    assert client.app.state.session_service.snapshot_session(sid) == before
+
+
 @pytest.mark.parametrize("participant_count", [1, 4])
 @pytest.mark.parametrize("active", [False, True])
 def test_keeper_form_layout_preserves_role_links_and_read_only_rendering(

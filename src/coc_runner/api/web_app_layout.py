@@ -8944,6 +8944,28 @@ legend {
 .checkbox-line input {
   width: auto;
 }
+label:is(.checkbox-row, .checkline) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+label:is(.checkbox-row, .checkline) input:is([type="checkbox"], [type="radio"]) {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+label:is(.checkbox-row, .checkline) input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .keeper-next-action-card .keeper-draft-source-picker {
   min-width: 0;
   background: transparent;
