@@ -19,6 +19,7 @@ class Node {
   }
   setAttribute(name, value) { this[name] = value; }
   getAttribute(name) { return this[name] || null; }
+  hasAttribute(name) { return this[name] !== undefined; }
   querySelectorAll(selector) {
     const flat = this.children.flatMap(node => [node, ...node.querySelectorAll("*")]);
     if (selector === "*") return flat;
@@ -26,6 +27,9 @@ class Node {
     if (selector === "[data-live-draft-action]") return flat.filter(node => node.dataset.liveDraftAction);
     if (selector === "details[open][id]") return [];
     if (selector === "form") return flat.filter(node => node instanceof Form);
+    if (selector === "form[data-preserve-action-submit]") return flat.filter(node => node instanceof Form && node.hasAttribute("data-preserve-action-submit"));
+    const input = /^input\[name="([a-z_]+)"\]$/.exec(selector);
+    if (input) return flat.filter(node => node.name === input[1]);
     return [];
   }
   querySelector(selector) {
@@ -44,7 +48,7 @@ class Details extends Node {}
 const origin = "http://127.0.0.1:8876";
 const path = "/app/sessions/session-1/investigator/player-1";
 
-function build(version, { draft = "", retain = false, form = true, confirmation = false, revision = "" } = {}) {
+function build(version, { draft = "", retain = false, form = true, confirmation = false, revision = "", turnToken = "", demoToken = "" } = {}) {
   const root = new Node("investigator-live-workspace");
   root.dataset = { session: "session-1", viewer: "player-1", version: String(version), preserveDraft: "false" };
   if (revision) root.dataset.visibleRevision = revision;
@@ -59,12 +63,19 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
     const checkbox = new Node(); Object.assign(checkbox, { name: "confirmed", type: "checkbox", checked: confirmation, form: action });
     const privacy = new Node(); Object.assign(privacy, { name: "private_action", type: "checkbox", checked: false, form: action });
     action.append(text, checkbox, privacy); root.append(action);
+    if (turnToken || demoToken) {
+      action.setAttribute("data-preserve-action-submit", ""); action.setAttribute("method", "post");
+      for (const [name, value] of [["expected_player_turn_token", turnToken], ["expected_demo_round_token", demoToken]]) {
+        if (!value) continue;
+        const token = new Node(); Object.assign(token, { name, value, type: "hidden", form: action }); action.append(token);
+      }
+    }
   }
   return root;
 }
 
-function setup({ actionUrl = false, recovered = false, query = "", revision = "" } = {}) {
-  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered, revision });
+function setup({ actionUrl = false, recovered = false, query = "", revision = "", turnToken = "", demoToken = "" } = {}) {
+  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered, revision, turnToken, demoToken });
   const document = new Node(); document.hidden = false; document.activeElement = null;
   const window = new Node(); const controls = new Node("investigator-live-controls");
   controls.dataset.liveUrl = path + "/live";
@@ -110,6 +121,86 @@ function setup({ actionUrl = false, recovered = false, query = "", revision = ""
 }
 
 const cases = {
+  async detached_form_action() {
+    const token = "a".repeat(24), env = setup({ turnToken: token });
+    env.text().value = "同伴提交后保留的原文字";
+    const root = build(2, { turnToken: token }), form = root.querySelector("form");
+    const attribute = form.getAttribute.bind(form);
+    form.action = "";
+    form.getAttribute = name => name === "action" ? path + "/action" : attribute(name);
+    env.setRoot(root); await env.tick(5000);
+    assert.match(env.node("status").textContent, /行动声明仍可继续提交/);
+    assert.equal((await env.submit()).prevented, false);
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
+  async peer_declarations_keep_draft_submittable() {
+    for (const demoToken of ["", "b".repeat(24)]) {
+      const turnToken = "a".repeat(24), env = setup({ turnToken, demoToken });
+      const text = env.text(), form = text.form;
+      text.value = "仍由我决定的私密调查行动"; form.children[2].checked = true;
+      env.document.activeElement = text;
+      for (const version of [2, 3, 4]) {
+        env.setRoot(build(version, { turnToken, demoToken }));
+        await env.node("check").fire("click");
+        assert.equal(env.text(), text); assert.equal(env.document.activeElement, text);
+        assert.equal(text.value, "仍由我决定的私密调查行动"); assert.equal(text.selectionStart, 4);
+        assert.equal(form.children[2].checked, true);
+        assert.equal(env.workspace.dataset.version, "1");
+        assert.equal(env.node("apply").hidden, false);
+        assert.match(env.node("status").textContent, /行动声明仍可继续提交/);
+      }
+      const otherForm = new Form(); otherForm.action = origin + path + "/attribute-check";
+      env.workspace.append(otherForm);
+      const event = { target: otherForm, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} };
+      await env.document.fire("submit", event); assert.equal(event.prevented, true);
+      assert.equal((await env.submit()).prevented, false);
+      assert.ok(env.requests.every(request => request.options.method === "GET"));
+    }
+  },
+  async meaningful_changes_still_block_declaration() {
+    const token = "a".repeat(24), demo = "b".repeat(24);
+    for (const options of [
+      { turnToken: "c".repeat(24), demoToken: demo },
+      { turnToken: token, demoToken: "c".repeat(24) },
+      { turnToken: token }, { demoToken: demo }, {}, { form: false },
+    ]) {
+      const env = setup({ turnToken: token, demoToken: demo }); env.text().value = "需要保留的原文字";
+      env.setRoot(build(2, { turnToken: token, demoToken: demo })); await env.tick(5000);
+      env.setRoot(build(3, options)); await env.node("check").fire("click");
+      assert.equal((await env.submit()).prevented, true);
+      assert.equal(env.text().value, "需要保留的原文字");
+    }
+    for (const target of [origin + path + "/attribute-check", "http://external.invalid" + path + "/action", origin + path + "/action?replay=1", "http://["]) {
+      const env = setup({ turnToken: token }); env.text().value = "仍未提交";
+      const root = build(2, { turnToken: token }); root.querySelector("form").action = target;
+      env.setRoot(root); await env.tick(5000);
+      assert.equal((await env.submit()).prevented, true);
+    }
+    const getOnly = setup({ turnToken: token }); getOnly.text().value = "不能把其他方法当作提交";
+    const getRoot = build(2, { turnToken: token }); getRoot.querySelector("form").setAttribute("method", "get");
+    getOnly.setRoot(getRoot); await getOnly.tick(5000); assert.equal((await getOnly.submit()).prevented, true);
+    const locked = setup({ turnToken: token }); locked.text().value = "不能绕过失效权限";
+    locked.setRoot(build(2, { turnToken: token })); await locked.tick(5000);
+    locked.setResponse({ status: 403 }); await locked.node("check").fire("click");
+    assert.equal((await locked.submit()).prevented, true);
+  },
+  async peer_declarations_reconnect() {
+    const token = "a".repeat(24), env = setup({ turnToken: token });
+    env.text().value = "网络中断后仍保留的私密声明";
+    env.text().form.children[2].checked = true;
+    env.setRoot(build(2, { turnToken: token })); await env.tick(5000);
+    env.setResponse({ status: 503, ok: false, headers: { get: () => "text/html" } });
+    await env.node("check").fire("click"); assert.match(env.node("status").textContent, /连接暂不可用/);
+    env.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
+      json: async () => ({ session_id: "session-1", viewer_id: "player-1", read_only: true, state_version: 2, changed: false }) });
+    await env.node("check").fire("click");
+    assert.match(env.node("status").textContent, /连接已恢复.*行动声明仍可继续提交/);
+    assert.equal(env.text().value, "网络中断后仍保留的私密声明");
+    assert.equal(env.text().form.children[2].checked, true);
+    assert.equal((await env.submit()).prevented, false);
+    assert.equal(env.calls(), 3);
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
   async private_action_retention() {
     for (const recovered of [false, true]) {
       const env = setup({ actionUrl: recovered });

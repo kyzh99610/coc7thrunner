@@ -126,6 +126,28 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   function changes() {
     return editable().filter(node => valueOf(node) !== baseline.get(node) || node.dataset.liveRetain === "true");
   }
+  function declarationStillOpen(form, root) {
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-preserve-action-submit")) return false;
+    const current = root.querySelector("form[data-preserve-action-submit]");
+    if (!current) return false;
+    const actionPath = scopedPath.slice(0, -5) + "/action";
+    for (const candidate of [form, current]) {
+      let target;
+      // Detached template forms have no usable document base for the action property.
+      try { target = new URL(candidate.getAttribute("action") || "", location.href); } catch (_) { return false; }
+      if ((candidate.getAttribute("method") || "get").toLowerCase() !== "post" ||
+          target.origin !== location.origin || target.pathname !== actionPath || target.search || target.hash) return false;
+    }
+    let matched = false;
+    for (const name of ["expected_player_turn_token", "expected_demo_round_token"]) {
+      const previous = form.querySelector('input[name="' + name + '"]')?.value || "";
+      const latest = current.querySelector('input[name="' + name + '"]')?.value || "";
+      if (previous !== latest || (previous && !/^[a-f0-9]{24}$/.test(previous))) return false;
+      if (previous) matched = true;
+    }
+    // Only a declaration stays usable across effect-free peer records; keep its original CAS fields.
+    return matched;
+  }
   function stopTimer() { clearTimeout(timer); timer = null; }
   function schedule() {
     stopTimer();
@@ -255,7 +277,9 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         revision = data.visible_revision || "";
         if (changes().length || editable().includes(document.activeElement) || workspace.dataset.preserveDraft === "true" || retained.size) {
           updateReadonly(root); pending = root; apply.hidden = false;
-          status.textContent = "桌面有新情况，可见场景与结果已更新；正在填写的内容和光标保留。请核对后更新操作区再提交。";
+          status.textContent = declarationStillOpen(workspace.querySelector("form[data-preserve-action-submit]"), root)
+            ? "桌面有新的声明或检定记录；可见消息已更新，正在填写的文字、私密选项和光标保留。你的行动声明仍可继续提交；其他操作请先核对并更新操作区。"
+            : "桌面有新情况，可见场景与结果已更新；正在填写的内容和光标保留。请核对后更新操作区再提交。";
         } else replaceWorkspace(root, false);
       } else {
         if (data.changed !== false || !Number.isSafeInteger(data.state_version) || data.state_version < version ||
@@ -265,7 +289,9 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         version = data.state_version;
       }
       if (failures && data.changed === false) status.textContent = pending
-        ? "连接已恢复；请核对新情况并更新操作区。原输入保留。"
+        ? (declarationStillOpen(workspace.querySelector("form[data-preserve-action-submit]"), pending)
+          ? "连接已恢复；你的行动声明仍可继续提交，其他操作请先核对并更新操作区。原输入和私密选项保留。"
+          : "连接已恢复；请核对新情况并更新操作区。原输入保留。")
         : "连接已恢复，当前没有新的可见结果。未提交内容仍在此页。";
       failures = 0;
     } catch (_) {
@@ -297,7 +323,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   }, true);
   document.addEventListener("submit", event => {
     if (!(event.target instanceof HTMLFormElement) || !workspace.contains(event.target)) return;
-    if (closed || pending) {
+    if (closed || (pending && !declarationStillOpen(event.target, pending))) {
       event.preventDefault(); event.stopImmediatePropagation();
       status.textContent = closed ? "访问已失效，不能提交；请重新加入正确角色。" : "请先核对新情况并更新操作区；原输入不会自动提交。";
       controls.scrollIntoView({ block: "start" }); return;

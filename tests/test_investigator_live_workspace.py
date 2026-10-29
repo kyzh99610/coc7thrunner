@@ -27,6 +27,9 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
     "saved_receipt_selector",
     "invisible_prompt", "visible_revision_validation", "scoped_receipt_selector",
     "private_action_retention",
+    "peer_declarations_keep_draft_submittable", "meaningful_changes_still_block_declaration",
+    "peer_declarations_reconnect",
+    "detached_form_action",
 ])
 def test_shipped_live_script_behavior(scenario: str) -> None:
     from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT
@@ -66,6 +69,85 @@ def _role(client: TestClient, role: str):
 def _get(client: TestClient, actor: str = "investigator-1", **kwargs):
     with _role(client, actor):
         return client.get(_url(actor), **kwargs)
+
+
+def _initial_declaration_form(client: TestClient, demo: bool) -> tuple[str, dict[str, str]]:
+    if demo:
+        sid = _start_source(client, participant_count=4)
+    else:
+        from tests.test_keeper_supervised_player_turn import _start_session
+        sid = _start_session(client, participant_count=4)
+    html = client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
+    form = re.search(r'<form[^>]*data-preserve-action-submit[^>]*>(.*?)</form>', html, re.DOTALL)
+    assert form is not None
+    fields = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)"', form.group(1)))
+    assert "expected_state_version" in fields and "expected_player_turn_token" in fields
+    assert ("expected_demo_round_token" in fields) is demo
+    return sid, fields
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_four_player_original_form_survives_peer_declarations_without_rewriting_it(client: TestClient, demo: bool) -> None:
+    sid, fields = _initial_declaration_form(client, demo)
+    service = client.app.state.session_service
+    before = service.snapshot_session(sid)
+    for actor in ("investigator-2", "investigator-3", "investigator-4"):
+        response = client.post(f"/app/sessions/{sid}/investigator/{actor}/action",
+            headers={"X-CoC-Action-Receipt": "1"},
+            data=fields | {"action_text": f"{actor} 先说明自己的调查意图，不决定其他人的行动。"},
+            follow_redirects=False)
+        assert response.status_code == 201
+    changed = client.get(f"/app/sessions/{sid}/investigator/investigator-1/live",
+                         params={"since": fields["expected_state_version"]}).json()
+    assert changed["changed"] is True
+    for name in ("expected_player_turn_token", "expected_demo_round_token"):
+        if name in fields:
+            assert f'name="{name}" value="{fields[name]}"' in changed["html"]
+    own = fields | {"action_text": "我保留自己的私密调查计划，稍后再决定是否向同伴说明。", "private_action": "true"}
+    response = client.post(f"/app/sessions/{sid}/investigator/investigator-1/action",
+                           headers={"X-CoC-Action-Receipt": "1"}, data=own, follow_redirects=False)
+    assert response.status_code == 201
+    after = service.snapshot_session(sid)
+    assert after["state_version"] == before["state_version"] + 4
+    for name in ("character_states", "canonical_state", "current_scene", "progress_state"):
+        assert after[name] == before[name]
+    duplicate = client.post(f"/app/sessions/{sid}/investigator/investigator-1/action",
+                           headers={"X-CoC-Action-Receipt": "1"}, data=own, follow_redirects=False)
+    assert duplicate.status_code == 409 and service.snapshot_session(sid) == after
+    for actor in ("investigator-2", "investigator-3", "investigator-4"):
+        assert own["action_text"] not in client.get(f"/app/sessions/{sid}/investigator/{actor}/live").text
+
+
+@pytest.mark.parametrize("demo", [False, True])
+@pytest.mark.parametrize("change", ["pause", "attendance", "own_declaration"])
+def test_original_form_still_rejects_changed_authority_or_already_submitted_actor(
+    client: TestClient, demo: bool, change: str,
+) -> None:
+    from coc_runner.domain.models import KeeperParticipantAttendanceRequest
+
+    sid, fields = _initial_declaration_form(client, demo)
+    service = client.app.state.session_service
+    snapshot = service.snapshot_session(sid)
+    if change == "pause":
+        service.update_keeper_session_lifecycle(sid, UpdateSessionLifecycleRequest(
+            operator_id=snapshot["keeper_id"], target_status=SessionStatus.PAUSED,
+            expected_state_version=snapshot["state_version"],
+        ))
+    elif change == "attendance":
+        service.update_keeper_participant_attendance(sid, KeeperParticipantAttendanceRequest(
+            operator_id=snapshot["keeper_id"], actor_id="investigator-1", status="absent",
+            absence_reason="仅本人和 Keeper 可见的离席原因", expected_state_version=snapshot["state_version"],
+        ))
+    else:
+        assert client.post(f"/app/sessions/{sid}/investigator/investigator-1/action",
+            headers={"X-CoC-Action-Receipt": "1"}, data=fields | {"action_text": "已在另一标签页提交的行动。"},
+            follow_redirects=False).status_code == 201
+    before = service.snapshot_session(sid)
+    response = client.post(f"/app/sessions/{sid}/investigator/investigator-1/action",
+        headers={"X-CoC-Action-Receipt": "1"}, data=fields | {"action_text": "不应从旧表单执行的重复或失效意图。"},
+        follow_redirects=False)
+    assert response.status_code == 409
+    assert service.snapshot_session(sid) == before
 
 
 @pytest.mark.parametrize("players", [1, 2, 3, 4])
