@@ -98,6 +98,10 @@ from coc_runner.domain.investigator_location import (
 )
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
+from coc_runner.api.web_combat_start import (
+    COMBAT_START_SELECTION_SCRIPT, combat_start_selection, read_combat_start_form,
+    render_combat_start_selection,
+)
 from coc_runner.api.web_npc_health import render_keeper_npc_health
 from coc_runner.api.web_npc_profile_revision import (
     npc_profile_href, profile_request, read_profile_form, render_keeper_npc_profile,
@@ -18346,7 +18350,7 @@ def _render_keeper_combat_controls(
     if current_status != SessionStatus.ACTIVE.value:
         return """
           <article class="list-card">
-            <h3>Combat Control</h3>
+            <h3>战斗顺序 / Combat Control</h3>
             <p>只有进行中的会话才能开始或推进战斗顺序。先在上方 lifecycle 区把会话切到 active。</p>
           </article>
         """
@@ -18359,10 +18363,12 @@ def _render_keeper_combat_controls(
             and str(((snapshot.get("investigator_scenes") or {}).get(participant["actor_id"])
                      or snapshot.get("current_scene") or {}).get("scene_id") or "") == current_scene_id
         )
-        npc_options = "".join(
-            f'<option value="{escape(npc_id, quote=True)}">{escape(name)}（已公开且在场）</option>'
-            for npc_id, name in combat_npc_candidates
-        )
+        local_participants = [
+            (str(person["actor_id"]), str(person.get("display_name") or person["actor_id"]))
+            for person in participants if person.get("actor_id")
+            and str(((snapshot.get("investigator_scenes") or {}).get(person["actor_id"])
+                or snapshot.get("current_scene") or {}).get("scene_id") or "") == current_scene_id
+        ]
         previous_result = ""
         if combat_context:
             previous_result = f"""
@@ -18371,26 +18377,15 @@ def _render_keeper_combat_controls(
             """
         return f"""
           <article class="list-card">
-            <h3>Combat Control</h3>
+            <h3>战斗顺序 / Combat Control</h3>
             {previous_result}
             <p>{'需要再次进入战斗时，可建立新的行动顺序。' if combat_context else '先公开并登记当前场景中的敌对 NPC，再由 Keeper 把它加入行动顺序。'}</p>
             <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_COMBAT_SHEET_REFERENCE)}。行动顺序按 DEX 排列，技能、HP、伤害加值和 NPC 防御值均来自已登记资料。</p>
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/start">
               <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-              <label>
-                加入战斗的 NPC（可选）
-                <select name="npc_actor_id">
-                  <option value="">本次不加入 NPC</option>
-                  {npc_options}
-                </select>
-              </label>
+              {render_combat_start_selection(combat_npc_candidates, local_participants)}
               {'<p class="meta-line">当前没有已公开、在场且具备战斗资料的 NPC。<a href="#keeper-npc-state-control">先核对 NPC 状态与战斗资料</a>；可为原人物补齐，不必重复登记。</p>' if not combat_npc_candidates else ''}
-              <label>
-                所选 NPC 当前距离（英尺）
-                <input type="number" name="npc_distance_feet" min="0" max="12000" value="30" />
-              </label>
-              <p class="helper">这个初始距离会应用到本次行动顺序中的每位调查员；开战后可按“调查员 ↔ NPC”逐对修正。未选择 NPC 时忽略。</p>
               <label>
                 起始行动者（可选）
                 <select name="starting_actor_id">
@@ -18400,6 +18395,7 @@ def _render_keeper_combat_controls(
               </label>
               <button class="button-button secondary" type="submit">开始战斗顺序</button>
             </form>
+            {COMBAT_START_SELECTION_SCRIPT}
           </article>
         """
     turn_order = [
@@ -24585,13 +24581,19 @@ def _render_investigator_supervised_combat_controls(
                 for npc in (view.get("canonical_projection") or {}).get("npcs") or []
                 if isinstance(npc, dict)
             }
-            target_options = "".join(
-                f'<option value="{escape(npc_id, quote=True)}">{escape(str(npc.get("name") or npc_id))} · {escape(_npc_combat_status_label(npc.get("combat_status")))}</option>'
+            melee_target_entries = [
+                (str(npc_id), npc)
                 for npc_id in combat.get("selected_npc_ids") or []
                 if (npc := canonical_npcs.get(str(npc_id)))
                 and npc.get("present_in_scene")
                 and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
+            ]
+            target_options = "".join(
+                f'<option value="{escape(npc_id, quote=True)}">{escape(str(npc.get("name") or npc_id))} · {escape(_npc_combat_status_label(npc.get("combat_status")))}</option>'
+                for npc_id, npc in melee_target_entries
             )
+            if len(melee_target_entries) > 1:
+                target_options = '<option value="" selected>请选择本次目标</option>' + target_options
             ranged_target_entries: list[tuple[str, dict[str, Any], int]] = []
             for npc_id_value in combat.get("selected_npc_ids") or []:
                 npc_id = str(npc_id_value)
@@ -24617,6 +24619,8 @@ def _render_investigator_supervised_combat_controls(
                 f'</option>'
                 for npc_id, npc, distance in ranged_target_entries
             )
+            if len(ranged_target_entries) > 1:
+                ranged_target_options = '<option value="" selected>请选择本次目标</option>' + ranged_target_options
             firearm_attack_controls: list[str] = []
             aim_controls: list[str] = []
             weapon_status_items: list[str] = []
@@ -33377,16 +33381,15 @@ async def web_app_keeper_combat_start(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
     try:
+        form = await read_combat_start_form(request)
         session, _, _, _ = service.get_keeper_workspace(session_id)
         _guard_fog_harbor_demo_write(
             request=request,
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        npc_actor_id = _normalize_form_text(form.get("npc_actor_id"))
-        raw_npc_distance = _normalize_form_text(form.get("npc_distance_feet"))
+        npc_actor_ids, pair_distances, legacy_distances = combat_start_selection(form, session)
         response = service.start_combat_context(
             session_id,
             StartCombatContextRequest(
@@ -33394,12 +33397,9 @@ async def web_app_keeper_combat_start(
                 starting_actor_id=(
                     _normalize_form_text(form.get("starting_actor_id")) or None
                 ),
-                npc_actor_ids=[npc_actor_id] if npc_actor_id else [],
-                npc_distance_feet=(
-                    {npc_actor_id: int(raw_npc_distance)}
-                    if npc_actor_id and raw_npc_distance is not None
-                    else {}
-                ),
+                npc_actor_ids=npc_actor_ids,
+                participant_npc_distance_feet=pair_distances,
+                npc_distance_feet=legacy_distances,
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),
