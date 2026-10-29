@@ -15,6 +15,8 @@ def npc_dialogue_witnesses(
     actor = next((actor for actor in session.participants if actor.actor_id == source.actor_id), None)
     if actor is None or actor.kind != ParticipantKind.HUMAN:
         raise ValueError("只能回应真人调查员的待裁定声明。")
+    if not npc_id.strip():
+        raise ValueError("请选择实际回应的人物；回答尚未保存。")
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     if runtime is None or npc_id not in {npc.npc_id for npc in session.scenario.npcs}:
         raise ValueError("当前案件没有这个 NPC；前案人物需先带回。")

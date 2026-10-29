@@ -153,6 +153,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
     cards: list[str] = []
     for source in batch.source_actions:
         options: list[str] = []
+        eligible_npc_ids: set[str] = set()
         referenced_npc = (source.structured_action.get("npc_conversation_reference") or {}).get("npc_id")
         for npc in session.scenario.npcs:
             try:
@@ -160,9 +161,12 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
             except ValueError:
                 continue
             label = f'{npc.name}（听众：{"、".join(names[actor] for actor in witnesses)}）'
+            eligible_npc_ids.add(npc.npc_id)
             options.append(f'<option value="{escape(npc.npc_id, quote=True)}" {"selected" if npc.npc_id == referenced_npc else ""}>{escape(label)}</option>')
         if not options:
             continue
+        if referenced_npc not in eligible_npc_ids and (len(options) > 1 or referenced_npc is not None):
+            options.insert(0, '<option value="" selected>请选择实际回应的人物</option>')
         if source.action_id in batch.pending_draft_source_ids:
             response_form = '<p class="helper">这条声明已有待审 AI 草稿；请先审阅或退回草稿。</p>'
         else:
@@ -188,6 +192,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
     return (
         '<section id="keeper-npc-dialogue"><h4>回应待裁定的 NPC 提问</h4>'
         '<p class="helper">只在这条声明确实是在与 NPC 交谈时使用。回答与新证言一次保存，玩家可继续追问；不自动揭示线索或改变态度。'
+        '有多人可回应或原说话者不在场时，请明确选择实际回应者；不会按列表顺序或台词文字自动代选。'
         '听众取提问原范围与当前在场知情者的交集。已有检定结果不改写，未完成的检定须先处理。</p>'
         f'<div class="card-list">{"".join(cards)}</div></section>'
     )
