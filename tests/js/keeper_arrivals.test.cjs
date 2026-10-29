@@ -14,7 +14,10 @@ class Element {
   }
   scrollIntoView() {}
 }
-class Form extends Element { constructor() { super(); this.method = 'post'; } }
+class Form extends Element {
+  constructor() { super(); this.method = 'post'; }
+  getAttribute(name) { return name === 'method' ? 'post' : null; }
+}
 const nodes = Object.fromEntries(['keeper-arrivals', 'keeper-arrivals-status', 'keeper-arrivals-check',
   'keeper-arrivals-pause', 'keeper-arrivals-items', 'keeper-arrivals-count', 'keeper-arrivals-waiting'].map(id=>[id,new Element()]));
 nodes['keeper-arrivals'].dataset = {session: 's1', keeper: 'k1', version: '1'};
@@ -129,6 +132,14 @@ if(scenario==='completed') {
 } else if(scenario==='single_flight') {
   deferred=true;await check();await check();assert.equal(calls,1);release();
   for(let i=0;i<30;i++) await Promise.resolve();assert.equal(calls,1);
+} else if(scenario==='treatment_method_field') {
+  form.method = new Element(); form.method.value = 'first_aid';
+  const post=submitEvent();await document.fire('submit',post);assert(!post.defaultPrevented);
+  const leave=submitEvent();await window.fire('beforeunload',leave);assert(!leave.defaultPrevented);
+  await window.fire('pageshow',{persisted:true});
+  await check();
+  const stale=submitEvent();await document.fire('submit',stale);assert(stale.defaultPrevented);
+  assert(status().includes('本页已过期'));assert.equal(text.value,'未提交的私密裁定');
 } else if(scenario==='dirty_navigation') {
   let event=submitEvent();await window.fire('beforeunload',event);assert(event.defaultPrevented);
   const post=submitEvent();post.defaultPrevented=true;await document.fire('submit',post);

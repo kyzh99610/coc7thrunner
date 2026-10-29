@@ -272,7 +272,9 @@ KEEPER_ARRIVALS_SCRIPT = r"""
     else { remaining = 720; failures = 0; poll(); }
   });
   document.addEventListener("submit", event => {
-    if (!(event.target instanceof HTMLFormElement) || event.target.method.toLowerCase() !== "post") return;
+    // A treatment field named "method" shadows HTMLFormElement.method.
+    if (!(event.target instanceof HTMLFormElement) ||
+        (event.target.getAttribute("method") || "get").toLowerCase() !== "post") return;
     if (stale || closed) {
       event.preventDefault(); event.stopImmediatePropagation();
       status.textContent = "未提交：本页已过期或角色已失效。请在新页核对最新事项；本页文字没有丢失。";
