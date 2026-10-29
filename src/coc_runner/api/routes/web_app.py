@@ -75,6 +75,9 @@ from coc_runner.api.web_investigator_live import (
     investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
 )
+from coc_runner.api.web_investigator_action_submit import (
+    INVESTIGATOR_ACTION_SUBMIT_SCRIPT, render_action_submit_feedback,
+)
 from coc_runner.api.web_keeper_review_copy import (
     KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
 )
@@ -25295,7 +25298,7 @@ def _render_investigator_free_action_form(
     if block_reason:
         return f'<p class="empty">{escape(block_reason)}</p>'
     return f"""
-      <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack">
+      <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack" data-preserve-action-submit>
         <input type="hidden" name="keep_action_draft" value="true" />
         <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
         {
@@ -25320,6 +25323,7 @@ def _render_investigator_free_action_form(
         </label>
         <p class="helper">私密声明及相应检定不会展示给同伴；结果仍由 Keeper 明确裁定。</p>
         <button class="button-button" type="submit">提交行动给 Keeper</button>
+        {render_action_submit_feedback(session_id, viewer_id)}
         <p class="helper">未勾选私密且未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
@@ -26484,7 +26488,7 @@ def _render_investigator_workspace_page(
             active_viewer_id=viewer_id,
         ),
         body_html=render_investigator_live_controls(session_id, viewer_id) + body,
-        page_script=INVESTIGATOR_LIVE_SCRIPT,
+        page_script=INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT,
     )
 
 
@@ -31978,6 +31982,11 @@ async def web_app_investigator_action(
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
         )
+        if request.headers.get("x-coc-action-receipt") == "1":
+            return JSONResponse({
+                "saved": True, "session_id": session_id, "viewer_id": viewer_id,
+                "receipt_action_id": response.authoritative_action.action_id,
+            }, status_code=201, headers={"Cache-Control": "no-store"})
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="action-submitted", fragment="investigator-turn-status",
