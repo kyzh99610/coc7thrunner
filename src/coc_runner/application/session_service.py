@@ -25527,6 +25527,13 @@ class SessionService:
                 current_time=current_time, manifestation=request.manifestation, reason=request.reason,
                 temporary_hours=request.temporary_hours, game_day_confirmed=request.game_day_confirmed,
             )
+            # The explicit condition ruling also resolves this shock's reminder.
+            # Do not create a second, independently timed manifestation for it.
+            if prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}:
+                self._transition_keeper_prompt(
+                    prompt, status=KeeperPromptStatus.COMPLETED,
+                    current_time=current_time, language=language,
+                )
         else:
             if previous is None:
                 raise ValueError("尚未确认疯狂状态，不能结束发作或宣布康复。")
@@ -30981,6 +30988,11 @@ class SessionService:
                 self._message("keeper_prompt_aftermath_fields_unsupported", language)
             )
         if prompt.category == "san_aftermath":
+            if prompt.status in {KeeperPromptStatus.COMPLETED, KeeperPromptStatus.DISMISSED} and (
+                aftermath_label is not None and aftermath_label.strip() != prompt.aftermath_label
+                or duration_rounds is not None and duration_rounds != prompt.duration_rounds
+            ):
+                raise ValueError(self._message("keeper_prompt_terminal", language, prompt_id=prompt.prompt_id))
             if aftermath_label is not None:
                 prompt.aftermath_label = aftermath_label.strip()
                 prompt.updated_at = current_time

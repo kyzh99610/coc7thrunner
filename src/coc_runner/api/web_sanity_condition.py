@@ -66,6 +66,7 @@ def render_keeper_sanity_conditions(*, snapshot: dict[str, Any]) -> str:
                 for kind in kinds:
                     fields = (
                         f'<p>来源：{escape(str(prompt.san_source_label))}；实际损失 {prompt.san_loss_applied}。</p>'
+                        '<p class="helper">确认后同时结束这条冲击的待裁定提醒，不会另外添加一份按回合计时的表现；结束提醒不代表康复。</p>'
                         f'<input type="hidden" name="source_prompt_id" value="{escape(prompt.prompt_id, quote=True)}" />'
                         f'<input type="hidden" name="kind" value="{kind}" />'
                         '<label>Keeper 确认的本次表现<input name="manifestation" maxlength="300" required /></label>'

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import deepcopy
+import re
 from threading import Barrier
 from typing import Any
 
@@ -62,10 +64,21 @@ def test_private_confirmation_has_bound_source_no_other_changes_and_restart(clie
     after = _snapshot(client, sid)
     condition = after["character_states"][actors[0]]["sanity_condition"]
     assert condition["kind"] == kind and condition["source_action_id"] == prompt["source_action_id"]
+    resolved_prompt = next(p for p in after["progress_state"]["queued_kp_prompts"]
+                           if p["prompt_id"] == prompt["prompt_id"])
+    assert resolved_prompt["status"] == "completed"
+    assert resolved_prompt["completed_at"] == condition["confirmed_at"]
+    assert resolved_prompt["aftermath_label"] is None
+    assert resolved_prompt["duration_rounds"] is None
     action = after["authoritative_actions"][-1]
     assert action["visible_to"] == [actors[0]] and action["visibility_scope"] == "investigator_private"
     assert action["structured_action"]["automatic_retirement"] is False
-    assert after["progress_state"] == before["progress_state"]
+    expected_progress = deepcopy(before["progress_state"])
+    expected_prompt = next(p for p in expected_progress["queued_kp_prompts"]
+                           if p["prompt_id"] == prompt["prompt_id"])
+    expected_prompt.update(status="completed", completed_at=after["updated_at"],
+                           updated_at=after["updated_at"])
+    assert after["progress_state"] == expected_progress
     for actor in actors:
         sheet = dict(after["character_states"][actor])
         if actor == actors[0]:
@@ -74,6 +87,11 @@ def test_private_confirmation_has_bound_source_no_other_changes_and_restart(clie
         assert sheet == before["character_states"][actor]
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
     assert "只对本人显示的镜面恐惧" in owner
+    if kind == "temporary":
+        int_panel = re.search(r'<section id="investigator-san-int".*?</section>', owner, re.DOTALL)
+        assert int_panel is not None
+        assert "INT 成功：本次理智后续已由 Keeper 裁定" in int_panel.group()
+        assert "临时疯狂待人工裁定" not in int_panel.group()
     for peer in actors[1:]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=peer, viewer_role=ViewerRole.INVESTIGATOR)
         assert condition["condition_id"] not in view.model_dump_json()
@@ -112,14 +130,92 @@ def test_condition_transitions_never_execute_clue_triggers_or_progress_beats(
                         recovery_basis="elapsed_duration" if operation == "recover" else None,
                         elapsed_hours=7)
         after = _snapshot(client, sid)
-        for key in ("scenario", "canonical_state", "progress_state", "behavior_memory",
+        for key in ("scenario", "behavior_memory",
                     "draft_actions", "reviewed_actions"):
             assert after[key] == before[key], key
+        expected_canonical = deepcopy(before["canonical_state"])
+        if operation == "confirm":
+            # This existing projection counts active reminders, not story pressure.
+            expected_canonical["threat_clock_state"]["pressure_level"] -= 1
+        assert after["canonical_state"] == expected_canonical
+        expected_progress = deepcopy(before["progress_state"])
+        if operation == "confirm":
+            target = next(p for p in expected_progress["queued_kp_prompts"]
+                          if p["prompt_id"] == prompt["prompt_id"])
+            target.update(status="completed", completed_at=after["updated_at"],
+                          updated_at=after["updated_at"])
+        assert after["progress_state"] == expected_progress
         action = after["authoritative_actions"][-1]
         assert action["applied_effects"] == []
         assert action["applied_beat_transitions"] == []
         assert action["execution_summary"] is None
         assert len(after["timeline"]) == len(before["timeline"]) + 1
+
+
+@pytest.mark.parametrize("acknowledged", [False, True])
+def test_confirmation_completes_only_its_prompt_without_duplicate_aftermath(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, acknowledged: bool,
+) -> None:
+    from coc_runner.domain.models import KeeperPromptStatus, UpdateKeeperPromptRequest
+
+    sid, keeper, actors, prompt = _setup(client, monkeypatch)
+    peer_prompt = _queue(client, monkeypatch, sid, keeper, actors[1], loss=3)
+    service = client.app.state.session_service
+    if acknowledged:
+        service.update_keeper_prompt_status(sid, prompt["prompt_id"], UpdateKeeperPromptRequest(
+            operator_id=keeper, expected_state_version=_snapshot(client, sid)["state_version"],
+            status=KeeperPromptStatus.ACKNOWLEDGED, add_notes=["已核对，等待玩家确认表现"],
+        ))
+    before = _snapshot(client, sid)
+    original = next(p for p in before["progress_state"]["queued_kp_prompts"]
+                    if p["prompt_id"] == prompt["prompt_id"])
+    _confirm(client, sid, keeper, actors[0], prompt)
+    after = _snapshot(client, sid)
+    resolved = next(p for p in after["progress_state"]["queued_kp_prompts"]
+                    if p["prompt_id"] == prompt["prompt_id"])
+    assert resolved == {**original, "status": "completed", "updated_at": after["updated_at"],
+                        "completed_at": after["updated_at"]}
+    assert [p for p in after["progress_state"]["queued_kp_prompts"] if p != resolved] == [
+        p for p in before["progress_state"]["queued_kp_prompts"] if p != original
+    ]
+    assert after["character_states"][actors[0]]["temporary_conditions"] == []
+    html = client.get(f"/app/sessions/{sid}/keeper").text
+    aftermath = re.search(r'<section id="keeper-san-aftermath".*?</section>', html, re.DOTALL)
+    assert aftermath is not None
+    assert "待裁定 1" in aftermath.group()
+    assert f'/{prompt["prompt_id"]}/resolve"' not in aftermath.group()
+    assert f'/{peer_prompt["prompt_id"]}/resolve"' in aftermath.group()
+    conditions = re.search(r'<section id="keeper-sanity-conditions".*?</section>', html, re.DOTALL)
+    assert conditions is not None and "只对本人显示的镜面恐惧" in conditions.group()
+    assert _snapshot(client, sid) == after
+
+    # Neither an old suggestion nor fresh, forged duration can create another state.
+    for version in (before["state_version"], after["state_version"]):
+        response = client.post(f"/app/sessions/{sid}/keeper/san-aftermath/{prompt['prompt_id']}/resolve",
+            data={"operator_id": keeper, "expected_state_version": version,
+                  "aftermath_label": "不应重复添加的表现", "duration_rounds": 3}, follow_redirects=False)
+        assert "demo_error=" in response.headers["location"]
+        assert _snapshot(client, sid) == after
+    with TestClient(create_app(client.app.state.settings)) as restarted:
+        assert _snapshot(restarted, sid) == after
+
+
+def test_confirming_after_a_short_manifestation_preserves_its_original_receipt(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.test_supervised_san_aftermath_workflow import _resolve
+
+    sid, keeper, actors, prompt = _setup(client, monkeypatch)
+    response = _resolve(client, sid, keeper, prompt["prompt_id"])
+    assert "demo_result=san-aftermath-resolved" in response.headers["location"]
+    before = _snapshot(client, sid)
+    _confirm(client, sid, keeper, actors[0], prompt)
+    after = _snapshot(client, sid)
+    assert after["progress_state"] == before["progress_state"]
+    assert after["character_states"][actors[0]]["temporary_conditions"] == (
+        before["character_states"][actors[0]]["temporary_conditions"]
+    )
+    assert after["authoritative_actions"][:-1] == before["authoritative_actions"]
 
 
 def test_npc_conversation_remains_available_with_sanity_condition_support(client: TestClient) -> None:
@@ -319,17 +415,15 @@ def test_failed_save_never_leaves_partially_applied_condition(client: TestClient
 
 def test_condition_survives_module_completion_follow_up_and_new_app(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.test_keeper_supervised_follow_up_session import _create_source, _follow_up_payload, _resolve_source, KEEPER_ID
-    from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest, KeeperPromptStatus, UpdateKeeperPromptRequest
+    from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest
     sid = _create_source(client, include_ai=False)
     keeper, actor = KEEPER_ID, "investigator-1"
     prompt = _queue(client, monkeypatch, sid, keeper, actor, loss=12)
     _confirm(client, sid, keeper, actor, prompt, "indefinite")
     _transition(client, sid, keeper, actor, operation="finish_bout")
     service = client.app.state.session_service
-    service.update_keeper_prompt_status(sid, prompt["prompt_id"], UpdateKeeperPromptRequest(
-        operator_id=keeper, expected_state_version=_snapshot(client, sid)["state_version"],
-        status=KeeperPromptStatus.DISMISSED,
-    ))
+    assert next(p for p in _snapshot(client, sid)["progress_state"]["queued_kp_prompts"]
+                if p["prompt_id"] == prompt["prompt_id"])["status"] == "completed"
     condition = _snapshot(client, sid)["character_states"][actor]["sanity_condition"]
     source = _resolve_source(client, sid)
     response = client.post(f"/sessions/{sid}/keeper/follow-up", json=_follow_up_payload(source))

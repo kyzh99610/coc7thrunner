@@ -4,13 +4,29 @@ from html import escape
 from typing import Any
 
 from coc_runner.domain.san_int import SAN_INT_RECEIPT_TYPE
+from coc_runner.domain.sanity_condition import SANITY_CONDITION_RECEIPT
 
 
-def render_san_int_result(payload: dict[str, Any]) -> str:
+def _has_keeper_ruling(payload: dict[str, Any], actions: list[dict[str, Any]]) -> bool:
+    source_id = payload.get("source_san_receipt_action_id")
+    actor_id = payload.get("target_actor_id")
+    return bool(source_id and actor_id) and any(
+        action.get("source_type") == "manual_operator" and action.get("actor_type") == "keeper"
+        and (record := action.get("structured_action", {})).get("type") == SANITY_CONDITION_RECEIPT
+        and record.get("operation") == "confirm" and record.get("keeper_confirmed") is True
+        and record.get("source_san_receipt_action_id") == source_id
+        and record.get("target_actor_id") == actor_id
+        for action in actions
+    )
+
+
+def render_san_int_result(payload: dict[str, Any], *, reviewed: bool = False) -> str:
     verdict = (
         "INT 成功：临时疯狂待人工裁定"
         if payload.get("int_success") else "INT 失败：此次未触发临时疯狂"
     )
+    if reviewed:
+        verdict = ("INT 成功" if payload.get("int_success") else "INT 失败") + "：本次理智后续已由 Keeper 裁定"
     return (
         f'<p class="feedback-panel"><strong>{verdict}</strong><br />'
         f'骰点 {escape(str(payload.get("roll_total")))} / 智力 {escape(str(payload.get("intelligence")))}。'
@@ -49,7 +65,7 @@ def render_keeper_san_int(
                     if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE
                     and a["structured_action"].get("san_aftermath_prompt_id") == prompt["prompt_id"]), None)
     if receipt:
-        return render_san_int_result(receipt)
+        return render_san_int_result(receipt, reviewed=_has_keeper_ruling(receipt, actions))
     if condition and condition.get("phase") != "recovered":
         return '<p class="helper">已有未康复的疯狂状态，请在“疯狂状态与康复”核对复发，不做新的临时疯狂 INT 检定。</p>'
     if int(prompt.get("san_current_sanity") or 0) <= 0:
@@ -76,10 +92,11 @@ def render_investigator_san_int(*, session_id: str, actor_id: str, view: dict[st
         )
         cards.append(f'<article class="list-card"><h4>{escape(item["source_label"])}</h4>'
                      f'<p>本次已损失 SAN {int(item["loss_applied"])}。</p>{form}</article>')
-    receipts = [a["structured_action"] for a in view.get("visible_authoritative_actions") or []
+    actions = view.get("visible_authoritative_actions") or []
+    receipts = [a["structured_action"] for a in actions
                 if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE
                 and a["structured_action"].get("target_actor_id") == actor_id]
-    cards.extend(render_san_int_result(item) for item in receipts[-5:])
+    cards.extend(render_san_int_result(item, reviewed=_has_keeper_ruling(item, actions)) for item in receipts[-5:])
     if not cards:
         return ""
     return '<section id="investigator-san-int"><h4>理智冲击后的智力检定</h4>' + "".join(cards) + '</section>'

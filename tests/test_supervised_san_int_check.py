@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import deepcopy
 from threading import Barrier
 from typing import Any
 
@@ -21,6 +22,38 @@ from tests.test_supervised_san_check_workflow import (
     _create_active_session, _perform_prompt, _request_san_check, _session, _snapshot, _use_fixed_san_roll,
 )
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+
+
+def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed() -> None:
+    from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
+    from coc_runner.domain.sanity_condition import SANITY_CONDITION_RECEIPT
+
+    payload = {"type": SAN_INT_RECEIPT_TYPE, "san_aftermath_prompt_id": "shock-prompt",
+               "source_san_receipt_action_id": "san-receipt", "target_actor_id": "investigator-1",
+               "int_success": True, "roll_total": 8, "intelligence": 70}
+    ruling = {"source_type": "manual_operator", "actor_type": "keeper", "structured_action": {
+        "type": SANITY_CONDITION_RECEIPT, "operation": "confirm", "keeper_confirmed": True,
+        "source_san_receipt_action_id": "san-receipt", "target_actor_id": "investigator-1",
+    }}
+    variants = [ruling]
+    for field, value in [("source_san_receipt_action_id", "other-shock"),
+                         ("target_actor_id", "investigator-2"), ("operation", "recover"),
+                         ("keeper_confirmed", False)]:
+        forged = deepcopy(ruling)
+        forged["structured_action"][field] = value
+        variants.append(forged)
+    variants += [{**ruling, "source_type": "ai_reviewed"}, {**ruling, "actor_type": "investigator"}]
+    for index, action in enumerate(variants):
+        actions = [{"structured_action": payload}, action]
+        investigator = render_investigator_san_int(session_id="session-1", actor_id="investigator-1",
+            view={"visible_authoritative_actions": actions})
+        keeper = render_keeper_san_int(session_id="session-1", operator_id="keeper-1", state_version=4,
+            prompt={"prompt_id": "shock-prompt", "san_loss_applied": 5},
+            session_status="active", actions=actions)
+        for html in (investigator, keeper):
+            assert ("本次理智后续已由 Keeper 裁定" in html) is (index == 0)
+            assert ("临时疯狂待人工裁定" in html) is (index != 0)
+            assert "骰点 8 / 智力 70" in html
 
 
 def _queue(
