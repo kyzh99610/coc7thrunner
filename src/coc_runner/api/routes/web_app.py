@@ -101,6 +101,7 @@ from coc_runner.domain.investigator_location import (
 )
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
+from coc_runner.api.web_ordinary_check_feedback import ordinary_check_failure_detail
 from coc_runner.api.web_combat_start import (
     COMBAT_START_SELECTION_SCRIPT, combat_start_selection, read_combat_start_form,
     render_combat_start_selection,
@@ -36707,7 +36708,7 @@ async def web_app_keeper_check_prompt(
         return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
-            detail={"message": "检定请求未保存：请刷新并确认角色、行动与参数。"}, status_code=_exception_status_code(exc))
+            detail=ordinary_check_failure_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/keeper/check-prompts/{prompt_id}/cancel", response_class=HTMLResponse)
@@ -36723,7 +36724,7 @@ async def web_app_keeper_check_prompt_cancel(
         return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="check-cancelled", fragment="keeper-check-requests")
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
-            detail={"message": "检定请求未取消：请刷新确认当前状态。"}, status_code=_exception_status_code(exc))
+            detail=ordinary_check_failure_detail(exc, cancelling=True), status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/requested-check", response_class=HTMLResponse)
