@@ -298,11 +298,11 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.cellar_entry", "status": "completed"},
                 }),
-                complete_conditions=BeatCondition.model_validate({"all_of": [
-                    {"clue_discovered": {"clue_id": "clue.office_ledger"}},
-                    {"clue_discovered": {"clue_id": "clue.cellar_sigil"}},
-                    {"clue_discovered": {"clue_id": "clue.guesthouse_voice_trace"}},
-                ]}),
+                complete_conditions=BeatCondition(all_of=[
+                    _verified_investigation_lead("clue.office_ledger"),
+                    _verified_investigation_lead("clue.cellar_sigil"),
+                    _verified_investigation_lead("clue.guesthouse_voice_trace"),
+                ]),
                 consequences=[BeatConsequence(mark_scene_objectives_complete=[
                     MarkSceneObjectiveCompleteConsequence(
                         objective_id="objective.guesthouse.verify_response",
@@ -615,12 +615,10 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.archive_inspect_stairs", "status": "completed"}
                 }),
-                complete_conditions=BeatCondition.model_validate({
-                    "all_of": [
-                        {"clue_discovered": {"clue_id": "clue.archive_duplicate_register"}},
-                        {"clue_discovered": {"clue_id": "clue.archive_repair_tag"}},
-                    ]
-                }),
+                complete_conditions=BeatCondition(all_of=[
+                    _verified_investigation_lead("clue.archive_duplicate_register"),
+                    _verified_investigation_lead("clue.archive_repair_tag"),
+                ]),
                 consequences=[BeatConsequence(mark_scene_objectives_complete=[
                     MarkSceneObjectiveCompleteConsequence(
                         objective_id="objective.archive.compare_originals", scene_id="scene.archive_storage",
@@ -887,11 +885,11 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.clinic_inspect_records", "status": "completed"}
                 }),
-                complete_conditions=BeatCondition.model_validate({"all_of": [
-                    {"clue_discovered": {"clue_id": "clue.clinic_transfer_ledger"}},
-                    {"clue_discovered": {"clue_id": "clue.clinic_power_work_order"}},
-                    {"clue_discovered": {"clue_id": "clue.clinic_handover_receipt"}},
-                ]}),
+                complete_conditions=BeatCondition(all_of=[
+                    _verified_investigation_lead("clue.clinic_transfer_ledger"),
+                    _verified_investigation_lead("clue.clinic_power_work_order"),
+                    _verified_investigation_lead("clue.clinic_handover_receipt"),
+                ]),
                 consequences=[BeatConsequence(mark_scene_objectives_complete=[
                     MarkSceneObjectiveCompleteConsequence(
                         objective_id="objective.clinic.crosscheck_custody", scene_id="scene.clinic_observation",
@@ -965,7 +963,7 @@ def blackout_clinic_payload() -> dict[str, Any]:
     return build_blackout_clinic_scenario().model_dump(mode="json")
 
 
-def _verified_fog_harbor_lead(*clue_ids: str) -> BeatCondition:
+def _verified_investigation_lead(*clue_ids: str) -> BeatCondition:
     # Partial hints leave investigation open without proving later plot facts.
     return BeatCondition(any_of=[
         BeatCondition(clue_state=ClueStateCondition(clue_id=clue_id, state=state))
@@ -1213,7 +1211,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 beat_id="beat.fog_harbor_arrival",
                 title="雾中抵达",
                 start_unlocked=True,
-                complete_conditions=_verified_fog_harbor_lead(
+                complete_conditions=_verified_investigation_lead(
                     "clue.fog_harbor_footprints", "clue.fog_harbor_unsent_message",
                 ),
                 consequences=[
@@ -1240,7 +1238,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_unsent_message"),
+                complete_conditions=_verified_investigation_lead("clue.fog_harbor_unsent_message"),
                 consequences=[
                     BeatConsequence(
                         npc_attitude_updates=[
@@ -1271,7 +1269,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_missing_ledger_page"),
+                complete_conditions=_verified_investigation_lead("clue.fog_harbor_missing_ledger_page"),
                 consequences=[
                     BeatConsequence(
                         reveal_scenes=[
@@ -1299,7 +1297,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_tide_mechanism"),
+                complete_conditions=_verified_investigation_lead("clue.fog_harbor_tide_mechanism"),
                 consequences=[
                     BeatConsequence(
                         reveal_scenes=[{"scene_id": "scene.fog_harbor_tide_cave"}],
@@ -1325,7 +1323,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_cave_signal"),
+                complete_conditions=_verified_investigation_lead("clue.fog_harbor_cave_signal"),
                 consequences=[
                     BeatConsequence(
                         mark_scene_objectives_complete=[
@@ -1349,7 +1347,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_smuggling_manifest"),
+                complete_conditions=_verified_investigation_lead("clue.fog_harbor_smuggling_manifest"),
                 consequences=[
                     BeatConsequence(
                         mark_scene_objectives_complete=[
