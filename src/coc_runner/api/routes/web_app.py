@@ -20797,6 +20797,23 @@ def _render_keeper_first_turn_human_surface(
     """
 
 
+def _render_keeper_campaign_reference(snapshot: dict[str, Any], *, expanded: bool = False) -> str:
+    content = "".join((
+        _render_keeper_campaign_memory(snapshot),
+        _render_keeper_campaign_world_memory(snapshot),
+        _render_keeper_campaign_npc_reentry(snapshot),
+        _render_keeper_campaign_thread_continuation(snapshot),
+    ))
+    if not content:
+        return ""
+    return render_keeper_tool_group(
+        "campaign-history", "前案与跨场交接",
+        "需要回顾时展开，按调查员核对案件记忆、世界交接与未解事项；不会自动沿用前案结果。",
+        f'<div style="grid-column:1/-1">{content}</div>',
+        expanded=expanded,
+    )
+
+
 def _render_keeper_campaign_memory(snapshot: dict[str, Any]) -> str:
     participants = [
         participant
@@ -20827,14 +20844,14 @@ def _render_keeper_campaign_memory(snapshot: dict[str, Any]) -> str:
         )
         actor_cards.append(
             f"""
-            <article class="list-card keeper-case-memory-actor">
-              <div class="list-head">
-                <h3>{escape(display_name)} 的案件记忆</h3>
+            <details class="list-card keeper-case-memory-actor">
+              <summary>
+                <strong>{escape(display_name)} 的案件记忆</strong>
                 <span class="tag">{escape(str(len(history)))} 场</span>
-              </div>
+              </summary>
               <div class="card-list">{_render_case_memory_cards(history, limit=5, include_source_recap_link=True)}</div>
               <a class="button-link ghost" href="/app/sessions/{quote(str(snapshot['session_id']), safe='')}/keeper/case-history?{urlencode({'actor_id': actor_id})}">查看全部往期案件（{len(history)} 场）</a>
-            </article>
+            </details>
             """
         )
     if not actor_cards:
@@ -21652,6 +21669,7 @@ def _render_keeper_workspace_page(
     environmental_damage_values: Mapping[str, str] | None = None,
     wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
     npc_conversation_working_copy: NpcConversationWorkingCopy | None = None,
+    campaign_reference_feedback: bool = False,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
     checkpoints: list[dict[str, Any]],
@@ -21883,10 +21901,7 @@ def _render_keeper_workspace_page(
             snapshot=snapshot,
             keeper_view=keeper_view,
         )
-        + _render_keeper_campaign_memory(snapshot)
-        + _render_keeper_campaign_world_memory(snapshot)
-        + _render_keeper_campaign_npc_reentry(snapshot)
-        + _render_keeper_campaign_thread_continuation(snapshot)
+        + _render_keeper_campaign_reference(snapshot, expanded=campaign_reference_feedback)
         + (
             '<details class="surface collapsible-surface">'
             '<summary class="collapsible-summary"><div>'
@@ -27634,6 +27649,7 @@ def _render_app_keeper_from_service(
     environmental_damage_values: Mapping[str, str] | None = None,
     wound_treatment_working_copy: tuple[str, Mapping[str, str]] | None = None,
     npc_conversation_working_copy: NpcConversationWorkingCopy | None = None,
+    campaign_reference_feedback: bool = False,
     local_llm_service: LocalLLMService | None = None,
     notice: str | None = None,
     detail: dict[str, Any] | str | None = None,
@@ -27754,6 +27770,7 @@ def _render_app_keeper_from_service(
         environmental_damage_values=environmental_damage_values,
         wound_treatment_working_copy=wound_treatment_working_copy,
         npc_conversation_working_copy=npc_conversation_working_copy,
+        campaign_reference_feedback=campaign_reference_feedback,
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -35902,6 +35919,7 @@ async def web_app_keeper_recall_campaign_npc(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            campaign_reference_feedback=True,
         )
 
 
@@ -36324,6 +36342,7 @@ async def web_app_keeper_update_npc_state(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+            campaign_reference_feedback=bool(form.get("campaign_memory_source_session_id")),
         )
 
 
@@ -36366,6 +36385,7 @@ async def web_app_keeper_continue_campaign_thread(
                 "kind": "keeper_campaign_thread_continuation",
                 "payload": response.model_dump(mode="json"),
             },
+            campaign_reference_feedback=True,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -36374,6 +36394,7 @@ async def web_app_keeper_continue_campaign_thread(
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+            campaign_reference_feedback=True,
         )
 
 
