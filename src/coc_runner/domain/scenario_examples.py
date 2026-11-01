@@ -966,8 +966,7 @@ def blackout_clinic_payload() -> dict[str, Any]:
 
 
 def _verified_fog_harbor_lead(*clue_ids: str) -> BeatCondition:
-    # Partial hints leave both public investigation routes open, but do not
-    # stand in for a verified clue or the witness's confirmed account.
+    # Partial hints leave investigation open without proving later plot facts.
     return BeatCondition(any_of=[
         BeatCondition(clue_state=ClueStateCondition(clue_id=clue_id, state=state))
         for clue_id in clue_ids
@@ -1272,13 +1271,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=BeatCondition.model_validate(
-                    {
-                        "clue_discovered": {
-                            "clue_id": "clue.fog_harbor_missing_ledger_page"
-                        }
-                    }
-                ),
+                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_missing_ledger_page"),
                 consequences=[
                     BeatConsequence(
                         reveal_scenes=[
@@ -1306,13 +1299,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=BeatCondition.model_validate(
-                    {
-                        "clue_discovered": {
-                            "clue_id": "clue.fog_harbor_tide_mechanism"
-                        }
-                    }
-                ),
+                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_tide_mechanism"),
                 consequences=[
                     BeatConsequence(
                         reveal_scenes=[{"scene_id": "scene.fog_harbor_tide_cave"}],
@@ -1338,13 +1325,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=BeatCondition.model_validate(
-                    {
-                        "clue_discovered": {
-                            "clue_id": "clue.fog_harbor_cave_signal"
-                        }
-                    }
-                ),
+                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_cave_signal"),
                 consequences=[
                     BeatConsequence(
                         mark_scene_objectives_complete=[
@@ -1368,13 +1349,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         }
                     }
                 ),
-                complete_conditions=BeatCondition.model_validate(
-                    {
-                        "clue_discovered": {
-                            "clue_id": "clue.fog_harbor_smuggling_manifest"
-                        }
-                    }
-                ),
+                complete_conditions=_verified_fog_harbor_lead("clue.fog_harbor_smuggling_manifest"),
                 consequences=[
                     BeatConsequence(
                         mark_scene_objectives_complete=[

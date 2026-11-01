@@ -180,6 +180,8 @@ def test_template_update_never_silently_rewrites_existing_archived_scenario(clie
         if scene["scene_id"] in {INN, EXTERIOR}:
             scene["revealed"] = False
     old["beats"][0]["complete_conditions"] = {"clue_discovered": {"clue_id": FOOTPRINTS}}
+    for beat, suffix in zip(old["beats"][2:], ["missing_ledger_page", "tide_mechanism", "cave_signal", "smuggling_manifest"]):
+        beat["complete_conditions"] = {"clue_discovered": {"clue_id": "clue.fog_harbor_" + suffix}}
     started = client.post("/sessions/start", json={
         "keeper_id": "legacy-keeper", "keeper_name": "旧存档主持人", "scenario": old,
         "participants": [make_participant("investigator-1", "旧存档调查员")],
@@ -192,3 +194,70 @@ def test_template_update_never_silently_rewrites_existing_archived_scenario(clie
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         assert _snapshot(restarted, sid) == before
         assert restarted.app.state.session_service.repository.get(sid).scenario.scenes[1].revealed is False
+
+
+@pytest.mark.parametrize("rounds,clue_suffix,beat_suffix,objective_suffix", [
+    (2, "missing_ledger_page", "contradiction", "connect_evidence"),
+    (3, "tide_mechanism", "tower_mechanism", "decode_mechanism"),
+    (4, "cave_signal", "rescue", "rescue_lin"),
+    (5, "smuggling_manifest", "smuggling_evidence", "secure_evidence"),
+])
+def test_partial_later_evidence_requires_actual_follow_up_before_plot_completion(
+    client: TestClient, rounds: int, clue_suffix: str, beat_suffix: str, objective_suffix: str,
+) -> None:
+    from tests.test_keeper_supervised_scenario_resolution import (
+        _create_session as create_resolution, _start_session, _play_round, _confirm_fog_harbor_rescue,
+    )
+
+    sid, keeper, actor = create_resolution(client)
+    _start_session(client, sid, keeper)
+    actions = ["我检查码头潮湿脚印。", "我核对旅店未寄出的短信。", "我检查第三夜账册缺页。",
+               "我检查钟楼铜销、钢索和退潮刻度。", "我抵达潮洞核对三短一长信号。"]
+    for text in actions[:rounds]:
+        _play_round(client, session_id=sid, keeper_id=keeper, investigator_id=actor, action_text=text)
+    if rounds in {3, 4}:
+        moved = client.post(f"/app/sessions/{sid}/keeper/scene-transition", data={
+            "operator_id": keeper, "expected_state_version": _snapshot(client, sid)["state_version"],
+            "target_scene_id": MECHANISM if rounds == 3 else CAVE,
+            "reason": "取得前序证据后明确前往已开放地点核验，不从别处提前领取线索。",
+            "transition_confirmed": "true",
+        }, follow_redirects=False)
+        assert moved.status_code == 303
+    if rounds == 5:
+        _confirm_fog_harbor_rescue(client, session_id=sid, keeper_id=keeper)
+    clue = "clue.fog_harbor_" + clue_suffix
+    beat = "beat.fog_harbor_" + beat_suffix
+    objective = "objective.fog_harbor." + objective_suffix
+    _submit(client, sid, actor, "我先记录仍然模糊的字迹或现象，明确哪些事实尚未得到核验。")
+    assert _resolve(client, sid, keeper, _source(client, sid, actor), clue, outcome="partial_fail_forward").status_code == 303
+    partial = _snapshot(client, sid)
+    objective_text = next(o["text"] for scene in partial["scenario"]["scenes"]
+                          for o in scene["scene_objectives"] if o["objective_id"] == objective)
+    assert next(c for c in partial["scenario"]["clues"] if c["clue_id"] == clue)["status"] == "partially_understood"
+    assert beat not in partial["progress_state"]["completed_beats"]
+    assert objective_text not in partial["progress_state"]["completed_objectives"]
+    if rounds == 4:
+        rejected = client.post(f"/sessions/{sid}/keeper/narration", json={
+            "operator_id": keeper, "expected_state_version": partial["state_version"],
+            "narration_text": "只有模糊求救方向，不能在未核对实际位置时当作完成救援。",
+            "visibility_scope": "public", "narration_confirmed": True,
+            "confirmed_beat_id": beat, "beat_outcome_confirmed": True,
+        })
+        assert rejected.status_code in {400, 409}
+        assert _snapshot(client, sid) == partial
+    # The hint preserves the opportunity: a new, explicitly reviewed source can finish it.
+    _submit(client, sid, actor, "我改用另一条可达路径，请知情人指认原件，并逐项交叉核验先前不清楚的内容。")
+    source = _source(client, sid, actor)
+    before = _snapshot(client, sid)
+    assert _resolve(client, sid, keeper, source, clue, confirmed=False).status_code == 400
+    assert _snapshot(client, sid) == before
+    assert _resolve(client, sid, keeper, source, clue).status_code == 303
+    if rounds == 4:
+        assert beat not in _snapshot(client, sid)["progress_state"]["completed_beats"]
+        _confirm_fog_harbor_rescue(client, session_id=sid, keeper_id=keeper)
+    after = _snapshot(client, sid)
+    assert beat in after["progress_state"]["completed_beats"]
+    assert objective_text in after["progress_state"]["completed_objectives"]
+    for actor_id, character in before["character_states"].items():
+        unchanged = lambda value: {key: item for key, item in value.items() if key not in {"clue_ids", "last_updated_at"}}
+        assert unchanged(after["character_states"][actor_id]) == unchanged(character)

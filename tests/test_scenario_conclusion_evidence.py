@@ -105,33 +105,41 @@ def _assessment(client: TestClient, sid: str, conclusion_id: str = FULL) -> Any:
 
 @pytest.mark.parametrize("status", list(ClueProgressState))
 @pytest.mark.parametrize("fallback_activated", [False, True])
+@pytest.mark.parametrize("beat_completed", [False, True])
 def test_ending_requires_actual_evidence_not_only_fallback_progress(
-    client: TestClient, status: ClueProgressState, fallback_activated: bool,
+    client: TestClient, status: ClueProgressState, fallback_activated: bool, beat_completed: bool,
 ) -> None:
     sid = _play_to_incomplete_evidence(client)
     session = SessionState.model_validate(_snapshot(client, sid))
     manifest = next(clue for clue in session.scenario.clues if clue.clue_id == MANIFEST)
     manifest.status = status
     session.progress_state.activated_fail_forward_clues = [MANIFEST] if fallback_activated else []
+    evidence_beat = "beat.fog_harbor_smuggling_evidence"
+    assert evidence_beat not in session.progress_state.completed_beats
+    if beat_completed:
+        # Legacy archives can have a completed marker despite incomplete evidence.
+        session.progress_state.completed_beats.append(evidence_beat)
     conclusion = next(item for item in session.scenario.conclusions if item.conclusion_id == FULL)
     before = session.model_dump(mode="json")
     assessment = assess_scenario_conclusion(session, conclusion)
     complete = status not in {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
-    assert assessment.eligible is complete
+    assert assessment.eligible is (complete and beat_completed)
     assert (MANIFEST in assessment.missing_discovered_clue_ids) is not complete
+    assert (evidence_beat in assessment.missing_completed_beat_ids) is not beat_completed
     assert session.model_dump(mode="json") == before
 
 
 def test_four_human_manual_module_keeps_partial_ending_and_blocks_false_full_ending(client: TestClient) -> None:
     sid = _play_to_incomplete_evidence(client)
     before = _snapshot(client, sid)
-    assert "beat.fog_harbor_smuggling_evidence" in before["progress_state"]["completed_beats"]
+    assert "beat.fog_harbor_smuggling_evidence" not in before["progress_state"]["completed_beats"]
     assert MANIFEST in before["progress_state"]["activated_fail_forward_clues"]
     assert _assessment(client, sid).eligible is False
     assert _assessment(client, sid, PARTIAL).eligible is True
     assert not before["draft_actions"]
     assert len(before["participants"]) == 4
     page = client.get(f"/app/sessions/{sid}/keeper").text
+    assert "未完成节点：固定秘密搬运证据链" in page
     assert "线索仅部分理解，尚不能支持此结局：受潮货签夹层" in page
     denied = _keeper_post(client, sid, "scenario-resolution", conclusion_id=FULL,
         public_epilogue="错误：完整证据已经保全。", resolution_confirmed=True,
