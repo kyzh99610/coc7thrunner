@@ -158,6 +158,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_activity import (
     InvestigatorActionUnavailable,
     InvestigatorCheckUnavailable,
+    active_check_block_reason,
     require_active_investigator_action,
     require_active_investigator_check,
     require_active_investigator_defense,
@@ -19205,6 +19206,8 @@ class SessionService:
                     request.medical_caregiver_actor_id,
                     language=effective_language,
                 )
+                if reason := active_check_block_reason(session, caregiver.actor_id):
+                    raise ValueError(f"医学护理者 {caregiver.display_name} 当前不能检定：{reason}")
                 caregiver_state = session.character_states.get(caregiver.actor_id)
                 medicine_value = int(
                     self._current_skill_scores(caregiver, caregiver_state).get("医学", 0)

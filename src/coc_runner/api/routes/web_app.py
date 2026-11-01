@@ -13809,6 +13809,7 @@ def _render_wound_cards(
     recovery_blocked_reason: str | None,
     world_time: dict[str, Any],
     session_status: str,
+    caregiver_blocked_actor_ids: list[str],
 ) -> str:
     rows: list[str] = []
     for actor_id, state in character_states.items():
@@ -13878,15 +13879,18 @@ def _render_wound_cards(
             """
         else:
             action_toolbar = '<p class="meta-line">当前无需危急伤势裁定；可由 Keeper 确认休养时间并记录恢复。</p>'
-        caregiver_options = [
-            (candidate_id, candidate)
-            for candidate_id, candidate in participant_by_id.items()
-            if int((((candidate.get("character") or {}).get("skills") or {}).get("医学") or 0)) > 0
-        ]
-        caregiver_option_html = '<option value="">无额外医学照护</option>' + "".join(
-            f'<option value="{escape(candidate_id)}">{escape(str(candidate.get("display_name") or candidate_id))}（医学 {escape(str(((candidate.get("character") or {}).get("skills") or {}).get("医学")))})</option>'
-            for candidate_id, candidate in caregiver_options
-        )
+        caregiver_options = ['<option value="">无额外医学照护</option>']
+        for candidate_id, candidate in participant_by_id.items():
+            medicine = dict(_investigator_skill_options(candidate, character_states.get(candidate_id) or {})).get("医学", 0)
+            if medicine < 1:
+                continue
+            blocked = candidate_id in caregiver_blocked_actor_ids
+            label = f'{candidate.get("display_name") or candidate_id}（医学 {medicine}'
+            label += '；当前无法进行护理检定）' if blocked else '）'
+            caregiver_options.append(
+                f'<option value="{escape(candidate_id)}"{" disabled" if blocked else ""}>{escape(label)}</option>'
+            )
+        caregiver_option_html = "".join(caregiver_options)
         recovery_blocked = (
             state.get("death_confirmed")
             or (state.get("wound_treatment") or {}).get("needs_medical_care")
@@ -13942,6 +13946,7 @@ def _render_wound_cards(
                 <label>医学照护
                   <select name="medical_caregiver_actor_id">{caregiver_option_html}</select>
                 </label>
+                <p class="helper">仅选择本周实际提供护理、且当前能够进行周末医学检定的调查员；已保存的医学奖励无需重复选择护理者。</p>
                 <p class="meta-line">{escape(interval_copy)}</p>
                 <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认游戏内已完整经过 7 天</label>
                 <button class="button-button secondary" type="submit">进行每周重伤恢复检定</button>
@@ -22129,6 +22134,7 @@ def _render_keeper_workspace_page(
                             recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
                             world_time=world_time,
                             session_status=str(snapshot.get("status") or ""),
+                            caregiver_blocked_actor_ids=snapshot.get("recovery_caregiver_blocked_actor_ids") or [],
                         )}
                   </div>
                 </article>
@@ -27724,6 +27730,8 @@ def _render_app_keeper_from_service(
     snapshot['unopposed_npc_attack_choices'] = unopposed_attack_choices(session)
     snapshot['defense_blocked_actor_ids'] = [p.actor_id for p in session.participants
                                             if active_defense_block_reason(session, p.actor_id)]
+    snapshot['recovery_caregiver_blocked_actor_ids'] = [p.actor_id for p in session.participants
+                                                     if active_check_block_reason(session, p.actor_id)]
     if session.status == SessionStatus.COMPLETED:
         snapshot["follow_up_sessions"] = [
             {"session_id": child.session_id, "title": child.scenario.title}
