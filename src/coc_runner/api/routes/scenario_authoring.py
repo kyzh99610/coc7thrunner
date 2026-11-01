@@ -31,7 +31,7 @@ from coc_runner.api.web_scenario_npc_profile import (
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, SessionState
+from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
@@ -170,6 +170,27 @@ def shell(body: str, *, status: int = 200) -> HTMLResponse:
     return page
 
 
+def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> str:
+    if scene.scene_id == scenario.start_scene_id:
+        return "开场地点"
+    if scene.revealed:
+        return "地点已公开；由 Keeper 在主持台核对并安排前往"
+    if scene.entry_policy == "open":
+        return SCENE_ENTRY_LABELS["open"]
+    paths: list[str] = []
+    if scene.entry_clue_ids:
+        paths.append(SCENE_ENTRY_LABELS["clues"] + "：" + "、".join(
+            clue.title for clue in scenario.clues if clue.clue_id in scene.entry_clue_ids
+        ))
+    for beat in scenario.beats:
+        if any((reveal.scene_id or reveal.scene_ref) == scene.scene_id
+               for consequence in beat.consequences for reveal in consequence.reveal_scenes):
+            paths.append(f"完成剧情节点“{beat.title}”后开放")
+    if not paths:
+        return SCENE_ENTRY_LABELS["keeper"]
+    return "；或 ".join(paths) + "。仍须 Keeper 确认移动；临场绕路需另行明确确认。"
+
+
 def render_run_sheet(scenario: ScenarioScaffold) -> str:
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
               '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
@@ -179,11 +200,7 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
     for scene in scenario.scenes:
         clues = [clue for clue in scenario.clues if clue.clue_id in scene.linked_clue_ids]
         resident_npcs = [npc for npc in scenario.npcs if npc.initial_scene_id == scene.scene_id]
-        entry = SCENE_ENTRY_LABELS[scene.entry_policy]
-        if scene.scene_id == scenario.start_scene_id:
-            entry = "开场地点"
-        elif scene.entry_clue_ids:
-            entry += "：" + "、".join(clue.title for clue in scenario.clues if clue.clue_id in scene.entry_clue_ids)
+        entry = _run_sheet_scene_entry(scenario, scene)
         pieces.append(f'<section class="surface"><h3>{escape(scene.title)}</h3><h4>到达描述</h4><p>{escape(scene.summary)}</p>'
                       + f'<p>进入条件（仅 Keeper）：{escape(entry)}</p>'
                       + ''.join(f'<p>调查目标：{escape(objective.text)}</p>' for objective in scene.scene_objectives)

@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, render_run_sheet
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.investigator_location import plan_investigator_locations
 from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, SessionState, ViewerRole
@@ -112,6 +112,45 @@ def test_preview_explains_conditions_and_preserves_invalid_input_without_creatio
     assert invalid.status_code == 400 and '必要线索请填写数字序号' in invalid.text
     assert 'value="不是序号"' in invalid.text
     assert client.app.state.session_service.repository.list_sessions() == []
+
+
+def test_builtin_run_sheet_explains_revealed_places_and_actual_plot_opening_nodes() -> None:
+    import re
+    from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
+
+    scenario = build_fog_harbor_bells_scenario()
+    before = scenario.model_dump(mode='json')
+    html = render_run_sheet(scenario)
+    expected = {
+        '雾港码头': '进入条件（仅 Keeper）：开场地点',
+        '潮线旅店公共厅': '地点已公开；由 Keeper 在主持台核对并安排前往',
+        '旧钟楼外侧广场': '地点已公开；由 Keeper 在主持台核对并安排前往',
+        '旧钟楼机械层': '完成剧情节点“连接账册与钟声矛盾”后开放',
+        '退潮潮洞': '完成剧情节点“解读钟楼退潮信号”后开放',
+    }
+    for title, text in expected.items():
+        section = re.search(r'<section class="surface"><h3>' + re.escape(title) + r'</h3>.*?</section>', html, re.DOTALL)
+        assert section is not None and text in section.group()
+        assert '由 Keeper 临场开放（默认）' not in section.group()
+    assert scenario.model_dump(mode='json') == before
+
+
+def test_run_sheet_combines_clue_and_plot_paths_as_alternatives_and_escapes_titles() -> None:
+    from coc_runner.domain.models import BeatConsequence, ScenarioBeat
+    from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
+
+    scenario = build_fog_harbor_bells_scenario()
+    scene = next(s for s in scenario.scenes if s.scene_id == 'scene.fog_harbor_tide_cave')
+    scene.entry_policy = 'clues'
+    scene.entry_clue_ids = [scenario.clues[0].clue_id]
+    scenario.beats.append(ScenarioBeat(beat_id='alternative-entry', title='<script>另一路</script>',
+        consequences=[BeatConsequence(reveal_scenes=[{'scene_ref': scene.scene_id}, {'scene_id': scene.scene_id}])]))
+    before = scenario.model_dump(mode='json')
+    html = render_run_sheet(scenario)
+    assert '取得全部必要线索后可前往：半串潮湿脚印；或 完成剧情节点“解读钟楼退潮信号”后开放' in html
+    assert html.count('完成剧情节点“&lt;script&gt;另一路&lt;/script&gt;”后开放') == 1
+    assert '<script>另一路</script>' not in html
+    assert scenario.model_dump(mode='json') == before
 
 
 def _state(client: TestClient, sid: str) -> SessionState:
