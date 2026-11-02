@@ -70,6 +70,7 @@ from coc_runner.domain.scenario_runtime import (
     resolve_npc_knowledge_scope,
 )
 from coc_runner.domain.clue_action_reference import clue_action_reference
+from coc_runner.domain.archived_clue_reference import archived_clue_action_reference
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
@@ -4160,6 +4161,8 @@ class SessionService:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
             if "clue_reference" in request.structured_action:
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
+            if "archived_clue_reference" in request.structured_action:
+                raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -4178,7 +4181,8 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
-            if request.npc_conversation_record_id is not None or request.clue_id is not None:
+            if (request.npc_conversation_record_id is not None or request.clue_id is not None
+                    or request.archived_clue_key is not None):
                 if session.status != SessionStatus.ACTIVE or not request.action_text.strip():
                     raise ValueError("请在进行中的会话里描述实际调查或追问行动。")
                 if request.structured_action != {"type": "free_text_action"} or request.effects is not None:
@@ -4209,6 +4213,12 @@ class SessionService:
                         actor_id=request.actor_id, candidate_witness_ids=candidates,
                     )
                     references["clue_reference"] = clue_reference.model_dump(mode="json")
+                if request.archived_clue_key is not None:
+                    archived_reference, candidates = archived_clue_action_reference(
+                        session, actor_id=request.actor_id, reference_key=request.archived_clue_key,
+                        candidate_witness_ids=candidates,
+                    )
+                    references["archived_clue_reference"] = archived_reference.model_dump(mode="json")
                 visible_to = candidates
                 request = request.model_copy(update={
                     "visibility_scope": VisibilityScope.SHARED_SUBSET,

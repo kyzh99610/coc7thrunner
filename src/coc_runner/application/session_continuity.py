@@ -238,6 +238,7 @@ def build_investigator_case_memory(
                 title=clue.title,
                 summary=summary,
                 full_text=clue.text,
+                status=clue.status,
                 shared_with_party=(
                     clue.visibility_scope
                     in {VisibilityScope.PUBLIC, VisibilityScope.SHARED_CLUE}

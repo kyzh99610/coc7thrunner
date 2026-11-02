@@ -11,6 +11,7 @@ from coc_runner.domain.npc_conversation import (
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.clue_action_reference import clue_reference_payload
+from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
 
 def _search_terms(text: str) -> set[str]:
@@ -75,6 +76,16 @@ def build_turn_clue_reference_memory(source: AuthoritativeAction) -> dict[str, A
     text, excerpt = _clue_excerpt(reference["text"], _search_terms(source.text))
     return {"clue_reference": {**reference, "text": text,
                               "text_is_excerpt": excerpt or reference["text_is_excerpt"]}}
+
+
+def build_turn_archived_clue_reference_memory(source: AuthoritativeAction) -> dict[str, Any]:
+    payload = archived_clue_reference_payload(source.structured_action)
+    if not payload:
+        return {}
+    reference = payload["archived_clue_reference"]
+    text, excerpt = _clue_excerpt(reference["text"], _search_terms(source.text))
+    return {"archived_clue_reference": {**reference, "text": text,
+                                       "text_is_excerpt": excerpt or reference["text_is_excerpt"]}}
 
 
 def build_turn_conversation_memory(

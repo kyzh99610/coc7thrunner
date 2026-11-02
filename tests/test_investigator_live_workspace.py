@@ -30,6 +30,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
     "peer_declarations_keep_draft_submittable", "meaningful_changes_still_block_declaration",
     "peer_declarations_reconnect",
     "detached_form_action",
+    "preselected_archive_reference",
 ])
 def test_shipped_live_script_behavior(scenario: str) -> None:
     from coc_runner.api.web_investigator_live import INVESTIGATOR_LIVE_SCRIPT

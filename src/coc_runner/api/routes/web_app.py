@@ -132,6 +132,8 @@ from coc_runner.api.web_npc_conversation import (
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.domain.clue_action_reference import clue_reference_payload
 from coc_runner.api.web_clue_reference import render_clue_action_selector, render_clue_action_reference
+from coc_runner.api.web_archived_clue_reference import render_archived_clue_selector, render_archived_clue_reference
+from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 from coc_runner.api.web_npc_conversation_submission import (
     NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
 )
@@ -1560,6 +1562,7 @@ def _player_turn_status_payload(
                 **({"visible_to": list(action.visible_to)} if viewer_id is None else {}),
                 **npc_conversation_reference_payload(action.structured_action),
                 **clue_reference_payload(action.structured_action),
+                **archived_clue_reference_payload(action.structured_action),
             }
             for action in visible_actions
         ],
@@ -14614,6 +14617,7 @@ def _render_keeper_narration_controls(
               {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>
             </label>
             {render_clue_action_reference(action)}
+            {render_archived_clue_reference(action)}
             """
         )
     pending_actions_html = (
@@ -25311,6 +25315,8 @@ def _render_investigator_free_action_form(
     block_reason: str | None,
     npc_conversations: list[dict[str, Any]] | None = None,
     clues: list[dict[str, Any]] | None = None,
+    case_history: list[dict[str, Any]] | None = None,
+    archived_clue_key: str | None = None,
     private_action: bool = False,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
@@ -25345,6 +25351,7 @@ def _render_investigator_free_action_form(
         </label>
         {render_npc_conversation_action_selector(npc_conversations or [])}
         {render_clue_action_selector(clues or [])}
+        {render_archived_clue_selector(case_history or [], archive_href=investigator_href(session_id, viewer_id) + '/case-history', selected_key=archived_clue_key)}
         <label class="checkbox-line">
           <input type="checkbox" name="private_action" value="true"{' checked' if private_action else ''} />
           <strong>仅我与 Keeper 可见</strong>
@@ -26067,6 +26074,7 @@ def _render_investigator_workspace_page(
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
     action_draft_private: bool = False,
+    archived_clue_key: str | None = None,
     fragment_only: bool = False,
 ) -> HTMLResponse:
     participants = [
@@ -26316,6 +26324,8 @@ def _render_investigator_workspace_page(
                     ),
                     npc_conversations=view.get("visible_npc_conversations") or [],
                     clues=(view.get("scenario") or {}).get("clues") or [],
+                    case_history=own_character_state.get("case_memory_history") or [],
+                    archived_clue_key=archived_clue_key,
                     private_action=action_draft_private,
                 )}
               </article>
@@ -28607,6 +28617,7 @@ def _render_app_investigator_from_service(
     withdrawal_draft_reason: str | None = None,
     action_draft_text: str | None = None,
     action_draft_private: bool = False,
+    archived_clue_key: str | None = None,
     receipt_action_id: str | None = None,
     receipt_kind: str = "player_action",
     receipt_event_id: str | None = None,
@@ -28656,6 +28667,7 @@ def _render_app_investigator_from_service(
         withdrawal_draft_reason=withdrawal_draft_reason,
         action_draft_text=action_draft_text,
         action_draft_private=action_draft_private,
+        archived_clue_key=archived_clue_key,
     )
     response.status_code = status_code
     return response
@@ -31648,6 +31660,7 @@ def web_app_investigator_workspace(
     session_id: str,
     viewer_id: str,
     notebook_edit_id: str | None = Query(default=None, max_length=80),
+    archived_clue_key: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
     demo_result: str | None = None,
     demo_error: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
@@ -31660,6 +31673,7 @@ def web_app_investigator_workspace(
         session_id=session_id,
         viewer_id=viewer_id,
         notebook_edit_id=notebook_edit_id,
+        archived_clue_key=archived_clue_key,
         notice=notice,
         detail=detail,
         receipt_action_id=receipt_action_id if demo_result in _INVESTIGATOR_RECEIPT_KINDS else None,
@@ -31855,7 +31869,8 @@ def web_app_investigator_case_history(
         body=_page_head(eyebrow="我的案件档案", title=f"{own['display_name']} 的往期案件",
                         summary="查阅你当时已经获知的线索和 Keeper 已确认的调查记录，不包含其他角色的私密发现。",
                         actions=[("继续我的调查", workspace, ""), ("本局回顾", workspace + "/recap", "ghost")])
-             + render_case_history_archive(history, base_href=workspace + "/case-history", query=q, page=page),
+             + render_case_history_archive(history, base_href=workspace + "/case-history", query=q, page=page,
+                                           action_workspace=workspace),
     )
 
 
@@ -31990,6 +32005,7 @@ async def web_app_investigator_action(
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
+    archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
     private_choice = form.get("private_action")
     demo_session = False
     try:
@@ -32014,6 +32030,7 @@ async def web_app_investigator_action(
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
                 clue_id=clue_id,
+                archived_clue_key=archived_clue_key,
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
         )
@@ -32028,14 +32045,14 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and conversation_record_id is None and clue_id is None and form.get("keep_action_draft") != "true" and private_choice is None:
+        if demo_session and conversation_record_id is None and clue_id is None and archived_clue_key is None and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
                 fragment="investigator-free-action",
             )
         detail = extract_error_detail(exc)
-        if demo_session and conversation_record_id is None and clue_id is None:
+        if demo_session and conversation_record_id is None and clue_id is None and archived_clue_key is None:
             code = _demo_loop_error_code(exc)
             _, friendly_detail = _demo_loop_feedback(None, code)
             detail = friendly_detail or detail

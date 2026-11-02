@@ -4,6 +4,9 @@ from html import escape
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from coc_runner.domain.archived_clue_reference import archived_clue_source
+from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
+
 
 CASE_HISTORY_PAGE_SIZE = 8
 OUTCOME_LABELS = {"resolved": "已解决", "partial": "部分解决", "failed": "未能解决", "abandoned": "暂时离开"}
@@ -40,19 +43,34 @@ def _clue_document(clue: dict[str, Any], *, expanded: bool, query: str) -> str:
     )
 
 
+def _clue_row(
+    memory: dict[str, Any], clue: dict[str, Any], *, full_text: bool, query: str,
+    action_workspace: str | None,
+) -> str:
+    reference = archived_clue_source(memory, clue) if action_workspace is not None else None
+    action_link = (
+        f'<a class="button-link ghost" href="{escape(action_workspace + "?" + urlencode({"archived_clue_key": reference.reference_key}), quote=True)}#investigator-free-action">引用归档材料发起行动</a>'
+        if reference is not None else ''
+    )
+    return (
+        '<li>' + f'<span class="tag {"success" if clue.get("shared_with_party") else ""}">'
+        f'{"队伍共享" if clue.get("shared_with_party") else "个人记忆"}</span> '
+        f'<strong>{escape(str(clue.get("title") or "未命名线索"))}</strong> '
+        f'<span class="tag">{CLUE_STATUS_LABELS.get(clue.get("status"), "旧档案未记理解状态")}</span> '
+        + _clue_document(clue, expanded=full_text, query=query) + action_link + '</li>'
+    )
+
+
 def render_case_memory_cards(
     history: list[dict[str, Any]], *, limit: int,
     include_source_recap_link: bool, full_text: bool = False,
     query: str = "",
+    action_workspace: str | None = None,
 ) -> str:
     cards = []
     for memory in reversed(history[-limit:]):
         clue_rows = "".join(
-            '<li>'
-            f'<span class="tag {"success" if clue.get("shared_with_party") else ""}">'
-            f'{"队伍共享" if clue.get("shared_with_party") else "个人记忆"}</span> '
-            f'<strong>{escape(str(clue.get("title") or "未命名线索"))}</strong> '
-            f'{_clue_document(clue, expanded=full_text, query=query)}</li>'
+            _clue_row(memory, clue, full_text=full_text, query=query, action_workspace=action_workspace)
             for clue in memory.get("known_clues") or [] if isinstance(clue, dict)
         )
         findings = "".join(
@@ -112,6 +130,7 @@ def _searchable_case_text(memory: dict[str, Any]) -> str:
 def render_case_history_archive(
     history: list[dict[str, Any]], *, base_href: str, query: str, page: int,
     actor_options: list[tuple[str, str]] | None = None, selected_actor_id: str | None = None,
+    action_workspace: str | None = None,
 ) -> str:
     query = " ".join(query.split())
     matches = [memory for memory in history if not query or query.casefold() in _searchable_case_text(memory)]
@@ -122,7 +141,8 @@ def render_case_history_archive(
     items = newest[start:start + CASE_HISTORY_PAGE_SIZE]
     # Stored history and the shared card renderer both use chronological input.
     cards = render_case_memory_cards(list(reversed(items)), limit=CASE_HISTORY_PAGE_SIZE,
-                                     include_source_recap_link=False, full_text=True, query=query)
+                                     include_source_recap_link=False, full_text=True, query=query,
+                                     action_workspace=action_workspace)
     params = {"actor_id": selected_actor_id} if selected_actor_id is not None else {}
     clear_href = base_href + ("?" + urlencode(params) if params else "")
     actor_selector = ""

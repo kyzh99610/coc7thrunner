@@ -6,6 +6,8 @@ from urllib.parse import quote, urlencode
 
 from coc_runner.api.web_clue_reference import render_clue_action_reference
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, clue_reference_payload
+from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
+from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
 
 def investigator_href(session_id: str, viewer_id: str) -> str:
@@ -99,8 +101,10 @@ def render_investigator_history(
 
     def searchable_text(event: dict[str, Any]) -> str:
         reference = clue_reference_payload(event.get("structured_payload") or {}).get("clue_reference") or {}
+        archived = archived_clue_reference_payload(event.get("structured_payload") or {}).get("archived_clue_reference") or {}
         return "\n".join(str(value or "") for value in (
             event.get("text"), reference.get("title"), reference.get("text"),
+            archived.get("title"), archived.get("text"), archived.get("source_scenario_title"),
         )).casefold()
 
     events = [event for event in reversed(view.get("visible_events") or [])
@@ -114,6 +118,7 @@ def render_investigator_history(
         '<article class="list-card">'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(event["text"]))}</p>'
         f'{render_clue_action_reference(event.get("structured_payload") or {})}'
+        f'{render_archived_clue_reference(event.get("structured_payload") or {})}'
         f'<p class="list-meta">{escape(str(event.get("created_at") or ""))} · '
         f'{"团队公开" if event.get("visibility_scope") == "public" else "已授权可见"}</p></article>'
         for event in items

@@ -1474,6 +1474,7 @@ class ArchivedClueMemory(BaseModel):
     summary: str = Field(min_length=1, max_length=600)
     full_text: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     shared_with_party: bool = False
+    status: ClueProgressState | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("title", "summary")
     @classmethod
@@ -1488,6 +1489,13 @@ class ArchivedClueMemory(BaseModel):
     def preserve_archived_clue_document(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
             raise ValueError("archived clue original must not be blank")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def reject_undiscovered_status(cls, value: ClueProgressState | None) -> ClueProgressState | None:
+        if value == ClueProgressState.UNDISCOVERED:
+            raise ValueError("archived clues must have been known to this investigator")
         return value
 
 
@@ -4571,6 +4579,9 @@ class PlayerActionRequest(BaseModel):
     )
     clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None
+    )
+    archived_clue_key: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
     )
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "free_text_action"})
     effects: ActionEffects | None = None

@@ -48,7 +48,7 @@ class Details extends Node {}
 const origin = "http://127.0.0.1:8876";
 const path = "/app/sessions/session-1/investigator/player-1";
 
-function build(version, { draft = "", retain = false, form = true, confirmation = false, revision = "", turnToken = "", demoToken = "" } = {}) {
+function build(version, { draft = "", retain = false, form = true, confirmation = false, revision = "", turnToken = "", demoToken = "", archiveKey = "" } = {}) {
   const root = new Node("investigator-live-workspace");
   root.dataset = { session: "session-1", viewer: "player-1", version: String(version), preserveDraft: "false" };
   if (revision) root.dataset.visibleRevision = revision;
@@ -63,6 +63,11 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
     const checkbox = new Node(); Object.assign(checkbox, { name: "confirmed", type: "checkbox", checked: confirmation, form: action });
     const privacy = new Node(); Object.assign(privacy, { name: "private_action", type: "checkbox", checked: false, form: action });
     action.append(text, checkbox, privacy); root.append(action);
+    if (archiveKey) {
+      const selected = new Node("archived-clue-selection");
+      Object.assign(selected, { name: "archived_clue_key", value: archiveKey, type: "select-one", form: action });
+      selected.dataset.liveRetain = "true"; action.append(selected);
+    }
     if (turnToken || demoToken) {
       action.setAttribute("data-preserve-action-submit", ""); action.setAttribute("method", "post");
       for (const [name, value] of [["expected_player_turn_token", turnToken], ["expected_demo_round_token", demoToken]]) {
@@ -74,8 +79,8 @@ function build(version, { draft = "", retain = false, form = true, confirmation 
   return root;
 }
 
-function setup({ actionUrl = false, recovered = false, query = "", revision = "", turnToken = "", demoToken = "" } = {}) {
-  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered, revision, turnToken, demoToken });
+function setup({ actionUrl = false, recovered = false, query = "", revision = "", turnToken = "", demoToken = "", archiveKey = "" } = {}) {
+  const workspace = build(1, { draft: recovered ? "recovered draft" : "", retain: recovered, revision, turnToken, demoToken, archiveKey });
   const document = new Node(); document.hidden = false; document.activeElement = null;
   const window = new Node(); const controls = new Node("investigator-live-controls");
   controls.dataset.liveUrl = path + "/live";
@@ -121,6 +126,19 @@ function setup({ actionUrl = false, recovered = false, query = "", revision = ""
 }
 
 const cases = {
+  async preselected_archive_reference() {
+    const token = "a".repeat(24), key = "b".repeat(64);
+    const env = setup({ turnToken: token, archiveKey: key });
+    const selection = env.workspace.querySelector("#archived-clue-selection");
+    for (const version of [2, 3]) {
+      env.setRoot(build(version, { turnToken: token })); await env.node("check").fire("click");
+      assert.equal(env.workspace.querySelector("#archived-clue-selection"), selection);
+      assert.equal(selection.value, key);
+      assert.equal(env.text().value, "");
+    }
+    assert.equal((await env.submit()).prevented, false);
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
   async detached_form_action() {
     const token = "a".repeat(24), env = setup({ turnToken: token });
     env.text().value = "同伴提交后保留的原文字";
