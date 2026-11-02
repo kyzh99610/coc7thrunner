@@ -90,6 +90,16 @@ class VisibleNpcConversation(BaseModel):
     reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class CommonNpcConversation(BaseModel):
+    record_id: str
+    npc_name: str
+    kind: NpcConversationKind
+    text: str
+    status: NpcConversationStatus | None
+    follow_up_notes: list[str]
+    reply_to_record_id: str | None = None
+
+
 class NpcConversationShare(BaseModel):
     share_id: str = Field(min_length=1, max_length=80)
     session_id: str = Field(min_length=1, max_length=80)
@@ -232,6 +242,38 @@ def project_npc_conversations(
     # A reply can be shared alone; its private parent must not appear even as an ID.
     return [record.model_copy(update={"reply_to_record_id": replies[record.record_id]})
             if replies[record.record_id] in visible_ids else record for record in projected]
+
+
+def project_common_npc_conversations(
+    records: list[NpcConversationRecord], *, viewer_ids: list[str],
+) -> list[CommonNpcConversation]:
+    """Intersect actual knowledge, including frozen secondhand copies, not witnesses alone."""
+    if not viewer_ids:
+        return []
+    views = [
+        {item.record_id: item for item in project_npc_conversations(records, keeper=False, viewer_id=actor)}
+        for actor in dict.fromkeys(viewer_ids)
+    ]
+    common_ids = set(views[0]).intersection(*(set(view) for view in views[1:]))
+    result: list[CommonNpcConversation] = []
+    for record in records:
+        if record.record_id not in common_ids:
+            continue
+        known = [view[record.record_id] for view in views]
+        first = known[0]
+        shared_notes = [note for note in first.follow_up_notes
+                        if all(note in item.follow_up_notes for item in known[1:])]
+        # Equal words do not imply equal knowledge of a later verification or fulfillment.
+        shared_status = all(
+            (item.status, item.follow_up_notes[-1:]) == (first.status, first.follow_up_notes[-1:])
+            for item in known[1:]
+        )
+        result.append(CommonNpcConversation(
+            record_id=first.record_id, npc_name=first.npc_name, kind=first.kind, text=first.text,
+            status=first.status if shared_status else None, follow_up_notes=shared_notes,
+            reply_to_record_id=record.reply_to_record_id if record.reply_to_record_id in common_ids else None,
+        ))
+    return result
 
 
 def prepare_npc_conversation_share(

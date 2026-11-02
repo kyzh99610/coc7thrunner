@@ -24,6 +24,7 @@ def render_keeper_local_turn_draft(snapshot: dict[str, Any]) -> str:
       <h3>用本地 AI 准备行动叙事草稿</h3>
       <p><a href="/app/local-ai">连接或停用本地模型</a> · 不用 AI 也可继续人工主持。</p>
       <p>选择一条待办，每次仅请求一次本地模型。只提供接收者共同可见的材料，不替玩家行动或修改规则回执。</p>
+      <p class="helper">本次草稿会参考共同已知的 NPC 证言与约定，优先保留引用原话和相关人物记录。证言不等于事实，约定不等于履行；不会补入他人的私密追问。</p>
       <form method="post" action="/app/sessions/{quote(snapshot['session_id'], safe='')}/keeper/local-turn-draft" class="form-stack">
         <input type="hidden" name="operator_id" value="{escape(snapshot['keeper_id'], quote=True)}" />
         <input type="hidden" name="expected_state_version" value="{snapshot['state_version']}" />
