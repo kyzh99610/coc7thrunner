@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService
-from coc_runner.application.keeper_turn_memory import build_turn_conversation_memory
+from coc_runner.application.keeper_turn_memory import build_turn_clue_memory, build_turn_conversation_memory
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.push_check_workflow import has_open_push_check_workflow
 from coc_runner.application.session_service import SessionService
@@ -20,7 +20,7 @@ from coc_runner.domain.models import (
     PlayerActionResponse, SessionState, SessionStatus, ViewerRole, VisibilityScope,
 )
 from coc_runner.domain.secrets import (
-    is_clue_known_to_investigator, is_visible_to_viewer, project_current_scene_for_viewer,
+    is_visible_to_viewer, project_current_scene_for_viewer,
 )
 
 
@@ -84,8 +84,7 @@ def _prepare_context(
     return {
         "source_action": {"actor": names[source.actor_id], "text": source.text[:4000]},
         "scene": {"title": location.title} if shared_location else None,
-        "known_clues": [{"title": clue.title, "text": clue.text[:600]} for clue in session.scenario.clues
-                        if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)][:6],
+        "known_clues": build_turn_clue_memory(session, source, audience),
         "final_rule_results": rule_results,
         "known_npc_conversations": build_turn_conversation_memory(session, source, audience),
         "recent_approved_results": recent[-6:],

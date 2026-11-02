@@ -1,12 +1,68 @@
 from __future__ import annotations
 
+from datetime import timezone
+import re
 from typing import Any
 
-from coc_runner.domain.models import AuthoritativeAction, SessionState
+from coc_runner.domain.models import AuthoritativeAction, ClueProgressState, ScenarioClue, SessionState
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS, STATUS_LABELS, NpcConversationKind, NpcConversationStatus,
     project_common_npc_conversations,
 )
+from coc_runner.domain.secrets import is_clue_known_to_investigator
+
+
+def _search_terms(text: str) -> set[str]:
+    terms = set(re.findall(r"[a-z0-9]{2,}", text.casefold()))
+    for run in re.findall(r"[\u3400-\u9fff]+", text):
+        terms.update(run[index:index + 2] for index in range(len(run) - 1))
+    return terms
+
+
+def _clue_excerpt(text: str, terms: set[str]) -> tuple[str, bool]:
+    if len(text) <= 600:
+        return text, False
+    # Keep the requested identifier in view, rather than always cutting off the clue's end.
+    anchor = next((match.start() for term in sorted(terms, key=lambda term: (-len(term), term))
+                   if (match := re.search(re.escape(term), text, flags=re.IGNORECASE))), 0)
+    start = max(0, min(anchor - 240, len(text) - 598))
+    end = min(len(text), start + 598)
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else ""), True
+
+
+def build_turn_clue_memory(
+    session: SessionState, source: AuthoritativeAction, audience: list[str],
+) -> list[dict[str, Any]]:
+    if not audience:
+        return []
+    visible = [clue for clue in session.scenario.clues
+               if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
+    query = source.text.casefold()
+    terms = _search_terms(source.text)
+
+    def relevance(clue: ScenarioClue) -> tuple[bool, int, float, str]:
+        title_terms = _search_terms(clue.title)
+        body_terms = _search_terms(clue.text)
+        score = sum(min(6, len(term)) * (3 if term in title_terms else 1)
+                    for term in terms & (title_terms | body_terms))
+        updated = clue.last_updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return clue.title.casefold() in query, score, updated.timestamp(), clue.clue_id
+
+    labels = {
+        ClueProgressState.DISCOVERED: "已发现",
+        ClueProgressState.PARTIALLY_UNDERSTOOD: "部分理解，仍待核对",
+        ClueProgressState.SHARED_WITH_PARTY: "已分享",
+        ClueProgressState.PRIVATE_TO_ACTOR: "已知材料",
+    }
+    selected: list[dict[str, Any]] = []
+    for clue in sorted(visible, key=relevance, reverse=True)[:6]:
+        text, excerpt = _clue_excerpt(clue.text, terms)
+        selected.append({"clue_id": clue.clue_id, "title": clue.title, "text": text,
+                         "status": clue.status.value, "status_label": labels[clue.status],
+                         "text_is_excerpt": excerpt})
+    return selected
 
 
 def build_turn_conversation_memory(
