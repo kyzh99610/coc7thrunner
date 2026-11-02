@@ -38,6 +38,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.location_state import project_visible_location_state
 from coc_runner.domain.npc_conversation import project_npc_conversations
+from coc_runner.domain.clue_action_reference import clue_reference_payload
 from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.san_int import san_int_opportunities
 from coc_runner.domain.scenario_resolution import (
@@ -390,6 +391,9 @@ def _sanitize_event_for_investigator(
     event: SessionEvent,
 ) -> SessionEvent:
     sanitized_event = event.model_copy(deep=True)
+    reference = clue_reference_payload(sanitized_event.structured_payload)
+    sanitized_event.structured_payload.pop("clue_reference", None)
+    sanitized_event.structured_payload.update(reference)
     if sanitized_event.structured_payload.get("type") in _CLUE_SHARE_DECISIONS:
         sanitized_event.structured_payload.pop("keeper_note", None)
     sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
@@ -448,9 +452,14 @@ def _sanitize_action_for_investigator(action: AuthoritativeAction) -> Authoritat
         or NARRATION_NPC_OUTCOME_KEY in action.structured_action
     )
     is_clue_share_decision = action.structured_action.get("type") in _CLUE_SHARE_DECISIONS
-    if not has_private_outcome and not is_clue_share_decision:
+    has_clue_reference = "clue_reference" in action.structured_action
+    if not has_private_outcome and not is_clue_share_decision and not has_clue_reference:
         return action
     safe = action.model_copy(deep=True)
+    if has_clue_reference:
+        reference = clue_reference_payload(safe.structured_action)
+        safe.structured_action.pop("clue_reference", None)
+        safe.structured_action.update(reference)
     if is_clue_share_decision:
         safe.structured_action.pop("keeper_note", None)
     if not has_private_outcome:

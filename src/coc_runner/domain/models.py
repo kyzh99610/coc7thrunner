@@ -4569,6 +4569,9 @@ class PlayerActionRequest(BaseModel):
     npc_conversation_record_id: str | None = Field(
         default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None
     )
+    clue_id: str | None = Field(
+        default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None
+    )
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "free_text_action"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None

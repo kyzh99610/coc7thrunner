@@ -10,6 +10,7 @@ from coc_runner.domain.npc_conversation import (
     project_common_npc_conversations,
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
+from coc_runner.domain.clue_action_reference import clue_reference_payload
 
 
 def _search_terms(text: str) -> set[str]:
@@ -39,8 +40,9 @@ def build_turn_clue_memory(
                if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
     query = source.text.casefold()
     terms = _search_terms(source.text)
+    reference = clue_reference_payload(source.structured_action).get("clue_reference") or {}
 
-    def relevance(clue: ScenarioClue) -> tuple[bool, int, float, str]:
+    def relevance(clue: ScenarioClue) -> tuple[bool, bool, int, float, str]:
         title_terms = _search_terms(clue.title)
         body_terms = _search_terms(clue.text)
         score = sum(min(6, len(term)) * (3 if term in title_terms else 1)
@@ -48,7 +50,7 @@ def build_turn_clue_memory(
         updated = clue.last_updated_at
         if updated.tzinfo is None:
             updated = updated.replace(tzinfo=timezone.utc)
-        return clue.title.casefold() in query, score, updated.timestamp(), clue.clue_id
+        return clue.clue_id == reference.get("clue_id"), clue.title.casefold() in query, score, updated.timestamp(), clue.clue_id
 
     labels = {
         ClueProgressState.DISCOVERED: "已发现",
@@ -63,6 +65,16 @@ def build_turn_clue_memory(
                          "status": clue.status.value, "status_label": labels[clue.status],
                          "text_is_excerpt": excerpt})
     return selected
+
+
+def build_turn_clue_reference_memory(source: AuthoritativeAction) -> dict[str, Any]:
+    payload = clue_reference_payload(source.structured_action)
+    if not payload:
+        return {}
+    reference = payload["clue_reference"]
+    text, excerpt = _clue_excerpt(reference["text"], _search_terms(source.text))
+    return {"clue_reference": {**reference, "text": text,
+                              "text_is_excerpt": excerpt or reference["text_is_excerpt"]}}
 
 
 def build_turn_conversation_memory(

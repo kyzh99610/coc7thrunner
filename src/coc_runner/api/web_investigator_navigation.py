@@ -4,6 +4,9 @@ from html import escape
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from coc_runner.api.web_clue_reference import render_clue_action_reference
+from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, clue_reference_payload
+
 
 def investigator_href(session_id: str, viewer_id: str) -> str:
     return f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(viewer_id, safe='')}"
@@ -93,9 +96,16 @@ def render_investigator_history(
 ) -> str:
     query = query.strip()
     needle = query.casefold()
+
+    def searchable_text(event: dict[str, Any]) -> str:
+        reference = clue_reference_payload(event.get("structured_payload") or {}).get("clue_reference") or {}
+        return "\n".join(str(value or "") for value in (
+            event.get("text"), reference.get("title"), reference.get("text"),
+        )).casefold()
+
     events = [event for event in reversed(view.get("visible_events") or [])
               if event.get("is_authoritative") is True
-              and needle in str(event.get("text") or "").casefold()]
+              and needle in searchable_text(event)]
     page_size = 20
     page_count = max(1, (len(events) + page_size - 1) // page_size)
     selected_page = min(max(1, page), page_count)
@@ -103,6 +113,7 @@ def render_investigator_history(
     cards = "".join(
         '<article class="list-card">'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(event["text"]))}</p>'
+        f'{render_clue_action_reference(event.get("structured_payload") or {})}'
         f'<p class="list-meta">{escape(str(event.get("created_at") or ""))} · '
         f'{"团队公开" if event.get("visibility_scope") == "public" else "已授权可见"}</p></article>'
         for event in items
@@ -131,7 +142,7 @@ def render_investigator_history(
         </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(events)} 条{"匹配记录" if query else ""}</span></div>
         <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索我的可见历史">
           <label for="investigator-history-query">查找旧发言或裁定</label>
-          <p class="helper" id="investigator-history-search-help">按正文搜索本局所有可见历史，而不只当前页；不会搜索未获知信息或未审草稿。</p>
+          <p class="helper" id="investigator-history-search-help">按正文及提交时引用的线索搜索本局所有可见历史，而不只当前页；不会搜索未获知信息或未审草稿。</p>
           <input id="investigator-history-query" name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
                  placeholder="例如：钟楼、目击时间、侦查" aria-describedby="investigator-history-search-help">
           <div class="toolbar"><button class="button-button" type="submit">查找记录</button>{clear}</div>
@@ -145,6 +156,7 @@ def render_investigator_clues(clues: list[dict[str, Any]]) -> str:
     cards = "".join(
         '<details class="list-card"><summary>'
         f'{escape(str(clue.get("title") or "已知线索"))}</summary>'
+        f'<p class="helper">{CLUE_STATUS_LABELS.get(clue.get("status"), "已知材料，内容仍可核对")}</p>'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(clue.get("text") or ""))}</p>'
         '</details>'
         for clue in clues

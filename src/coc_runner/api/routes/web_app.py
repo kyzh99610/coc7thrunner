@@ -130,6 +130,8 @@ from coc_runner.api.web_npc_conversation import (
     render_npc_conversation_action_reference,
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
+from coc_runner.domain.clue_action_reference import clue_reference_payload
+from coc_runner.api.web_clue_reference import render_clue_action_selector, render_clue_action_reference
 from coc_runner.api.web_npc_conversation_submission import (
     NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
 )
@@ -1557,6 +1559,7 @@ def _player_turn_status_payload(
                 "visibility_scope": action.visibility_scope.value,
                 **({"visible_to": list(action.visible_to)} if viewer_id is None else {}),
                 **npc_conversation_reference_payload(action.structured_action),
+                **clue_reference_payload(action.structured_action),
             }
             for action in visible_actions
         ],
@@ -14610,6 +14613,7 @@ def _render_keeper_narration_controls(
               {render_npc_conversation_action_reference(action)}
               {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>
             </label>
+            {render_clue_action_reference(action)}
             """
         )
     pending_actions_html = (
@@ -25306,6 +25310,7 @@ def _render_investigator_free_action_form(
     player_turn_token: str | None,
     block_reason: str | None,
     npc_conversations: list[dict[str, Any]] | None = None,
+    clues: list[dict[str, Any]] | None = None,
     private_action: bool = False,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
@@ -25339,6 +25344,7 @@ def _render_investigator_free_action_form(
           <textarea id="investigator-action-text" name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
         {render_npc_conversation_action_selector(npc_conversations or [])}
+        {render_clue_action_selector(clues or [])}
         <label class="checkbox-line">
           <input type="checkbox" name="private_action" value="true"{' checked' if private_action else ''} />
           <strong>仅我与 Keeper 可见</strong>
@@ -25346,7 +25352,7 @@ def _render_investigator_free_action_form(
         <p class="helper">私密声明及相应检定不会展示给同伴；结果仍由 Keeper 明确裁定。</p>
         <button class="button-button" type="submit">提交行动给 Keeper</button>
         {render_action_submit_feedback(session_id, viewer_id)}
-        <p class="helper">未勾选私密且未引用 NPC 对话时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
+        <p class="helper">未勾选私密且未引用 NPC 对话或线索时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
       </form>
     """
 
@@ -26309,6 +26315,7 @@ def _render_investigator_workspace_page(
                         viewer_id=viewer_id,
                     ),
                     npc_conversations=view.get("visible_npc_conversations") or [],
+                    clues=(view.get("scenario") or {}).get("clues") or [],
                     private_action=action_draft_private,
                 )}
               </article>
@@ -31982,6 +31989,7 @@ async def web_app_investigator_action(
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
+    clue_id = _normalize_form_text(form.get("clue_id")) or None
     private_choice = form.get("private_action")
     demo_session = False
     try:
@@ -32005,6 +32013,7 @@ async def web_app_investigator_action(
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
+                clue_id=clue_id,
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
         )
@@ -32019,14 +32028,14 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and conversation_record_id is None and form.get("keep_action_draft") != "true" and private_choice is None:
+        if demo_session and conversation_record_id is None and clue_id is None and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
                 fragment="investigator-free-action",
             )
         detail = extract_error_detail(exc)
-        if demo_session and conversation_record_id is None:
+        if demo_session and conversation_record_id is None and clue_id is None:
             code = _demo_loop_error_code(exc)
             _, friendly_detail = _demo_loop_feedback(None, code)
             detail = friendly_detail or detail

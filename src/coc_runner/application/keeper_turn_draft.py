@@ -8,7 +8,9 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService
-from coc_runner.application.keeper_turn_memory import build_turn_clue_memory, build_turn_conversation_memory
+from coc_runner.application.keeper_turn_memory import (
+    build_turn_clue_memory, build_turn_clue_reference_memory, build_turn_conversation_memory,
+)
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.push_check_workflow import has_open_push_check_workflow
 from coc_runner.application.session_service import SessionService
@@ -82,7 +84,8 @@ def _prepare_context(
          "outcome": (payload.get("roll") or {}).get("outcome")} for payload in checks]
     names = {participant.actor_id: participant.display_name for participant in session.participants}
     return {
-        "source_action": {"actor": names[source.actor_id], "text": source.text[:4000]},
+        "source_action": {"actor": names[source.actor_id], "text": source.text[:4000],
+                          **build_turn_clue_reference_memory(source)},
         "scene": {"title": location.title} if shared_location else None,
         "known_clues": build_turn_clue_memory(session, source, audience),
         "final_rule_results": rule_results,
