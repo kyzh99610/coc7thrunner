@@ -3,7 +3,8 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import quote
 
-from coc_runner.domain.session_record import SessionRecord
+from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
+from coc_runner.domain.session_record import RecordEntry, SessionRecord
 
 
 def record_notice(record: SessionRecord) -> str:
@@ -14,10 +15,39 @@ def record_notice(record: SessionRecord) -> str:
     )
 
 
+def _entry_references(entry: RecordEntry) -> list[tuple[str, list[str]]]:
+    blocks: list[tuple[str, list[str]]] = []
+    if clue := entry.clue_reference:
+        lines = [clue.title, f"{CLUE_STATUS_LABELS[clue.status]} · 材料更新时间：{clue.last_updated_at.isoformat()}", clue.text]
+        if clue.text_is_excerpt:
+            lines.append("正文过长，只保留提交时的前段节选；不补写省略内容。")
+        blocks.append(("引用本案线索（提交时副本，不等同已核验）", lines))
+    if archive := entry.archived_clue_reference:
+        lines = [archive.title, f"来自：{archive.source_scenario_title} · 归档于 {archive.archived_at.isoformat()}",
+                 CLUE_STATUS_LABELS.get(archive.status, "旧档案未记录理解状态，不推断已经核验"), archive.text]
+        if archive.summary_only:
+            lines.append("旧档案仅保存摘要，不是完整原文；不补写省略内容。")
+        if archive.text_is_excerpt:
+            lines.append("材料过长，只保留提交时归档原文的前段节选。")
+        lines.append(f"原材料 SHA-256：{archive.document_sha256}")
+        blocks.append(("引用往期线索（归档副本，不等同本案事实）", lines))
+    if npc := entry.npc_conversation_reference:
+        lines = [f"{npc.npc_name} · {npc.kind} · {npc.status}", f"原话记录时间：{npc.created_at.isoformat()}", npc.text]
+        if npc.relayed_by:
+            lines.append(f"由 {npc.relayed_by} 转述，不是亲耳证言。")
+        lines.extend(f"当时跟进：{note}" for note in npc.follow_up_notes)
+        blocks.append(("引用 NPC 原话（提交时副本，不等同事实）", lines))
+    if entry.reference_unavailable:
+        warning = "引用元数据不完整，已省略；保留声明正文，不从当前资料或旧案补写引用。"
+        blocks.append(("引用未导出", [warning]))
+    return blocks
+
+
 def render_record_text(record: SessionRecord) -> str:
     lines = [
         f"{record.scenario_title} · 跑团记录", record_notice(record),
         "只读留档，不是可恢复存档。玩家声明不是行动结果；NPC 说法也不等于已证实事实。",
+        "引用保留提交时副本，不随后来的更正或核验改写；已知资料显示保存时的当前记录。",
         f"保存版本：{record.state_version} · {record.saved_at.isoformat()}",
         f"会话状态：{_status(record)}",
     ]
@@ -25,7 +55,10 @@ def render_record_text(record: SessionRecord) -> str:
         lines.append(f"调查员：{record.viewer_name}")
     lines.extend(["", "时间线"])
     for item in record.entries:
-        lines.extend([f"[{item.created_at.isoformat()}] {item.category} · {item.author}", item.text, ""])
+        lines.extend([f"[{item.created_at.isoformat()}] {item.category} · {item.author}", item.text])
+        for title, content in _entry_references(item):
+            lines.extend([title, *content])
+        lines.append("")
     if not record.entries:
         lines.append("暂无符合此可见范围的正式事件。")
     lines.extend(["", "已知线索"])
@@ -58,7 +91,10 @@ def render_record_html(record: SessionRecord) -> str:
 
     entries = "".join(
         f'<article><p class="meta">{escape(item.created_at.isoformat())} · {escape(item.category)} · {escape(item.author)}</p>'
-        + paragraph(item.text) + '</article>' for item in record.entries
+        + paragraph(item.text) + ''.join(
+            f'<aside class="reference"><h4>{escape(title)}</h4>' + ''.join(paragraph(line) for line in content) + '</aside>'
+            for title, content in _entry_references(item)
+        ) + '</article>' for item in record.entries
     ) or '<p>暂无符合此可见范围的正式事件。</p>'
     clues = "".join(f'<article><h3>{escape(clue.title)}</h3>{paragraph(clue.text)}</article>' for clue in record.clues)
     if not clues:
@@ -88,11 +124,13 @@ main{{max-width:850px;margin:auto;padding:32px 22px}}header{{border-top:5px soli
 h1{{font-size:2rem;line-height:1.4}}h2{{margin-top:36px;border-bottom:1px solid #c8bda8;padding-bottom:8px}}h3{{font-size:1.1rem}}
 article{{padding:12px 0;border-bottom:1px solid #e0d7c7}}.prose{{white-space:pre-wrap;overflow-wrap:anywhere}}
 .meta{{font-size:.85rem;color:#62594e;overflow-wrap:anywhere}}.notice{{padding:12px 16px;background:#e3ece8;border-left:4px solid #28605b}}
+.reference{{margin:16px 0;padding:8px 16px;background:#eee7da;border-left:3px solid #90734e;overflow-wrap:anywhere}}.reference h4{{margin:8px 0}}
 @media print{{body{{background:white;color:black;font-size:11pt}}main{{padding:0;max-width:none}}h2,h3{{break-after:avoid}}article{{break-inside:avoid}}}}
 </style></head><body><main><header><p class="meta">本地跑团记录 / 离线阅读副本</p>
 <h1>{escape(record.scenario_title)}</h1><p class="notice">{escape(record_notice(record))}</p>
 {viewer}<p class="meta">保存版本：{record.state_version} · {escape(record.saved_at.isoformat())} · {_status(record)}</p>
-<p>只读留档，不是可恢复存档。玩家声明不是行动结果；未审 AI 草稿不在此记录中。</p></header>
+<p>只读留档，不是可恢复存档。玩家声明不是行动结果；未审 AI 草稿不在此记录中。</p>
+<p>行动下方的引用保留提交时副本，不随后来的更正或核验改写；下方已知资料显示保存时的当前记录。</p></header>
 <section><h2>时间线</h2>{entries}</section><section><h2>已知线索</h2>{clues}</section>{conversations}{ending}</main></body></html>"""
 
 
@@ -110,6 +148,7 @@ def render_record_downloads(session_id: str, *, actor_id: str | None = None) -> 
             f'<a class="button-link secondary" download href="{escape(path + "?format=" + fmt, quote=True)}">我的记录 · {label}</a>'
             for fmt, label in (("html", "离线阅读 / 打印"), ("txt", "纯文本"), ("json", "JSON"))
         )
-    return '<section id="session-record-downloads" class="surface"><h2>保存跑团记录</h2>' \
+    return ('<section id="session-record-downloads" class="surface"><h2>保存跑团记录</h2>'
         '<p>下载已确认的故事、声明与线索，便于离线阅读；不导出未审 AI 草稿，也不读取人物秘密字段、私人笔记或内部审计。' \
-        '这是阅读副本，不是可恢复存档。全桌公开版本不会把分队或私人信息自动公开。</p>' + public + own + '</section>'
+        '引用保留提交时的材料及状态，不用当前更正覆盖旧声明。'
+        '这是阅读副本，不是可恢复存档。全桌公开版本不会把分队或私人信息自动公开。</p>' + public + own + '</section>')

@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from coc_runner.domain.archived_clue_reference import ArchivedClueActionReference, archived_clue_reference_payload
+from coc_runner.domain.clue_action_reference import ClueActionReference, clue_reference_payload
 from coc_runner.domain.models import (
     ClueProgressState, EventType, SessionEvent, SessionState, SessionStatus, ViewerRole,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE, DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -13,7 +15,10 @@ from coc_runner.domain.models import (
     DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE, DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
 )
-from coc_runner.domain.npc_conversation import KIND_LABELS, STATUS_LABELS, project_npc_conversations
+from coc_runner.domain.npc_conversation import (
+    KIND_LABELS, STATUS_LABELS, VisibleNpcConversation,
+    npc_conversation_reference_payload, project_npc_conversations,
+)
 from coc_runner.domain.secrets import is_clue_known_to_investigator, is_visible_to_viewer
 
 
@@ -47,13 +52,6 @@ def session_history_category(event: SessionEvent) -> RecordCategory | None:
     return _EVENT_CATEGORIES[event.event_type]
 
 
-class RecordEntry(RecordFields):
-    created_at: datetime
-    category: RecordCategory
-    author: str
-    text: str
-
-
 class RecordClue(RecordFields):
     title: str
     text: str
@@ -66,6 +64,22 @@ class RecordConversation(RecordFields):
     status: str
     follow_up_notes: list[str] = Field(default_factory=list)
     relayed_by: str | None = None
+
+
+class RecordConversationReference(RecordConversation):
+    source_session_id: str
+    created_at: datetime
+
+
+class RecordEntry(RecordFields):
+    created_at: datetime
+    category: RecordCategory
+    author: str
+    text: str
+    clue_reference: ClueActionReference | None = Field(default=None, exclude_if=lambda value: value is None)
+    archived_clue_reference: ArchivedClueActionReference | None = Field(default=None, exclude_if=lambda value: value is None)
+    npc_conversation_reference: RecordConversationReference | None = Field(default=None, exclude_if=lambda value: value is None)
+    reference_unavailable: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class RecordEnding(RecordFields):
@@ -90,17 +104,47 @@ class SessionRecord(RecordFields):
     ending: RecordEnding | None = None
 
 
+def _conversation(record: VisibleNpcConversation) -> RecordConversation:
+    return RecordConversation(
+        npc_name=record.npc_name, kind=KIND_LABELS[record.kind], text=record.text,
+        status=STATUS_LABELS[record.status], follow_up_notes=list(record.follow_up_notes),
+        relayed_by=record.relayed_by,
+    )
+
+
+def _entry(event: SessionEvent, category: RecordCategory, author: str) -> RecordEntry:
+    # Quote the submitted snapshot, never a lookup of today's clue/NPC or an earlier case.
+    clue = clue_reference_payload(event.structured_payload).get("clue_reference")
+    archived = archived_clue_reference_payload(event.structured_payload).get("archived_clue_reference")
+    try:
+        npc = npc_conversation_reference_payload(event.structured_payload).get("npc_conversation_reference")
+    except ValidationError:
+        npc = None
+    npc_reference = None
+    if npc is not None:
+        projected = VisibleNpcConversation.model_validate(npc)
+        npc_reference = RecordConversationReference(
+            **_conversation(projected).model_dump(), source_session_id=projected.source_session_id,
+            created_at=projected.created_at,
+        )
+    return RecordEntry(
+        created_at=event.created_at, category=category, author=author, text=event.text,
+        clue_reference=clue, archived_clue_reference=archived, npc_conversation_reference=npc_reference,
+        reference_unavailable=any(
+            key in event.structured_payload and value is None for key, value in (
+                ("clue_reference", clue), ("archived_clue_reference", archived), ("npc_conversation_reference", npc),
+            )
+        ),
+    )
+
+
 def build_session_record(session: SessionState, *, actor_id: str | None = None) -> SessionRecord:
     """Export explicit player-visible text, never a serialized session or Keeper view."""
     names = {p.actor_id: p.display_name for p in session.participants}
     if actor_id is not None and actor_id not in names:
         raise LookupError("找不到此调查员，未生成记录。")
     entries = [
-        RecordEntry(
-            created_at=event.created_at, category=category,
-            author=names.get(event.actor_id or "", "Keeper" if event.actor_id == session.keeper_id else "桌面记录"),
-            text=event.text,
-        )
+        _entry(event, category, names.get(event.actor_id or "", "Keeper" if event.actor_id == session.keeper_id else "桌面记录"))
         for event in session.timeline
         if (category := session_history_category(event)) is not None
         and is_visible_to_viewer(
@@ -116,11 +160,7 @@ def build_session_record(session: SessionState, *, actor_id: str | None = None) 
     ]
     # Even an all-party witnessed conversation is not automatically a public publication.
     conversations = [
-        RecordConversation(
-            npc_name=record.npc_name, kind=KIND_LABELS[record.kind], text=record.text,
-            status=STATUS_LABELS[record.status], follow_up_notes=list(record.follow_up_notes),
-            relayed_by=record.relayed_by,
-        )
+        _conversation(record)
         for record in project_npc_conversations(session.npc_conversations, keeper=False, viewer_id=actor_id)
     ] if actor_id is not None else []
     resolution = session.scenario_resolution
