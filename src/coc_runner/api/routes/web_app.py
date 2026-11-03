@@ -15779,6 +15779,7 @@ def _render_keeper_npc_state_controls(
       <article id="keeper-npc-state-control" class="list-card">
         <div class="list-head"><h3>NPC 状态与在场</h3><span class="tag">Keeper 明确确认</span></div>
         <p>记录 NPC 当前态度、调查员是否已经认识该 NPC，以及其是否在当前场景。公开状态只输出姓名、角色、态度、在场状态和 Keeper 填写的公开安全说明。</p>
+        <p class="helper">分组时，入场介绍只告知当前主持地点的调查员，内置人物也一样；已经认识此人的成员保留原有见闻，不自动获得另一组的旧对话。</p>
         <p class="helper">规则锚点：COC7th核心规则书v1.2.1.pdf 的社交技能与 Keeper 裁定；COC七版规则空白卡.xlsx 的技能字段；house_rules.md 10.1-10.3 的 NPC 动机与边界一致性。</p>
         <p class="meta-line">这个状态记录不会替代魅惑、话术、恐吓、说服、心理学检定或 Keeper 裁定，也不会调用 AI、推进时钟、公开线索或修改角色数值。已公开 NPC 如需撤回，必须回滚到公开前版本。</p>
         {registration_controls}

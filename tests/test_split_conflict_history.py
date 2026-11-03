@@ -16,7 +16,9 @@ from tests.test_keeper_supervised_npc_combat import (
 from tests.test_session_import import KEEPER_ID
 
 
-def _split_session(client: TestClient, distant_count: int) -> str:
+def _split_session(
+    client: TestClient, distant_count: int, *, introduce_before_split: bool = False,
+) -> str:
     scenario = _scenario()
     scenario['scenes'].append({
         'scene_id': 'scene.archive', 'title': '档案室',
@@ -33,13 +35,16 @@ def _split_session(client: TestClient, distant_count: int) -> str:
     })
     assert activated.status_code == 200
     service = client.app.state.session_service
+    if introduce_before_split:
+        _reveal_npc(client, sid)
     if distant_count:
         service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
             operator_id=KEEPER_ID, expected_state_version=service.repository.get(sid).state_version,
             actor_ids=[f'investigator-{i}' for i in range(1, distant_count + 1)],
             target_scene_id='scene.archive', reason='分头调查', transition_confirmed=True,
         ))
-    _reveal_npc(client, sid)
+    if not introduce_before_split:
+        _reveal_npc(client, sid)
     return sid
 
 
@@ -155,7 +160,7 @@ def test_positioned_chase_speed_receipt_is_not_broadcast_to_distant_group(client
 def test_scene_audience_with_no_investigator_is_keeper_only(client: TestClient) -> None:
     from coc_runner.domain.investigator_location import scene_event_audience
 
-    sid = _split_session(client, 4)
+    sid = _split_session(client, 4, introduce_before_split=True)
     session = client.app.state.session_service.repository.get(sid)
     before = session.model_dump_json()
     assert scene_event_audience(session) == {'visibility_scope': 'kp_only', 'visible_to': []}
@@ -163,7 +168,7 @@ def test_scene_audience_with_no_investigator_is_keeper_only(client: TestClient) 
 
 
 def test_split_npc_card_retains_identity_but_not_remote_live_state(client: TestClient) -> None:
-    sid = _split_session(client, 1)
+    sid = _split_session(client, 1, introduce_before_split=True)
 
     def verify(c: TestClient) -> None:
         for actor, onsite in [('investigator-1', False), ('investigator-4', True)]:

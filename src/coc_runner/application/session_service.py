@@ -28155,7 +28155,8 @@ class SessionService:
                 )
             known_actor_ids: list[str] | None = None
             scoped_npc = (
-                npc.npc_id.startswith("npc.keeper-")
+                bool(session.investigator_scenes)
+                or npc.npc_id.startswith("npc.keeper-")
                 or npc.initial_scene_id is not None
                 or session.scenario.authoring_source is not None
                 or npc_runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET
