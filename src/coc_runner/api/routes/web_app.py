@@ -29724,6 +29724,10 @@ def web_app_keeper_workspace(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
+    if demo_result == "scenario-resolved":
+        session = service.repository.get(session_id)
+        if session is None or session.scenario_resolution is None:
+            notice = "当前没有有效的已确认结局；可能已回滚。页面没有重新执行结束操作，请以当前状态为准。"
     if demo_result in set(REVIEW_RECEIPT_RESULTS.values()):
         notice = "未找到可核对的审稿回执；页面没有执行审稿，请查看当前待审草稿与正式记录。"
     checkpoint_notice = KEEPER_CHECKPOINT_NOTICE_COPY.get(save_result or "")
@@ -32207,7 +32211,7 @@ async def web_app_keeper_scenario_resolution(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     demo_session = False
     try:
@@ -32218,7 +32222,7 @@ async def web_app_keeper_scenario_resolution(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        response = service.resolve_keeper_scenario(
+        service.resolve_keeper_scenario(
             session_id,
             KeeperScenarioResolutionRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
@@ -32245,21 +32249,10 @@ async def web_app_keeper_scenario_resolution(
                 ),
             ),
         )
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/keeper",
-                result="scenario-resolved",
-                fragment="keeper-scenario-resolution",
-            )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "scenario_resolution",
-                "payload": response.model_dump(mode="json"),
-            },
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="scenario-resolved",
+            fragment="keeper-scenario-resolution",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if demo_session:
