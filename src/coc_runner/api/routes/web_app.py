@@ -250,6 +250,7 @@ from coc_runner.api.routes.playtest_setup import (
     _playtest_scenario_templates,
     _render_starting_inventory_confirmation,
     _render_starting_inventory_input,
+    _render_starting_weapon_input,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
@@ -9517,6 +9518,7 @@ def _render_setup_page(
             />
           </label>
           {_render_starting_inventory_input(index, values)}
+          {_render_starting_weapon_input(index, values)}
         </article>
         """
         for index in range(1, 5)

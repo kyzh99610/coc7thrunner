@@ -21,6 +21,7 @@ from coc_runner.api.routes.playtest_setup import (
     _playtest_investigator_profiles, _list_playtest_imported_character_options,
     _default_playtest_investigator_profile_ids,
     _render_starting_inventory_confirmation, _render_starting_inventory_input,
+    _render_starting_weapon_input,
 )
 from coc_runner.api.web_campaign_settings import render_campaign_settings_form
 from coc_runner.api.web_app_layout import render_web_app_shell
@@ -77,12 +78,12 @@ async def read_authoring_form(
     if follow_up_source is None:
         allowed.update({"start_request_id", "keeper_name", "playtest_group", "starting_inventory_confirmed",
                         "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"})
-        allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory"))
+        allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile"))
     else:
         allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed", "replacement_inventory_confirmed"})
         allowed.update(f"{prefix}_{participant.actor_id}" for participant in follow_up_source.participants
                        if participant.kind == ParticipantKind.HUMAN for prefix in ("roster", "retirement_reason"))
-        allowed.update(f"replacement_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory"))
+        allowed.update(f"replacement_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile"))
     allowed.update(f"{kind}_order" for kind in ROW_FIELDS)
     allowed.update(f"{kind}_{index}_{field}" for kind, fields in ROW_FIELDS.items()
                    for index in range(1, ROW_LIMITS[kind] + 1) for field in fields)
@@ -293,7 +294,8 @@ def render_editor(
                      + f'<label>已创建或导入的人物卡<select name="{card_name}"><option value="">使用快速人物卡</option>' + ''.join(
                          f'<option value="{escape(card["source_id"], quote=True)}" {"selected" if values.get(card_name) == card["source_id"] else ""}>{escape(card["investigator_name"])}</option>' for card in cards) + '</select></label>'
                      + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label>'
-                     + _render_starting_inventory_input(index, setup_values) + '</article>')
+                     + _render_starting_inventory_input(index, setup_values)
+                     + _render_starting_weapon_input(index, setup_values) + '</article>')
     prefix = "/app/scenarios"
     party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
                   + field("playtest_group", "团名 / 分组（可空）", limit=80)

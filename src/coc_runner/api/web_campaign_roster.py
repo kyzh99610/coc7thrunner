@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request, _playtest_investigator_profiles,
     _render_starting_inventory_confirmation, _render_starting_inventory_input,
+    _render_starting_weapon_input,
 )
 from coc_runner.domain.models import InvestigatorRetirementDecision, ParticipantKind, SessionParticipant, SessionState
 from coc_runner.domain.world_time import format_world_time
@@ -45,6 +46,7 @@ def render_follow_up_roster(
 ) -> str:
     values = form_values or {}
     gear_values = {"replacement_inventory": [values.get(f"replacement_{slot}_inventory", "") for slot in range(1, 5)],
+                   "replacement_weapon_profiles": [values.get(f"replacement_{slot}_weapon_profile", "") for slot in range(1, 5)],
                    "replacement_inventory_confirmed": values.get("replacement_inventory_confirmed", "")}
     existing: list[str] = []
     for participant in session.participants:
@@ -72,6 +74,7 @@ def render_follow_up_roster(
       <label>已导入人物卡（优先；可留空姓名）<select name="replacement_{slot}_source_id"><option value="">不使用导入卡</option>{cards(slot)}</select></label>
       <label>快速人物卡初始幸运<input type="number" name="replacement_{slot}_luck" min="0" max="99" value="{escape(values.get(f'replacement_{slot}_luck', '50'), quote=True)}" /></label>
       {_render_starting_inventory_input(slot, gear_values, prefix="replacement")}
+      {_render_starting_weapon_input(slot, gear_values, prefix="replacement")}
     </details>''' for slot in range(1, 5))
     return ('<section id="follow-up-roster"><h4>下一场队伍与替补</h4>'
             '<p>默认保留全部角色。死亡、SAN 归零或永久疯狂的角色不能直接继续，须明确选择退场；'
@@ -89,7 +92,7 @@ def parse_follow_up_roster(
     form: dict[str, str], source: SessionState,
 ) -> tuple[list[InvestigatorRetirementDecision], list[SessionParticipant]]:
     allowed_replacement_fields = {f"replacement_{slot}_{field}" for slot in range(1, 5)
-                                  for field in ("name", "profile", "source_id", "luck", "inventory")}
+                                  for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile")}
     allowed_replacement_fields.add("replacement_inventory_confirmed")
     if any(key.startswith("replacement_") and key not in allowed_replacement_fields for key in form):
         raise ValueError("新调查员字段不受支持或超出 1–4 席范围；未创建下一场。")
@@ -107,7 +110,8 @@ def parse_follow_up_roster(
     names = [form.get(f"replacement_{slot}_name", "").strip() for slot in range(1, 5)]
     source_ids = [form.get(f"replacement_{slot}_source_id", "").strip() for slot in range(1, 5)]
     inventories = [form.get(f"replacement_{slot}_inventory", "").strip() for slot in range(1, 5)]
-    if not any(names + source_ids + inventories):
+    weapons = [form.get(f"replacement_{slot}_weapon_profile", "").strip() for slot in range(1, 5)]
+    if not any(names + source_ids + inventories + weapons):
         return retirements, []
     setup = _build_playtest_setup_request({
         "keeper_name": source.keeper_name, "scenario_template": form.get("scenario_template"),
@@ -115,10 +119,14 @@ def parse_follow_up_roster(
         "investigator_profiles": [form.get(f"replacement_{slot}_profile", "field_investigator") for slot in range(1, 5)],
         "investigator_luck": [form.get(f"replacement_{slot}_luck", "50") for slot in range(1, 5)],
         "investigator_inventory": inventories,
+        "investigator_weapon_profiles": weapons,
         "starting_inventory_confirmed": form.get("replacement_inventory_confirmed", ""),
     })
     newcomers: list[SessionParticipant] = []
     for slot, participant in enumerate(setup.participants, start=1):
         token = uuid5(NAMESPACE_URL, f"coc7thrunner:new-roster:{source.session_id}:{source.state_version}:{slot}")
-        newcomers.append(participant.model_copy(update={"actor_id": f"investigator-new-{token.hex}"}, deep=True))
+        newcomer = participant.model_copy(update={"actor_id": f"investigator-new-{token.hex}"}, deep=True)
+        for index, weapon in enumerate(newcomer.character.weapons, start=1):
+            weapon.weapon_id = f"quickstart-{token.hex}-{index}"
+        newcomers.append(newcomer)
     return retirements, newcomers

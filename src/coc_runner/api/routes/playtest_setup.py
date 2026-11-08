@@ -307,6 +307,7 @@ def _default_playtest_setup_form_values() -> dict[str, Any]:
         "investigator_profiles": _default_playtest_investigator_profile_ids(),
         "investigator_source_ids": ["", "", "", ""],
         "investigator_inventory": ["", "", "", ""],
+        "investigator_weapon_profiles": ["", "", "", ""],
         "starting_inventory_confirmed": "",
     }
 
@@ -344,6 +345,9 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     values["investigator_inventory"] = [
         form.get(f"investigator_{index}_inventory", "") for index in range(1, 5)
     ]
+    values["investigator_weapon_profiles"] = [
+        form.get(f"investigator_{index}_weapon_profile", "") for index in range(1, 5)
+    ]
     values["starting_inventory_confirmed"] = form.get("starting_inventory_confirmed", "")
     return values
 
@@ -377,6 +381,33 @@ def _render_starting_inventory_confirmation(
     """
 
 
+def _render_starting_weapon_input(
+    index: int, values: dict[str, Any], *, prefix: Literal["investigator", "replacement"] = "investigator",
+) -> str:
+    selections = values.get(f"{prefix}_weapon_profiles") or []
+    selected = str(selections[index - 1] if index <= len(selections) else "")
+    options = ['<option value="">不携带预设武器（默认）</option>']
+    for profile in _playtest_investigator_profiles():
+        weapons = profile.get("weapons") or []
+        if not weapons:
+            continue
+        loadout = "；".join(
+            f'{weapon["name"]} · 装填 {weapon["magazine_capacity"]} · 备用 {weapon["starting_reserve_ammo"]}'
+            for weapon in weapons
+        )
+        checked = " selected" if selected == profile["profile_id"] else ""
+        options.append(
+            f'<option value="{escape(str(profile["profile_id"]), quote=True)}"{checked}>'
+            f'{escape(str(profile["label"]))}：{escape(loadout)}</option>'
+        )
+    return (
+        '<label>可选武器（快速人物卡）'
+        f'<select name="{prefix}_{index}_weapon_profile">{"".join(options)}</select></label>'
+        '<p class="helper">默认不发放武器或弹药。选择预设武器表示 Keeper 已核对时代、取得依据与上述初始弹药，'
+        '且必须匹配所选人物定位。导入卡使用原卡武器，请勿叠加预设；随身物品中的文字不会自动变成可用武器。</p>'
+    )
+
+
 def _build_playtest_setup_error_detail(
     *,
     message: str,
@@ -398,6 +429,7 @@ def _build_playtest_setup_character(
     *,
     starting_luck: int = 50,
     profile_id: str = "field_investigator",
+    include_preset_weapons: bool = False,
 ) -> dict[str, Any]:
     profile = _get_playtest_investigator_profile(profile_id)
     if profile is None:
@@ -413,7 +445,7 @@ def _build_playtest_setup_character(
         "language_preference": "zh-CN",
         "attributes": dict(profile["attributes"]),
         "skills": dict(profile["skills"]),
-        "weapons": [dict(weapon) for weapon in profile.get("weapons", [])],
+        "weapons": [dict(weapon) for weapon in profile.get("weapons", [])] if include_preset_weapons else [],
         "starting_luck": starting_luck,
         "notes": (
             f"本地快速人物卡预设：{profile['label']}。"
@@ -466,7 +498,8 @@ def _build_playtest_setup_request(
     )
     raw_source_values = list(form_values.get("investigator_source_ids") or [])
     raw_inventory_values = list(form_values.get("investigator_inventory") or [])
-    investigator_rows: list[tuple[str, int, str, str, list[str]]] = []
+    raw_weapon_values = list(form_values.get("investigator_weapon_profiles") or [])
+    investigator_rows: list[tuple[str, int, str, str, list[str], bool]] = []
     selected_source_ids: set[str] = set()
     for index in range(4):
         name = investigator_names[index] if index < len(investigator_names) else ""
@@ -476,10 +509,13 @@ def _build_playtest_setup_request(
         inventory = [line.strip() for line in str(
             raw_inventory_values[index] if index < len(raw_inventory_values) else ""
         ).splitlines() if line.strip()]
+        weapon_profile = _normalize_form_text(str(
+            raw_weapon_values[index] if index < len(raw_weapon_values) else ""
+        )) or ""
         if not name and not source_id:
-            if inventory:
+            if inventory or weapon_profile:
                 raise ValueError(_build_playtest_setup_error_detail(
-                    message=f"调查员 {index + 1} 的席位为空，不能为此席位登记开局物品。",
+                    message=f"调查员 {index + 1} 的席位为空，不能为此席位登记开局物品或武器。",
                 ))
             continue
         profile_id = _normalize_form_text(
@@ -496,6 +532,14 @@ def _build_playtest_setup_request(
                     scenario_template=scenario_template,
                 )
             )
+        if weapon_profile and (
+            source_id or weapon_profile != profile_id
+            or not (_get_playtest_investigator_profile(profile_id) or {}).get("weapons")
+        ):
+            raise ValueError(_build_playtest_setup_error_detail(
+                message=f"调查员 {index + 1} 的预设武器须匹配快速人物定位，且不能叠加到导入卡。请重新核对武器选择。",
+                scenario_template=scenario_template,
+            ))
         if source_id:
             if source_id in selected_source_ids:
                 raise ValueError(
@@ -529,6 +573,7 @@ def _build_playtest_setup_request(
                 profile_id,
                 source_id,
                 inventory,
+                bool(weapon_profile),
             )
         )
     if not investigator_rows:
@@ -539,19 +584,22 @@ def _build_playtest_setup_request(
             )
         )
     participants: list[dict[str, Any]] = []
-    for index, (name, starting_luck, profile_id, source_id, inventory) in enumerate(
+    for index, (name, starting_luck, profile_id, source_id, inventory, include_weapons) in enumerate(
         investigator_rows,
         start=1,
     ):
+        actor_id = f"investigator-{index}"
+        character = _build_playtest_setup_character(
+            name, starting_luck=starting_luck, profile_id=profile_id,
+            include_preset_weapons=include_weapons,
+        )
+        for weapon in character["weapons"]:
+            weapon["weapon_id"] = f'{weapon["weapon_id"]}-{actor_id}'
         participant: dict[str, Any] = {
-            "actor_id": f"investigator-{index}",
+            "actor_id": actor_id,
             "display_name": name,
             "kind": "human",
-            "character": _build_playtest_setup_character(
-                name,
-                starting_luck=starting_luck,
-                profile_id=profile_id,
-            ),
+            "character": character,
         }
         if source_id:
             participant["imported_character_source_id"] = source_id
@@ -702,6 +750,7 @@ def _render_playtest_session_create_page(
             />
           </label>
           {_render_starting_inventory_input(index, values)}
+          {_render_starting_weapon_input(index, values)}
         </article>
         """
         for index in range(1, 5)

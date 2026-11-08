@@ -33,6 +33,7 @@ def table(tmp_path: Path) -> Iterator[Table]:
         keeper.get('/app/setup')
         made = keeper.post('/app/setup', data={
             'keeper_name': '风险路径主持人', 'scenario_template': 'fog_harbor_bells',
+            'investigator_1_weapon_profile': 'field_investigator',
             **{f'investigator_{i}_name': f'调查员{i}' for i in range(1, 5)},
         }, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert made.status_code == 303
