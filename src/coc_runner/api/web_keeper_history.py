@@ -7,6 +7,7 @@ from urllib.parse import quote, urlencode
 from coc_runner.domain.models import SessionEvent, SessionState, ViewerRole, VisibilityScope
 from coc_runner.domain.secrets import is_visible_to_viewer
 from coc_runner.domain.session_record import session_history_category
+from coc_runner.api.web_recovery_receipts import recovery_receipt_href
 
 
 HistoryKind = Literal["all", "opening", "declaration", "operation", "rule", "result"]
@@ -75,12 +76,15 @@ def render_keeper_history(
     cards = []
     for event, category in matches[(selected_page - 1) * 20:selected_page * 20]:
         author = names.get(event.actor_id, "桌面记录" if event.actor_id is None else "旧角色")
+        receipt = recovery_receipt_href(session.session_id, event)
+        receipt_html = (f'<a class="button-link ghost" href="{escape(receipt, quote=True)}">查看恢复回执</a>'
+                        if receipt else '')
         cards.append(
             '<article class="list-card">'
             f'<div class="list-head"><h3>{escape(category)} · {escape(author)}</h3>'
             f'<span class="tag">{escape(_audience(event, names))}</span></div>'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(event.text)}</p>'
-            f'<p class="list-meta">{escape(event.created_at.isoformat())}</p></article>'
+            f'<p class="list-meta">{escape(event.created_at.isoformat())}</p>{receipt_html}</article>'
         )
     filtered = bool(query or actor_id or kind != "all" or scope != "all")
     empty = "没有匹配的正式记录；可调整关键词或清除筛选。" if filtered else "本局还没有可查阅的正式记录。"

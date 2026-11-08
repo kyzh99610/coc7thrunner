@@ -19385,6 +19385,8 @@ class SessionService:
                 structured_payload={
                     "control_type": "keeper_wound_recovery",
                     "target_actor_id": actor_id,
+                    "recovery_id": recovery_record.recovery_id,
+                    "recovery": recovery_record.model_dump(mode="json"),
                     "track": resolution.track.value,
                     "elapsed_days": request.elapsed_days,
                     "hp_before": resolution.hp_before,
@@ -19685,6 +19687,8 @@ class SessionService:
                 structured_payload={
                     "control_type": "keeper_magic_point_recovery",
                     "target_actor_id": actor_id,
+                    "recovery_id": recovery_record.recovery_id,
+                    "recovery": recovery_record.model_dump(mode="json"),
                     "elapsed_hours": resolution.elapsed_hours,
                     "recovery_rate_per_hour": resolution.recovery_rate_per_hour,
                     "mp_before": resolution.mp_before,

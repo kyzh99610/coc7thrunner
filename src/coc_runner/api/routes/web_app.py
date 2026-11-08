@@ -16,6 +16,7 @@ from coc_runner.api.web_keeper_objectives import (
 )
 from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
+from coc_runner.api.web_recovery_receipts import RECOVERY_CONTROL_RECEIPTS, recovery_receipt_lines
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
 from coc_runner.domain.investigation_map import build_investigation_map
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
@@ -702,6 +703,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 
 KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
+    **RECOVERY_CONTROL_RECEIPTS,
     "keeper-environmental-damage-recorded": (frozenset({ENVIRONMENTAL_DAMAGE}), "环境伤害已结算"),
     "keeper-objective-registered": (frozenset({"objective_register"}), "临场调查目标已登记"),
     "keeper-objective-completed": (frozenset({"objective_complete"}), "调查目标已确认完成"),
@@ -1045,6 +1047,11 @@ def _saved_keeper_control_receipt(
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
     lines = [str(event.get("text") or "")]
+    if result in RECOVERY_CONTROL_RECEIPTS:
+        recovery_lines = recovery_receipt_lines(payload, result=result)
+        if recovery_lines is None:
+            return None
+        return {"kind": "saved_recovery", "payload": {"title": expected[1], "lines": [*lines, *recovery_lines]}}
     if result == "keeper-environmental-damage-recorded":
         lines = [str(payload.get("result_text") or event.get("text") or "")]
         lines.extend([f"当时公式：{payload.get('damage_expression')}；骰子来源：{payload.get('dice_source')}",
@@ -16637,6 +16644,13 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 ),
             ],
         )
+    if kind == "saved_recovery":
+        return ('<section id="keeper-recovery-receipt">'
+                + _render_feedback_panel(title=str(payload.get("title") or "恢复已保存"), lines=[
+                    "这是当时已保存的恢复回执；当前数值以下方人物卡为准，刷新不会重交表单。",
+                    *payload.get("lines", []),
+                ])
+                + '<a class="button-link ghost" href="#keeper-tools-wounds">返回伤势与恢复</a></section>')
     if kind == "saved_keeper_control":
         return _render_feedback_panel(
             title=str(payload.get("title") or "Keeper 裁定已保存"),
@@ -34807,7 +34821,7 @@ async def web_app_keeper_wound_recovery(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.record_keeper_wound_recovery(
@@ -34829,13 +34843,9 @@ async def web_app_keeper_wound_recovery(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={"kind": "wound_recovery", "payload": response.model_dump(mode="json")},
-        )
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="keeper-wound-recovery-recorded",
+                                   receipt_event_id=response.authoritative_event.event_id,
+                                   fragment="keeper-recovery-receipt")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service,
@@ -34883,7 +34893,7 @@ async def web_app_keeper_magic_point_recovery(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
-) -> HTMLResponse:
+) -> Response:
     form = await _read_form_payload(request)
     try:
         response = service.record_keeper_magic_point_recovery(
@@ -34901,16 +34911,9 @@ async def web_app_keeper_magic_point_recovery(
                 ),
             ),
         )
-        return _render_app_keeper_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            notice=response.message,
-            action_result={
-                "kind": "magic_point_recovery",
-                "payload": response.model_dump(mode="json"),
-            },
-        )
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="keeper-magic-point-recovery-recorded",
+                                   receipt_event_id=response.authoritative_event.event_id,
+                                   fragment="keeper-recovery-receipt")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service,
