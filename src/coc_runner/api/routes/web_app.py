@@ -86,6 +86,10 @@ from coc_runner.api.web_keeper_narration_copy import (
     KEEPER_NARRATION_COPY_SCRIPT, KeeperNarrationWorkingCopy,
     keeper_narration_validation_message, read_keeper_narration_form, render_keeper_narration_working_copy,
 )
+from coc_runner.api.web_keeper_ending_copy import (
+    KEEPER_ENDING_COPY_SCRIPT, KeeperEndingWorkingCopy, keeper_ending_validation_message,
+    read_keeper_ending_form, render_keeper_ending_working_copy,
+)
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
@@ -21724,6 +21728,8 @@ def _render_keeper_workspace_page(
     review_submission_failed: bool = False,
     narration_working_copy: KeeperNarrationWorkingCopy | None = None,
     narration_submission_failed: bool = False,
+    ending_working_copy: KeeperEndingWorkingCopy | None = None,
+    ending_submission_failed: bool = False,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
     npc_registration_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
@@ -21914,8 +21920,10 @@ def _render_keeper_workspace_page(
         + render_campaign_settings(snapshot.get("campaign_settings"))
         + render_keeper_arrivals(snapshot)
         + _notice_block(notice)
-        + _detail_block(detail, heading=("裁定未提交" if narration_submission_failed else
+        + _detail_block(detail, heading=("结局未提交" if ending_submission_failed else
+                                        "裁定未提交" if narration_submission_failed else
                                         "审稿未执行" if review_submission_failed else "加载失败"))
+        + render_keeper_ending_working_copy(ending_working_copy, snapshot=snapshot)
         + render_keeper_narration_working_copy(narration_working_copy, snapshot=snapshot)
         + render_keeper_review_working_copy(
             review_working_copy,
@@ -22327,7 +22335,7 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        page_script=KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT,
+        page_script=KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT + KEEPER_ENDING_COPY_SCRIPT,
     )
 
 
@@ -27710,6 +27718,8 @@ def _render_app_keeper_from_service(
     review_submission_failed: bool = False,
     narration_working_copy: KeeperNarrationWorkingCopy | None = None,
     narration_submission_failed: bool = False,
+    ending_working_copy: KeeperEndingWorkingCopy | None = None,
+    ending_submission_failed: bool = False,
     receipt_action_id: str | None = None,
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "scene_transition",
@@ -27837,6 +27847,8 @@ def _render_app_keeper_from_service(
         review_submission_failed=review_submission_failed,
         narration_working_copy=narration_working_copy,
         narration_submission_failed=narration_submission_failed,
+        ending_working_copy=ending_working_copy,
+        ending_submission_failed=ending_submission_failed,
         clue_discovery_working_copy=clue_discovery_working_copy,
         npc_registration_values=npc_registration_values,
     )
@@ -32212,21 +32224,25 @@ async def web_app_keeper_scenario_resolution(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
-    demo_session = False
+    working_copy = None
     try:
+        form = await read_keeper_ending_form(request)
+        working_copy = KeeperEndingWorkingCopy.from_form(form)
+        version_text = (form.get("expected_state_version") or "").strip()
+        if not version_text.isascii() or not version_text.isdecimal():
+            raise ValueError("页面版本无效，请核对最新主持台；未结束本局。")
+        expected_version = int(version_text)
         session, _, _, _ = service.get_keeper_workspace(session_id)
-        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
         _guard_fog_harbor_demo_write(
             request=request,
             session=session,
-            expected_state_version=form.get("expected_state_version"),
+            expected_state_version=expected_version,
         )
         service.resolve_keeper_scenario(
             session_id,
             KeeperScenarioResolutionRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
-                expected_state_version=int(form.get("expected_state_version") or 0),
+                expected_state_version=expected_version,
                 conclusion_id=(
                     _normalize_form_text(form.get("conclusion_id")) or ""
                 ),
@@ -32255,19 +32271,23 @@ async def web_app_keeper_scenario_resolution(
             fragment="keeper-scenario-resolution",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session:
-            return _demo_loop_redirect(
-                f"/app/sessions/{session_id}/keeper",
-                error=_demo_loop_error_code(exc),
-                fragment="keeper-scenario-resolution",
-            )
-        return _render_app_keeper_from_service(
+        detail = keeper_ending_validation_message(exc) if isinstance(exc, ValidationError) else extract_error_detail(exc)
+        if isinstance(exc, ConflictError) and working_copy is not None:
+            current = service.repository.get(session_id)
+            if current is not None and current.state_version != expected_version:
+                detail = "会话已更新，本次结局没有提交。请先保留下方文字副本，在最新主持台核对当前事项后再决定；不要直接刷新丢失编辑。"
+        response = _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=extract_error_detail(exc),
+            detail=detail,
             status_code=_exception_status_code(exc),
+            ending_working_copy=working_copy,
+            ending_submission_failed=True,
         )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
 
 @router.post("/sessions/{session_id}/keeper/environmental-damage", response_class=HTMLResponse)
