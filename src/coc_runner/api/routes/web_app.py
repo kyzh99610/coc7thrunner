@@ -35678,12 +35678,13 @@ async def web_app_keeper_narration(
                 npc_outcome=(
                     KeeperNarrationNpcOutcome(
                         npc_id=_normalize_form_text(form.get("npc_outcome_id")) or "",
-                        stance=_normalize_form_text(form.get("npc_outcome_stance")) or "",
+                        stance=_normalize_form_text(form.get("npc_outcome_stance")) or None,
+                        introduction_only=form.get("npc_introduction_only") == "true",
                         present_in_current_scene=form.get("npc_outcome_present") == "true",
                         update_confirmed=form.get("npc_outcome_confirmed") == "true",
                     )
                     if any(form.get(key) for key in (
-                        "npc_outcome_id", "npc_outcome_stance", "npc_outcome_present", "npc_outcome_confirmed",
+                        "npc_outcome_id", "npc_outcome_stance", "npc_outcome_present", "npc_outcome_confirmed", "npc_introduction_only",
                     )) else None
                 ),
             ),

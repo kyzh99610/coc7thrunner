@@ -20,7 +20,7 @@ _FORM_FIELDS = {
     *_TEXT_FIELDS, "operator_id", "expected_state_version", "visibility_scope",
     "recipient_actor_id", "narration_confirmed", "audience_expansion_confirmed",
     "confirmed_beat_id", "beat_outcome_confirmed", "beat_outcome_override_confirmed",
-    "npc_outcome_id", "npc_outcome_present", "npc_outcome_confirmed",
+    "npc_outcome_id", "npc_outcome_present", "npc_outcome_confirmed", "npc_introduction_only",
 }
 _VALIDATION_MESSAGES = {
     "keeper narration text must not be blank": "请填写裁定正文。",

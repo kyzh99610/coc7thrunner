@@ -56,7 +56,7 @@ def is_initial_local_npc_introduction(
         and not runtime.visible_to
         and outcome.present_in_current_scene
         and runtime.active_scene_id in {None, session.current_scene.scene_id}
-        and outcome.stance == runtime.stance
+        and (outcome.introduction_only or outcome.stance == runtime.stance)
     )
 
 
@@ -69,6 +69,8 @@ def narration_npc_effect(
     runtime = session.canonical_state.npc_runtime.get(outcome.npc_id) if session.canonical_state else None
     if runtime is None or not any(npc.npc_id == outcome.npc_id for npc in session.scenario.npcs):
         raise LookupError("本局没有这个 NPC；请先登记或带回人物。")
+    if outcome.introduction_only and not is_initial_local_npc_introduction(session, outcome, scope, visible_to):
+        raise ValueError("仅首次介绍适用于尚未公开、实际在当前地点的 NPC，接收者须在场；不能用于离场、重复介绍或修改已知人物状态。")
     participants = [actor.actor_id for actor in session.participants]
     audience = (
         set(participants) if scope == VisibilityScope.PUBLIC else
@@ -80,7 +82,7 @@ def narration_npc_effect(
     if not known <= audience:
         raise ValueError("这次叙事未覆盖所有已认识该 NPC 的调查员，不能静默改写他们可见的状态。请扩大本次接收范围，或另记私密对话而不更新 NPC 状态。")
     return NpcStateEffect(
-        npc_id=outcome.npc_id, stance=outcome.stance,
+        npc_id=outcome.npc_id, stance=runtime.stance if outcome.introduction_only else outcome.stance,
         known_to_investigators=bool(audience),
         known_to_actor_ids=[actor_id for actor_id in participants if actor_id in audience] or None,
         present_in_current_scene=outcome.present_in_current_scene,

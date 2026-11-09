@@ -7123,16 +7123,28 @@ class KeeperGroupSkillCheckResolutionResponse(BaseModel):
 class KeeperNarrationNpcOutcome(BaseModel):
     model_config = ConfigDict(extra="forbid")
     npc_id: str = Field(min_length=1, max_length=160)
-    stance: str = Field(min_length=1, max_length=120)
+    stance: str | None = Field(default=None, min_length=1, max_length=120)
+    introduction_only: bool = False
     present_in_current_scene: bool
     update_confirmed: bool
 
     @field_validator("npc_id", "stance")
     @classmethod
-    def normalize_outcome_text(cls, value: str) -> str:
+    def normalize_outcome_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not value.strip():
             raise ValueError("NPC 结果不能为空。")
         return value.strip()
+
+    @model_validator(mode="after")
+    def validate_introduction_mode(self) -> "KeeperNarrationNpcOutcome":
+        if self.introduction_only:
+            if self.stance is not None:
+                raise ValueError("仅首次介绍模式不修改态度，请清空 NPC 状态栏；如需改变状态，请取消仅介绍选项。")
+        elif self.stance is None:
+            raise ValueError("请填写 NPC 状态，或明确选择仅首次介绍并保留当前态度。")
+        return self
 
 
 class KeeperNarrationRequest(BaseModel):
