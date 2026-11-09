@@ -318,6 +318,10 @@ from coc_runner.domain.character_rolls import StandardInvestigatorRoll
 from coc_runner.domain.character_background import missing_creation_background
 from coc_runner.domain.character_point_buy import InvestigatorPointBuy
 from coc_runner.api.web_character_point_buy import apply_point_buy_to_form, render_point_buy_section
+from coc_runner.api.web_character_luck import (
+    apply_initial_luck_to_form, render_initial_luck_section, validate_initial_luck_form,
+)
+from coc_runner.domain.character_rolls import InitialInvestigatorLuckRoll
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
     LocalLLMAssistantResult,
@@ -9715,6 +9719,7 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "starting_luck",
     "standard_roll_receipt",
     "external_roll_reference",
+    "luck_roll_receipt", "external_luck_reference", "luck_replace_confirmed",
     "roll_replace_confirmed",
     "age_strength_loss",
     "age_constitution_loss",
@@ -9897,6 +9902,7 @@ def _default_manual_investigator_form_values(
         "weapons_text": _MANUAL_INVESTIGATOR_PRESET_WEAPONS.get(preset_id, ""),
         "melee_weapons_text": "",
         "personal_description": "",
+        "luck_roll_receipt": "", "external_luck_reference": "", "luck_replace_confirmed": "",
         "point_buy_allocation": "", "point_buy_budget": "460", "point_buy_minimum_exception_reason": "",
         "keeper_point_buy_review_confirmed": "", "point_buy_current_values_reason": "", "point_buy_replace_confirmed": "",
         "social_background": "",
@@ -9978,6 +9984,9 @@ def _manual_investigator_form_values_from_source(
             draft.melee_weapons
         ),
         "personal_description": draft.personal_description or "",
+        "luck_roll_receipt": draft.luck_roll_receipt.model_dump_json() if draft.luck_roll_receipt else "",
+        "external_luck_reference": draft.external_luck_reference.model_dump_json() if draft.external_luck_reference else "",
+        "luck_replace_confirmed": "",
         "point_buy_allocation": draft.point_buy_allocation.model_dump_json() if draft.point_buy_allocation else "",
         "point_buy_budget": str(draft.point_buy_allocation.budget) if draft.point_buy_allocation else "460",
         "point_buy_minimum_exception_reason": (draft.point_buy_allocation.minimum_exception_reason or "") if draft.point_buy_allocation else "",
@@ -10453,6 +10462,10 @@ def _build_manual_investigator_draft_from_form(
             StandardInvestigatorRoll.model_validate_json(values["external_roll_reference"])
             if values.get("external_roll_reference") else None
         ),
+        luck_roll_receipt=(InitialInvestigatorLuckRoll.model_validate_json(values["luck_roll_receipt"])
+                           if values.get("luck_roll_receipt") else None),
+        external_luck_reference=(InitialInvestigatorLuckRoll.model_validate_json(values["external_luck_reference"])
+                                if values.get("external_luck_reference") else None),
         starting_luck=_parse_manual_investigator_integer(
             values,
             field_name="starting_luck",
@@ -11094,6 +11107,7 @@ def _render_manual_investigator_creation_page(
               </div>
             </fieldset>
             {render_point_buy_section(values, is_edit=is_edit)}
+            {render_initial_luck_section(values, is_edit=is_edit)}
             {render_standard_roll_section(values, is_edit=is_edit)}
             {age_assistant_html}
             <fieldset>
@@ -27100,6 +27114,7 @@ def _render_knowledge_detail_page(
                   {('<li>创建时购点基准：' + escape(str(source_metadata.get('point_buy_allocated'))) + ' / ' + escape(str(source_metadata.get('point_buy_budget'))) + '；不含年龄补正。当前最终数值由 Keeper 单独复核，不代表原始骰点验证。</li>') if source_metadata.get('point_buy_budget') else ''}
                   {'<li>背景例外：Keeper 已按本团人工裁定确认；理由仅 Keeper 可见，重新定稿须再次确认。</li>' if (extraction.get('source_metadata') or {}).get('background_override_used') == 'true' else ''}
                   {'<li>外来骰点记录：未由本机验证；最终数值由 Keeper 人工确认。</li>' if (extraction.get('source_metadata') or {}).get('external_roll_reference_json') else ''}
+                  {('<li>创建时初始幸运：' + escape(str(source_metadata.get('initial_luck_original'))) + '；当前值：' + escape(str(source_metadata.get('initial_luck_current'))) + '。' + ('外来参考，未由本机验证。' if source_metadata.get('initial_luck_record_kind') == 'external_unverified' else '原始本机幸运记录，不含年龄补正；最终值由 Keeper 复核。') + '</li>') if source_metadata.get('initial_luck_record_kind') else ''}
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
                   <li>技能点参考：{escape(str(source_metadata.get('skill_point_rules_reference') or MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE))}</li>
                   <li>财务参考：{escape(str(source_metadata.get('financial_rules_reference') or MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE))}</li>
@@ -28882,6 +28897,8 @@ async def web_app_create_manual_investigator(
                 raise ConflictError("人物草稿已有新版本或身份不符；本页内容未定稿，请保留文字并从草稿库重新打开。")
         if intent == "use_manual_attributes":
             values["standard_roll_receipt"] = ""
+            values["luck_roll_receipt"] = ""
+            values["luck_replace_confirmed"] = ""
             values["point_buy_allocation"] = ""
             values["point_buy_minimum_exception_reason"] = ""
             values["point_buy_current_values_reason"] = ""
@@ -28890,10 +28907,12 @@ async def web_app_create_manual_investigator(
             return _render_manual_investigator_creation_page(
                 form_values=values, notice="已改为手工填写；当前数值保留，保存前须重新核对。",
             )
-        if intent == "prepare_point_buy":
-            apply_point_buy_to_form(values)
+        if intent == "roll_initial_luck":
+            validate_initial_luck_form(values)
+            receipt = request.app.state.investigator_rolls.luck_for_draft(values["creation_request_id"])
+            apply_initial_luck_to_form(values, receipt)
             return _render_manual_investigator_creation_page(
-                form_values=values, notice="购点基准草案已建立，属性、幸运和技能点没有自动改写；请核对年龄补正和最终数值后再定稿。",
+                form_values=values, notice="初始幸运草案已填写；原始骰点单独保留，尚未保存或定稿。请继续应用年龄补正并由 Keeper 复核。",
             )
         if intent == "roll_standard_attributes":
             if values.get("roll_replace_confirmed") != "confirmed":
@@ -28910,11 +28929,20 @@ async def web_app_create_manual_investigator(
             request.app.state.investigator_rolls.verify(
                 values["creation_request_id"], values["standard_roll_receipt"],
             )
+        if values.get("luck_roll_receipt"):
+            request.app.state.investigator_rolls.verify_luck(values["creation_request_id"], values["luck_roll_receipt"])
+        if intent == "prepare_point_buy":
+            apply_point_buy_to_form(values, verified_luck_receipt=(
+                request.app.state.investigator_rolls.luck_for_draft(values["creation_request_id"])
+                if values.get("standard_roll_receipt") else None))
+            return _render_manual_investigator_creation_page(
+                form_values=values, notice="购点基准草案已建立，属性、幸运和技能点没有自动改写；请核对年龄补正和最终数值后再定稿。",
+            )
         if intent == "apply_age_adjustment":
             notice = _apply_manual_investigator_age_adjustment(
                 values,
                 roll=(request.app.state.investigator_rolls.age_dice(values["creation_request_id"])
-                      if values.get("standard_roll_receipt") or values.get("point_buy_allocation") else None),
+                      if any(values.get(key) for key in ("standard_roll_receipt", "point_buy_allocation", "luck_roll_receipt", "external_luck_reference")) else None),
             )
             for key in tuple(values):
                 if key.startswith("skill_row_"):
@@ -28965,9 +28993,9 @@ async def web_app_create_manual_investigator(
                     field_name="intent",
                 )
             )
-        if (draft.standard_roll_receipt is not None or draft.point_buy_allocation is not None) and values.get("age_adjustment_applied") != "confirmed":
+        if (draft.standard_roll_receipt is not None or draft.point_buy_allocation is not None or draft.luck_roll_receipt is not None) and values.get("age_adjustment_applied") != "confirmed":
             raise ValueError(
-                "标准掷骰或购点草案尚未应用年龄补正；请先应用，"
+                "掷骰或购点草案尚未应用年龄补正；请先应用，"
                 "或明确改为手工填写后由 Keeper 裁定最终数值。"
             )
         result = knowledge_service.create_manual_investigator(draft)
@@ -38320,6 +38348,8 @@ async def web_app_update_manual_investigator(
         values["standard_roll_receipt"] = original.model_dump_json() if original is not None else ""
         external = original_draft.external_roll_reference
         values["external_roll_reference"] = external.model_dump_json() if external is not None else ""
+        values["luck_roll_receipt"] = original_draft.luck_roll_receipt.model_dump_json() if original_draft.luck_roll_receipt else ""
+        values["external_luck_reference"] = original_draft.external_luck_reference.model_dump_json() if original_draft.external_luck_reference else ""
         point_buy = original_draft.point_buy_allocation
         values["point_buy_allocation"] = point_buy.model_dump_json() if point_buy is not None else ""
         values["point_buy_budget"] = str(point_buy.budget) if point_buy is not None else "460"

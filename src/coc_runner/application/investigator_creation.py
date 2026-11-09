@@ -32,7 +32,9 @@ from coc_runner.domain.character_creation import (
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
 )
-from coc_runner.domain.character_rolls import StandardInvestigatorRoll
+from coc_runner.domain.character_rolls import (
+    InitialInvestigatorLuckRoll, StandardInvestigatorRoll, validate_initial_luck_sources,
+)
 from coc_runner.domain.investigator_occupation_templates import (
     OccupationTemplateReview,
     review_occupation_template,
@@ -115,6 +117,8 @@ class ManualInvestigatorDraft(BaseModel):
     starting_luck: int = Field(ge=0, le=99)
     standard_roll_receipt: StandardInvestigatorRoll | None = None
     external_roll_reference: StandardInvestigatorRoll | None = None
+    luck_roll_receipt: InitialInvestigatorLuckRoll | None = None
+    external_luck_reference: InitialInvestigatorLuckRoll | None = None
     point_buy_allocation: InvestigatorPointBuy | None = None
     keeper_point_buy_review_confirmed: bool = False
     point_buy_current_values_reason: str | None = Field(default=None, max_length=600)
@@ -204,6 +208,10 @@ class ManualInvestigatorDraft(BaseModel):
     def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
         if self.standard_roll_receipt is not None and self.external_roll_reference is not None:
             raise ValueError("不能把外来骰点参考同时标成本机掷骰凭据。")
+        validate_initial_luck_sources(
+            self.luck_roll_receipt, self.external_luck_reference,
+            has_standard=self.standard_roll_receipt is not None or self.external_roll_reference is not None,
+        )
         if self.point_buy_allocation is not None and (self.standard_roll_receipt is not None or self.external_roll_reference is not None):
             raise ValueError("购点基准不能与原始掷骰记录混用；请明确选择建卡方式。")
         if self.point_buy_allocation is None and (self.keeper_point_buy_review_confirmed or self.point_buy_current_values_reason):
@@ -295,6 +303,7 @@ class ManualInvestigatorPreview(BaseModel):
     player_private_notes_present: bool = False
     keeper_secret_present: bool = False
     point_buy_summary: dict[str, Any] | None = None
+    initial_luck_summary: dict[str, Any] | None = None
     rules_reference: str = MANUAL_INVESTIGATOR_RULE_REFERENCE
     skill_point_rules_reference: str = MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
     financial_rules_reference: str = MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
@@ -897,6 +906,10 @@ def manual_investigator_draft_from_source(
             StandardInvestigatorRoll.model_validate_json(metadata["external_roll_reference_json"])
             if metadata.get("external_roll_reference_json") else None
         ),
+        luck_roll_receipt=(InitialInvestigatorLuckRoll.model_validate_json(metadata["luck_roll_receipt_json"])
+                           if metadata.get("luck_roll_receipt_json") else None),
+        external_luck_reference=(InitialInvestigatorLuckRoll.model_validate_json(metadata["external_luck_reference_json"])
+                                if metadata.get("external_luck_reference_json") else None),
         point_buy_allocation=(
             InvestigatorPointBuy.model_validate_json(metadata["point_buy_allocation_json"])
             if metadata.get("point_buy_allocation_json") else None
@@ -926,6 +939,9 @@ def manual_investigator_source_id(creation_request_id: str) -> str:
 
 def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
     excluded = {"keeper_review_confirmed", "keeper_point_buy_review_confirmed"}
+    for field in ("luck_roll_receipt", "external_luck_reference"):
+        if getattr(draft, field) is None:
+            excluded.add(field)
     for field in ("point_buy_allocation", "point_buy_current_values_reason"):
         if getattr(draft, field) is None:
             excluded.add(field)
@@ -953,6 +969,7 @@ def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
 def build_manual_investigator_preview(
     draft: ManualInvestigatorDraft,
 ) -> ManualInvestigatorPreview:
+    initial_luck = draft.luck_roll_receipt or draft.external_luck_reference
     public_background = compose_manual_public_background(draft)
     skill_point_budget = calculate_investigator_skill_point_budget(
         attributes=draft.attributes,
@@ -1032,6 +1049,12 @@ def build_manual_investigator_preview(
         public_background=public_background,
         player_private_notes_present=bool(draft.player_private_notes),
         keeper_secret_present=bool(draft.keeper_secret),
+        initial_luck_summary=({
+            "record_kind": "external_unverified" if draft.external_luck_reference is not None else "local_receipt",
+            "dice": list(initial_luck.dice), "original_luck": initial_luck.starting_luck,
+            "current_luck": draft.starting_luck,
+            "current_values_differ": initial_luck.starting_luck != draft.starting_luck,
+        } if initial_luck is not None else None),
         point_buy_summary=({
             "budget": draft.point_buy_allocation.budget,
             "allocated": draft.point_buy_allocation.allocated,
@@ -1207,6 +1230,11 @@ def build_manual_investigator_source(
             **({"external_roll_reference_json": draft.external_roll_reference.model_dump_json(),
                 "external_roll_reference_verified": "false"}
                if draft.external_roll_reference is not None else {}),
+            **({"luck_roll_receipt_json": draft.luck_roll_receipt.model_dump_json()}
+               if draft.luck_roll_receipt is not None else {}),
+            **({"external_luck_reference_json": draft.external_luck_reference.model_dump_json(),
+                "external_luck_reference_verified": "false"}
+               if draft.external_luck_reference is not None else {}),
             "rules_reference": MANUAL_INVESTIGATOR_RULE_REFERENCE,
             "skill_point_rules_reference": (
                 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
@@ -1345,6 +1373,8 @@ def build_manual_investigator_source(
             else []
         ) + (["外来骰点记录仅作未验证参考；最终人物数值由 Keeper 人工确认，不代表本机验骰。"]
              if draft.external_roll_reference is not None else [])
+        + (["外来初始幸运仅作未验证参考；当前幸运须由 Keeper 核对，不代表本机验骰。"]
+           if draft.external_luck_reference is not None else [])
         + (["Keeper 已按本团人工裁定确认背景例外；理由仅 Keeper 可见，重新定稿须再次确认。"]
            if draft.keeper_background_override else []),
     )
@@ -1356,6 +1386,9 @@ def build_manual_investigator_source(
         source_title_zh=f"{draft.investigator_name} 人物卡",
         source_metadata={
             "card_category": "investigator",
+            **({"initial_luck_record_kind": str(preview.initial_luck_summary["record_kind"]),
+                "initial_luck_original": str(preview.initial_luck_summary["original_luck"]),
+                "initial_luck_current": str(draft.starting_luck)} if preview.initial_luck_summary else {}),
             **({
                 "point_buy_budget": str(draft.point_buy_allocation.budget),
                 "point_buy_allocated": str(draft.point_buy_allocation.allocated),

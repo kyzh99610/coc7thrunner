@@ -290,6 +290,7 @@ def test_existing_manual_fingerprints_remain_unchanged() -> None:
     from tests.test_manual_investigator_creation import _draft
 
     new_fields = {"social_background", "core_motivation", "fears_and_weaknesses",
+                  "luck_roll_receipt", "external_luck_reference",
                   "point_buy_allocation", "keeper_point_buy_review_confirmed", "point_buy_current_values_reason",
                   "keeper_background_override", "keeper_background_override_reason"}
     draft = _draft().model_copy(update=dict.fromkeys(new_fields - {"keeper_background_override", "keeper_point_buy_review_confirmed"}))

@@ -49,6 +49,9 @@ def apply_standard_roll_to_form(
         values[name if name == "starting_luck" else f"attribute_{name}"] = str(value)
     values["standard_roll_receipt"] = receipt.model_dump_json()
     values["external_roll_reference"] = ""
+    values["luck_roll_receipt"] = ""
+    values["external_luck_reference"] = ""
+    values["luck_replace_confirmed"] = ""
     values["point_buy_allocation"] = ""
     values["keeper_point_buy_review_confirmed"] = ""
     values["point_buy_current_values_reason"] = ""

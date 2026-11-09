@@ -7,7 +7,9 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
-from coc_runner.domain.character_rolls import StandardInvestigatorRoll
+from coc_runner.domain.character_rolls import (
+    InitialInvestigatorLuckRoll, StandardInvestigatorRoll, validate_initial_luck_sources,
+)
 
 
 MAX_CHARACTER_WORKCOPY_BYTES = 128 * 1024
@@ -38,6 +40,7 @@ CHARACTER_WORKCOPY_LIMITS = {
     "player_private_notes": 1200, "keeper_secret": 1200,
     "creation_request_id": 32, "standard_roll_receipt": 2000,
     "external_roll_reference": 2000,
+    "luck_roll_receipt": 500, "external_luck_reference": 500,
     "point_buy_allocation": 3000, "point_buy_budget": 16,
     "age_adjustment_before": 2000, "skills_text": 4000,
     "inventory_text": 2400, "weapons_text": 4000, "melee_weapons_text": 3000,
@@ -48,6 +51,7 @@ CHARACTER_CONFIRMATIONS = frozenset({
     "keeper_review_confirmed", "keeper_skill_rule_override_confirmed", "roll_replace_confirmed",
     "keeper_background_override_confirmed",
     "keeper_point_buy_review_confirmed", "point_buy_replace_confirmed",
+    "luck_replace_confirmed",
 })
 
 
@@ -69,6 +73,12 @@ class InvestigatorWorkCopy(BaseModel):
             StandardInvestigatorRoll.model_validate_json(self.fields["external_roll_reference"])
             if self.fields.get("standard_roll_receipt"):
                 raise ValueError("不能同时保存本机骰点凭据和外来骰点参考。")
+        local_luck = (InitialInvestigatorLuckRoll.model_validate_json(self.fields["luck_roll_receipt"])
+                      if self.fields.get("luck_roll_receipt") else None)
+        external_luck = (InitialInvestigatorLuckRoll.model_validate_json(self.fields["external_luck_reference"])
+                         if self.fields.get("external_luck_reference") else None)
+        validate_initial_luck_sources(local_luck, external_luck,
+            has_standard=bool(self.fields.get("standard_roll_receipt") or self.fields.get("external_roll_reference")))
         if self.fields.get("point_buy_allocation"):
             from coc_runner.domain.character_point_buy import InvestigatorPointBuy
             InvestigatorPointBuy.model_validate_json(self.fields["point_buy_allocation"])
@@ -110,6 +120,9 @@ class InvestigatorWorkCopy(BaseModel):
         raw_receipt = fields.pop("standard_roll_receipt", "")
         if raw_receipt:
             fields["external_roll_reference"] = StandardInvestigatorRoll.model_validate_json(raw_receipt).model_dump_json()
+        local_luck = fields.pop("luck_roll_receipt", "")
+        if local_luck:
+            fields["external_luck_reference"] = InitialInvestigatorLuckRoll.model_validate_json(local_luck).as_external_reference().model_dump_json()
         return cls(fields=fields)
 
 
