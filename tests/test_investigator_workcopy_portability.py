@@ -105,6 +105,8 @@ def test_reopened_grid_budget_uses_saved_rows_not_stale_text(client: TestClient)
 
 def test_other_workspace_keeps_dice_as_unverified_reference_and_age_progress(tmp_path: Path, client: TestClient) -> None:
     form = _partial(client) | {"age": "30", "investigator_name": "跨设备记者"}
+    from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
+    form.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     receipt = client.app.state.investigator_rolls.for_draft(form["creation_request_id"])
     apply_standard_roll_to_form(form, receipt)
     adjusted = client.post("/app/investigators/new", data=form | {"intent": "apply_age_adjustment"})

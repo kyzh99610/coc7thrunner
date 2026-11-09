@@ -247,7 +247,7 @@ def test_structured_creation_background_seeds_once_and_reimport_preserves_revisi
     sync()
     state = session.character_states["investigator-1"]
     assert state.background_dossier.initial.significant_people == _draft().significant_people
-    assert state.background_dossier.initial.fears_and_weaknesses == ""
+    assert state.background_dossier.initial.fears_and_weaknesses == _draft().fears_and_weaknesses
     session.state_version += 1
     service.repository.save(session, expected_version=original_version, reason="qa_import")
     assert _post(client).status_code == 200

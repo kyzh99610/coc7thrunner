@@ -30,6 +30,8 @@ CHARACTER_WORKCOPY_LIMITS = {
     **dict.fromkeys((
         "personal_description", "ideology_and_beliefs", "significant_people",
         "meaningful_locations", "treasured_possessions", "traits",
+        "social_background", "core_motivation", "fears_and_weaknesses",
+        "keeper_background_override_reason",
         "keeper_skill_rule_override_reason",
     ), 600),
     "player_private_notes": 1200, "keeper_secret": 1200,
@@ -42,6 +44,7 @@ CHARACTER_WORKCOPY_LIMITS = {
 }
 CHARACTER_CONFIRMATIONS = frozenset({
     "keeper_review_confirmed", "keeper_skill_rule_override_confirmed", "roll_replace_confirmed",
+    "keeper_background_override_confirmed",
 })
 
 

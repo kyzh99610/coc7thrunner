@@ -189,11 +189,14 @@ def test_age_adjustment_is_repeatable_reversible_and_keeps_original_rolls(client
 
 
 def test_human_final_values_and_original_rolls_roundtrip_separately(client: TestClient) -> None:
+    from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
+    from tests.test_manual_investigator_creation import _form
     from coc_runner.api.routes.web_app import (
         _apply_manual_investigator_age_adjustment, _build_manual_investigator_draft_from_form,
     )
 
     values = _rolled_values(client)
+    values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     _apply_manual_investigator_age_adjustment(
         values, roll=client.app.state.investigator_rolls.age_dice(values["creation_request_id"]),
     )
@@ -286,8 +289,10 @@ def test_existing_manual_fingerprints_remain_unchanged() -> None:
     from coc_runner.application.investigator_creation import _draft_fingerprint
     from tests.test_manual_investigator_creation import _draft
 
-    draft = _draft()
-    legacy_payload = draft.model_dump(mode="json", exclude={"keeper_review_confirmed", "standard_roll_receipt", "external_roll_reference"})
+    new_fields = {"social_background", "core_motivation", "fears_and_weaknesses",
+                  "keeper_background_override", "keeper_background_override_reason"}
+    draft = _draft().model_copy(update=dict.fromkeys(new_fields - {"keeper_background_override"}))
+    legacy_payload = draft.model_dump(mode="json", exclude={"keeper_review_confirmed", "standard_roll_receipt", "external_roll_reference", *new_fields})
     legacy = hashlib.sha256(json.dumps(legacy_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert _draft_fingerprint(draft) == legacy
     assert legacy == "f7d16d59ad776bc6547195f974e13ebd51ef41d69163f17eb1c8ea283f6c7fe5"

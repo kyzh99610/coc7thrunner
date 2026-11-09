@@ -256,6 +256,9 @@ def test_web_age_adjustment_then_keeper_save_uses_adjusted_final_attributes(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
+    from tests.test_manual_investigator_creation import _form
+
     percentiles = _roller([90, 20])
     monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: next(percentiles))
     monkeypatch.setattr(web_app, "_roll_age_d10", lambda: 5)
@@ -270,6 +273,7 @@ def test_web_age_adjustment_then_keeper_save_uses_adjusted_final_attributes(
     )
     notice = web_app._apply_manual_investigator_age_adjustment(values)
     assert "年龄补正已应用" in notice
+    values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     values["keeper_review_confirmed"] = "confirmed"
     saved = client.post(
         "/app/investigators/new",

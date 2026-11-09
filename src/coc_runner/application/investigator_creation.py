@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from coc_runner.domain.character_background import validate_creation_background
 from coc_runner.domain.character_creation import (
     InvestigatorCreditRatingReview,
     InvestigatorFinancialEra,
@@ -79,6 +80,8 @@ _CREATION_REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 _CREATION_FINGERPRINT_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 _MANUAL_BACKGROUND_FIELDS: tuple[tuple[str, str], ...] = (
     ("personal_description", "个人描述"),
+    ("social_background", "社会背景"),
+    ("core_motivation", "核心动机"),
     ("ideology_and_beliefs", "思想与信念"),
     ("significant_people", "重要之人"),
     ("meaningful_locations", "意义非凡之地"),
@@ -131,6 +134,11 @@ class ManualInvestigatorDraft(BaseModel):
         max_length=12,
     )
     personal_description: str | None = Field(default=None, max_length=600)
+    social_background: str | None = Field(default=None, max_length=600)
+    core_motivation: str | None = Field(default=None, max_length=600)
+    fears_and_weaknesses: str | None = Field(default=None, max_length=600)
+    keeper_background_override: bool = False
+    keeper_background_override_reason: str | None = Field(default=None, max_length=600)
     ideology_and_beliefs: str | None = Field(default=None, max_length=600)
     significant_people: str | None = Field(default=None, max_length=600)
     meaningful_locations: str | None = Field(default=None, max_length=600)
@@ -166,6 +174,10 @@ class ManualInvestigatorDraft(BaseModel):
         "residence",
         "hometown",
         "personal_description",
+        "social_background",
+        "core_motivation",
+        "fears_and_weaknesses",
+        "keeper_background_override_reason",
         "ideology_and_beliefs",
         "significant_people",
         "meaningful_locations",
@@ -887,6 +899,8 @@ def manual_investigator_draft_from_source(
         player_private_notes=extraction.campaign_notes,
         keeper_secret=extraction.secrets,
         keeper_review_confirmed=False,
+        fears_and_weaknesses=metadata.get("background_fears_and_weaknesses") or None,
+        keeper_background_override_reason=metadata.get("background_override_reason") or None,
         **background_values,
     )
 
@@ -897,6 +911,10 @@ def manual_investigator_source_id(creation_request_id: str) -> str:
 
 def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
     excluded = {"keeper_review_confirmed"}
+    for field in ("social_background", "core_motivation", "fears_and_weaknesses",
+                  "keeper_background_override", "keeper_background_override_reason"):
+        if not getattr(draft, field):
+            excluded.add(field)
     if draft.standard_roll_receipt is None:
         excluded.add("standard_roll_receipt")
     if draft.external_roll_reference is None:
@@ -1069,6 +1087,10 @@ def build_manual_investigator_source(
                 "无法从信用评级生成财务资料，人物卡不能保存。",
             )
         )
+    validate_creation_background(
+        draft.model_dump(), override_confirmed=draft.keeper_background_override,
+        override_reason=draft.keeper_background_override_reason,
+    )
     fingerprint = _draft_fingerprint(draft)
     financial_profile = preview.financial_profile
     public_background = preview.public_background
@@ -1243,6 +1265,9 @@ def build_manual_investigator_source(
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
+            "background_fears_and_weaknesses": draft.fears_and_weaknesses or "",
+            "background_override_used": str(draft.keeper_background_override).lower(),
+            "background_override_reason": draft.keeper_background_override_reason or "",
             "manual_revision": "1",
             "weapon_count": str(len(draft.weapons)),
             "melee_weapon_count": str(len(draft.melee_weapons)),
@@ -1283,7 +1308,9 @@ def build_manual_investigator_source(
             if draft.keeper_skill_rule_override
             else []
         ) + (["外来骰点记录仅作未验证参考；最终人物数值由 Keeper 人工确认，不代表本机验骰。"]
-             if draft.external_roll_reference is not None else []),
+             if draft.external_roll_reference is not None else [])
+        + (["Keeper 已按本团人工裁定确认背景例外；理由仅 Keeper 可见，重新定稿须再次确认。"]
+           if draft.keeper_background_override else []),
     )
     source = KnowledgeSourceState(
         source_id=preview.source_id,

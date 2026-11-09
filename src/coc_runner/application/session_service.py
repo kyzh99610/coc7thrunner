@@ -34746,6 +34746,9 @@ class SessionService:
         elif raw_background and not character_state.import_review_pending:
             try:
                 fields = json.loads(raw_background)
+                fields["fears_and_weaknesses"] = extraction.source_metadata.get(
+                    "background_fears_and_weaknesses", "",
+                )
                 background = CharacterBackground.model_validate({
                     key: "" if value is None else value for key, value in fields.items()
                 })

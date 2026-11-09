@@ -315,6 +315,7 @@ from coc_runner.api.web_character_rolls import (
     render_standard_roll_section,
 )
 from coc_runner.domain.character_rolls import StandardInvestigatorRoll
+from coc_runner.domain.character_background import missing_creation_background
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
     LocalLLMAssistantResult,
@@ -9729,6 +9730,11 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "weapons_text",
     "melee_weapons_text",
     "personal_description",
+    "social_background",
+    "core_motivation",
+    "fears_and_weaknesses",
+    "keeper_background_override_confirmed",
+    "keeper_background_override_reason",
     "ideology_and_beliefs",
     "significant_people",
     "meaningful_locations",
@@ -9887,6 +9893,11 @@ def _default_manual_investigator_form_values(
         "weapons_text": _MANUAL_INVESTIGATOR_PRESET_WEAPONS.get(preset_id, ""),
         "melee_weapons_text": "",
         "personal_description": "",
+        "social_background": "",
+        "core_motivation": "",
+        "fears_and_weaknesses": "",
+        "keeper_background_override_confirmed": "",
+        "keeper_background_override_reason": "",
         "ideology_and_beliefs": "",
         "significant_people": "",
         "meaningful_locations": "",
@@ -9961,6 +9972,11 @@ def _manual_investigator_form_values_from_source(
             draft.melee_weapons
         ),
         "personal_description": draft.personal_description or "",
+        "social_background": draft.social_background or "",
+        "core_motivation": draft.core_motivation or "",
+        "fears_and_weaknesses": draft.fears_and_weaknesses or "",
+        "keeper_background_override_confirmed": "",
+        "keeper_background_override_reason": draft.keeper_background_override_reason or "",
         "ideology_and_beliefs": draft.ideology_and_beliefs or "",
         "significant_people": draft.significant_people or "",
         "meaningful_locations": draft.meaningful_locations or "",
@@ -10462,6 +10478,11 @@ def _build_manual_investigator_draft_from_form(
             str(values.get("melee_weapons_text") or "")
         ),
         personal_description=str(values.get("personal_description") or ""),
+        social_background=str(values.get("social_background") or ""),
+        core_motivation=str(values.get("core_motivation") or ""),
+        fears_and_weaknesses=str(values.get("fears_and_weaknesses") or ""),
+        keeper_background_override=(values.get("keeper_background_override_confirmed") == "confirmed"),
+        keeper_background_override_reason=str(values.get("keeper_background_override_reason") or ""),
         ideology_and_beliefs=str(values.get("ideology_and_beliefs") or ""),
         significant_people=str(values.get("significant_people") or ""),
         meaningful_locations=str(values.get("meaningful_locations") or ""),
@@ -10777,6 +10798,14 @@ def _render_manual_investigator_creation_page(
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     values = dict(form_values or _default_manual_investigator_form_values())
+    background_missing = missing_creation_background(values)
+    background_guidance = (
+        "定稿前还需填写：" + "、".join(background_missing)
+        if background_missing else "房规背景必填项已填写；内容仍需与玩家核对，不代表自动审阅通过。"
+    )
+    background_override_checked = (
+        "checked" if values.get("keeper_background_override_confirmed") == "confirmed" and not detail else ""
+    )
     is_edit = bool(edit_source_id)
     page_title = "编辑原创调查员" if is_edit else "创建原创调查员"
     form_action = (
@@ -11102,9 +11131,18 @@ def _render_manual_investigator_creation_page(
             </fieldset>
             <fieldset>
               <legend>背景</legend>
+              <p class="helper">依据本团房规 5.5：社会背景、核心动机、信念、重要之人、地点、宝物、特质及心理弱点均需明确填写。前八个公开背景字段可进入人物介绍，请勿填写秘密；心理弱点在下方私密栏填写。</p>
+              <p role="status">{escape(background_guidance)}</p>
+              <p class="helper">未完成也能保存草稿，不会自动补写动机或秘密；旧卡仍可查看和游玩，重新定稿时核对本团要求。</p>
               <div class="field-grid">
                 <label>个人描述
                   <textarea name="personal_description" rows="4" maxlength="600">{escape(str(values.get('personal_description') or ''))}</textarea>
+                </label>
+                <label>社会背景（公开）
+                  <textarea name="social_background" rows="4" maxlength="600">{escape(str(values.get('social_background') or ''))}</textarea>
+                </label>
+                <label>核心动机（公开）
+                  <textarea name="core_motivation" rows="4" maxlength="600">{escape(str(values.get('core_motivation') or ''))}</textarea>
                 </label>
                 <label>思想与信念
                   <textarea name="ideology_and_beliefs" rows="4" maxlength="600">{escape(str(values.get('ideology_and_beliefs') or ''))}</textarea>
@@ -11126,12 +11164,27 @@ def _render_manual_investigator_creation_page(
             <fieldset>
               <legend>私密字段</legend>
               <p class="helper">这些内容不会进入其他调查员的 participant summary。保存后的公开资料页只显示是否填写，不显示原文。</p>
+              <label>心理弱点 / 恐惧（仅本人和 Keeper）
+                <textarea name="fears_and_weaknesses" rows="4" maxlength="600">{escape(str(values.get('fears_and_weaknesses') or ''))}</textarea>
+              </label>
+              <p class="helper">请与玩家协商可用于扮演的边界；这不是诊断。不会放入公开背景，也不会自动交给 AI。</p>
               <label>当前调查员私有备注
                 <textarea name="player_private_notes" rows="4" maxlength="1200">{escape(str(values.get('player_private_notes') or ''))}</textarea>
               </label>
               <label>Keeper-only 秘密
                 <textarea name="keeper_secret" rows="4" maxlength="1200">{escape(str(values.get('keeper_secret') or ''))}</textarea>
               </label>
+              <details>
+                <summary>本团背景例外（需要明确人工裁定）</summary>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="keeper_background_override_confirmed" value="confirmed" {background_override_checked} />
+                  Keeper 已与玩家讨论，明确允许本团暂缺部分背景；不是技能规则覆盖。
+                </label>
+                <label>背景例外理由（仅 Keeper，至少 8 个字）
+                  <textarea name="keeper_background_override_reason" rows="3" maxlength="600">{escape(str(values.get('keeper_background_override_reason') or ''))}</textarea>
+                </label>
+                <p class="helper">例外不自动延续；修改人物卡后再次定稿仍须人工确认。草稿备份不会携带确认勾选。</p>
+              </details>
             </fieldset>
             <details class="surface collapsible-surface">
               <summary class="collapsible-summary">
@@ -27018,6 +27071,7 @@ def _render_knowledge_detail_page(
                   <li>兴趣点：{escape(str(source_metadata.get('personal_interest_points_spent') or '—'))} / {escape(str(source_metadata.get('personal_interest_point_budget') or '—'))}</li>
                   <li>基础值异常：数值不一致 {escape(str(source_metadata.get('skill_base_value_mismatch_count') or '0'))}；未识别 {escape(str(source_metadata.get('skill_base_value_unrecognized_count') or '0'))}</li>
                   <li>Keeper 技能规则覆盖：{'已使用' if source_metadata.get('skill_rule_override_used') == 'true' else '未使用'}</li>
+                  {'<li>背景例外：Keeper 已按本团人工裁定确认；理由仅 Keeper 可见，重新定稿须再次确认。</li>' if (extraction.get('source_metadata') or {}).get('background_override_used') == 'true' else ''}
                   {'<li>外来骰点记录：未由本机验证；最终数值由 Keeper 人工确认。</li>' if (extraction.get('source_metadata') or {}).get('external_roll_reference_json') else ''}
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
                   <li>技能点参考：{escape(str(source_metadata.get('skill_point_rules_reference') or MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE))}</li>

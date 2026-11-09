@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from collections.abc import Mapping
 from typing import Literal
 from uuid import uuid4
 
@@ -9,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 BACKGROUND_LABELS = {
     "personal_description": "个人描述",
+    "social_background": "社会背景",
+    "core_motivation": "核心动机",
     "ideology_and_beliefs": "思想与信念",
     "significant_people": "重要之人",
     "meaningful_locations": "意义非凡之地",
@@ -17,11 +20,39 @@ BACKGROUND_LABELS = {
     "fears_and_weaknesses": "心理弱点 / 恐惧",
 }
 
+CREATION_BACKGROUND_REQUIRED_FIELDS = (
+    "social_background", "core_motivation", "ideology_and_beliefs",
+    "significant_people", "meaningful_locations", "treasured_possessions",
+    "traits", "fears_and_weaknesses",
+)
+
+
+def missing_creation_background(values: Mapping[str, object]) -> list[str]:
+    """House-rule completeness only; never infer a person's motives or secrets."""
+    return [BACKGROUND_LABELS[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS
+            if not isinstance(values.get(key), str) or not str(values[key]).strip()]
+
+
+def validate_creation_background(
+    values: Mapping[str, object], *, override_confirmed: bool, override_reason: str | None,
+) -> None:
+    missing = missing_creation_background(values)
+    if override_confirmed:
+        if len((override_reason or "").strip()) < 8:
+            raise ValueError("背景例外必须填写至少 8 个字的 campaign 人工裁定理由。")
+    elif missing:
+        raise ValueError("人物背景尚缺：" + "、".join(missing)
+                         + "。可先保存未完成人物卡；定稿前请补齐，或由 Keeper 明确确认本团背景例外。")
+    elif override_reason:
+        raise ValueError("填写背景例外理由后，仍须由 Keeper 明确确认本团裁定。")
+
 
 class CharacterBackground(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     personal_description: str = Field(default="", max_length=600)
+    social_background: str = Field(default="", max_length=600)
+    core_motivation: str = Field(default="", max_length=600)
     ideology_and_beliefs: str = Field(default="", max_length=600)
     significant_people: str = Field(default="", max_length=600)
     meaningful_locations: str = Field(default="", max_length=600)

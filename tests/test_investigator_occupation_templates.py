@@ -32,7 +32,11 @@ def test_original_preset_matches_reviewed_template(profile: dict[str, object]) -
 
 
 def _preset_values() -> dict[str, str]:
+    from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
+    from tests.test_manual_investigator_creation import _form
+
     values = _default_manual_investigator_form_values(preset_id="archive_researcher")
+    values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     values["investigator_name"] = "测试调查员"
     values["keeper_review_confirmed"] = "confirmed"
     return values
