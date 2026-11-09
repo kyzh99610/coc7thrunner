@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from coc_runner.domain.character_background import validate_creation_background
+from coc_runner.domain.character_point_buy import InvestigatorPointBuy, POINT_BUY_RULE_REFERENCE
 from coc_runner.domain.character_creation import (
     InvestigatorCreditRatingReview,
     InvestigatorFinancialEra,
@@ -114,6 +115,9 @@ class ManualInvestigatorDraft(BaseModel):
     starting_luck: int = Field(ge=0, le=99)
     standard_roll_receipt: StandardInvestigatorRoll | None = None
     external_roll_reference: StandardInvestigatorRoll | None = None
+    point_buy_allocation: InvestigatorPointBuy | None = None
+    keeper_point_buy_review_confirmed: bool = False
+    point_buy_current_values_reason: str | None = Field(default=None, max_length=600)
     occupation_point_formula: OccupationPointFormula
     occupation_bonus_attribute: OccupationBonusAttribute | None = None
     occupation_credit_rating_minimum: int = Field(ge=0, le=99)
@@ -178,6 +182,7 @@ class ManualInvestigatorDraft(BaseModel):
         "core_motivation",
         "fears_and_weaknesses",
         "keeper_background_override_reason",
+        "point_buy_current_values_reason",
         "ideology_and_beliefs",
         "significant_people",
         "meaningful_locations",
@@ -199,6 +204,10 @@ class ManualInvestigatorDraft(BaseModel):
     def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
         if self.standard_roll_receipt is not None and self.external_roll_reference is not None:
             raise ValueError("不能把外来骰点参考同时标成本机掷骰凭据。")
+        if self.point_buy_allocation is not None and (self.standard_roll_receipt is not None or self.external_roll_reference is not None):
+            raise ValueError("购点基准不能与原始掷骰记录混用；请明确选择建卡方式。")
+        if self.point_buy_allocation is None and (self.keeper_point_buy_review_confirmed or self.point_buy_current_values_reason):
+            raise ValueError("尚未建立购点基准，请先建立草案或清空未使用的购点复核说明；没有丢弃你的文字。")
         if (
             self.occupation_credit_rating_minimum
             > self.occupation_credit_rating_maximum
@@ -285,6 +294,7 @@ class ManualInvestigatorPreview(BaseModel):
     public_background: str | None = None
     player_private_notes_present: bool = False
     keeper_secret_present: bool = False
+    point_buy_summary: dict[str, Any] | None = None
     rules_reference: str = MANUAL_INVESTIGATOR_RULE_REFERENCE
     skill_point_rules_reference: str = MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
     financial_rules_reference: str = MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
@@ -887,6 +897,11 @@ def manual_investigator_draft_from_source(
             StandardInvestigatorRoll.model_validate_json(metadata["external_roll_reference_json"])
             if metadata.get("external_roll_reference_json") else None
         ),
+        point_buy_allocation=(
+            InvestigatorPointBuy.model_validate_json(metadata["point_buy_allocation_json"])
+            if metadata.get("point_buy_allocation_json") else None
+        ),
+        point_buy_current_values_reason=metadata.get("point_buy_current_values_reason") or None,
         occupation_point_formula=formula,
         occupation_bonus_attribute=bonus_attribute,
         occupation_credit_rating_minimum=credit_minimum,
@@ -910,7 +925,10 @@ def manual_investigator_source_id(creation_request_id: str) -> str:
 
 
 def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
-    excluded = {"keeper_review_confirmed"}
+    excluded = {"keeper_review_confirmed", "keeper_point_buy_review_confirmed"}
+    for field in ("point_buy_allocation", "point_buy_current_values_reason"):
+        if getattr(draft, field) is None:
+            excluded.add(field)
     for field in ("social_background", "core_motivation", "fears_and_weaknesses",
                   "keeper_background_override", "keeper_background_override_reason"):
         if not getattr(draft, field):
@@ -1014,6 +1032,14 @@ def build_manual_investigator_preview(
         public_background=public_background,
         player_private_notes_present=bool(draft.player_private_notes),
         keeper_secret_present=bool(draft.keeper_secret),
+        point_buy_summary=({
+            "budget": draft.point_buy_allocation.budget,
+            "allocated": draft.point_buy_allocation.allocated,
+            "base_attributes": draft.point_buy_allocation.attributes.model_dump(),
+            "current_values_differ": draft.attributes != draft.point_buy_allocation.attributes,
+            "minimum_exception_used": bool(draft.point_buy_allocation.minimum_exception_reason),
+            "rules_reference": POINT_BUY_RULE_REFERENCE,
+        } if draft.point_buy_allocation is not None else None),
     )
 
 
@@ -1091,6 +1117,12 @@ def build_manual_investigator_source(
         draft.model_dump(), override_confirmed=draft.keeper_background_override,
         override_reason=draft.keeper_background_override_reason,
     )
+    if draft.point_buy_allocation is not None:
+        allocation = InvestigatorPointBuy.model_validate(draft.point_buy_allocation.model_dump())
+        if not draft.keeper_point_buy_review_confirmed:
+            raise ValueError("购点卡定稿前，须由 Keeper 明确核对本团预算、最低属性特例与当前最终数值。")
+        if draft.attributes != allocation.attributes and len(draft.point_buy_current_values_reason or "") < 8:
+            raise ValueError("当前属性与购点基准不同；请填写至少 8 个字的年龄补正或人工修改说明，并重新复核。")
     fingerprint = _draft_fingerprint(draft)
     financial_profile = preview.financial_profile
     public_background = preview.public_background
@@ -1266,6 +1298,10 @@ def build_manual_investigator_source(
                 separators=(",", ":"),
             ),
             "background_fears_and_weaknesses": draft.fears_and_weaknesses or "",
+            **({
+                "point_buy_allocation_json": draft.point_buy_allocation.model_dump_json(),
+                "point_buy_current_values_reason": draft.point_buy_current_values_reason or "",
+            } if draft.point_buy_allocation is not None else {}),
             "background_override_used": str(draft.keeper_background_override).lower(),
             "background_override_reason": draft.keeper_background_override_reason or "",
             "manual_revision": "1",
@@ -1320,6 +1356,12 @@ def build_manual_investigator_source(
         source_title_zh=f"{draft.investigator_name} 人物卡",
         source_metadata={
             "card_category": "investigator",
+            **({
+                "point_buy_budget": str(draft.point_buy_allocation.budget),
+                "point_buy_allocated": str(draft.point_buy_allocation.allocated),
+                "point_buy_current_values_differ": str(draft.attributes != draft.point_buy_allocation.attributes).lower(),
+                "point_buy_minimum_exception_used": str(bool(draft.point_buy_allocation.minimum_exception_reason)).lower(),
+            } if draft.point_buy_allocation is not None else {}),
             "creation_origin": "manual_web_builder",
             "creation_status": "keeper_confirmed",
             "creation_fingerprint": fingerprint,

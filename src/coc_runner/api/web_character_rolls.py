@@ -49,6 +49,10 @@ def apply_standard_roll_to_form(
         values[name if name == "starting_luck" else f"attribute_{name}"] = str(value)
     values["standard_roll_receipt"] = receipt.model_dump_json()
     values["external_roll_reference"] = ""
+    values["point_buy_allocation"] = ""
+    values["keeper_point_buy_review_confirmed"] = ""
+    values["point_buy_current_values_reason"] = ""
+    values["point_buy_minimum_exception_reason"] = ""
     values["skills_text"] = format_manual_skill_allocation_lines(reset_allocations)
     for key in tuple(values):
         if key.startswith("skill_row_"):

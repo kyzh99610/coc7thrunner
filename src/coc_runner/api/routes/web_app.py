@@ -316,6 +316,8 @@ from coc_runner.api.web_character_rolls import (
 )
 from coc_runner.domain.character_rolls import StandardInvestigatorRoll
 from coc_runner.domain.character_background import missing_creation_background
+from coc_runner.domain.character_point_buy import InvestigatorPointBuy
+from coc_runner.api.web_character_point_buy import apply_point_buy_to_form, render_point_buy_section
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
     LocalLLMAssistantResult,
@@ -9695,6 +9697,8 @@ _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS: tuple[tuple[str, str], ...] = (
     ("education", "教育 EDU"),
 )
 _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
+    "point_buy_allocation", "point_buy_budget", "point_buy_minimum_exception_reason",
+    "keeper_point_buy_review_confirmed", "point_buy_current_values_reason", "point_buy_replace_confirmed",
     "creation_request_id",
     "character_workcopy_id",
     "character_workcopy_revision",
@@ -9893,6 +9897,8 @@ def _default_manual_investigator_form_values(
         "weapons_text": _MANUAL_INVESTIGATOR_PRESET_WEAPONS.get(preset_id, ""),
         "melee_weapons_text": "",
         "personal_description": "",
+        "point_buy_allocation": "", "point_buy_budget": "460", "point_buy_minimum_exception_reason": "",
+        "keeper_point_buy_review_confirmed": "", "point_buy_current_values_reason": "", "point_buy_replace_confirmed": "",
         "social_background": "",
         "core_motivation": "",
         "fears_and_weaknesses": "",
@@ -9972,6 +9978,11 @@ def _manual_investigator_form_values_from_source(
             draft.melee_weapons
         ),
         "personal_description": draft.personal_description or "",
+        "point_buy_allocation": draft.point_buy_allocation.model_dump_json() if draft.point_buy_allocation else "",
+        "point_buy_budget": str(draft.point_buy_allocation.budget) if draft.point_buy_allocation else "460",
+        "point_buy_minimum_exception_reason": (draft.point_buy_allocation.minimum_exception_reason or "") if draft.point_buy_allocation else "",
+        "keeper_point_buy_review_confirmed": "", "point_buy_replace_confirmed": "",
+        "point_buy_current_values_reason": draft.point_buy_current_values_reason or "",
         "social_background": draft.social_background or "",
         "core_motivation": draft.core_motivation or "",
         "fears_and_weaknesses": draft.fears_and_weaknesses or "",
@@ -10322,6 +10333,7 @@ def _apply_manual_investigator_age_adjustment(
     values["age_adjustment_applied"] = "confirmed"
     values["age_adjustment_applied_age"] = str(age)
     values["keeper_review_confirmed"] = ""
+    values["keeper_point_buy_review_confirmed"] = ""
     roll_summary = "、".join(
         f"{item.percentile}（教育 +{item.gain}）"
         for item in result.education_rolls
@@ -10355,12 +10367,22 @@ def _undo_manual_investigator_age_adjustment(values: dict[str, str]) -> str:
     values["age_adjustment_applied_age"] = ""
     values["age_adjustment_before"] = ""
     values["keeper_review_confirmed"] = ""
+    values["keeper_point_buy_review_confirmed"] = ""
     return "年龄补正已撤销；原始属性、幸运和技能分配已恢复，可修改年龄或减点后重新应用。"
 
 
 def _build_manual_investigator_draft_from_form(
     values: Mapping[str, str],
 ) -> ManualInvestigatorDraft:
+    point_buy = (InvestigatorPointBuy.model_validate_json(values["point_buy_allocation"])
+                 if values.get("point_buy_allocation") else None)
+    if point_buy is None and values.get("point_buy_minimum_exception_reason"):
+        raise ValueError("尚未建立购点基准，请先建立草案或清空未使用的最低属性特例理由。")
+    if point_buy is not None:
+        if values.get("point_buy_budget") and int(values["point_buy_budget"]) != point_buy.budget:
+            raise ValueError("本团预算已变更，请重新建立购点基准后再定稿。")
+        if str(values.get("point_buy_minimum_exception_reason") or "").strip() != (point_buy.minimum_exception_reason or ""):
+            raise ValueError("最低属性特例理由已变更，请重新建立购点基准后再定稿。")
     if values.get("skill_grid_overflow") == "true":
         raise ValueError(
             _manual_investigator_error(
@@ -10420,6 +10442,9 @@ def _build_manual_investigator_draft_from_form(
         residence=str(values.get("residence") or ""),
         hometown=str(values.get("hometown") or ""),
         attributes=attributes,
+        point_buy_allocation=point_buy,
+        keeper_point_buy_review_confirmed=values.get("keeper_point_buy_review_confirmed") == "confirmed",
+        point_buy_current_values_reason=str(values.get("point_buy_current_values_reason") or ""),
         standard_roll_receipt=(
             StandardInvestigatorRoll.model_validate_json(values["standard_roll_receipt"])
             if values.get("standard_roll_receipt") else None
@@ -11068,6 +11093,7 @@ def _render_manual_investigator_creation_page(
                 </label>
               </div>
             </fieldset>
+            {render_point_buy_section(values, is_edit=is_edit)}
             {render_standard_roll_section(values, is_edit=is_edit)}
             {age_assistant_html}
             <fieldset>
@@ -27071,6 +27097,7 @@ def _render_knowledge_detail_page(
                   <li>兴趣点：{escape(str(source_metadata.get('personal_interest_points_spent') or '—'))} / {escape(str(source_metadata.get('personal_interest_point_budget') or '—'))}</li>
                   <li>基础值异常：数值不一致 {escape(str(source_metadata.get('skill_base_value_mismatch_count') or '0'))}；未识别 {escape(str(source_metadata.get('skill_base_value_unrecognized_count') or '0'))}</li>
                   <li>Keeper 技能规则覆盖：{'已使用' if source_metadata.get('skill_rule_override_used') == 'true' else '未使用'}</li>
+                  {('<li>创建时购点基准：' + escape(str(source_metadata.get('point_buy_allocated'))) + ' / ' + escape(str(source_metadata.get('point_buy_budget'))) + '；不含年龄补正。当前最终数值由 Keeper 单独复核，不代表原始骰点验证。</li>') if source_metadata.get('point_buy_budget') else ''}
                   {'<li>背景例外：Keeper 已按本团人工裁定确认；理由仅 Keeper 可见，重新定稿须再次确认。</li>' if (extraction.get('source_metadata') or {}).get('background_override_used') == 'true' else ''}
                   {'<li>外来骰点记录：未由本机验证；最终数值由 Keeper 人工确认。</li>' if (extraction.get('source_metadata') or {}).get('external_roll_reference_json') else ''}
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
@@ -28855,9 +28882,18 @@ async def web_app_create_manual_investigator(
                 raise ConflictError("人物草稿已有新版本或身份不符；本页内容未定稿，请保留文字并从草稿库重新打开。")
         if intent == "use_manual_attributes":
             values["standard_roll_receipt"] = ""
+            values["point_buy_allocation"] = ""
+            values["point_buy_minimum_exception_reason"] = ""
+            values["point_buy_current_values_reason"] = ""
+            values["keeper_point_buy_review_confirmed"] = ""
             values["keeper_review_confirmed"] = ""
             return _render_manual_investigator_creation_page(
                 form_values=values, notice="已改为手工填写；当前数值保留，保存前须重新核对。",
+            )
+        if intent == "prepare_point_buy":
+            apply_point_buy_to_form(values)
+            return _render_manual_investigator_creation_page(
+                form_values=values, notice="购点基准草案已建立，属性、幸运和技能点没有自动改写；请核对年龄补正和最终数值后再定稿。",
             )
         if intent == "roll_standard_attributes":
             if values.get("roll_replace_confirmed") != "confirmed":
@@ -28878,7 +28914,7 @@ async def web_app_create_manual_investigator(
             notice = _apply_manual_investigator_age_adjustment(
                 values,
                 roll=(request.app.state.investigator_rolls.age_dice(values["creation_request_id"])
-                      if values.get("standard_roll_receipt") else None),
+                      if values.get("standard_roll_receipt") or values.get("point_buy_allocation") else None),
             )
             for key in tuple(values):
                 if key.startswith("skill_row_"):
@@ -28929,9 +28965,9 @@ async def web_app_create_manual_investigator(
                     field_name="intent",
                 )
             )
-        if draft.standard_roll_receipt is not None and values.get("age_adjustment_applied") != "confirmed":
+        if (draft.standard_roll_receipt is not None or draft.point_buy_allocation is not None) and values.get("age_adjustment_applied") != "confirmed":
             raise ValueError(
-                "标准掷骰草案尚未应用年龄补正；请先应用，"
+                "标准掷骰或购点草案尚未应用年龄补正；请先应用，"
                 "或明确改为手工填写后由 Keeper 裁定最终数值。"
             )
         result = knowledge_service.create_manual_investigator(draft)
@@ -38284,6 +38320,10 @@ async def web_app_update_manual_investigator(
         values["standard_roll_receipt"] = original.model_dump_json() if original is not None else ""
         external = original_draft.external_roll_reference
         values["external_roll_reference"] = external.model_dump_json() if external is not None else ""
+        point_buy = original_draft.point_buy_allocation
+        values["point_buy_allocation"] = point_buy.model_dump_json() if point_buy is not None else ""
+        values["point_buy_budget"] = str(point_buy.budget) if point_buy is not None else "460"
+        values["point_buy_minimum_exception_reason"] = (point_buy.minimum_exception_reason or "") if point_buy is not None else ""
         if intent == "add_skill_rows":
             values["skill_grid_row_count"] = str(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)

@@ -32,11 +32,13 @@ CHARACTER_WORKCOPY_LIMITS = {
         "meaningful_locations", "treasured_possessions", "traits",
         "social_background", "core_motivation", "fears_and_weaknesses",
         "keeper_background_override_reason",
+        "point_buy_minimum_exception_reason", "point_buy_current_values_reason",
         "keeper_skill_rule_override_reason",
     ), 600),
     "player_private_notes": 1200, "keeper_secret": 1200,
     "creation_request_id": 32, "standard_roll_receipt": 2000,
     "external_roll_reference": 2000,
+    "point_buy_allocation": 3000, "point_buy_budget": 16,
     "age_adjustment_before": 2000, "skills_text": 4000,
     "inventory_text": 2400, "weapons_text": 4000, "melee_weapons_text": 3000,
     **{f"skill_row_{index}_{field}": 120 if field == "name" else 16
@@ -45,6 +47,7 @@ CHARACTER_WORKCOPY_LIMITS = {
 CHARACTER_CONFIRMATIONS = frozenset({
     "keeper_review_confirmed", "keeper_skill_rule_override_confirmed", "roll_replace_confirmed",
     "keeper_background_override_confirmed",
+    "keeper_point_buy_review_confirmed", "point_buy_replace_confirmed",
 })
 
 
@@ -66,6 +69,11 @@ class InvestigatorWorkCopy(BaseModel):
             StandardInvestigatorRoll.model_validate_json(self.fields["external_roll_reference"])
             if self.fields.get("standard_roll_receipt"):
                 raise ValueError("不能同时保存本机骰点凭据和外来骰点参考。")
+        if self.fields.get("point_buy_allocation"):
+            from coc_runner.domain.character_point_buy import InvestigatorPointBuy
+            InvestigatorPointBuy.model_validate_json(self.fields["point_buy_allocation"])
+            if self.fields.get("standard_roll_receipt") or self.fields.get("external_roll_reference"):
+                raise ValueError("购点草案不能同时保留原始掷骰记录。")
         count = self.fields.get("skill_grid_row_count", "")
         if count and (not count.isascii() or not count.isdecimal() or not 0 <= int(count) <= 60):
             raise ValueError("技能行数无效；未保存。")
