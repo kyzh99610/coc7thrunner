@@ -23,6 +23,7 @@ from coc_runner.api.routes.local_ai_configuration import router as local_ai_conf
 from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
 from coc_runner.api.routes.scenario_follow_up import router as scenario_follow_up_router
 from coc_runner.api.routes.scenario_workcopies import router as scenario_workcopies_router
+from coc_runner.api.routes.investigator_workcopies import router as investigator_workcopies_router
 from coc_runner.api.routes.session_records import router as session_records_router
 from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.sessions import router as sessions_router
@@ -33,6 +34,10 @@ from coc_runner.application.dice_execution import (
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.investigator_rolls import InvestigatorRollService
+from coc_runner.application.investigator_workcopy_service import InvestigatorWorkCopyService
+from coc_runner.infrastructure.investigator_workcopy_repository import (
+    SqlAlchemyInvestigatorWorkCopyRepository, investigator_roll_secret,
+)
 from coc_runner.application.local_llm_service import (
     build_local_llm_service_from_settings,
 )
@@ -97,7 +102,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.experimental_autonomous_session_loop_store = {}
-        app.state.investigator_rolls = InvestigatorRollService()
+        app.state.investigator_rolls = InvestigatorRollService(
+            secret=investigator_roll_secret(database.session_factory),
+        )
+        app.state.investigator_workcopy_service = InvestigatorWorkCopyService(
+            SqlAlchemyInvestigatorWorkCopyRepository(database.session_factory),
+            app.state.investigator_rolls,
+        )
         app.state.enable_internal_ai_table_loop_api = (
             runtime_settings.enable_internal_ai_table_loop_api
         )
@@ -128,6 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)
     app.include_router(scenario_workcopies_router)
+    app.include_router(investigator_workcopies_router)
     app.include_router(session_records_router)
     app.include_router(knowledge_router)
     app.include_router(rules_router)

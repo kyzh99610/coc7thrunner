@@ -9695,6 +9695,8 @@ _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS: tuple[tuple[str, str], ...] = (
 )
 _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "creation_request_id",
+    "character_workcopy_id",
+    "character_workcopy_revision",
     "preset_id",
     "occupation_template_id",
     "investigator_name",
@@ -9843,6 +9845,8 @@ def _default_manual_investigator_form_values(
     credit_rating_range = profile["credit_rating_range"]
     values = {
         "creation_request_id": uuid4().hex,
+        "character_workcopy_id": uuid4().hex,
+        "character_workcopy_revision": "0",
         "preset_id": preset_id,
         "occupation_template_id": preset_id,
         "investigator_name": "",
@@ -10794,6 +10798,18 @@ def _render_manual_investigator_creation_page(
         if is_edit
         else ""
     )
+    workcopy_controls = "" if is_edit else f'''
+        <input type="hidden" name="character_workcopy_id" value="{escape(values.get('character_workcopy_id') or uuid4().hex, quote=True)}" />
+        <input type="hidden" name="character_workcopy_revision" value="{escape(values.get('character_workcopy_revision') or '0', quote=True)}" />
+        <div class="surface">
+          <h2>可以分次完成人物卡</h2>
+          <p>未填完也能保存；只在当前浏览器的私有草稿库中可见。保存草稿不会定稿、开团或调用 AI。
+            当前页修改不会自动保存，请先保存再关闭或切换起点。</p>
+          <div class="toolbar">
+            <button class="button-button secondary" type="submit" formaction="/app/investigators/workcopies/save" formnovalidate>保存未完成人物卡</button>
+            <a class="button-link ghost" href="/app/investigators/workcopies">我的人物草稿</a>
+          </div>
+        </div>'''
     previous_override_notice = (
         """
         <div class="feedback feedback-warning">
@@ -10972,6 +10988,7 @@ def _render_manual_investigator_creation_page(
             <input type="hidden" name="creation_request_id" value="{escape(str(values.get('creation_request_id') or ''), quote=True)}" />
             <input type="hidden" name="preset_id" value="{escape(str(values.get('preset_id') or ''), quote=True)}" />
             {expected_fingerprint_input}
+            {workcopy_controls}
             <fieldset>
               <legend>身份与时代</legend>
               <div class="field-grid">
@@ -11138,12 +11155,14 @@ def _render_manual_investigator_creation_page(
         </section>
         """
     )
-    return render_web_app_shell(
+    response = render_web_app_shell(
         title=page_title,
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
         status_code=status_code,
     )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _render_first_playable_walkthrough_page(
@@ -28736,13 +28755,15 @@ def web_app_bounded_sequence_review() -> HTMLResponse:
 
 @router.get("/investigators/new", response_class=HTMLResponse)
 def web_app_new_investigator(
+    request: Request,
     preset: str | None = None,
 ) -> HTMLResponse:
-    return _render_manual_investigator_creation_page(
+    from coc_runner.api.scenario_writer_access import ensure_writer_cookie
+    return ensure_writer_cookie(request, _render_manual_investigator_creation_page(
         form_values=_default_manual_investigator_form_values(
             preset_id=_normalize_form_text(preset) or "field_investigator"
         )
-    )
+    ))
 
 
 @router.post("/investigators/new", response_class=HTMLResponse)
@@ -28754,6 +28775,17 @@ async def web_app_create_manual_investigator(
     values = _normalize_manual_investigator_form_values(raw_form)
     intent = _normalize_form_text(raw_form.get("intent")) or "preview"
     try:
+        if values.get("character_workcopy_revision") not in {None, "", "0"}:
+            from coc_runner.api.scenario_writer_access import writer_token
+            try:
+                saved = request.app.state.investigator_workcopy_service.get(
+                    writer_token(request), values.get("character_workcopy_id", ""),
+                )
+            except (LookupError, PermissionError) as exc:
+                raise ValueError("人物草稿不存在或不属于当前浏览器；未定稿。") from exc
+            if (str(saved.revision) != values["character_workcopy_revision"] or
+                    saved.content.fields["creation_request_id"] != values["creation_request_id"]):
+                raise ConflictError("人物草稿已有新版本或身份不符；本页内容未定稿，请保留文字并从草稿库重新打开。")
         if intent == "use_manual_attributes":
             values["standard_roll_receipt"] = ""
             values["keeper_review_confirmed"] = ""

@@ -46,6 +46,7 @@ class _DatabaseCheck:
     credential_table_sql: str | None
     workcopy_table_sql: str | None
     local_ai_table_sql: str | None = None
+    character_tables: tuple[tuple[str, str], ...] = ()
 
 
 def _campaign_paths(project_root: Path) -> tuple[Path, Path]:
@@ -90,7 +91,10 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 raise CampaignArchiveError("invalid_database")
             schema = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
             without_credentials = json.dumps(
-                [(name, sql) for name, sql in rows if name not in {"session_role_credentials", "scenario_workcopies", "local_ai_configuration"}],
+                [(name, sql) for name, sql in rows if name not in {
+                    "session_role_credentials", "scenario_workcopies", "local_ai_configuration",
+                    "investigator_workcopies", "investigator_roll_keys",
+                }],
                 ensure_ascii=True, separators=(",", ":"),
             )
             count = int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
@@ -101,6 +105,9 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 credential_table_sql=next((sql for name, sql in rows if name == "session_role_credentials"), None),
                 workcopy_table_sql=next((sql for name, sql in rows if name == "scenario_workcopies"), None),
                 local_ai_table_sql=next((sql for name, sql in rows if name == "local_ai_configuration"), None),
+                character_tables=tuple((name, sql) for name, sql in rows if name in {
+                    "investigator_workcopies", "investigator_roll_keys",
+                }),
             )
     except sqlite3.DatabaseError as exc:
         raise CampaignArchiveError("invalid_database") from exc
@@ -290,10 +297,17 @@ def _restore_schemas_compatible(current: _DatabaseCheck, backup: _DatabaseCheck)
         return False
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.schema import CreateTable
-    from coc_runner.infrastructure.models import ScenarioWorkCopyRecord, LocalAIConfigurationRecord
+    from coc_runner.infrastructure.models import (
+        ScenarioWorkCopyRecord, LocalAIConfigurationRecord,
+        InvestigatorWorkCopyRecord, InvestigatorRollKeyRecord,
+    )
 
     workcopy_sql = str(CreateTable(ScenarioWorkCopyRecord.__table__).compile(dialect=dialect())).strip()
     local_ai_sql = str(CreateTable(LocalAIConfigurationRecord.__table__).compile(dialect=dialect())).strip()
+    character_sql = {record.__tablename__: str(CreateTable(record.__table__).compile(dialect=dialect())).strip()
+                     for record in (InvestigatorWorkCopyRecord, InvestigatorRollKeyRecord)}
+    if any(sql.strip() != character_sql[name] for check in (current, backup) for name, sql in check.character_tables):
+        return False
     return all(sql is None or sql.strip() == expected for sql, expected in (
         (current.credential_table_sql, _credential_table_sql()),
         (backup.credential_table_sql, _credential_table_sql()),

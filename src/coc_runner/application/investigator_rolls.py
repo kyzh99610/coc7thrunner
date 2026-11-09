@@ -14,7 +14,7 @@ from coc_runner.domain.character_rolls import (
 
 
 class InvestigatorRollService:
-    """One unpredictable, repeatable roll per draft ID during this server lifetime."""
+    """One unpredictable, repeatable roll per draft ID and private workspace key."""
 
     def __init__(self, *, secret: bytes | None = None) -> None:
         self._secret = secret if secret is not None else secrets.token_bytes(32)
@@ -41,7 +41,7 @@ class InvestigatorRollService:
         receipt = StandardInvestigatorRoll.model_validate_json(raw_receipt)
         if receipt != self.for_draft(creation_request_id):
             raise ValueError(
-                "原始骰点记录已变更或来自上次启动；没有保存人物卡。"
+                "原始骰点记录已变更或不属于当前本地存档；没有保存人物卡。"
                 "请重新开始，或明确改为手工填写以保留当前数值。"
             )
         return receipt

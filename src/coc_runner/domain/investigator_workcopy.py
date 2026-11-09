@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
+
+
+MAX_CHARACTER_WORKCOPY_BYTES = 128 * 1024
+CHARACTER_WORKCOPY_LIMITS = {
+    **dict.fromkeys((
+        "preset_id", "occupation_template_id", "investigator_name", "player_name",
+        "occupation", "era", "sex", "residence", "hometown",
+        "occupation_point_formula", "occupation_bonus_attribute", "skill_entry_mode",
+    ), 120),
+    **dict.fromkeys((
+        "age", "starting_luck", "age_strength_loss", "age_constitution_loss",
+        "age_dexterity_loss", "age_size_loss", "age_adjustment_applied",
+        "age_adjustment_applied_age", "occupation_credit_rating_minimum",
+        "occupation_credit_rating_maximum", "skill_grid_row_count",
+    ), 16),
+    **dict.fromkeys((f"attribute_{name}" for name in (
+        "strength", "constitution", "size", "dexterity", "appearance",
+        "intelligence", "power", "education",
+    )), 16),
+    **dict.fromkeys((
+        "personal_description", "ideology_and_beliefs", "significant_people",
+        "meaningful_locations", "treasured_possessions", "traits",
+        "keeper_skill_rule_override_reason",
+    ), 600),
+    "player_private_notes": 1200, "keeper_secret": 1200,
+    "creation_request_id": 32, "standard_roll_receipt": 2000,
+    "age_adjustment_before": 2000, "skills_text": 4000,
+    "inventory_text": 2400, "weapons_text": 4000, "melee_weapons_text": 3000,
+    **{f"skill_row_{index}_{field}": 120 if field == "name" else 16
+       for index in range(60) for field in ("name", "base", "occupation", "interest")},
+}
+CHARACTER_CONFIRMATIONS = frozenset({
+    "keeper_review_confirmed", "keeper_skill_rule_override_confirmed", "roll_replace_confirmed",
+})
+
+
+class InvestigatorWorkCopy(BaseModel):
+    """Incomplete private editor content, never a reviewed character or session."""
+
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["coc-investigator-workcopy/v1"] = "coc-investigator-workcopy/v1"
+    fields: dict[str, StrictStr]
+
+    @model_validator(mode="after")
+    def validate_fields(self) -> Self:
+        for key, value in self.fields.items():
+            if key not in CHARACTER_WORKCOPY_LIMITS or len(value) > CHARACTER_WORKCOPY_LIMITS[key]:
+                raise ValueError("人物草稿字段无效或过长；未保存。")
+        if re.fullmatch(r"[a-f0-9]{32}", self.fields.get("creation_request_id", "")) is None:
+            raise ValueError("人物草稿标识无效；请从创建人物卡入口开始。")
+        count = self.fields.get("skill_grid_row_count", "")
+        if count and (not count.isascii() or not count.isdecimal() or not 0 <= int(count) <= 60):
+            raise ValueError("技能行数无效；未保存。")
+        row_indexes = [int(key.split("_")[2]) for key in self.fields if key.startswith("skill_row_")]
+        if row_indexes:
+            needed = max(row_indexes) + 1
+            if count and int(count) < needed:
+                raise ValueError("技能行数与已填写内容不符；未保存。")
+            if not count:
+                self.fields["skill_grid_row_count"] = str(needed)
+        if len(json.dumps(self.fields, ensure_ascii=False).encode("utf-8")) > MAX_CHARACTER_WORKCOPY_BYTES:
+            raise ValueError("人物草稿过大；未保存。")
+        return self
+
+
+class SavedInvestigatorWorkCopy(BaseModel):
+    draft_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    revision: int = Field(ge=1)
+    content: InvestigatorWorkCopy
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def title(self) -> str:
+        return self.content.fields.get("investigator_name", "").strip() or "未命名调查员"

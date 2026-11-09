@@ -46,6 +46,8 @@ class Database:
             SessionSnapshotRecord,
             ScenarioWorkCopyRecord,
             LocalAIConfigurationRecord,
+            InvestigatorRollKeyRecord,
+            InvestigatorWorkCopyRecord,
         )
 
         Base.metadata.create_all(
@@ -60,6 +62,8 @@ class Database:
                 RuleChunkRecord.__table__,
                 ScenarioWorkCopyRecord.__table__,
                 LocalAIConfigurationRecord.__table__,
+                InvestigatorRollKeyRecord.__table__,
+                InvestigatorWorkCopyRecord.__table__,
             ],
         )
 

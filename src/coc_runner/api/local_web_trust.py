@@ -36,7 +36,7 @@ _KEEPER_GLOBAL_PREFIXES = (
     "/playtest/knowledge",
     "/knowledge/",
     "/app/experimental-ai-demo",
-    "/app/investigators/new",
+    "/app/investigators/",
 )
 _KEEPER_GLOBAL_PATHS = frozenset(
     {
