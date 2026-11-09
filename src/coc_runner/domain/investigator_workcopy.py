@@ -7,6 +7,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
+from coc_runner.domain.character_rolls import StandardInvestigatorRoll
+
 
 MAX_CHARACTER_WORKCOPY_BYTES = 128 * 1024
 CHARACTER_WORKCOPY_LIMITS = {
@@ -32,6 +34,7 @@ CHARACTER_WORKCOPY_LIMITS = {
     ), 600),
     "player_private_notes": 1200, "keeper_secret": 1200,
     "creation_request_id": 32, "standard_roll_receipt": 2000,
+    "external_roll_reference": 2000,
     "age_adjustment_before": 2000, "skills_text": 4000,
     "inventory_text": 2400, "weapons_text": 4000, "melee_weapons_text": 3000,
     **{f"skill_row_{index}_{field}": 120 if field == "name" else 16
@@ -56,6 +59,10 @@ class InvestigatorWorkCopy(BaseModel):
                 raise ValueError("人物草稿字段无效或过长；未保存。")
         if re.fullmatch(r"[a-f0-9]{32}", self.fields.get("creation_request_id", "")) is None:
             raise ValueError("人物草稿标识无效；请从创建人物卡入口开始。")
+        if self.fields.get("external_roll_reference"):
+            StandardInvestigatorRoll.model_validate_json(self.fields["external_roll_reference"])
+            if self.fields.get("standard_roll_receipt"):
+                raise ValueError("不能同时保存本机骰点凭据和外来骰点参考。")
         count = self.fields.get("skill_grid_row_count", "")
         if count and (not count.isascii() or not count.isdecimal() or not 0 <= int(count) <= 60):
             raise ValueError("技能行数无效；未保存。")
@@ -66,9 +73,33 @@ class InvestigatorWorkCopy(BaseModel):
                 raise ValueError("技能行数与已填写内容不符；未保存。")
             if not count:
                 self.fields["skill_grid_row_count"] = str(needed)
-        if len(json.dumps(self.fields, ensure_ascii=False).encode("utf-8")) > MAX_CHARACTER_WORKCOPY_BYTES:
+        if len(json.dumps({"format": self.format, "fields": self.fields}, ensure_ascii=False).encode("utf-8")) > MAX_CHARACTER_WORKCOPY_BYTES:
             raise ValueError("人物草稿过大；未保存。")
         return self
+
+    @classmethod
+    def import_archive(cls, content: bytes, *, creation_request_id: str) -> Self:
+        if len(content) > MAX_CHARACTER_WORKCOPY_BYTES:
+            raise ValueError("人物草稿备份不能超过 128 KiB。")
+
+        def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            if len({key for key, _ in pairs}) != len(pairs):
+                raise ValueError("人物草稿备份含重复字段；未载入。")
+            return dict(pairs)
+
+        try:
+            payload = json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object)
+        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("请选择有效的 UTF-8 人物草稿备份。") from exc
+        if not isinstance(payload, dict) or payload.get("format") != "coc-investigator-workcopy/v1":
+            raise ValueError("此文件不是支持的人物草稿备份版本。")
+        original = cls.model_validate(payload)
+        fields = dict(original.fields, creation_request_id=creation_request_id)
+        # A portable file cannot attest to local randomness or carry local identity.
+        raw_receipt = fields.pop("standard_roll_receipt", "")
+        if raw_receipt:
+            fields["external_roll_reference"] = StandardInvestigatorRoll.model_validate_json(raw_receipt).model_dump_json()
+        return cls(fields=fields)
 
 
 class SavedInvestigatorWorkCopy(BaseModel):

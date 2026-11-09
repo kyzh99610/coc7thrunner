@@ -48,6 +48,7 @@ def apply_standard_roll_to_form(
     for name, value in receipt.results().items():
         values[name if name == "starting_luck" else f"attribute_{name}"] = str(value)
     values["standard_roll_receipt"] = receipt.model_dump_json()
+    values["external_roll_reference"] = ""
     values["skills_text"] = format_manual_skill_allocation_lines(reset_allocations)
     for key in tuple(values):
         if key.startswith("skill_row_"):
@@ -60,8 +61,11 @@ def apply_standard_roll_to_form(
 
 
 def render_standard_roll_section(values: Mapping[str, str], *, is_edit: bool) -> str:
-    raw_receipt = values.get("standard_roll_receipt") or ""
-    hidden = '<input type="hidden" name="standard_roll_receipt" value="' + escape(raw_receipt, quote=True) + '" />'
+    local_receipt = values.get("standard_roll_receipt") or ""
+    external_reference = values.get("external_roll_reference") or ""
+    raw_receipt = local_receipt or external_reference
+    hidden = ''.join(f'<input type="hidden" name="{key}" value="{escape(raw, quote=True)}" />'
+                     for key, raw in (("standard_roll_receipt", local_receipt), ("external_roll_reference", external_reference)))
     receipt_html = ""
     if raw_receipt:
         try:
@@ -83,6 +87,9 @@ def render_standard_roll_section(values: Mapping[str, str], *, is_edit: bool) ->
                 offset += count
             receipt_html = (
                 _ROLL_TABLE_STYLE
+                + ('<h3>外来骰点参考（未由本机验证）</h3><p class="helper">以下是导入文件自带的记录，不是本机掷骰凭据。'
+                   '当前数值与已记录的年龄补正进度原样保留，不会自动重算；须由 Keeper 对照来源人工复核。</p>'
+                   if external_reference else '')
                 + '<h3>原始骰点与当前数值</h3><p class="helper">原始骰点不含年龄补正；当前数值允许人工修改。保存时两者分开留档。</p>'
                 '<div class="character-roll-table-wrap"><table class="character-roll-table"><thead><tr>'
                 '<th scope="col">属性</th><th scope="col">原始骰点</th>'

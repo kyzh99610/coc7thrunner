@@ -186,10 +186,14 @@ def test_investigator_role_cannot_read_drafts_even_with_copied_owner_cookie(tmp_
                                  headers={"origin": origin}, follow_redirects=False)
             assert joined.status_code == 303
             player.cookies.set(WRITER_COOKIE, keeper.cookies.get(WRITER_COOKIE), path="/app")
-            for path in (ROOT, ROOT + "/" + form["character_workcopy_id"], "/app/investigators/new"):
+            for path in (ROOT, ROOT + "/" + form["character_workcopy_id"],
+                         ROOT + "/" + form["character_workcopy_id"] + "/export", "/app/investigators/new"):
                 page = player.get(path)
                 assert page.status_code == 403 and "PRIVATE" not in page.text
             assert player.post(ROOT + "/save", data=form, headers={"origin": origin}).status_code == 403
+            denied_import = player.post(ROOT + "/import", files={"character_draft_file": ("private.json", b"{}", "application/json")},
+                                        headers={"origin": origin})
+            assert denied_import.status_code == 403
 
 
 @pytest.mark.parametrize("malformed", [False, True])

@@ -9709,6 +9709,7 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "hometown",
     "starting_luck",
     "standard_roll_receipt",
+    "external_roll_reference",
     "roll_replace_confirmed",
     "age_strength_loss",
     "age_constitution_loss",
@@ -9926,6 +9927,10 @@ def _manual_investigator_form_values_from_source(
             draft.standard_roll_receipt.model_dump_json()
             if draft.standard_roll_receipt is not None else ""
         ),
+        "external_roll_reference": (
+            draft.external_roll_reference.model_dump_json()
+            if draft.external_roll_reference is not None else ""
+        ),
         "age_strength_loss": "0",
         "age_constitution_loss": "0",
         "age_dexterity_loss": "0",
@@ -10115,9 +10120,12 @@ def _render_manual_investigator_skill_allocation_guidance(
                 for name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
             }
         )
-        allocations = parse_manual_skill_allocation_lines(
-            str(values.get("skills_text") or "")
+        skill_text = (
+            _manual_investigator_skill_grid_text(values)
+            if values.get("skill_entry_mode") == "grid" and any(key.startswith("skill_row_") for key in values)
+            else str(values.get("skills_text") or "")
         )
+        allocations = parse_manual_skill_allocation_lines(skill_text)
         formula = OccupationPointFormula(
             str(values.get("occupation_point_formula") or "")
         )
@@ -10399,6 +10407,10 @@ def _build_manual_investigator_draft_from_form(
         standard_roll_receipt=(
             StandardInvestigatorRoll.model_validate_json(values["standard_roll_receipt"])
             if values.get("standard_roll_receipt") else None
+        ),
+        external_roll_reference=(
+            StandardInvestigatorRoll.model_validate_json(values["external_roll_reference"])
+            if values.get("external_roll_reference") else None
         ),
         starting_luck=_parse_manual_investigator_integer(
             values,
@@ -10804,7 +10816,7 @@ def _render_manual_investigator_creation_page(
         <div class="surface">
           <h2>可以分次完成人物卡</h2>
           <p>未填完也能保存；只在当前浏览器的私有草稿库中可见。保存草稿不会定稿、开团或调用 AI。
-            当前页修改不会自动保存，请先保存再关闭或切换起点。</p>
+            当前页修改不会自动保存，请先保存再关闭或切换起点；换浏览器前可在草稿库下载私有备份。</p>
           <div class="toolbar">
             <button class="button-button secondary" type="submit" formaction="/app/investigators/workcopies/save" formnovalidate>保存未完成人物卡</button>
             <a class="button-link ghost" href="/app/investigators/workcopies">我的人物草稿</a>
@@ -27006,6 +27018,7 @@ def _render_knowledge_detail_page(
                   <li>兴趣点：{escape(str(source_metadata.get('personal_interest_points_spent') or '—'))} / {escape(str(source_metadata.get('personal_interest_point_budget') or '—'))}</li>
                   <li>基础值异常：数值不一致 {escape(str(source_metadata.get('skill_base_value_mismatch_count') or '0'))}；未识别 {escape(str(source_metadata.get('skill_base_value_unrecognized_count') or '0'))}</li>
                   <li>Keeper 技能规则覆盖：{'已使用' if source_metadata.get('skill_rule_override_used') == 'true' else '未使用'}</li>
+                  {'<li>外来骰点记录：未由本机验证；最终数值由 Keeper 人工确认。</li>' if (extraction.get('source_metadata') or {}).get('external_roll_reference_json') else ''}
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
                   <li>技能点参考：{escape(str(source_metadata.get('skill_point_rules_reference') or MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE))}</li>
                   <li>财务参考：{escape(str(source_metadata.get('financial_rules_reference') or MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE))}</li>
@@ -38212,8 +38225,11 @@ async def web_app_update_manual_investigator(
                     source_id=source_id,
                 )
             )
-        original = manual_investigator_draft_from_source(source).standard_roll_receipt
+        original_draft = manual_investigator_draft_from_source(source)
+        original = original_draft.standard_roll_receipt
         values["standard_roll_receipt"] = original.model_dump_json() if original is not None else ""
+        external = original_draft.external_roll_reference
+        values["external_roll_reference"] = external.model_dump_json() if external is not None else ""
         if intent == "add_skill_rows":
             values["skill_grid_row_count"] = str(
                 min(60, len(_manual_investigator_skill_grid_rows(values)) + 3)

@@ -47,6 +47,7 @@ async def read_single_multipart_file(
     error_code_prefix: str,
     error_scope: str,
     file_label: str,
+    file_only: bool = False,
 ) -> ParsedMultipartFileUpload:
     """Read one bounded multipart file without requiring python-multipart."""
 
@@ -120,7 +121,7 @@ async def read_single_multipart_file(
         )
 
     parts = list(message.iter_parts())
-    if len(parts) > DEFAULT_MAX_MULTIPART_PARTS:
+    if len(parts) > DEFAULT_MAX_MULTIPART_PARTS or (file_only and len(parts) != 1):
         raise _upload_error(
             f"{error_code_prefix}_too_many_parts",
             "上传请求包含过多字段，未读取或保存文件。",

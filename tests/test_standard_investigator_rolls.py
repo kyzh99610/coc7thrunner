@@ -287,6 +287,7 @@ def test_existing_manual_fingerprints_remain_unchanged() -> None:
     from tests.test_manual_investigator_creation import _draft
 
     draft = _draft()
-    legacy_payload = draft.model_dump(mode="json", exclude={"keeper_review_confirmed", "standard_roll_receipt"})
+    legacy_payload = draft.model_dump(mode="json", exclude={"keeper_review_confirmed", "standard_roll_receipt", "external_roll_reference"})
     legacy = hashlib.sha256(json.dumps(legacy_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert _draft_fingerprint(draft) == legacy
+    assert legacy == "f7d16d59ad776bc6547195f974e13ebd51ef41d69163f17eb1c8ea283f6c7fe5"

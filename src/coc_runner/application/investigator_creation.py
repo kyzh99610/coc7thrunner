@@ -110,6 +110,7 @@ class ManualInvestigatorDraft(BaseModel):
     attributes: CharacterAttributes
     starting_luck: int = Field(ge=0, le=99)
     standard_roll_receipt: StandardInvestigatorRoll | None = None
+    external_roll_reference: StandardInvestigatorRoll | None = None
     occupation_point_formula: OccupationPointFormula
     occupation_bonus_attribute: OccupationBonusAttribute | None = None
     occupation_credit_rating_minimum: int = Field(ge=0, le=99)
@@ -184,6 +185,8 @@ class ManualInvestigatorDraft(BaseModel):
 
     @model_validator(mode="after")
     def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
+        if self.standard_roll_receipt is not None and self.external_roll_reference is not None:
+            raise ValueError("不能把外来骰点参考同时标成本机掷骰凭据。")
         if (
             self.occupation_credit_rating_minimum
             > self.occupation_credit_rating_maximum
@@ -868,6 +871,10 @@ def manual_investigator_draft_from_source(
             StandardInvestigatorRoll.model_validate_json(metadata["standard_roll_receipt_json"])
             if metadata.get("standard_roll_receipt_json") else None
         ),
+        external_roll_reference=(
+            StandardInvestigatorRoll.model_validate_json(metadata["external_roll_reference_json"])
+            if metadata.get("external_roll_reference_json") else None
+        ),
         occupation_point_formula=formula,
         occupation_bonus_attribute=bonus_attribute,
         occupation_credit_rating_minimum=credit_minimum,
@@ -892,6 +899,8 @@ def _draft_fingerprint(draft: ManualInvestigatorDraft) -> str:
     excluded = {"keeper_review_confirmed"}
     if draft.standard_roll_receipt is None:
         excluded.add("standard_roll_receipt")
+    if draft.external_roll_reference is None:
+        excluded.add("external_roll_reference")
     payload = draft.model_dump(
         mode="json",
         exclude=excluded,
@@ -1141,6 +1150,9 @@ def build_manual_investigator_source(
             "creation_fingerprint": fingerprint,
             **({"standard_roll_receipt_json": draft.standard_roll_receipt.model_dump_json()}
                if draft.standard_roll_receipt is not None else {}),
+            **({"external_roll_reference_json": draft.external_roll_reference.model_dump_json(),
+                "external_roll_reference_verified": "false"}
+               if draft.external_roll_reference is not None else {}),
             "rules_reference": MANUAL_INVESTIGATOR_RULE_REFERENCE,
             "skill_point_rules_reference": (
                 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
@@ -1270,7 +1282,8 @@ def build_manual_investigator_source(
             ["Keeper 已明确覆盖技能点、基础值或信用评级规则；原始理由仅以 SHA-256 指纹留档。"]
             if draft.keeper_skill_rule_override
             else []
-        ),
+        ) + (["外来骰点记录仅作未验证参考；最终人物数值由 Keeper 人工确认，不代表本机验骰。"]
+             if draft.external_roll_reference is not None else []),
     )
     source = KnowledgeSourceState(
         source_id=preview.source_id,
