@@ -55,6 +55,9 @@ from coc_runner.domain.scene_knowledge import (
 )
 from coc_runner.application.scene_knowledge import append_scene_introduction, introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
+from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule
+from coc_runner.domain.npc_schedule import require_due_npc_schedule
+from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
 from coc_runner.application.npc_profile_revision import revise_keeper_npc_profile
@@ -27927,6 +27930,16 @@ class SessionService:
             language_preference=language,
         )
 
+    def register_keeper_npc_schedule(
+        self, session_id: str, request: KeeperNpcScheduleRequest,
+    ) -> KeeperNpcScheduleResponse:
+        return register_npc_schedule(self, session_id, request)
+
+    def cancel_keeper_npc_schedule(
+        self, session_id: str, schedule_id: str, request: KeeperNpcScheduleCancelRequest,
+    ) -> KeeperNpcScheduleResponse:
+        return cancel_npc_schedule(self, session_id, schedule_id, request)
+
     def relocate_keeper_npc(
         self, session_id: str, npc_id: str, request: KeeperNpcRelocationRequest,
     ) -> KeeperNpcRelocationResponse:
@@ -27943,12 +27956,16 @@ class SessionService:
             session, npc_id=npc_id, target_scene_id=request.target_scene_id,
             departure_note=request.departure_note, arrival_note=request.arrival_note,
         )
+        schedule = require_due_npc_schedule(
+            session, schedule_id=request.schedule_id, npc_id=npc_id, target_scene_id=request.target_scene_id,
+            origin_scene_id=plan.origin_scene_id,
+        ) if request.schedule_id is not None else None
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         target = next(scene for scene in session.scenario.scenes if scene.scene_id == request.target_scene_id)
         current_time = datetime.now(timezone.utc)
         message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
-        session.timeline.append(SessionEvent(
+        relocation_event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
             text=f"{message} 幕后原因：{request.reason}", is_authoritative=True,
@@ -27956,9 +27973,14 @@ class SessionService:
                 "type": "keeper_npc_relocation", "npc_id": npc_id,
                 "origin_scene_id": plan.origin_scene_id, "target_scene_id": request.target_scene_id,
                 "reason": request.reason,
+                **({"schedule_id": schedule.schedule_id} if schedule is not None else {}),
             },
             language_preference=language, created_at=current_time,
-        ))
+        )
+        session.timeline.append(relocation_event)
+        if schedule is not None:
+            schedule.status, schedule.resolved_at = "executed", current_time
+            schedule.resolution_event_id, schedule.resolution_reason = relocation_event.event_id, request.reason
         # The two audiences are frozen separately; neither learns the other endpoint.
         for kind, note, witnesses in (
             ("departure", request.departure_note, plan.departure_witnesses),
@@ -27978,6 +28000,7 @@ class SessionService:
             actor_id=request.operator_id, subject_id=npc_id, current_time=current_time,
             details={"control_type": "keeper_npc_relocation", "origin_scene_id": plan.origin_scene_id,
                      "target_scene_id": request.target_scene_id,
+                     **({"schedule_id": schedule.schedule_id} if schedule is not None else {}),
                      "departure_witnesses": list(plan.departure_witnesses) if request.departure_note else [],
                      "arrival_witnesses": list(plan.arrival_witnesses) if request.arrival_note else []},
         )

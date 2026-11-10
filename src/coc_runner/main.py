@@ -25,6 +25,7 @@ from coc_runner.api.routes.scenario_follow_up import router as scenario_follow_u
 from coc_runner.api.routes.scenario_workcopies import router as scenario_workcopies_router
 from coc_runner.api.routes.investigator_workcopies import router as investigator_workcopies_router
 from coc_runner.api.routes.session_records import router as session_records_router
+from coc_runner.api.routes.npc_schedule import router as npc_schedule_router
 from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.sessions import router as sessions_router
 from coc_runner.application.dice_execution import (
@@ -141,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(scenario_workcopies_router)
     app.include_router(investigator_workcopies_router)
     app.include_router(session_records_router)
+    app.include_router(npc_schedule_router)
     app.include_router(knowledge_router)
     app.include_router(rules_router)
     return app

@@ -493,6 +493,7 @@ from coc_runner.domain.world_time import (
     format_elapsed_minutes,
     format_world_time,
 )
+from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
@@ -700,6 +701,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-npc-health-recorded": "NPC 生命值裁定已保存；刷新不会重复应用，其他人物、弹药与知情范围未改变。",
     "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
     "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
+    "npc-schedule-registered": "NPC 日程已登记；不会自动移动人物，到点后仍需逐项确认。",
+    "npc-schedule-cancelled": "NPC 日程已取消，人物没有移动，原记录保留。",
+    "npc-schedule-executed": "NPC 日程已执行；地点与日程回执一并保存，调查员位置未改变。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
     "npc-dialogue-resolved": "NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。",
     "npc-conversation-followed-up": "已记录对话跟进；原话与知情范围保持不变。",
@@ -14195,6 +14199,7 @@ def _render_keeper_world_time_controls(
     *,
     session_id: str,
     snapshot: dict[str, Any],
+    schedule_values: Mapping[str, str] | None = None,
 ) -> str:
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
@@ -14284,6 +14289,7 @@ def _render_keeper_world_time_controls(
         {form_html}
       </article>
       {pressure_html}
+      {render_keeper_npc_schedule(session_id, snapshot, values=schedule_values, movement_blocker=blocked_reason)}
     """
 
 
@@ -21856,6 +21862,7 @@ def _render_keeper_workspace_page(
     ending_submission_failed: bool = False,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
     npc_registration_values: Mapping[str, str] | None = None,
+    npc_schedule_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -22021,9 +22028,9 @@ def _render_keeper_workspace_page(
             session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id,
         ), expanded=tool_defaults["chase"]),
         render_keeper_tool_group("time", "时间与成长", "确认游戏内时间与阶段成长；不会自动推进。", "".join((
-            _render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot, schedule_values=npc_schedule_values),
             _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
-        ))),
+        )), expanded=bool(npc_schedule_values) or npc_schedule_due_count(snapshot) > 0),
         render_keeper_tool_group("ending", "结局与续场", "人工确认结局，或从已结束案件继续下一场。", "".join((
             _render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot, form_values=follow_up_form_values),
@@ -22036,6 +22043,7 @@ def _render_keeper_workspace_page(
             summary="查看当前桌面状态、选择下一步，并在任何 AI 草稿进入正式跑团前完成人工审查。",
             actions=keeper_head_actions,
         )
+        + render_npc_schedule_notice(snapshot)
         + (
             '<div class="local-safety-banner">'
             "仅本地 · AI 草稿需人工审查 · 不自动写入正式状态 · 不自动调用 provider"
@@ -27854,6 +27862,7 @@ def _render_app_keeper_from_service(
     receipt_review_audit_id: str | None = None,
     clue_discovery_working_copy: Mapping[str, str] | None = None,
     npc_registration_values: Mapping[str, str] | None = None,
+    npc_schedule_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -27979,8 +27988,9 @@ def _render_app_keeper_from_service(
         ending_submission_failed=ending_submission_failed,
         clue_discovery_working_copy=clue_discovery_working_copy,
         npc_registration_values=npc_registration_values,
+        npc_schedule_values=npc_schedule_values,
     )
-    if npc_conversation_working_copy is not None:
+    if npc_conversation_working_copy is not None or npc_schedule_values:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "same-origin"
     response.status_code = status_code
@@ -36462,15 +36472,17 @@ async def web_app_keeper_relocate_npc(
             arrival_note=_normalize_form_text(form.get("arrival_note")) or None,
             witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
             relocation_confirmed=form.get("relocation_confirmed") == "true",
+            schedule_id=_normalize_form_text(form.get("schedule_id")) or None,
         ))
         return _demo_loop_redirect(
-            f"/app/sessions/{session_id}/keeper", result="keeper-npc-relocated",
-            fragment="keeper-npc-state-control",
+            f"/app/sessions/{session_id}/keeper", result="npc-schedule-executed" if form.get("schedule_id") else "keeper-npc-relocated",
+            fragment="keeper-npc-schedule" if form.get("schedule_id") else "keeper-npc-state-control",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, detail=extract_error_detail(exc),
-            status_code=_exception_status_code(exc))
+            status_code=_exception_status_code(exc),
+            npc_schedule_values={**form, "execute_schedule_id": form["schedule_id"]} if form.get("schedule_id") else None)
 
 
 @router.post(

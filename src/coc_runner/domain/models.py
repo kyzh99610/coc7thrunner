@@ -114,6 +114,7 @@ from coc_runner.domain.npc_conversation import (
     conversation_text,
 )
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
+from coc_runner.domain.npc_schedule import MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -4177,6 +4178,9 @@ class SessionState(BaseModel):
     npc_conversations: list[NpcConversationRecord] = Field(
         default_factory=list, max_length=512, exclude_if=lambda value: not value
     )
+    npc_schedule: list[NpcScheduleEntry] = Field(
+        default_factory=list, max_length=MAX_NPC_SCHEDULE_ENTRIES, exclude_if=lambda value: not value,
+    )
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
@@ -4251,6 +4255,13 @@ class SessionState(BaseModel):
                 if parent is None or parent.npc_id != record.npc_id or parent.created_at > record.created_at:
                     raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
             earlier[record.record_id] = record
+        return records
+
+    @field_validator("npc_schedule")
+    @classmethod
+    def validate_npc_schedule_ids(cls, records: list[NpcScheduleEntry]) -> list[NpcScheduleEntry]:
+        if len({record.schedule_id for record in records}) != len(records):
+            raise ValueError("NPC 日程 ID 不能重复。")
         return records
 
     @field_validator("campaign_world_memory_history")
@@ -8067,6 +8078,7 @@ class KeeperNpcRelocationRequest(KeeperLiveControlRequest):
     departure_note: str | None = Field(default=None, min_length=1, max_length=300)
     arrival_note: str | None = Field(default=None, min_length=1, max_length=300)
     witness_notes_confirmed: bool = False
+    schedule_id: str | None = Field(default=None, pattern=r"^npc-schedule-[0-9a-f]{32}$", exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_witness_notes(self) -> "KeeperNpcRelocationRequest":
@@ -8081,6 +8093,37 @@ class KeeperNpcRelocationResponse(BaseModel):
     state_version: int
     npc_id: str
     npc_state: NpcRuntimeState
+    language_preference: LanguagePreference
+
+
+class KeeperNpcScheduleRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    npc_id: str = Field(min_length=1, max_length=160)
+    expected_origin_scene_id: str | None = Field(max_length=160)
+    target_scene_id: str = Field(min_length=1, max_length=160)
+    game_day: int = Field(ge=1, le=9999, strict=True)
+    hour: int = Field(ge=0, le=23, strict=True)
+    minute: int = Field(ge=0, le=59, strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+    registration_confirmed: bool = Field(strict=True)
+
+
+class KeeperNpcScheduleCancelRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    reason: str = Field(min_length=1, max_length=300)
+    cancellation_confirmed: bool = Field(strict=True)
+
+
+class KeeperNpcScheduleResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    schedule: NpcScheduleEntry
     language_preference: LanguagePreference
 
 
