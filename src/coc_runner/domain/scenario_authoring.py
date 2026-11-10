@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
+from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -30,13 +31,13 @@ class AuthoringFields(BaseModel):
 
 
 class AuthoredScene(AuthoringFields):
-    key: int = Field(ge=1, le=8)
+    key: int = Field(ge=1, le=ROW_LIMITS["scene"])
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=1200)
     objective: str = Field(min_length=1, max_length=400)
     keeper_notes: str = Field(default="", max_length=2000)
     entry_policy: SceneEntryPolicy = "keeper"
-    required_clues: list[int] = Field(default_factory=list, max_length=16)
+    required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
 
     @model_validator(mode="after")
     def validate_entry_policy(self) -> Self:
@@ -48,12 +49,12 @@ class AuthoredScene(AuthoringFields):
 
 
 class AuthoredClue(AuthoringFields):
-    key: int = Field(ge=1, le=16)
+    key: int = Field(ge=1, le=ROW_LIMITS["clue"])
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=1200)
     core_clue_flag: bool = Field(default=True, strict=True)
-    primary_scene: int = Field(ge=1, le=8)
-    alternate_scene: int | None = Field(default=None, ge=1, le=8)
+    primary_scene: int = Field(ge=1, le=ROW_LIMITS["scene"])
+    alternate_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
     primary_method: str = Field(min_length=1, max_length=400)
     alternate_method: str = Field(default="", max_length=400)
     fail_forward: str = Field(default="", max_length=600)
@@ -70,12 +71,12 @@ class AuthoredClue(AuthoringFields):
 
 
 class AuthoredNPC(AuthoringFields):
-    key: int = Field(ge=1, le=8)
+    key: int = Field(ge=1, le=ROW_LIMITS["npc"])
     name: str = Field(min_length=1, max_length=80)
     role: str = Field(min_length=1, max_length=200)
     motive: str = Field(min_length=1, max_length=600)
     boundary: str = Field(min_length=1, max_length=600)
-    initial_scene: int | None = Field(default=None, ge=1, le=8)
+    initial_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
     initial_attitude: str = Field(default="", max_length=120)
     combat_profile: NpcCombatPreparation | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -84,13 +85,13 @@ class AuthoredNPC(AuthoringFields):
         return value.model_dump(mode="json", exclude_computed_fields=True) if value is not None else None
 
 class AuthoredEnding(AuthoringFields):
-    key: int = Field(ge=1, le=4)
+    key: int = Field(ge=1, le=ROW_LIMITS["ending"])
     title: str = Field(min_length=1, max_length=120)
     outcome: Literal["resolved", "failed", "partial", "abandoned"] = "resolved"
     epilogue: str = Field(min_length=1, max_length=1200)
     follow_up: str = Field(default="", max_length=600)
     keeper_notes: str = Field(default="", max_length=1200)
-    required_clues: list[int] = Field(default_factory=list, max_length=16)
+    required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
 
 
 class ScenarioAuthoringDraft(AuthoringFields):
@@ -98,10 +99,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
     title: str = Field(min_length=1, max_length=120)
     hook: str = Field(min_length=1, max_length=1200)
     keeper_truth: str = Field(min_length=1, max_length=4000)
-    scenes: list[AuthoredScene] = Field(min_length=2, max_length=8)
-    clues: list[AuthoredClue] = Field(min_length=1, max_length=16)
-    npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=8)
-    endings: list[AuthoredEnding] = Field(min_length=1, max_length=4)
+    scenes: list[AuthoredScene] = Field(min_length=2, max_length=ROW_LIMITS["scene"])
+    clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
+    npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
+    endings: list[AuthoredEnding] = Field(min_length=1, max_length=ROW_LIMITS["ending"])
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
@@ -155,6 +156,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
         return self
 
     def compile(self, namespace: str) -> ScenarioScaffold:
+        # Bound new modules without making older embedded authoring sources unreadable.
+        if len(self.model_dump_json(exclude_computed_fields=True).encode("utf-8")) > MAX_CONTENT_BYTES:
+            raise ValueError("剧本内容超过 256 KiB，请缩短内容或按连续团分成多个案件。")
         from coc_runner.domain.models import (
             ScenarioScaffold, ScenarioScene, ScenarioClue, ScenarioNPC, ScenarioBeat,
             ScenarioConclusion, SceneObjective, BeatCondition, VisibilityScope,

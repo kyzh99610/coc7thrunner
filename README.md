@@ -212,6 +212,8 @@ The internal desktop launcher now offers **创建本地团** and **继续本地�
 existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
+场景、线索、NPC 和结局可按需增加，并通过条目目录定位；编号与交叉引用保持不变。
+每份剧本最多 32 个场景、64 条线索、32 位 NPC、16 个结局，内容与草稿备份各限 256 KiB；更长的故事可拆为连续团案件。增加空位不会自动保存、创建游戏或调用 AI。
 NPC 可选填 Keeper 私有的战斗资料与枪械／初始弹药，主持手册会列出初始 HP 与装备。
 表单、私有草稿及原创剧本导入／导出均保留配置；未配置的人物不会自动补数值，配置本身不介绍人物或开战。
 剧本导出只含初始配置，不包含旧团伤势或已消耗弹药；接续同一人物应走下述跨场次回忆流程。

@@ -6,6 +6,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
+from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
+
 
 NPC_COMBAT_FIELDS = (
     "combat_enabled", "strength", "constitution", "size", "dexterity", "fighting_brawl", "dodge",
@@ -25,8 +27,7 @@ ROW_FIELDS = {
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
 }
-ROW_LIMITS = {"scene": 8, "clue": 16, "npc": 8, "ending": 4}
-MAX_WORKCOPY_BYTES = 256 * 1024
+MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
 
 def workcopy_field_limits() -> dict[str, int]:
@@ -35,10 +36,10 @@ def workcopy_field_limits() -> dict[str, int]:
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
-                    "outcome": 16, "entry_policy": 16, "required_clues": 120, "core_clue_flag": 5}
+                    "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
-        limits[f"{kind}_order"] = 64
+        limits[f"{kind}_order"] = max(64, len(",".join(map(str, range(1, ROW_LIMITS[kind] + 1)))))
         for index in range(1, ROW_LIMITS[kind] + 1):
             for field in fields:
                 limits[f"{kind}_{index}_{field}"] = (

@@ -1,0 +1,4 @@
+"""Shared bounds for authored modules, incomplete workcopies and their editor."""
+
+ROW_LIMITS = {"scene": 32, "clue": 64, "npc": 32, "ending": 16}
+MAX_CONTENT_BYTES = 256 * 1024

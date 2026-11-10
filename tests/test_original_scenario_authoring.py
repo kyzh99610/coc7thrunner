@@ -223,7 +223,7 @@ def test_imported_order_and_opening_survive_form_round_trip(client: TestClient) 
     assert client.get(f"/app/sessions/{session_id}/keeper/module/export").json() == draft.model_dump(mode="json")
 
 
-@pytest.mark.parametrize("order", ["1,1", "1,9", "other"])
+@pytest.mark.parametrize("order", ["1,1", "1,33", "other"])
 def test_invalid_order_does_not_create_session(client: TestClient, order: str) -> None:
     assert client.post("/app/scenarios/create", data={**form_payload(), "scene_order": order}).status_code == 400
     assert not client.app.state.session_service.repository.list_sessions()

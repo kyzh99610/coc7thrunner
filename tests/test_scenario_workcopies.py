@@ -177,7 +177,7 @@ def test_workcopy_backup_import_is_content_only_and_never_preconfirms_creation(c
 
 @pytest.mark.parametrize('bad', [
     {'session_id':'not-writing'}, {'authoring_confirmed':'true'}, {'private_notes':'not-a-module-field'},
-    {'scene_9_title':'too-many'}, {'keeper_truth':False}, {'scene_order':'1,1'},
+    {'scene_33_title':'too-many'}, {'keeper_truth':False}, {'scene_order':'1,1'},
     {'scene_order':'1,bad'}, {'title':'x'*121},
 ])
 def test_malformed_or_state_bearing_backup_is_rejected_without_data_leak(client: TestClient, bad: dict) -> None:

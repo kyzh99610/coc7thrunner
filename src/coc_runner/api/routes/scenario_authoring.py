@@ -34,11 +34,13 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
+from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
 router = APIRouter()
-MAX_FORM_BYTES = 256 * 1024
+MAX_FORM_BYTES = 1024 * 1024
+MAX_FORM_FIELDS = 128 + sum(len(fields) * ROW_LIMITS[kind] for kind, fields in ROW_FIELDS.items())
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 LABELS = {
@@ -59,7 +61,7 @@ LABELS = {
 
 
 async def read_authoring_form(
-    request: Request, *, follow_up_source: SessionState | None = None,
+    request: Request, *, follow_up_source: SessionState | None = None, editing: bool = False,
 ) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         raise ValueError("请使用页面上的编写表单；导入文件请使用独立导入入口。")
@@ -69,12 +71,14 @@ async def read_authoring_form(
         if len(chunks) > MAX_FORM_BYTES:
             raise ValueError("剧本表单过大，请缩短内容后重试。")
     try:
-        pairs = parse_qsl(chunks.decode("utf-8"), keep_blank_values=True, max_num_fields=768, errors="strict")
+        pairs = parse_qsl(chunks.decode("utf-8"), keep_blank_values=True, max_num_fields=MAX_FORM_FIELDS, errors="strict")
     except (UnicodeError, ValueError) as exc:
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
     allowed = {"title", "hook", "keeper_truth", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
+    if editing:
+        allowed.add("add_row")
     if follow_up_source is None:
         allowed.update({"start_request_id", "keeper_name", "playtest_group", "starting_inventory_confirmed",
                         "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"})
@@ -100,6 +104,31 @@ def ordered_row_keys(kind: str, form: dict[str, str]) -> list[int]:
     if len(keys) > ROW_LIMITS[kind] or len(set(keys)) != len(keys) or any(not 1 <= key <= ROW_LIMITS[kind] for key in keys):
         raise ValueError("剧本条目顺序无效或重复，请重新核对导入文件。")
     return keys
+
+
+def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
+    """Keep stable row keys, including incomplete and explicitly added empty rows."""
+    order = ordered_row_keys(kind, values)
+    present = [key for key in range(1, ROW_LIMITS[kind] + 1)
+               if any(f"{kind}_{key}_{field}" in values for field in ROW_FIELDS[kind])]
+    numbers = [*order, *(key for key in present if key not in order)]
+    minimum = 2 if kind == "scene" else 1
+    for key in range(1, minimum + 1):
+        if len(numbers) < minimum and key not in numbers:
+            numbers.append(key)
+    return numbers
+
+
+def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
+    kind = values.pop("add_row", "")
+    if kind not in ROW_FIELDS:
+        raise ValueError("请选择要增加的场景、线索、NPC 或结局。")
+    numbers = editor_row_keys(kind, values)
+    number = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
+    if number is None:
+        raise ValueError("此类条目已达到数量上限；请另写连续团下一场，不会覆盖已有条目。")
+    values[f"{kind}_order"] = ",".join(map(str, [*numbers, number]))
+    return kind, number
 
 
 def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
@@ -230,7 +259,10 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
 def render_editor(
     values: dict[str, str], cards: list[dict[str, Any]], *, preview: ScenarioScaffold | None = None,
     error: str = "", status: int = 200, follow_up_source: SessionState | None = None, notice: str = "",
+    expanded_row: tuple[str, int] | None = None,
 ) -> HTMLResponse:
+    prefix = (f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
+              if follow_up_source is not None else "/app/scenarios")
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
         value = escape(values.get(name, ""), quote=True)
         control = (f'<textarea name="{name}" rows="3" maxlength="{limit}">{value}</textarea>' if large
@@ -243,11 +275,10 @@ def render_editor(
         label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局"}[kind]
         rows = []
         try:
-            order = ordered_row_keys(kind, values)
+            numbers = editor_row_keys(kind, values)
         except ValueError:
-            order = []
-        order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, order))}" />')
-        numbers = [*order, *(key for key in range(1, ROW_LIMITS[kind] + 1) if key not in order)]
+            numbers = editor_row_keys(kind, {**values, f"{kind}_order": ""})
+        order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
         for number in numbers:
             controls = []
             for item in fields:
@@ -257,7 +288,9 @@ def render_editor(
                 if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
-                               if item == "outcome" else {str(index): f"场景 {index}" for index in range(1, 9)})
+                               if item == "outcome" else {str(index): f"场景 {index}" +
+                                   (f" · {values[f'scene_{index}_title']}" if values.get(f'scene_{index}_title') else "")
+                                   for index in range(1, ROW_LIMITS["scene"] + 1)})
                     if item == "core_clue_flag":
                         options = {"true": "核心线索 · 推进调查所必需", "false": "普通线索 · 可选补充"}
                     elif item == "alternate_scene":
@@ -265,21 +298,32 @@ def render_editor(
                     if item == "initial_scene":
                         options = {"": "开团后由 Keeper 安排", **{
                             str(index): f"场景 {index}" + (f" · {values[f'scene_{index}_title']}" if values.get(f'scene_{index}_title') else "")
-                            for index in range(1, 9)}}
+                            for index in range(1, ROW_LIMITS["scene"] + 1)}}
                     default = "true" if item == "core_clue_flag" else "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,
-                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200, "required_clues": 120, "initial_attitude": 120}.get(item, 1200)
+                             "fail_forward": 600, "follow_up": 600, "keeper_notes": 1200, "required_clues": 256, "initial_attitude": 120}.get(item, 1200)
                     if kind == "scene" and item == "keeper_notes":
                         limit = 2000
                     controls.append(field(name, LABELS[item], large=item not in {"name", "title", "role", "required_clues"}, limit=limit))
-            opened = number <= (2 if kind == "scene" else 1) or bool(values.get(f'{kind}_{number}_{"name" if kind == "npc" else "title"}'))
+            opened = number in numbers[:(2 if kind == "scene" else 1)] or expanded_row == (kind, number)
+            title = values.get(f'{kind}_{number}_{"name" if kind == "npc" else "title"}', "").strip()
+            caption = f"{label} {number}" + (f" · {title}" if title else "（未使用可留空）")
             profile_html = render_npc_profile_editor(values, number) if kind == "npc" else ""
-            rows.append(f'<details class="list-card" {"open" if opened else ""}><summary>{label} {number}（未使用可留空）</summary><div class="form-grid">{"".join(controls)}</div>{profile_html}</details>')
-        groups.append(f'<section class="form-stack" id="authoring-{kind}"><h2>{label}</h2>{"".join(rows)}</section>')
+            rows.append(f'<details class="list-card" id="authoring-{kind}-{number}" {"open" if opened else ""}><summary>{escape(caption)}</summary><div class="form-grid">{"".join(controls)}</div>{profile_html}</details>')
+        next_key = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
+        add = (f'<button class="button-button secondary" type="submit" name="add_row" value="{kind}" '
+               f'formaction="{prefix}/expand#authoring-{kind}-{next_key}" formnovalidate>增加{label}</button>'
+               if next_key is not None else '<p>已达到此类条目上限，可另写连续团下一场。</p>')
+        outline = ''.join(f'<a href="#authoring-{kind}-{number}">{label} {number} · '
+                          + escape(values.get(f'{kind}_{number}_{"name" if kind == "npc" else "title"}', "").strip() or "待填写")
+                          + '</a> ' for number in numbers)
+        groups.append(f'<section class="form-stack" id="authoring-{kind}"><h2>{label}</h2>'
+                      f'<p>已展开 {len(numbers)} 项，最多 {ROW_LIMITS[kind]} 项。编号保持不变，可折叠已写内容。</p>'
+                      f'<nav class="pill-row" aria-label="{label}条目目录">{outline}</nav>{"".join(rows)}{add}</section>')
     profiles = _playtest_investigator_profiles()
     default_profiles = _default_playtest_investigator_profile_ids()
     setup_values = _normalize_playtest_setup_form_values(values)
@@ -296,7 +340,6 @@ def render_editor(
                      + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label>'
                      + _render_starting_inventory_input(index, setup_values)
                      + _render_starting_weapon_input(index, setup_values) + '</article>')
-    prefix = "/app/scenarios"
     party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
                   + field("playtest_group", "团名 / 分组（可空）", limit=80)
                   + render_campaign_settings_form(values) + ''.join(party)
@@ -346,6 +389,7 @@ def render_editor(
             + ''.join(order_fields)
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
+            + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
             + '<p>普通线索是可选补充，可只填写主要获取场景与方法，并把备用场景和方法同时留空。普通线索不能作为场景或结局的必要条件；发现它不会自动推进核心调查节点。</p>'
             + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
@@ -411,6 +455,19 @@ async def preview_scenario(request: Request, knowledge: KnowledgeService = Depen
         return render_editor(values, cards, error=error_copy(exc), status=400)
 
 
+@router.post("/app/scenarios/expand", response_class=HTMLResponse)
+async def expand_scenario(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> HTMLResponse:
+    values: dict[str, str] = {}
+    cards = _list_playtest_imported_character_options(knowledge)
+    try:
+        values = await read_authoring_form(request, editing=True)
+        expanded = append_editor_row(values)
+        return render_editor(values, cards, expanded_row=expanded,
+                             notice="已增加空白条目，已有内容与编号保持不变。尚未保存；离开前请保存未完成剧本。")
+    except ValueError as exc:
+        return render_editor(values, cards, error=error_copy(exc), status=400)
+
+
 @router.post("/app/scenarios/create")
 async def create_scenario_session(
     request: Request, service: SessionService = Depends(get_session_service),
@@ -435,7 +492,7 @@ async def create_scenario_session(
 
 async def read_imported_scenario(request: Request) -> ScenarioAuthoringDraft | ScenarioWorkCopy:
     upload = await read_single_multipart_file(
-        request, field_name="scenario_file", max_file_bytes=MAX_FORM_BYTES,
+        request, field_name="scenario_file", max_file_bytes=MAX_CONTENT_BYTES,
         allowed_content_types=frozenset({"application/json", "application/octet-stream", "text/plain"}),
         error_code_prefix="scenario_import", error_scope="scenario_import", file_label="原创剧本文件（最多 256 KiB）",
     )
