@@ -1441,7 +1441,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 public_follow_up_hook=(
                     "货签中仍有一枚外港仓库暗号，Keeper 可在幕间成长后决定是否延伸为后续案件。"
                 ),
-                keeper_notes=["完整证据足以收束本地搬运链，但不自动决定后续司法或超自然解释。"],
+                keeper_notes=[
+                    "完整证据足以收束本地搬运链，但不自动决定后续司法或超自然解释。",
+                    "实际救援与证据条件满足后，可撤回安全地点再确认结局，无需重返潮洞。",
+                ],
                 required_completed_beat_ids=[
                     "beat.fog_harbor_smuggling_evidence"
                 ],
@@ -1449,7 +1452,6 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "clue.fog_harbor_cave_signal",
                     "clue.fog_harbor_smuggling_manifest",
                 ],
-                required_current_scene_ids=["scene.fog_harbor_tide_cave"],
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.fog_harbor_partial",
@@ -1461,10 +1463,12 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "雾港暂时安静下来，谁在利用钟声掩护搬运仍留待追查。"
                 ),
                 public_follow_up_hook="未解的货签暗号可作为下一次会话的公开调查线索。",
-                keeper_notes=["这是救援成功、调查未完全收束的安全部分结局。"],
+                keeper_notes=[
+                    "这是救援成功、调查未完全收束的安全部分结局。",
+                    "实际救援条件满足后，可撤回安全地点再确认结局，无需重返潮洞。",
+                ],
                 required_completed_beat_ids=["beat.fog_harbor_rescue"],
                 required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
-                required_current_scene_ids=["scene.fog_harbor_tide_cave"],
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.fog_harbor_late_rescue",
