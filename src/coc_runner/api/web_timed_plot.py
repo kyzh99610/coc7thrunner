@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from html import escape
+from typing import Any
+from urllib.parse import quote
+
+from coc_runner.domain.canonical_state import WorldTimeState
+from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.models import ScenarioScaffold, SessionState
+from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, timed_plot_is_due
+from coc_runner.domain.world_time import format_world_time
+
+
+def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_keys: list[int]) -> str:
+    prefix = f"timed_{number}_"
+    selected = values.get(prefix + "scene", "")
+    scenes = {str(key): f"场景 {key} · {values.get(f'scene_{key}_title') or '待填写'}" for key in scene_keys}
+    choices = {"": "请选择接收范围", **scenes, "table": "全桌消息（不限地点）"}
+    options = "".join(f'<option value="{key}" {"selected" if key == selected else ""}>{escape(label)}</option>'
+                      for key, label in choices.items())
+    title = escape(values.get(prefix + "title", ""), quote=True)
+    note = escape(values.get(prefix + "keeper_note", ""))
+    numbers = "".join(
+        f'<label>{label}<input type="number" name="{prefix}{key}" min="{minimum}" max="{maximum}" '
+        f'value="{escape(values.get(prefix + key, str(minimum)), quote=True)}" /></label>'
+        for key, label, minimum, maximum in (("game_day", "本案第几日", 1, 9999), ("hour", "小时", 0, 23), ("minute", "分钟", 0, 59))
+    )
+    return (f'<label>仅 Keeper：事件标题<input name="{prefix}title" maxlength="120" value="{title}" /></label>'
+            f'<label>叙事范围<select name="{prefix}scene">{options}</select></label>{numbers}'
+            f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
+            f'maxlength="600" rows="3">{note}</textarea></label>')
+
+
+def _when(plan: TimedPlotPlan) -> str:
+    return format_world_time(game_day=plan.game_day, minute_of_day=plan.minute_of_day)
+
+
+def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
+    return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
+
+
+def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
+    if not scenario.timed_plot:
+        return ""
+    scenes = {scene.scene_id: scene.title for scene in scenario.scenes}
+    cards = "".join(
+        f'<article class="list-card"><h4>{escape(_when(plan))} · {escape(plan.title)}</h4>'
+        f'<p>{escape(_audience(plan, scenes))}</p><p>仅 Keeper：{escape(plan.keeper_note)}</p></article>'
+        for plan in sorted(scenario.timed_plot, key=lambda plan: (plan.game_day, plan.minute_of_day, plan.plan_id))
+    )
+    return ('<section class="surface"><h3>固定剧情事件 · 仅 Keeper</h3>'
+            f'<p>下列日期相对于本案起始游戏日。到点只提醒，请根据实际经过发布或跳过。</p>{cards}</section>')
+
+
+def _read_runtime(snapshot: Mapping[str, Any]) -> tuple[list[TimedPlotEntry], WorldTimeState | None]:
+    entries = [TimedPlotEntry.model_validate(row) for row in snapshot.get("timed_plot") or []]
+    raw_clock = (snapshot.get("canonical_state") or {}).get("world_time_state")
+    return entries, WorldTimeState.model_validate(raw_clock) if raw_clock and entries else None
+
+
+def timed_plot_due_count(snapshot: Mapping[str, Any]) -> int:
+    if snapshot.get("status") not in {"active", "paused"}:
+        return 0
+    entries, clock = _read_runtime(snapshot)
+    return sum(timed_plot_is_due(clock, entry) for entry in entries)
+
+
+def render_timed_plot_notice(count: int) -> str:
+    if not count:
+        return ""
+    return (f'<section class="surface" role="status"><p>{count} 条固定剧情事件已到点，尚未发布。'
+            ' <a href="#keeper-timed-plot">核对、发布或跳过</a></p></section>')
+
+
+def render_keeper_timed_plot(
+    session_id: str, snapshot: Mapping[str, Any], *, operator_id: str, values: Mapping[str, str] | None = None,
+) -> str:
+    entries, clock = _read_runtime(snapshot)
+    scenario = snapshot.get("scenario") or {}
+    if not entries and not scenario.get("timed_plot"):
+        return ""
+    intro = ('<section class="list-card" id="keeper-timed-plot"><h3>固定剧情事件 · 仅 Keeper</h3>'
+             '<p>时钟不会触发叙事、移动人物或发放线索。先核对幕后条件，再自行撰写玩家可见文字；已改变的计划可跳过。</p>')
+    if not entries:
+        return intro + '<p>确认本案起始时钟后载入事件。</p></section>'
+    scenes = {scene["scene_id"]: scene["title"] for scene in scenario.get("scenes", [])}
+    controls_allowed = snapshot.get("status") in {"active", "paused"}
+    session = SessionState.model_validate(snapshot) if controls_allowed and any(
+        entry.scene_id is not None and timed_plot_is_due(clock, entry) for entry in entries
+    ) else None
+    names = {participant["actor_id"]: participant["display_name"] for participant in snapshot.get("participants", [])}
+    version = int(snapshot.get("state_version") or 0)
+    values = values or {}
+    cards = []
+    for entry in sorted(entries, key=lambda row: (row.game_day, row.minute_of_day, row.plan_id)):
+        due = timed_plot_is_due(clock, entry)
+        label = {"narrated": "已发布", "skipped": "已跳过", "pending": "已到点" if due else "未到点"}[entry.status]
+        current = values.get("plan_id") == entry.plan_id
+        action = f'/app/sessions/{quote(session_id, safe="")}/keeper/timed-plot/{quote(entry.plan_id, safe="")}'
+        hidden = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
+                  f'<input type="hidden" name="expected_state_version" value="{version}" />')
+        forms = []
+        audience_html = ""
+        witnesses: list[str] | None = None
+        if session is not None and entry.scene_id is not None and due:
+            witnesses = present_investigators_at_scene(session, entry.scene_id)
+            audience_html = ('<p>当前接收者：' + escape("、".join(names.get(actor, actor) for actor in witnesses)) + '</p>'
+                             if witnesses else '<p>当前无人可接收现场叙事。请暂留待处理，或确认跳过。</p>')
+        if controls_allowed and entry.status == "pending":
+            for decision, heading, confirmation, button in (
+                ("narrate", "玩家可见的叙事", "我已核对现场与接收范围，确认发布此文字", "发布事件叙事"),
+                ("skip", "仅 Keeper：跳过理由", "我确认跳过，不发布给玩家", "跳过此事件"),
+            ):
+                if decision == "narrate" and not due:
+                    continue
+                draft = values.get("text", "") if current and values.get("decision") == decision else ""
+                disabled = ' disabled' if decision == "narrate" and witnesses == [] else ''
+                forms.append(f'<form method="post" action="{action}" class="form-stack">{hidden}'
+                             f'<input type="hidden" name="decision" value="{decision}" />'
+                             f'<label>{heading}<textarea name="text" maxlength="1200" rows="3" required>{escape(draft)}</textarea></label>'
+                             f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />{confirmation}</label>'
+                             f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')
+        cards.append(f'<details class="list-card" {"open" if current or (due and controls_allowed) else ""}>'
+                     f'<summary>{escape(_when(entry))} · {escape(entry.title)} · {label}</summary>'
+                     f'<p>{escape(_audience(entry, scenes))}</p>{audience_html}<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
+                     f'{"".join(forms)}</details>')
+    return intro + "".join(cards) + '</section>'

@@ -83,6 +83,10 @@ def long_payload(*, at_limit: bool = False) -> dict:
             "target_scene": previous if key % 2 else last, "game_day": key, "hour": 8, "minute": 0,
             "title": f"第{key}日例行交接", "keeper_note": "PRIVATE：按实际调查情况核对，不自动执行。",
         } for key in range(1, ROW_LIMITS["schedule"] + 1)]
+        payload["timed_plot"] = [{
+            "key": key, "scene": last if key % 2 else None, "game_day": key, "hour": 8, "minute": 30,
+            "title": f"第{key}日固定事件", "keeper_note": "PRIVATE：核对是否仍适用。",
+        } for key in range(1, ROW_LIMITS["timed"] + 1)]
     for ending in payload["endings"]:
         ending["required_clues"] = list(range(1, counts["clue"] + 1))
     payload["scenes"] = [payload["scenes"][-1], *payload["scenes"][:-1]]

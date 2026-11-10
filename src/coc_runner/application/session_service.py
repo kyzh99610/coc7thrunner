@@ -57,6 +57,7 @@ from coc_runner.application.scene_knowledge import append_scene_introduction, in
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
+from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
@@ -1658,6 +1659,7 @@ class SessionService:
                         state.magic_point_recovery_accounted_through_elapsed_minutes = elapsed
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
             load_module_npc_schedule(session, current_time=current_time)
+            load_module_timed_plot(session)
             try:
                 self.repository.create(
                     session,
@@ -19834,6 +19836,7 @@ class SessionService:
         world_time.last_advance_reason = request.reason
         world_time.clock_last_changed_at = current_time
         load_module_npc_schedule(session, current_time=current_time)
+        load_module_timed_plot(session)
         for character_state in session.character_states.values():
             character_state.wound_recovery_accounted_through_elapsed_minutes = 0
             character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0
@@ -20006,6 +20009,7 @@ class SessionService:
         world_time.last_advance_reason = request.reason
         world_time.clock_last_changed_at = current_time
         load_module_npc_schedule(session, current_time=current_time)
+        load_module_timed_plot(session)
         for character_state in session.character_states.values():
             character_state.wound_recovery_accounted_through_elapsed_minutes = 0
             character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0

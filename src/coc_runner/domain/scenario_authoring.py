@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
+from coc_runner.domain.timed_plot import TimedPlotPlan
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -115,6 +116,22 @@ class AuthoredNpcSchedule(AuthoringFields):
         )
 
 
+class AuthoredTimedPlot(AuthoringFields):
+    key: int = Field(ge=1, le=ROW_LIMITS["timed"], strict=True)
+    scene: int | None = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
+    game_day: int = Field(ge=1, le=9999, strict=True)
+    hour: int = Field(ge=0, le=23, strict=True)
+    minute: int = Field(ge=0, le=59, strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+
+    def compile(self, prefix: str) -> TimedPlotPlan:
+        return TimedPlotPlan(
+            plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
+            game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
+        )
+
+
 class ScenarioAuthoringDraft(AuthoringFields):
     format: Literal["coc-original-scenario/v1"] = AUTHORING_FORMAT
     title: str = Field(min_length=1, max_length=120)
@@ -125,13 +142,14 @@ class ScenarioAuthoringDraft(AuthoringFields):
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
     endings: list[AuthoredEnding] = Field(min_length=1, max_length=ROW_LIMITS["ending"])
     npc_schedule: list[AuthoredNpcSchedule] = Field(default_factory=list, max_length=ROW_LIMITS["schedule"], exclude_if=lambda value: not value)
+    timed_plot: list[AuthoredTimedPlot] = Field(default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
-        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule):
+        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
-                raise ValueError("场景、线索、NPC、结局与日程的序号不能重复。")
+                raise ValueError("同类场景、线索、NPC、结局、日程或固定事件的序号不能重复。")
         scenes = {entry.key for entry in self.scenes}
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
@@ -141,6 +159,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
         for npc in self.npcs:
             if npc.initial_scene is not None and npc.initial_scene not in scenes:
                 raise ValueError(f"NPC {npc.key} 的初始地点指向了未填写的场景。")
+        for plan in self.timed_plot:
+            if plan.scene is not None and plan.scene not in scenes:
+                raise ValueError(f"固定事件 {plan.key} 的地点指向了未填写的场景。")
         validate_npc_schedule_templates(
             [plan.compile("authoring") for plan in self.npc_schedule],
             scene_ids={f"authoring.scene.{key}" for key in scenes},
@@ -229,6 +250,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             tags=["原创", AUTHORING_TAG], language_preference="zh-CN",
             authoring_source=self.model_copy(deep=True),
             npc_schedule=[plan.compile(prefix) for plan in self.npc_schedule],
+            timed_plot=[plan.compile(prefix) for plan in self.timed_plot],
             scenes=scenes, clues=clues, beats=beats,
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
                               role=npc.role, keeper_notes=[npc.motive, npc.boundary],

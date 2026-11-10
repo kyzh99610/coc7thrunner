@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    from coc_runner.domain.canonical_state import WorldTimeState
+
+
+MAX_TIMED_PLOT_ENTRIES = 128
+
+
+class TimedPlotPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    plan_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
+    game_day: int = Field(ge=1, le=9999, strict=True)
+    minute_of_day: int = Field(ge=0, le=1439, strict=True)
+    scene_id: str | None = Field(min_length=1, max_length=160)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+
+
+def validate_timed_plot_plans(plans: list[TimedPlotPlan], *, scene_ids: set[str]) -> None:
+    if len({plan.plan_id for plan in plans}) != len(plans):
+        raise ValueError("固定事件编号不能重复。")
+    if any(plan.scene_id is not None and plan.scene_id not in scene_ids for plan in plans):
+        raise ValueError("固定事件引用了未填写的场景。")
+
+
+class TimedPlotEntry(TimedPlotPlan):
+    """Session copy; its game day is absolute within the campaign clock."""
+
+    game_day: int = Field(ge=1, strict=True)
+    status: Literal["pending", "narrated", "skipped"] = "pending"
+    resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+    @model_validator(mode="after")
+    def consistent_receipt(self) -> Self:
+        if (self.status == "pending") != (self.resolution_event_id is None):
+            raise ValueError("固定事件的处理状态与回执不一致。")
+        return self
+
+
+def timed_plot_is_due(clock: WorldTimeState | None, entry: TimedPlotEntry) -> bool:
+    return bool(entry.status == "pending" and clock and clock.clock_configured
+                and (clock.game_day, clock.minute_of_day) >= (entry.game_day, entry.minute_of_day))

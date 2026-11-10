@@ -117,6 +117,7 @@ from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
+from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry, TimedPlotPlan, validate_timed_plot_plans
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -3237,6 +3238,9 @@ class ScenarioScaffold(BaseModel):
     npc_schedule: list[NpcScheduleTemplate] = Field(
         default_factory=list, max_length=MAX_NPC_SCHEDULE_ENTRIES, exclude_if=lambda value: not value,
     )
+    timed_plot: list[TimedPlotPlan] = Field(
+        default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
+    )
     pressure_clock: ScenarioPressureClock | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -3481,6 +3485,7 @@ class ScenarioScaffold(BaseModel):
                 f"scenario conclusion_id {duplicate_conclusion_id} must be unique"
             )
         scene_id_set = set(scene_ids)
+        validate_timed_plot_plans(self.timed_plot, scene_ids=scene_id_set)
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
                 raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
@@ -4192,6 +4197,9 @@ class SessionState(BaseModel):
     npc_schedule: list[NpcScheduleEntry] = Field(
         default_factory=list, max_length=MAX_NPC_SCHEDULE_ENTRIES, exclude_if=lambda value: not value,
     )
+    timed_plot: list[TimedPlotEntry] = Field(
+        default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
+    )
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
@@ -4276,6 +4284,13 @@ class SessionState(BaseModel):
         sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
         if len(sources) != len(set(sources)):
             raise ValueError("同一模组日程不能重复载入。")
+        return records
+
+    @field_validator("timed_plot")
+    @classmethod
+    def validate_timed_plot_ids(cls, records: list[TimedPlotEntry]) -> list[TimedPlotEntry]:
+        if len({record.plan_id for record in records}) != len(records):
+            raise ValueError("同一模组固定事件不能重复载入。")
         return records
 
     @field_validator("campaign_world_memory_history")
@@ -8139,6 +8154,21 @@ class KeeperNpcScheduleResponse(BaseModel):
     state_version: int
     schedule: NpcScheduleEntry
     language_preference: LanguagePreference
+
+
+class KeeperTimedPlotRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    decision: Literal["narrate", "skip"]
+    text: str = Field(min_length=1, max_length=1200)
+    confirmed: bool = Field(strict=True)
+
+
+class KeeperTimedPlotResponse(BaseModel):
+    session_id: str
+    state_version: int
+    entry: TimedPlotEntry
 
 
 class KeeperNpcAttitudeRequest(KeeperLiveControlRequest):

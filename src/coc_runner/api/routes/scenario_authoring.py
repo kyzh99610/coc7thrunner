@@ -30,6 +30,7 @@ from coc_runner.api.web_scenario_npc_profile import (
     render_npc_profile_editor, render_npc_profile_summary,
 )
 from coc_runner.api.web_authored_npc_schedule import render_schedule_fields, render_schedule_run_sheet
+from coc_runner.api.web_timed_plot import render_timed_plot_fields, render_timed_plot_run_sheet
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
@@ -61,6 +62,8 @@ LABELS = {
     "npc": "涉及的 NPC", "expected_origin_scene": "届时应在的出发地", "target_scene": "目的地",
     "game_day": "本案第几日", "hour": "小时", "minute": "分钟", "keeper_note": "仅 Keeper：日程原因",
 }
+ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
+                  "schedule": "npc_schedule", "timed": "timed_plot"}
 
 
 async def read_authoring_form(
@@ -125,7 +128,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
     if kind not in ROW_FIELDS:
-        raise ValueError("请选择要增加的场景、线索、NPC、结局或日程。")
+        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程或固定事件。")
     numbers = editor_row_keys(kind, values)
     number = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
     if number is None:
@@ -143,7 +146,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             # Select defaults alone do not activate an otherwise empty optional row.
             profile = parse_npc_profile_fields(row, number) if kind == "npc" else None
             defaults = {"outcome", "primary_scene", "alternate_scene", "core_clue_flag", "entry_policy", "initial_scene", *NPC_COMBAT_FIELDS}
-            if kind == "schedule":
+            if kind in {"schedule", "timed"}:
                 defaults |= {"game_day", "hour", "minute"}
             if not profile and not any(value for field, value in row.items() if field not in defaults):
                 continue
@@ -154,6 +157,13 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     row["expected_origin_scene"] = int(row["expected_origin_scene"]) if row["expected_origin_scene"] else None
                 except ValueError as exc:
                     raise ValueError(f"日程 {number} 请填写完整的人物、地点与整数时间。") from exc
+            if kind == "timed":
+                try:
+                    for field in ("game_day", "hour", "minute"):
+                        row[field] = int(row[field])
+                    row["scene"] = None if row["scene"] == "table" else int(row["scene"])
+                except ValueError as exc:
+                    raise ValueError(f"固定事件 {number} 请明确选择场景或全桌消息，并填写整数时间。") from exc
             if kind == "clue":
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
@@ -180,20 +190,21 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
         order = ordered_row_keys(kind, form)
         rank = {key: index for index, key in enumerate(order)}
         rows.sort(key=lambda row: rank.get(row["key"], ROW_LIMITS[kind] + row["key"]))
-        payload[{"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings", "schedule": "npc_schedule"}[kind]] = rows
+        payload[ROW_ATTRIBUTES[kind]] = rows
     return ScenarioAuthoringDraft.model_validate(payload)
 
 
 def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
     values = {key: getattr(draft, key) for key in ("title", "hook", "keeper_truth")}
-    for kind, attribute in {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings", "schedule": "npc_schedule"}.items():
+    for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
             for field in ROW_FIELDS[kind]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
                 value = getattr(row, field)
-                values[f"{kind}_{row.key}_{field}"] = ("" if value is None else
+                values[f"{kind}_{row.key}_{field}"] = ("table" if kind == "timed" and field == "scene" and value is None else
+                    "" if value is None else
                     str(value).lower() if isinstance(value, bool) else
                     ",".join(map(str, value)) if isinstance(value, list) else str(value))
             if kind == "npc":
@@ -262,6 +273,7 @@ def render_run_sheet(scenario: ScenarioScaffold) -> str:
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in npc.keeper_notes)
         + render_npc_profile_summary(npc.combat_profile) + '</article>' for npc in scenario.npcs) + '</section>')
     pieces.append(render_schedule_run_sheet(scenario))
+    pieces.append(render_timed_plot_run_sheet(scenario))
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
         f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
@@ -292,14 +304,16 @@ def render_editor(
             return editor_row_keys(kind, {**values, f"{kind}_order": ""})
 
     for kind, fields in ROW_FIELDS.items():
-        label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程"}[kind]
+        label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程", "timed": "固定事件"}[kind]
         rows = []
         numbers = safe_row_keys(kind)
         order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
         for number in numbers:
             controls = ([render_schedule_fields(values, number, scene_keys=safe_row_keys("scene"), npc_keys=safe_row_keys("npc"))]
                         if kind == "schedule" else [])
-            for item in (() if kind == "schedule" else fields):
+            if kind == "timed":
+                controls.append(render_timed_plot_fields(values, number, scene_keys=safe_row_keys("scene")))
+            for item in (() if kind in {"schedule", "timed"} else fields):
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
@@ -393,7 +407,7 @@ def render_editor(
             + (render_run_sheet(preview) if preview else '')
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
-                      (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("ending", "结局"), ("party", "队伍与开团")))
+                      (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
@@ -412,6 +426,7 @@ def render_editor(
             + '<p>普通线索是可选补充，可只填写主要获取场景与方法，并把备用场景和方法同时留空。普通线索不能作为场景或结局的必要条件；发现它不会自动推进核心调查节点。</p>'
             + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
             + '<p>NPC 日程可选。第 1 日以本案首次确认或继承的游戏日为起点；同一人物须从初始驻留地点依次前往下一站，不能同一时刻分身。设置时钟只载入计划，到点仍需 Keeper 单独执行，不会自动移动或介绍人物。</p>'
+            + '<p>固定事件可选，使用相同的本案起始日。到点只提醒；场景事件只发给在场调查员，全桌消息需在此明确选定。若条件改变，Keeper 可提前跳过；不要把核心线索唯一的获取方式放在限时事件上。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + party_html
@@ -426,7 +441,7 @@ def render_editor(
 
 def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
-        names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索", "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程"}
+        names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索", "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:
             location = " / ".join(str(part + 1) if isinstance(part, int) else

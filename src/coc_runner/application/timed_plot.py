@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.models import (
+    ActorType, AuditActionType, EventType, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
+    SessionEvent, SessionState, SessionStatus, VisibilityScope,
+)
+from coc_runner.domain.timed_plot import TimedPlotEntry, timed_plot_is_due
+
+if TYPE_CHECKING:
+    from coc_runner.application.session_service import SessionService
+
+
+def load_module_timed_plot(session: SessionState) -> None:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not session.scenario.timed_plot or clock is None or not clock.clock_configured:
+        return
+    if session.timed_plot:
+        if {entry.plan_id for entry in session.timed_plot} != {plan.plan_id for plan in session.scenario.timed_plot}:
+            raise ValueError("本局固定事件与模组计划不一致，不能覆盖已保存的安排。")
+        return
+    session.timed_plot = [TimedPlotEntry.model_validate({
+        **plan.model_dump(), "game_day": clock.game_day + plan.game_day - 1,
+    }) for plan in session.scenario.timed_plot]
+
+
+def resolve_timed_plot(
+    service: SessionService, session_id: str, plan_id: str, request: KeeperTimedPlotRequest,
+) -> KeeperTimedPlotResponse:
+    session, language, _ = service._load_keeper_live_control_context(session_id, request)
+    if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
+        raise ValueError("请在已开始的团中核对事件，并明确确认本次处理。")
+    expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+    entry = next((entry for entry in session.timed_plot if entry.plan_id == plan_id), None)
+    if entry is None:
+        raise LookupError("找不到本局这条固定事件，请先设置游戏时钟。")
+    if entry.status != "pending":
+        raise ValueError("这条固定事件已处理，不能重复记录。")
+
+    narrated = request.decision == "narrate"
+    visible_to: list[str] = []
+    scope = VisibilityScope.KP_ONLY
+    if narrated:
+        clock = session.canonical_state.world_time_state if session.canonical_state else None
+        if not timed_plot_is_due(clock, entry):
+            raise ValueError("此事件尚未到点；如已不适用，可以提前跳过。")
+        scope = VisibilityScope.PUBLIC
+        if entry.scene_id is not None:
+            visible_to = present_investigators_at_scene(session, entry.scene_id)
+            if not visible_to:
+                raise ValueError("此场景没有在场调查员，不能发布现场叙事。可保留待处理，或明确跳过。")
+            scope = VisibilityScope.SHARED_SUBSET
+
+    now = datetime.now(timezone.utc)
+    event = SessionEvent(
+        event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+        visibility_scope=scope, visible_to=visible_to,
+        text=request.text if narrated else f"已跳过固定事件「{entry.title}」：{request.text}",
+        structured_payload={"type": "keeper_timed_plot_narration" if narrated else "keeper_timed_plot_skip"},
+        is_authoritative=True, language_preference=language, created_at=now,
+    )
+    resolved = TimedPlotEntry.model_validate({
+        **entry.model_dump(), "status": "narrated" if narrated else "skipped", "resolution_event_id": event.event_id,
+    })
+    session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
+    session.timeline.append(event)
+    service._append_audit_log(
+        session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
+        subject_id=plan_id, current_time=now,
+        details={"control_type": "keeper_timed_plot_resolution", "decision": request.decision, "event_id": event.event_id},
+    )
+    session.state_version += 1
+    session.updated_at = now
+    service._save_session(session, expected_version=expected, reason="keeper_timed_plot_resolution", language=language)
+    return KeeperTimedPlotResponse(session_id=session_id, state_version=session.state_version, entry=resolved)
