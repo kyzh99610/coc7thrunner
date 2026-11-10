@@ -39,6 +39,7 @@ def render_keeper_npc_schedule(
     values = values or {}
     clock = _clock(snapshot)
     scenario = snapshot.get("scenario") or {}
+    template_count = len(scenario.get("npc_schedule") or [])
     npcs = {npc["npc_id"]: npc for npc in scenario.get("npcs") or []}
     scenes = {scene["scene_id"]: scene["title"] for scene in scenario.get("scenes") or []}
     runtimes = (snapshot.get("canonical_state") or {}).get("npc_runtime") or {}
@@ -128,4 +129,6 @@ def render_keeper_npc_schedule(
             + '<button class="button-button secondary">登记 NPC 日程</button></form></details>')
     return ('<article class="list-card" id="keeper-npc-schedule"><h3>NPC 日程与到点去向</h3>'
             '<p>仅 Keeper 可见。时钟推进只更新到期提示，不自动移动人物、公开秘密或替玩家行动；不依赖真实时间、后台任务或本地模型。</p>'
+            + (f'<p>本模组含 {template_count} 条私有日程。首次设置游戏时钟时，以所选游戏日作为本案第 1 日载入计划；当天已过的时刻也只提示待核对，不补移人物。</p>'
+               if template_count and not clock.clock_configured else '')
             + ''.join(rows) + registration + '</article>')

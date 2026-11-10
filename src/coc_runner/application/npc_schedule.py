@@ -14,6 +14,36 @@ if TYPE_CHECKING:
     from coc_runner.application.session_service import SessionService
 
 
+def load_module_npc_schedule(session: SessionState, *, current_time: datetime) -> None:
+    """Called only while confirming the first clock or creating a follow-up case."""
+    plans = session.scenario.npc_schedule
+    if not plans:
+        return
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if clock is None or not clock.clock_configured:
+        return
+    source_ids = {entry.source_plan_id for entry in session.npc_schedule if entry.source_plan_id}
+    if source_ids == {plan.plan_id for plan in plans}:
+        return
+    if session.npc_schedule:
+        raise ValueError("模组日程与现有计划不能安全合并，请核对存档；不会覆盖或重建已处理记录。")
+    entries = [NpcScheduleEntry(
+        source_plan_id=plan.plan_id, npc_id=plan.npc_id,
+        expected_origin_scene_id=plan.expected_origin_scene_id, target_scene_id=plan.target_scene_id,
+        game_day=clock.game_day + plan.game_day - 1, minute_of_day=plan.minute_of_day,
+        title=plan.title, keeper_note=plan.keeper_note, created_at=current_time,
+    ) for plan in plans]
+    session.npc_schedule = entries
+    session.timeline.append(SessionEvent(
+        event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+        visibility_scope=VisibilityScope.KP_ONLY, is_authoritative=True,
+        text=f"已按本案起始游戏日载入 {len(entries)} 条模组 NPC 计划；尚未移动或公开人物。",
+        structured_payload={"type": "module_npc_schedule_loaded", "anchor_game_day": clock.game_day,
+                            "schedule_ids": [entry.schedule_id for entry in entries]},
+        language_preference=session.language_preference, created_at=current_time,
+    ))
+
+
 def _commit(
     service: SessionService, session: SessionState, entry: NpcScheduleEntry, *, operator_id: str,
     expected_version: int, language: LanguagePreference, cancelled: bool = False, reason: str | None = None,

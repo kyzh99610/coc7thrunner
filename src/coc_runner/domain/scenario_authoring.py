@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
+from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -94,6 +95,26 @@ class AuthoredEnding(AuthoringFields):
     required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
 
 
+class AuthoredNpcSchedule(AuthoringFields):
+    key: int = Field(ge=1, le=ROW_LIMITS["schedule"])
+    npc: int = Field(ge=1, le=ROW_LIMITS["npc"], strict=True)
+    expected_origin_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"], strict=True)
+    target_scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
+    game_day: int = Field(ge=1, le=9999, strict=True)
+    hour: int = Field(ge=0, le=23, strict=True)
+    minute: int = Field(ge=0, le=59, strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+
+    def compile(self, prefix: str) -> NpcScheduleTemplate:
+        return NpcScheduleTemplate(
+            plan_id=f"{prefix}.schedule.{self.key}", npc_id=f"{prefix}.npc.{self.npc}",
+            expected_origin_scene_id=f"{prefix}.scene.{self.expected_origin_scene}" if self.expected_origin_scene is not None else None,
+            target_scene_id=f"{prefix}.scene.{self.target_scene}", game_day=self.game_day,
+            minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
+        )
+
+
 class ScenarioAuthoringDraft(AuthoringFields):
     format: Literal["coc-original-scenario/v1"] = AUTHORING_FORMAT
     title: str = Field(min_length=1, max_length=120)
@@ -103,13 +124,14 @@ class ScenarioAuthoringDraft(AuthoringFields):
     clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
     endings: list[AuthoredEnding] = Field(min_length=1, max_length=ROW_LIMITS["ending"])
+    npc_schedule: list[AuthoredNpcSchedule] = Field(default_factory=list, max_length=ROW_LIMITS["schedule"], exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
-        for entries in (self.scenes, self.clues, self.npcs, self.endings):
+        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
-                raise ValueError("场景、线索、NPC 与结局的序号不能重复。")
+                raise ValueError("场景、线索、NPC、结局与日程的序号不能重复。")
         scenes = {entry.key for entry in self.scenes}
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
@@ -119,6 +141,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
         for npc in self.npcs:
             if npc.initial_scene is not None and npc.initial_scene not in scenes:
                 raise ValueError(f"NPC {npc.key} 的初始地点指向了未填写的场景。")
+        validate_npc_schedule_templates(
+            [plan.compile("authoring") for plan in self.npc_schedule],
+            scene_ids={f"authoring.scene.{key}" for key in scenes},
+            initial_locations={f"authoring.npc.{npc.key}": f"authoring.scene.{npc.initial_scene}" if npc.initial_scene is not None else None for npc in self.npcs},
+        )
         for scene in self.scenes:
             if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
                 raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
@@ -201,6 +228,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             starting_location=first.title, start_scene_id=scene_id(first.key),
             tags=["原创", AUTHORING_TAG], language_preference="zh-CN",
             authoring_source=self.model_copy(deep=True),
+            npc_schedule=[plan.compile(prefix) for plan in self.npc_schedule],
             scenes=scenes, clues=clues, beats=beats,
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
                               role=npc.role, keeper_notes=[npc.motive, npc.boundary],

@@ -114,7 +114,9 @@ from coc_runner.domain.npc_conversation import (
     conversation_text,
 )
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
-from coc_runner.domain.npc_schedule import MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry
+from coc_runner.domain.npc_schedule import (
+    MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
+)
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -3232,6 +3234,9 @@ class ScenarioScaffold(BaseModel):
     authoring_source: ScenarioAuthoringDraft | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    npc_schedule: list[NpcScheduleTemplate] = Field(
+        default_factory=list, max_length=MAX_NPC_SCHEDULE_ENTRIES, exclude_if=lambda value: not value,
+    )
     pressure_clock: ScenarioPressureClock | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -3479,6 +3484,12 @@ class ScenarioScaffold(BaseModel):
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
                 raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
+        validate_npc_schedule_templates(
+            self.npc_schedule, scene_ids=scene_id_set,
+            initial_locations={npc.npc_id: npc.initial_scene_id for npc in self.npcs},
+        )
+        if self.npc_schedule and len({npc.npc_id for npc in self.npcs}) != len(self.npcs):
+            raise ValueError("模组 NPC 编号重复，不能唯一定位日程人物。")
         scene_title_set = {scene.title for scene in self.scenes}
         scene_phase_set = {scene.phase for scene in self.scenes}
         clue_refs = {
@@ -4262,6 +4273,9 @@ class SessionState(BaseModel):
     def validate_npc_schedule_ids(cls, records: list[NpcScheduleEntry]) -> list[NpcScheduleEntry]:
         if len({record.schedule_id for record in records}) != len(records):
             raise ValueError("NPC 日程 ID 不能重复。")
+        sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
+        if len(sources) != len(set(sources)):
+            raise ValueError("同一模组日程不能重复载入。")
         return records
 
     @field_validator("campaign_world_memory_history")

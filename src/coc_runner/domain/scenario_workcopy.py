@@ -26,6 +26,7 @@ ROW_FIELDS = {
     "clue": ("title", "text", "core_clue_flag", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues"),
+    "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -36,7 +37,9 @@ def workcopy_field_limits() -> dict[str, int]:
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
-                    "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5}
+                    "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5,
+                    "npc": 2, "expected_origin_scene": 2, "target_scene": 2, "game_day": 4,
+                    "hour": 2, "minute": 2, "keeper_note": 600}
     field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = max(64, len(",".join(map(str, range(1, ROW_LIMITS[kind] + 1)))))

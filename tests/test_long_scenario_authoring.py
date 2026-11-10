@@ -76,6 +76,13 @@ def long_payload(*, at_limit: bool = False) -> dict:
         clue.update(primary_scene=counts["scene"] - 1, alternate_scene=counts["scene"])
     for npc in payload["npcs"]:
         npc["initial_scene"] = counts["scene"]
+    if at_limit:
+        last, previous = counts["scene"], counts["scene"] - 1
+        payload["npc_schedule"] = [{
+            "key": key, "npc": 1, "expected_origin_scene": last if key % 2 else previous,
+            "target_scene": previous if key % 2 else last, "game_day": key, "hour": 8, "minute": 0,
+            "title": f"第{key}日例行交接", "keeper_note": "PRIVATE：按实际调查情况核对，不自动执行。",
+        } for key in range(1, ROW_LIMITS["schedule"] + 1)]
     for ending in payload["endings"]:
         ending["required_clues"] = list(range(1, counts["clue"] + 1))
     payload["scenes"] = [payload["scenes"][-1], *payload["scenes"][:-1]]

@@ -14,10 +14,53 @@ if TYPE_CHECKING:
 MAX_NPC_SCHEDULE_ENTRIES = 128
 
 
+class NpcScheduleTemplate(BaseModel):
+    """Private module plan; days are relative to this case's first confirmed clock."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    plan_id: str = Field(min_length=1, max_length=160)
+    npc_id: str = Field(min_length=1, max_length=160)
+    expected_origin_scene_id: str | None = Field(max_length=160)
+    target_scene_id: str = Field(min_length=1, max_length=160)
+    game_day: int = Field(ge=1, le=9999, strict=True)
+    minute_of_day: int = Field(ge=0, le=1439, strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+
+    @model_validator(mode="after")
+    def distinct_endpoints(self) -> Self:
+        if self.expected_origin_scene_id == self.target_scene_id:
+            raise ValueError("日程出发地和目的地不能相同。")
+        return self
+
+
+def validate_npc_schedule_templates(
+    plans: list[NpcScheduleTemplate], *, scene_ids: set[str], initial_locations: dict[str, str | None],
+) -> None:
+    if len({plan.plan_id for plan in plans}) != len(plans):
+        raise ValueError("模组 NPC 日程编号不能重复。")
+    positions = dict(initial_locations)
+    occupied: set[tuple[str, int, int]] = set()
+    for plan in sorted(plans, key=lambda p: (p.game_day, p.minute_of_day, p.plan_id)):
+        if plan.npc_id not in initial_locations:
+            raise ValueError("模组日程引用了未填写的 NPC。")
+        if plan.target_scene_id not in scene_ids or (plan.expected_origin_scene_id is not None and plan.expected_origin_scene_id not in scene_ids):
+            raise ValueError("模组日程引用了未填写的场景。")
+        slot = (plan.npc_id, plan.game_day, plan.minute_of_day)
+        if slot in occupied:
+            raise ValueError("同一 NPC 在同一时刻不能有两条日程。")
+        occupied.add(slot)
+        if positions[plan.npc_id] != plan.expected_origin_scene_id:
+            raise ValueError("模组 NPC 日程出发地与初始驻留或前一条日程目的地不一致。")
+        positions[plan.npc_id] = plan.target_scene_id
+
+
 class NpcScheduleEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     schedule_id: str = Field(default_factory=lambda: f"npc-schedule-{uuid4().hex}", pattern=r"^npc-schedule-[0-9a-f]{32}$")
+    source_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
     npc_id: str = Field(min_length=1, max_length=160)
     expected_origin_scene_id: str | None = Field(max_length=160)
     target_scene_id: str = Field(min_length=1, max_length=160)
