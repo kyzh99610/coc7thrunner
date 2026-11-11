@@ -14834,7 +14834,7 @@ def _render_keeper_narration_controls(
             <label>Keeper 正式叙事
               <textarea name="narration_text" maxlength="2000" rows="5" placeholder="描述调查员此刻真正看到、听到或经历的结果；不要在公开叙事中填写 Keeper-only 真相。" required></textarea>
             </label>
-            <label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" /> 若所选声明原本只供局部小组或个人查看，我明确确认这段审阅后的结果可传给原接收范围以外的调查员</label>
+            <label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" /> 若所选声明原本只供局部小组或个人查看，或重大结果仅有部分调查员在场，我明确确认可将这段叙事传给原接收范围以外的调查员</label>
             {npc_outcome_fields}
             <label class="checkbox-row"><input type="checkbox" name="narration_confirmed" value="true" required /> 我确认这段文字现在就作为正式叙事写入本局历史</label>
             <button class="button-button secondary" type="submit">记录 Keeper 叙事</button>
@@ -17218,6 +17218,7 @@ def _render_keeper_scenario_resolution_controls(
         missing_labels = [
             "未完成节点：" + beat_title_by_id.get(beat_id, beat_id)
             for beat_id in assessment.missing_completed_beat_ids
+            if beat_id not in assessment.missing_keeper_confirmed_beat_ids
         ]
         missing_labels.extend(
             ("线索仅部分理解，尚不能支持此结局：" if clue_id in partial_clue_ids else "未取得线索：")
@@ -17252,6 +17253,8 @@ def _render_keeper_scenario_resolution_controls(
         )
         timed_plot_link = ('<p><a href="#keeper-timed-plot">去核对固定剧情事件</a></p>'
                            if assessment.missing_narrated_timed_plot_ids else '')
+        outcome_link = ('<p><a href="#keeper-beat-outcomes">去记录实际剧情结果</a></p>'
+                        if assessment.missing_keeper_confirmed_beat_ids else '')
         override_html = ""
         if not assessment.eligible:
             override_html = f"""
@@ -17276,6 +17279,7 @@ def _render_keeper_scenario_resolution_controls(
               <p>{escape(conclusion.public_epilogue)}</p>
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
               {timed_plot_link}
+              {outcome_link}
               <label>公开尾声
                 <textarea name="public_epilogue" rows="5" maxlength="1200" required>{escape(conclusion.public_epilogue)}</textarea>
               </label>

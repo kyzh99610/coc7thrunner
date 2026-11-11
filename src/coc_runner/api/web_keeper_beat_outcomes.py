@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 
+from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
@@ -24,6 +25,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     records: list[str] = []
     for beat in beats:
         title = escape(beat.title)
+        outcome = beat.keeper_outcome
         if beat.beat_id in confirmed:
             records.append(f"<li>{title}：已由 Keeper 确认实际结果</li>")
             continue
@@ -32,6 +34,13 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
         disabled = " disabled" if beat.beat_id not in available else ""
         if disabled:
             status = "前序调查尚未完成"
+        if outcome is not None:
+            scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
+            if not present_investigators_at_scene(session, outcome.scene_id):
+                status = "该场景没有在场调查员"
+                disabled = " disabled"
+            records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
+                           f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'
             f"{title} · {status}</option>"

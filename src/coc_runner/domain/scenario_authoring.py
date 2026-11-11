@@ -99,6 +99,16 @@ class AuthoredEnding(AuthoringFields):
     required_timed_events: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["timed"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value,
     )
+    required_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
+
+
+class AuthoredKeeperOutcome(AuthoringFields):
+    key: int = Field(ge=1, le=ROW_LIMITS["result"], strict=True)
+    scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
 
 
 class AuthoredNpcSchedule(AuthoringFields):
@@ -171,10 +181,14 @@ class ScenarioAuthoringDraft(AuthoringFields):
     npc_schedule: list[AuthoredNpcSchedule] = Field(default_factory=list, max_length=ROW_LIMITS["schedule"], exclude_if=lambda value: not value)
     timed_plot: list[AuthoredTimedPlot] = Field(default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value)
     npc_investigation_plans: list[AuthoredNpcInvestigation] = Field(default_factory=list, max_length=ROW_LIMITS["search"], exclude_if=lambda value: not value)
+    keeper_outcomes: list[AuthoredKeeperOutcome] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
-        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot, self.npc_investigation_plans):
+        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot,
+                        self.npc_investigation_plans, self.keeper_outcomes):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
                 raise ValueError("同类条目的序号不能重复。")
@@ -232,6 +246,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
                                  "请让两处取证地点在尚未取得这条线索时也能抵达。")
         timed_events = {plan.key for plan in self.timed_plot}
+        outcomes = {outcome.key for outcome in self.keeper_outcomes}
+        for outcome in self.keeper_outcomes:
+            if outcome.scene not in scenes:
+                raise ValueError(f"重大结果 {outcome.key} 的地点指向了未填写的场景。")
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
@@ -240,6 +258,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
             required_events = set(ending.required_timed_events)
             if len(required_events) != len(ending.required_timed_events) or not required_events <= timed_events:
                 raise ValueError(f"结局 {ending.key} 的必要固定事件序号无效或重复。")
+            required_outcomes = set(ending.required_outcomes)
+            if len(required_outcomes) != len(ending.required_outcomes) or not required_outcomes <= outcomes:
+                raise ValueError(f"结局 {ending.key} 的必要重大结果序号无效或重复。")
         return self
 
     def compile(self, namespace: str) -> ScenarioScaffold:
@@ -248,7 +269,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             raise ValueError("剧本内容超过 256 KiB，请缩短内容或按连续团分成多个案件。")
         from coc_runner.domain.models import (
             ScenarioScaffold, ScenarioScene, ScenarioClue, ScenarioNPC, ScenarioBeat,
-            ScenarioConclusion, SceneObjective, BeatCondition, VisibilityScope,
+            ScenarioConclusion, SceneObjective, BeatCondition, KeeperOutcomeSpec, VisibilityScope,
         )
 
         if len(namespace) != 32 or any(char not in "0123456789abcdef" for char in namespace):
@@ -283,6 +304,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
             start_unlocked=True, scene_objective=clue.primary_method,
             complete_conditions=BeatCondition.model_validate({"clue_discovered": {"clue_id": clue_id(clue.key)}}),
         ) for clue in self.clues if clue.core_clue_flag]
+        beats.extend(ScenarioBeat(
+            beat_id=f"{prefix}.outcome.{outcome.key}", title=outcome.title, start_unlocked=True,
+            keeper_confirmation_required=True,
+            keeper_outcome=KeeperOutcomeSpec(scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note),
+        ) for outcome in self.keeper_outcomes)
         return ScenarioScaffold(
             scenario_id=prefix, title=self.title, hook=self.hook,
             starting_location=first.title, start_scene_id=scene_id(first.key),
@@ -305,6 +331,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 keeper_notes=[ending.keeper_notes] if ending.keeper_notes else [],
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
                 required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
+                required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.required_outcomes],
             ) for ending in self.endings],
         )
 

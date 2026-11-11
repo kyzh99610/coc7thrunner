@@ -6,7 +6,9 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
-from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS
+from coc_runner.domain.scenario_authoring_limits import (
+    MAX_CONTENT_BYTES, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
+)
 
 
 NPC_COMBAT_FIELDS = (
@@ -25,10 +27,11 @@ ROW_FIELDS = {
     "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues"),
     "clue": ("title", "text", "core_clue_flag", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
-    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events"),
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note"),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes"),
+    "result": ("title", "scene", "keeper_note"),
+    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -41,6 +44,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
                     "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5,
                     "required_timed_events": MAX_TIMED_EVENT_REFERENCES_TEXT,
+                    "required_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
                     "npc": 2, "expected_origin_scene": 2, "target_scene": 2, "game_day": 4,
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4}

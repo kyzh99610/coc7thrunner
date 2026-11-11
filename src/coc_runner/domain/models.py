@@ -1047,6 +1047,11 @@ class ScenarioNPC(BaseModel):
     )
 
 
+class KeeperOutcomeSpec(BaseModel):
+    scene_id: str = Field(min_length=1, max_length=120)
+    keeper_note: str = Field(min_length=1, max_length=600)
+
+
 class ScenarioBeat(BaseModel):
     beat_id: str = Field(default_factory=lambda: f"beat-{uuid4().hex}")
     title: str = Field(min_length=1, max_length=120)
@@ -1056,6 +1061,7 @@ class ScenarioBeat(BaseModel):
     optional_clues: list[str] = Field(default_factory=list)
     start_unlocked: bool = False
     keeper_confirmation_required: bool = False
+    keeper_outcome: KeeperOutcomeSpec | None = Field(default=None, exclude_if=lambda value: value is None)
     unlock_conditions: BeatCondition | None = None
     block_conditions: BeatCondition | None = None
     complete_conditions: BeatCondition | None = None
@@ -1067,6 +1073,8 @@ class ScenarioBeat(BaseModel):
 
     @model_validator(mode="after")
     def normalize_progression_fields(self) -> "ScenarioBeat":
+        if self.keeper_outcome is not None and not self.keeper_confirmation_required:
+            raise ValueError("scene-scoped outcomes require explicit Keeper confirmation")
         if self.unlock_conditions is None and self.unlock_when is not None:
             self.unlock_conditions = self.unlock_when
         if self.unlock_when is None and self.unlock_conditions is not None:
@@ -3637,6 +3645,8 @@ class ScenarioScaffold(BaseModel):
             block_condition = beat.block_conditions or beat.block_when
             complete_condition = beat.complete_conditions or beat.complete_when
 
+            if beat.keeper_outcome is not None and beat.keeper_outcome.scene_id not in scene_ids:
+                raise ValueError(f"scenario beat {beat.beat_id} references an unknown outcome scene")
             validate_condition_refs(unlock_condition, beat_id=beat.beat_id)
             validate_condition_refs(block_condition, beat_id=beat.beat_id)
             validate_condition_refs(complete_condition, beat_id=beat.beat_id)

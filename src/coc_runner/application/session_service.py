@@ -21235,7 +21235,8 @@ class SessionService:
                 structured_action["audience_expansion_confirmed"] = True
 
         if request.confirmed_beat_id is not None:
-            self._validate_keeper_beat_outcome(session, request, effective_language)
+            if self._validate_keeper_beat_outcome(session, request, effective_language):
+                structured_action["audience_expansion_confirmed"] = True
             structured_action[KEEPER_CONFIRMED_BEAT_KEY] = request.confirmed_beat_id
             structured_action[BEAT_OUTCOME_CONFIRMED_KEY] = True
             pressure = scenario_pressure(session)
@@ -21311,7 +21312,7 @@ class SessionService:
         session: SessionState,
         request: KeeperNarrationRequest,
         language: LanguagePreference,
-    ) -> None:
+    ) -> bool:
         assert request.confirmed_beat_id is not None
         beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
         if not requires_keeper_outcome(session, beat):
@@ -21326,11 +21327,32 @@ class SessionService:
         if not late and request.beat_outcome_override_confirmed:
             raise ValueError("当前结果并非逾时补救，不应使用逾时确认。")
         blockers = set(collect_scenario_resolution_runtime_blockers(session))
-        pending_ids = {action.action_id for action in inspect_player_turn(session).source_actions}
+        pending_actions = inspect_player_turn(session).source_actions
+        pending_ids = {action.action_id for action in pending_actions}
         if pending_ids <= set(request.source_player_action_ids):
             blockers.discard("unresolved_player_turn")
         if blockers:
             raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
+
+        expands_outcome_audience = False
+        if beat.keeper_outcome is not None:
+            witnesses = set(present_investigators_at_scene(session, beat.keeper_outcome.scene_id))
+            if not witnesses:
+                raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
+            source_ids = set(request.source_player_action_ids)
+            if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
+                raise ValueError("重大结果只能关联指定场景在场调查员的声明。")
+            if request.visibility_scope == VisibilityScope.PUBLIC:
+                recipients = {participant.actor_id for participant in session.participants}
+            elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
+                recipients = set(request.recipient_actor_ids)
+            elif request.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
+                recipients = {request.recipient_actor_id}
+            else:
+                recipients = set()
+            expands_outcome_audience = bool(recipients - witnesses)
+            if expands_outcome_audience and not request.audience_expansion_confirmed:
+                raise ValueError("叙事接收范围超出结果发生地点；请仅向在场调查员发布，或单独确认扩大范围。")
 
         candidate = AuthoritativeAction(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
@@ -21353,8 +21375,8 @@ class SessionService:
             beat.beat_id in session.progress_state.blocked_beats
             or (block is not None and matches(block))
             or not self._beat_required_clues_satisfied(session, beat)
-            or complete is None
-            or not matches(complete)
+            or (complete is None and beat.keeper_outcome is None)
+            or (complete is not None and not matches(complete))
         ):
             raise ValueError("该节点的前置证据或完成条件尚未满足；发现线索不等于已完成实际结果。")
         available_ids = {
@@ -21364,6 +21386,7 @@ class SessionService:
         }
         if beat.beat_id not in available_ids and (unlock is None or not matches(unlock)):
             raise ValueError("该剧情节点尚未解锁，请先完成前序调查。")
+        return expands_outcome_audience
 
     def resolve_keeper_group_skill_check(
         self,
@@ -32754,7 +32777,7 @@ class SessionService:
                         )
                     )
 
-            if complete_condition is None or beat.beat_id in progress_state.completed_beats:
+            if (complete_condition is None and beat.keeper_outcome is None) or beat.beat_id in progress_state.completed_beats:
                 continue
             if beat.beat_id not in progress_state.unlocked_beats and progress_state.current_beat != beat.beat_id:
                 continue
@@ -32764,7 +32787,7 @@ class SessionService:
                 session, authoritative_action, beat.beat_id
             ):
                 continue
-            if self._evaluate_beat_condition(
+            if complete_condition is None or self._evaluate_beat_condition(
                 session=session,
                 authoritative_action=authoritative_action,
                 condition=complete_condition,
@@ -32781,7 +32804,7 @@ class SessionService:
                         summary=self._message("beat_completed", language, title=beat.title),
                         trigger_action_id=authoritative_action.action_id,
                         reason=self._message("beat_reason_complete_conditions_met", language),
-                        condition_refs=self._describe_beat_condition(complete_condition),
+                        condition_refs=self._describe_beat_condition(complete_condition) if complete_condition else [],
                         consequence_refs=consequence_refs,
                     )
                 )
@@ -33640,7 +33663,8 @@ class SessionService:
             progress_state.current_beat = None
         if progress_state.current_beat is None:
             for beat in session.scenario.beats:
-                if beat.beat_id in progress_state.unlocked_beats and beat.beat_id not in progress_state.blocked_beats:
+                if (beat.keeper_outcome is None and beat.beat_id in progress_state.unlocked_beats
+                        and beat.beat_id not in progress_state.blocked_beats):
                     progress_state.current_beat = beat.beat_id
                     break
         passed_beat_ids: list[str] = []
@@ -35322,8 +35346,10 @@ class SessionService:
         ]
         if not initially_unlocked and scenario.beats:
             initially_unlocked = [scenario.beats[0].beat_id]
+        current = next((beat.beat_id for beat in scenario.beats
+                        if beat.keeper_outcome is None and beat.beat_id in initially_unlocked), None)
         return ScenarioProgressState(
-            current_beat=initially_unlocked[0] if initially_unlocked else None,
+            current_beat=current,
             unlocked_beats=initially_unlocked,
             last_updated_at=current_time,
         )

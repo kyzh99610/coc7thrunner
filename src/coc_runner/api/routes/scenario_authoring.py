@@ -37,7 +37,9 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
-from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, MAX_TIMED_EVENT_REFERENCES_TEXT
+from coc_runner.domain.scenario_authoring_limits import (
+    MAX_CONTENT_BYTES, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
+)
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
@@ -57,6 +59,8 @@ LABELS = {
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
+    "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
+    "scene": "实际结果发生的场景",
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
     "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
     "initial_attitude": "初始可见态度（可空，请勿填写隐藏动机）",
@@ -65,7 +69,8 @@ LABELS = {
     "game_day": "本案第几日", "hour": "小时", "minute": "分钟", "keeper_note": "仅 Keeper：日程原因",
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
-                  "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans"}
+                  "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans",
+                  "result": "keeper_outcomes"}
 
 
 async def read_authoring_form(
@@ -120,7 +125,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
     present = [key for key in range(1, ROW_LIMITS[kind] + 1)
                if any(f"{kind}_{key}_{field}" in values for field in ROW_FIELDS[kind])]
     numbers = [*order, *(key for key in present if key not in order)]
-    minimum = 2 if kind == "scene" else 0 if kind == "search" else 1
+    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result"} else 1
     for key in range(1, minimum + 1):
         if len(numbers) < minimum and key not in numbers:
             numbers.append(key)
@@ -177,6 +182,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     row["difficulty"] = row["difficulty"] or "regular"
                 except ValueError as exc:
                     raise ValueError(f"查访方案 {number} 请填写完整的人物、场景、技能值与耗时。") from exc
+            if kind == "result":
+                try:
+                    row["scene"] = int(row["scene"])
+                except ValueError as exc:
+                    raise ValueError(f"重大结果 {number} 请选择实际发生的场景。") from exc
             if kind == "clue":
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
@@ -192,14 +202,18 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["entry_policy"] = row["entry_policy"] or "keeper"
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
-                references = row["required_timed_events"]
-                if len(references) > MAX_TIMED_EVENT_REFERENCES_TEXT:
-                    raise ValueError(f"结局 {number} 的必要固定事件序号过长。")
-                try:
-                    row["required_timed_events"] = [int(part.strip()) for part in
-                        references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
-                except ValueError as exc:
-                    raise ValueError(f"结局 {number} 的必要固定事件请填写数字序号。") from exc
+                for item, label, limit in (
+                    ("required_timed_events", "固定事件", MAX_TIMED_EVENT_REFERENCES_TEXT),
+                    ("required_outcomes", "重大结果", MAX_OUTCOME_REFERENCES_TEXT),
+                ):
+                    references = row[item]
+                    if len(references) > limit:
+                        raise ValueError(f"结局 {number} 的必要{label}序号过长。")
+                    try:
+                        row[item] = [int(part.strip()) for part in
+                            references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
+                    except ValueError as exc:
+                        raise ValueError(f"结局 {number} 的必要{label}请填写数字序号。") from exc
             if kind == "npc":
                 row = {field: value for field, value in row.items() if field not in NPC_COMBAT_FIELDS}
                 row["combat_profile"] = profile
@@ -297,11 +311,22 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     pieces.append(render_timed_plot_run_sheet(scenario))
     pieces.append(render_npc_investigation_run_sheet(scenario, session_id=session_id))
     timed_titles = {plan.plan_id: plan.title for plan in scenario.timed_plot}
+    outcome_titles = {beat.beat_id: beat.title for beat in scenario.beats}
+    outcomes = [(beat, beat.keeper_outcome) for beat in scenario.beats if beat.keeper_outcome is not None]
+    if outcomes:
+        scene_titles = {scene.scene_id: scene.title for scene in scenario.scenes}
+        pieces.append('<section class="surface"><h3>重大结果 · 仅 Keeper</h3>' + ''.join(
+            f'<article class="list-card"><h4>{escape(beat.title)}</h4>'
+            f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
+            f'<p>确认依据：{escape(outcome.keeper_note)}</p></article>'
+            for beat, outcome in outcomes) + '</section>')
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
         f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
         + (f'<p>必要固定事件（须由 Keeper 发布）：{escape("、".join(timed_titles[ref] for ref in ending.required_narrated_timed_plot_ids))}</p>'
            if ending.required_narrated_timed_plot_ids else '')
+        + (f'<p>必要重大结果（须由 Keeper 确认）：{escape("、".join(outcome_titles[ref] for ref in ending.required_completed_beat_ids))}</p>'
+           if ending.required_completed_beat_ids else '')
         + f'<p>后续：{escape(ending.public_follow_up_hook or "无")}</p>'
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in ending.keeper_notes) + '</article>' for ending in scenario.conclusions) + '</section>')
     return '<div class="card-list">' + ''.join(pieces) + '</div>'
@@ -330,7 +355,7 @@ def render_editor(
 
     for kind, fields in ROW_FIELDS.items():
         label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程",
-                 "timed": "固定事件", "search": "NPC 查访方案"}[kind]
+                 "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果"}[kind]
         rows = []
         numbers = safe_row_keys(kind)
         order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
@@ -346,7 +371,20 @@ def render_editor(
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
-                if item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
+                if kind == "result" and item == "scene":
+                    options = {"": "选择已填写的场景", **{
+                        str(key): values[f"scene_{key}_title"] for key in safe_row_keys("scene")
+                        if values.get(f"scene_{key}_title", "").strip()
+                    }}
+                    selected = values.get(name, "")
+                    if selected not in options:
+                        options[selected] = "该场景尚未填写"
+                    controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
+                        f'<option value="{escape(key, quote=True)}" {"selected" if selected == key else ""}>{escape(title)}</option>'
+                        for key, title in options.items()) + '</select></label>')
+                elif kind == "result" and item == "keeper_note":
+                    controls.append(field(name, "仅 Keeper：看到什么实际结果才可以确认", large=True, limit=600))
+                elif item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
                                if item == "outcome" else {str(index): f"场景 {index}" +
@@ -368,6 +406,10 @@ def render_editor(
                                     + '<p class="helper"><a href="#authoring-timed">查看固定事件编号</a>。'
                                     '全部列出的事件须经 Keeper 发布；仅到点或跳过均不计。'
                                     '如事件可能不发生，可另写不要求它的结局。</p>')
+                elif item == "required_outcomes":
+                    controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
+                                    + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
+                                    '知道做法、骰出成功或时间到了，都不能代替 Keeper 确认实际结果。</p>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,
@@ -442,7 +484,7 @@ def render_editor(
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"),
-                       ("search", "NPC 查访方案"), ("ending", "结局"), ("party", "队伍与开团")))
+                       ("search", "NPC 查访方案"), ("result", "重大结果"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
