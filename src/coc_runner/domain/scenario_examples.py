@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.models import (
     BeatCondition,
     BeatConsequence,
@@ -27,6 +28,7 @@ from coc_runner.domain.models import (
     UpdateNPCAttitudeConsequence,
     VisibilityScope,
 )
+from coc_runner.domain.npc_investigation import NpcInvestigationPlan
 
 
 def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
@@ -1030,7 +1032,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "阿岚先报时间再说人；她不会主动承认自己锁起过缺页账册。"
+                    "阿岚先报时间再说人；她不会主动承认自己锁起过缺页账册。",
+                    "核对林守潮的留言后，Keeper 可安排巡夜邮差沈青到公共厅见面；他愿意协查时再登记。"
+                    "若不等他，玩家照常检查复写纸或追问阿岚。",
                 ],
             ),
             ScenarioScene(
@@ -1151,7 +1155,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["检查蓝色复写纸压痕", "用阿岚的时间证言交叉核对来客"],
+                alternate_paths=["检查蓝色复写纸压痕", "用阿岚的时间证言交叉核对来客", "经沈青同意，请他比对自己的交接记录"],
                 fail_forward_text=(
                     "若没有发现压痕，阿岚在持续追问下会承认自己锁起过缺页账册。"
                 ),
@@ -1426,6 +1430,27 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         source_anchor="COC七版规则空白卡.xlsx 人物卡!B54:AJ56",
                     ),
                 ),
+            ),
+        ],
+        npc_investigation_plans=[
+            NpcInvestigationPlan(
+                plan_id="fog_harbor.search.shen_ledger",
+                title="沈青核对第三夜交接",
+                npc_id="npc.fog_harbor.shen",
+                scene_id="scene.fog_harbor_inn",
+                clue_id="clue.fog_harbor_missing_ledger_page",
+                assignment=(
+                    "核对林守潮的留言后，先在旅店公共厅用 Keeper 叙事确认沈青实际到场，并征得他同意。"
+                    "他在柜台比对自留的交接便笺和旅店复写纸，"
+                    "熟悉自己的交接记录，所以给一颗奖励骰；他不会交代夜里走过的路线。"
+                    "若未达到难度，只可提示柜台压痕模糊、可以请阿岚取出原册，不把猜测当作完整账册证据。"
+                    "不必等沈青：调查员可直接查复写纸，或用阿岚的时间证言交叉核对。"
+                ),
+                skill="图书馆使用",
+                skill_value=65,
+                difficulty=CheckDifficulty.HARD,
+                dice_modifier=1,
+                duration_minutes=25,
             ),
         ],
         conclusions=[
