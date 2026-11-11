@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, Self
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from coc_runner.domain.canonical_state import NpcRuntimeState, WorldTimeState
+from coc_runner.domain.chase import ChaseStatus
+from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
+from coc_runner.domain.combat import CombatStatus
+from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+
+if TYPE_CHECKING:
+    from coc_runner.domain.models import SessionState
+
+
+MAX_NPC_INVESTIGATIONS = 128
+
+
+class NpcInvestigationSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    npc_id: str = Field(min_length=1, max_length=160)
+    assignment: str = Field(min_length=1, max_length=600)
+    skill: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=99, strict=True)
+    difficulty: CheckDifficulty
+    dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
+    duration_minutes: int = Field(ge=1, le=1440, strict=True)
+    clue_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+
+class NpcInvestigation(NpcInvestigationSpec):
+    task_id: str = Field(default_factory=lambda: f"npc-search-{uuid4().hex}", pattern=r"^npc-search-[0-9a-f]{32}$")
+    scene_id: str = Field(min_length=1, max_length=160)
+    start_elapsed: int = Field(ge=0, strict=True)
+    due_day: int = Field(ge=1, strict=True)
+    due_minute: int = Field(ge=0, le=1439, strict=True)
+    status: Literal["pending", "rolled", "reported", "cancelled"] = "pending"
+    roll: D100Roll | None = None
+    resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+    report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+    @model_validator(mode="after")
+    def consistent_result(self) -> Self:
+        if ((self.roll is not None) != (self.status in {"rolled", "reported"})
+                or (self.resolution_event_id is not None) != (self.status != "pending")
+                or (self.report_event_id is not None) != (self.status == "reported")):
+            raise ValueError("NPC 调查的状态与回执不一致。")
+        if self.roll and (self.roll.target != self.skill_value
+                          or self.roll.bonus_dice != max(0, self.dice_modifier)
+                          or self.roll.penalty_dice != max(0, -self.dice_modifier)
+                          or self.roll.outcome != evaluate_d100_roll(self.roll.total, self.skill_value)):
+            raise ValueError("NPC 调查的骰点与已登记的检定不一致。")
+        return self
+
+    @property
+    def succeeded(self) -> bool:
+        return self.roll is not None and meets_difficulty(self.roll.outcome, self.difficulty)
+
+
+def npc_investigation_is_due(clock: WorldTimeState | None, task: NpcInvestigation) -> bool:
+    return bool(task.status == "pending" and clock and clock.clock_configured
+                and clock.elapsed_minutes_total >= task.start_elapsed + task.duration_minutes)
+
+
+def available_npc_for_investigation(session: SessionState, npc_id: str) -> NpcRuntimeState:
+    runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
+    if runtime is None or not any(npc.npc_id == npc_id for npc in session.scenario.npcs):
+        raise LookupError("找不到本局已登记的 NPC。")
+    combat, chase = session.combat_context, session.chase_context
+    if (runtime.combat_status is not None and runtime.combat_status.value == "defeated"
+            or combat is not None and combat.status == CombatStatus.ACTIVE
+            and (npc_id in combat.selected_npc_ids or any(entry.actor_id == npc_id for entry in combat.turn_order))
+            or chase is not None and chase.quarry_id == npc_id
+            and chase.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION}):
+        raise ValueError("此 NPC 正在冲突中或已失去行动能力，不能进行调查或回报。")
+    return runtime

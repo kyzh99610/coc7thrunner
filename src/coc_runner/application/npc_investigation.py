@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+
+from coc_runner.domain.dice import roll_d100
+from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.models import (
+    ActionEffects, ActorType, AuditActionType, AuthoritativeActionSource, ClueProgressState, ClueStateEffect,
+    EffectContractOrigin, EventType, KeeperNpcInvestigationCancelRequest, KeeperNpcInvestigationDecisionRequest,
+    KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
+    LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
+    VisibilityScope,
+)
+from coc_runner.domain.npc_investigation import (
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationSpec, available_npc_for_investigation, npc_investigation_is_due,
+)
+from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
+from coc_runner.domain.secrets import is_clue_known_to_investigator
+
+if TYPE_CHECKING:
+    from coc_runner.application.session_service import SessionService
+
+
+def _context(
+    service: SessionService, session_id: str, request: KeeperNpcInvestigationDecisionRequest | KeeperNpcInvestigationStartRequest,
+) -> tuple[SessionState, LanguagePreference, int]:
+    session, language, _ = service._load_keeper_live_control_context(session_id, request)
+    if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
+        raise ValueError("请在已开始的团中明确确认本次 NPC 调查操作。")
+    service._require_no_active_development_phase(session, language)
+    expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+    return session, language, expected
+
+
+def _get_task(session: SessionState, task_id: str, *, status: str) -> NpcInvestigation:
+    task = next((item for item in session.npc_investigations if item.task_id == task_id), None)
+    if task is None:
+        raise LookupError("找不到本局这条 NPC 调查。")
+    if task.status != status:
+        raise ValueError("这条调查不在所需状态，不能重复处理。")
+    return task
+
+
+def _private_event(session: SessionState, language: LanguagePreference, kind: str, text: str) -> SessionEvent:
+    event = SessionEvent(event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+                         visibility_scope=VisibilityScope.KP_ONLY, language_preference=language,
+                         text=text, structured_payload={"type": kind})
+    session.timeline.append(event)
+    return event
+
+
+def _save(
+    service: SessionService, session: SessionState, task: NpcInvestigation, event: SessionEvent,
+    *, kind: str, expected: int, language: LanguagePreference,
+) -> KeeperNpcInvestigationResponse:
+    if any(old.task_id == task.task_id for old in session.npc_investigations):
+        session.npc_investigations = [task if old.task_id == task.task_id else old for old in session.npc_investigations]
+    else:
+        session.npc_investigations.append(task)
+    service._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+                              subject_id=task.task_id, current_time=event.created_at,
+                              details={"control_type": kind, "npc_id": task.npc_id, "event_id": event.event_id})
+    session.state_version += 1
+    session.updated_at = event.created_at
+    service._save_session(session, expected_version=expected, reason=kind, language=language)
+    return KeeperNpcInvestigationResponse(session_id=session.session_id, state_version=session.state_version, task=task)
+
+
+def start_npc_investigation(
+    service: SessionService, session_id: str, request: KeeperNpcInvestigationStartRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if clock is None or not clock.clock_configured:
+        raise ValueError("请先确认游戏内时钟，再登记 NPC 调查。")
+    if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
+        raise ValueError("本案已达 NPC 调查记录上限，不会覆盖旧记录。")
+    if any(task.npc_id == request.npc_id and task.status == "pending" for task in session.npc_investigations):
+        raise ValueError("这位 NPC 已有进行中的调查，请先结算或取消。")
+    runtime = available_npc_for_investigation(session, request.npc_id)
+    scene = next((scene for scene in session.scenario.scenes if scene.scene_id == runtime.active_scene_id), None)
+    if scene is None:
+        raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
+    if request.clue_id is not None and not (
+        request.clue_id in scene.linked_clue_ids and any(clue.clue_id == request.clue_id for clue in session.scenario.clues)
+    ):
+        raise ValueError("关联线索须在此场景已有可查路径。请核对地点，或选择不关联线索。")
+    days, minute = divmod(clock.minute_of_day + request.duration_minutes, 1440)
+    task = NpcInvestigation(**request.model_dump(include=set(NpcInvestigationSpec.model_fields)),
+                            scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
+                            due_day=clock.game_day + days, due_minute=minute)
+    event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
+    return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
+
+
+def roll_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationDecisionRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="pending")
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not npc_investigation_is_due(clock, task):
+        raise ValueError("调查尚未到点；请先确认游戏内时间经过。")
+    if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
+        raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
+    roll = roll_d100(task.skill_value, bonus_dice=max(0, task.dice_modifier), penalty_dice=max(0, -task.dice_modifier))
+    event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
+    resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
+                                               "resolution_event_id": event.event_id})
+    return _save(service, session, resolved, event, kind="keeper_npc_investigation_rolled", expected=expected, language=language)
+
+
+def cancel_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationCancelRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="pending")
+    event = _private_event(session, language, "keeper_npc_investigation_cancelled", f"已取消 NPC 调查：{request.reason}")
+    cancelled = NpcInvestigation.model_validate({**task.model_dump(), "status": "cancelled", "resolution_event_id": event.event_id})
+    return _save(service, session, cancelled, event, kind="keeper_npc_investigation_cancelled", expected=expected, language=language)
+
+
+def _clue_effects(
+    service: SessionService, session: SessionState, task: NpcInvestigation, recipients: list[str], *, share: bool,
+) -> tuple[list[ClueStateEffect], ScenarioClue | None]:
+    if not share:
+        return [], None
+    if not task.succeeded or task.clue_id is None:
+        raise ValueError("只有达到难度且已关联的线索可以随回报交给玩家。失败可以回报新的方向或代价，不会关闭原调查路径。")
+    clue = service._find_clue(session, clue_id=task.clue_id, clue_title=None)
+    if clue is None:
+        raise LookupError("关联线索已不存在；可不附线索，仅回报叙事。")
+    if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in recipients):
+        return [], clue
+    known = [p.actor_id for p in session.participants if is_clue_known_to_investigator(clue, actor_id=p.actor_id)]
+    return [ClueStateEffect(clue_id=clue.clue_id, status=ClueProgressState.PRIVATE_TO_ACTOR,
+                            add_owner_actor_ids=recipients, private_to_actor_ids=list(dict.fromkeys([*known, *recipients])),
+                            discovered_via=clue.discovered_via or "keeper_confirmed_npc_report")], clue
+
+
+def report_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReportRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="rolled")
+    runtime = available_npc_for_investigation(session, task.npc_id)
+    active = {p.actor_id for p in session.participants if p.actor_id not in session.participant_attendance
+              or session.participant_attendance[p.actor_id].status == ParticipantAttendanceStatus.PRESENT}
+    recipients = request.recipient_actor_ids
+    if (len(set(recipients)) != len(recipients) or not set(recipients) <= active
+            or any(not is_npc_known_to_investigator(runtime, actor) for actor in recipients)):
+        raise ValueError("请只选择在场参与游戏、且已认识这位 NPC 的不同调查员；回报不会介绍陌生人物。")
+    if request.delivery == "in_person" and (runtime.active_scene_id is None
+            or not set(recipients) <= set(present_investigators_at_scene(session, runtime.active_scene_id))):
+        raise ValueError("当面回报仅限当前与 NPC 同地点的调查员；已建立远程联络时请另选远程回报。")
+
+    effects, clue = _clue_effects(service, session, task, recipients, share=request.share_linked_clue)
+    npc_name = next(npc.name for npc in session.scenario.npcs if npc.npc_id == task.npc_id)
+    now = datetime.now(timezone.utc)
+    kind = "keeper_npc_investigation_report"
+    payload: dict[str, Any] = {"type": kind, "npc_name": npc_name, "delivery": request.delivery}
+    if clue is not None:
+        payload.update(clue_id=clue.clue_id, clue_title=clue.title)
+    action = service._build_authoritative_action(
+        source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=f"{npc_name}回报：{request.narration}",
+        structured_action=payload, effects=ActionEffects(clue_state_effects=effects), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+        rules_grounding=None, language_preference=language, created_at=now,
+    )
+    audience = {"visibility_scope": VisibilityScope.SHARED_SUBSET, "visible_to": recipients}
+    if effects:
+        event = service._apply_authoritative_action(session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+                                                    language=language, current_time=now, scene_reveal_audience=audience)
+    else:
+        event = service._append_authoritative_fact(session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+                                                     current_time=now)
+    event.visibility_scope, event.visible_to, event.structured_payload = VisibilityScope.SHARED_SUBSET, recipients, payload
+    reported = NpcInvestigation.model_validate({**task.model_dump(), "status": "reported", "report_event_id": event.event_id})
+    return _save(service, session, reported, event, kind=kind, expected=expected, language=language)

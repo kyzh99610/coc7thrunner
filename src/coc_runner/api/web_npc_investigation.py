@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from html import escape
+from typing import Any
+from urllib.parse import quote
+
+from coc_runner.domain.canonical_state import WorldTimeState
+from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target
+from coc_runner.domain.npc_investigation import MAX_NPC_INVESTIGATIONS, NpcInvestigation, npc_investigation_is_due
+from coc_runner.domain.world_time import format_world_time
+
+
+def _clock(snapshot: Mapping[str, Any]) -> WorldTimeState | None:
+    value = (snapshot.get("canonical_state") or {}).get("world_time_state")
+    return WorldTimeState.model_validate(value) if value else None
+
+
+def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
+    if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("npc_investigations"):
+        return 0
+    clock = _clock(snapshot)
+    return sum(task.status == "rolled" or npc_investigation_is_due(clock, task)
+               for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
+
+
+def render_npc_investigation_notice(count: int) -> str:
+    if not count:
+        return ""
+    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查可结算或回报。 '
+            '<a href="#keeper-npc-investigation">核对分头调查</a></p></aside>')
+
+
+def _options(values: Mapping[str, str], selected: str) -> str:
+    return "".join(f'<option value="{escape(key, quote=True)}" {"selected" if key == selected else ""}>'
+                   f'{escape(label)}</option>' for key, label in values.items())
+
+
+def _confirm(label: str) -> str:
+    return f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />{label}</label>'
+
+
+def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[str, str], values: Mapping[str, str]) -> str:
+    def value(key: str, default: str = "") -> str:
+        return escape(values.get(key, default), quote=True)
+
+    return (
+        f'<details class="list-card" {"open" if values else ""}><summary>登记新的分头调查</summary>'
+        f'<form method="post" action="{prefix}/start" class="form-stack">{hidden}'
+        f'<label>执行 NPC<select name="npc_id" required>{_options({"": "请选择在调查地点的 NPC", **placed}, values.get("npc_id", ""))}</select></label>'
+        f'<label>仅 Keeper：查访内容<textarea name="assignment" rows="3" maxlength="600" required>{value("assignment")}</textarea></label>'
+        f'<label>技能名称<input name="skill" maxlength="80" value="{value("skill")}" required /></label>'
+        f'<label>NPC 技能值<input type="number" name="skill_value" min="1" max="99" value="{value("skill_value")}" required /></label>'
+        f'<label>难度<select name="difficulty">{_options({"regular": "常规", "hard": "困难", "extreme": "极难"}, values.get("difficulty", "regular"))}</select></label>'
+        f'<label>净奖惩骰<select name="dice_modifier">{_options({"0": "无", "1": "奖励 1", "2": "奖励 2", "-1": "惩罚 1", "-2": "惩罚 2"}, values.get("dice_modifier", "0"))}</select></label>'
+        f'<label>调查耗时（游戏分钟）<input type="number" name="duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" required /></label>'
+        f'<label>关联现有线索<select name="clue_id">{_options({"": "不关联，只记录叙事", **clues}, values.get("clue_id", ""))}</select></label>'
+        '<p>关联线索须在 NPC 当前场景已有查访路径。登记不会改变时钟、人物位置或玩家行动。</p>'
+        + _confirm("我确认 NPC 按自己的动机执行这项查访，并核对了地点与检定条件")
+        + '<button type="submit" class="button-button secondary">登记 NPC 调查</button></form></details>'
+    )
+
+
+def _report_form(
+    action: str, hidden: str, task: NpcInvestigation, snapshot: Mapping[str, Any], runtime: Mapping[str, Any],
+    values: Mapping[str, str], clue: Mapping[str, Any] | None,
+) -> str:
+    audience = set(runtime.get("visible_to") or ()) if runtime.get("visibility_scope") == "shared_subset" else None
+    attendance = snapshot.get("participant_attendance") or {}
+    positions = snapshot.get("investigator_scenes") or {}
+    default_scene = (snapshot.get("current_scene") or {}).get("scene_id")
+    labels = []
+    if runtime.get("known_to_investigators"):
+        for participant in snapshot.get("participants") or []:
+            actor = participant["actor_id"]
+            if (audience is not None and actor not in audience) or attendance.get(actor, {}).get("status") == "absent":
+                continue
+            field = f"recipient__{actor}"
+            same = positions.get(actor, {}).get("scene_id", default_scene) == runtime.get("active_scene_id") and runtime.get("active_scene_id")
+            label = participant["display_name"] + (" · 同地点" if same else " · 需远程联络")
+            labels.append(f'<label class="checkbox-line"><input type="checkbox" name="{escape(field, quote=True)}" '
+                          f'value="true" {"checked" if values.get(field) == "true" else ""} />{escape(label)}</label>')
+    if not labels:
+        return '<p>还没有能接收回报的调查员。请先确认人物已介绍、且有可联系的调查员。</p>'
+    share = ""
+    if task.succeeded and clue:
+        checked = "checked" if values.get("share_linked_clue") == "true" else ""
+        share = (f'<label class="checkbox-line"><input type="checkbox" name="share_linked_clue" value="true" {checked} />'
+                 f'同时把完整线索「{escape(clue["title"])}」交给选中的调查员</label>')
+    fallback = ""
+    if not task.succeeded:
+        suggestion = f' 备选提示（仅 Keeper）：{escape(str(clue["fail_forward_text"]))}' if clue and clue.get("fail_forward_text") else ""
+        fallback = f'<p>未达到本次难度。请回报观察到的方向或付出的代价；原核心线索仍可通过其他路径调查。{suggestion}</p>'
+    return (
+        f'{fallback}<form method="post" action="{action}/report" class="form-stack">{hidden}'
+        f'<label>回报方式<select name="delivery" required>{_options({"": "请选择", "in_person": "当面回报", "remote": "已建立远程联络"}, values.get("delivery", ""))}</select></label>'
+        f'<fieldset><legend>本次接收者（仅已认识 NPC 的在场玩家）</legend>{"".join(labels)}</fieldset>'
+        f'<label>给玩家的回报<textarea name="narration" maxlength="1200" rows="3" required>{escape(values.get("narration", ""))}</textarea></label>'
+        + share + _confirm("我已核对联络方式、接收者和可交付的内容，只向选中调查员回报")
+        + '<button type="submit" class="button-button secondary">确认发送 NPC 回报</button></form>'
+    )
+
+
+def render_keeper_npc_investigations(
+    session_id: str, snapshot: Mapping[str, Any], *, operator_id: str, values: Mapping[str, str] | None,
+) -> str:
+    scenario = snapshot.get("scenario") or {}
+    npcs = {row["npc_id"]: row["name"] for row in scenario.get("npcs") or []}
+    if not npcs:
+        return ""
+    runtime = (snapshot.get("canonical_state") or {}).get("npc_runtime") or {}
+    scenes = {row["scene_id"]: row for row in scenario.get("scenes") or []}
+    clues = {row["clue_id"]: row for row in scenario.get("clues") or []}
+    clock = _clock(snapshot)
+    active = snapshot.get("status") in {"active", "paused"}
+    version = int(snapshot.get("state_version") or 0)
+    prefix = f'/app/sessions/{quote(session_id, safe="")}/keeper/npc-investigation'
+    hidden = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
+              f'<input type="hidden" name="expected_state_version" value="{version}" />')
+    values = values or {}
+    tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
+    pending_npcs = {task.npc_id for task in tasks if task.status == "pending"}
+    placed = {npc: f'{name} · {scenes[runtime[npc]["active_scene_id"]]["title"]}' for npc, name in npcs.items()
+              if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
+              and runtime[npc].get("combat_status") != "defeated"}
+    labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消"}
+    outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
+                "success": "普通成功", "failure": "失败", "fumble": "大失败"}
+    cards = []
+    for task in reversed(tasks):
+        due = npc_investigation_is_due(clock, task)
+        label = labels.get(task.status, "已到点，待结算" if due else "调查中")
+        current = values if values.get("task_id") == task.task_id else {}
+        clue = clues.get(task.clue_id) if task.clue_id else None
+        action = f"{prefix}/{task.task_id}"
+        at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
+        place = scenes.get(task.scene_id, {}).get("title", "原调查地点")
+        task_info = (f'<p>{escape(place)} · {task.duration_minutes} 分钟 · {escape(task.skill)} {task.skill_value} · '
+                     f'{difficulty_label(task.difficulty)}（阈值 {difficulty_target(task.skill_value, task.difficulty)}） · 净奖惩骰 {task.dice_modifier:+}</p>'
+                     f'<p>仅 Keeper：{escape(task.assignment)}</p>')
+        if task.roll:
+            task_info += (f'<p>骰点 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
+                          f'{"达到难度" if task.succeeded else "未达到难度"}</p>')
+        if active and task.status == "pending":
+            if due:
+                task_info += (f'<form method="post" action="{action}/roll" class="form-stack">{hidden}'
+                              + _confirm("我确认 NPC 实际完成这段查访，现在只结算一次检定，不公开结果")
+                              + '<button type="submit" class="button-button secondary">结算 NPC 调查检定</button></form>')
+            task_info += (f'<details {"open" if current.get("step") == "cancel" else ""}><summary>取消未结算任务</summary>'
+                          f'<form method="post" action="{action}/cancel" class="form-stack">{hidden}'
+                          f'<label>仅 Keeper：取消理由<input name="reason" maxlength="300" value="{escape(current.get("reason", ""), quote=True)}" required /></label>'
+                          + _confirm("我确认取消，不掷骰或回报")
+                          + '<button type="submit" class="button-button secondary">确认取消 NPC 调查</button></form></details>')
+        if active and task.status == "rolled":
+            task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), current, clue)
+        opened = "open" if current or (active and (due or task.status == "rolled")) else ""
+        cards.append(f'<details class="list-card" {opened}><summary>{escape(npcs.get(task.npc_id, "NPC"))} · {escape(at)} · {label}</summary>{task_info}</details>')
+    start = ""
+    if active and clock and clock.clock_configured and placed and len(tasks) < MAX_NPC_INVESTIGATIONS:
+        clue_places: dict[str, list[str]] = {}
+        for scene_id in dict.fromkeys(runtime[npc]["active_scene_id"] for npc in placed):
+            for clue_id in scenes[scene_id].get("linked_clue_ids") or []:
+                if clue_id in clues:
+                    clue_places.setdefault(clue_id, []).append(scenes[scene_id]["title"])
+        clue_options = {key: f'{clues[key]["title"]} · {" / ".join(places)}' for key, places in clue_places.items()}
+        start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
+    elif active:
+        start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
+    return ('<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
+            '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
+            + start + "".join(cards) + '</section>')

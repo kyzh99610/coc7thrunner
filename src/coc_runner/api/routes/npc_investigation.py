@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from urllib.parse import parse_qsl, quote
+
+from fastapi import APIRouter, Depends, Request, Response
+from starlette.concurrency import run_in_threadpool
+
+from coc_runner.api.dependencies import get_session_service
+from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
+from coc_runner.application.npc_investigation import (
+    cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
+)
+from coc_runner.application.session_service import SessionService
+from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.models import (
+    KeeperNpcInvestigationCancelRequest, KeeperNpcInvestigationDecisionRequest,
+    KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest,
+)
+from coc_runner.error_details import extract_error_detail
+
+
+router = APIRouter()
+PREFIX = "/app/sessions/{session_id}/keeper/npc-investigation"
+BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
+STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes", "clue_id"},
+               "roll": set(), "cancel": {"reason"}, "report": {"delivery", "narration", "share_linked_clue"}}
+
+
+async def _read_form(request: Request, step: str) -> dict[str, str]:
+    if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
+        raise ValueError("请使用 NPC 调查表单。")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 16 * 1024:
+            raise ValueError("NPC 调查表单过大。")
+    try:
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=16)
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("NPC 调查表单编码或字段数量无效。") from exc
+    fields = BASE_FIELDS | STEP_FIELDS[step]
+    values = dict(pairs)
+    if len(values) != len(pairs) or any(key not in fields and not (step == "report" and key.startswith("recipient__")) for key in values):
+        raise ValueError("NPC 调查表单有重复或不支持的字段。")
+    return values
+
+
+def _execute(service: SessionService, session_id: str, task_id: str, step: str, fields: dict[str, str]) -> None:
+    common = dict(operator_id=fields.get("operator_id", ""), expected_state_version=int(fields.get("expected_state_version", "0")),
+                  confirmed=fields.get("confirmed") == "true")
+    if step == "start":
+        start_npc_investigation(service, session_id, KeeperNpcInvestigationStartRequest.model_validate({
+            **fields, **common, "skill_value": int(fields.get("skill_value", "0")),
+            "dice_modifier": int(fields.get("dice_modifier", "0")), "duration_minutes": int(fields.get("duration_minutes", "0")),
+            "clue_id": fields.get("clue_id") or None,
+        }))
+    elif step == "roll":
+        roll_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
+    elif step == "cancel":
+        cancel_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationCancelRequest(**common, reason=fields.get("reason", "")))
+    else:
+        report_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationReportRequest.model_validate({
+            **common, "delivery": fields.get("delivery"), "narration": fields.get("narration", ""),
+            "share_linked_clue": fields.get("share_linked_clue") == "true",
+            "recipient_actor_ids": [key.removeprefix("recipient__") for key, value in fields.items()
+                                    if key.startswith("recipient__") and value == "true"],
+        }))
+
+
+async def _submit(request: Request, service: SessionService, session_id: str, task_id: str, step: str) -> Response:
+    fields: dict[str, str] = {}
+    try:
+        fields = await _read_form(request, step)
+        await run_in_threadpool(_execute, service, session_id, task_id, step, fields)
+        response = _demo_loop_redirect(f'/app/sessions/{quote(session_id, safe="")}/keeper', result=f"npc-investigation-{step}",
+                                       fragment="keeper-npc-investigation")
+    except (ValueError, PermissionError, LookupError, ConflictError) as exc:
+        response = await run_in_threadpool(_render_app_keeper_from_service, service=service, session_id=session_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            npc_investigation_values={**fields, "task_id": task_id, "step": step})
+    response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "same-origin"})
+    return response
+
+
+@router.post(PREFIX + "/start")
+async def start_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
+    return await _submit(request, service, session_id, "", "start")
+
+
+@router.post(PREFIX + "/{task_id}/{step}")
+async def decision_form(session_id: str, task_id: str, step: str, request: Request,
+                        service: SessionService = Depends(get_session_service)) -> Response:
+    if step not in {"roll", "report", "cancel"}:
+        return Response(status_code=404)
+    return await _submit(request, service, session_id, task_id, step)

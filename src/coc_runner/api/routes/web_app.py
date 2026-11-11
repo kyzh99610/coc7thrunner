@@ -495,6 +495,9 @@ from coc_runner.domain.world_time import (
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import render_keeper_timed_plot, render_timed_plot_notice, timed_plot_due_count
+from coc_runner.api.web_npc_investigation import (
+    npc_investigation_attention, render_keeper_npc_investigations, render_npc_investigation_notice,
+)
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
@@ -707,6 +710,10 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-schedule-executed": "NPC 日程已执行；地点与日程回执一并保存，调查员位置未改变。",
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
+    "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
+    "npc-investigation-roll": "已结算 NPC 调查，骰点仅 Keeper 可见。请决定如何回报。",
+    "npc-investigation-cancel": "已取消 NPC 调查，未掷骰或回报。",
+    "npc-investigation-report": "已向所选调查员发送 NPC 回报。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
     "npc-dialogue-resolved": "NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。",
     "npc-conversation-followed-up": "已记录对话跟进；原话与知情范围保持不变。",
@@ -21869,6 +21876,7 @@ def _render_keeper_workspace_page(
     npc_registration_values: Mapping[str, str] | None = None,
     npc_schedule_values: Mapping[str, str] | None = None,
     timed_plot_values: Mapping[str, str] | None = None,
+    npc_investigation_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     participants = [
         participant
@@ -21967,6 +21975,7 @@ def _render_keeper_workspace_page(
     if (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
         keeper_head_actions.insert(1, ("打开主持手册", "/app/scenario-scaffold#scenario-run-sheet", "secondary"))
     due_timed_plot_count = timed_plot_due_count(snapshot)
+    npc_investigation_count = npc_investigation_attention(snapshot)
     tool_defaults = keeper_tool_defaults(
         snapshot,
         pending_checks=bool(
@@ -22016,9 +22025,12 @@ def _render_keeper_workspace_page(
             _render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values),
             render_keeper_npc_health(session_id, snapshot),
             render_keeper_npc_conversations(session_id, snapshot),
+            render_keeper_npc_investigations(session_id, snapshot, operator_id=_keeper_operator_id(snapshot),
+                                             values=npc_investigation_values),
             render_keeper_notebooks(session_id, snapshot),
             render_keeper_notebook_shares(session_id, snapshot),
-        )), expanded=tool_defaults["npcs"] or npc_conversation_working_copy is not None),
+        )), expanded=tool_defaults["npcs"] or npc_conversation_working_copy is not None
+                     or bool(npc_investigation_values) or npc_investigation_count > 0),
         render_keeper_tool_group("party", "队伍、物品与共享", "出席、角色调整、物品交接、采购与线索共享。", "".join((
             _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
@@ -22053,6 +22065,7 @@ def _render_keeper_workspace_page(
         )
         + render_npc_schedule_notice(snapshot)
         + render_timed_plot_notice(due_timed_plot_count)
+        + render_npc_investigation_notice(npc_investigation_count)
         + (
             '<div class="local-safety-banner">'
             "仅本地 · AI 草稿需人工审查 · 不自动写入正式状态 · 不自动调用 provider"
@@ -27873,6 +27886,7 @@ def _render_app_keeper_from_service(
     npc_registration_values: Mapping[str, str] | None = None,
     npc_schedule_values: Mapping[str, str] | None = None,
     timed_plot_values: Mapping[str, str] | None = None,
+    npc_investigation_values: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     try:
         session, keeper_view, checkpoints, warnings = service.get_keeper_workspace(session_id)
@@ -28000,8 +28014,9 @@ def _render_app_keeper_from_service(
         npc_registration_values=npc_registration_values,
         npc_schedule_values=npc_schedule_values,
         timed_plot_values=timed_plot_values,
+        npc_investigation_values=npc_investigation_values,
     )
-    if npc_conversation_working_copy is not None or npc_schedule_values or timed_plot_values:
+    if npc_conversation_working_copy is not None or npc_schedule_values or timed_plot_values or npc_investigation_values:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "same-origin"
     response.status_code = status_code

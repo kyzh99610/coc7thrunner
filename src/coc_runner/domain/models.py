@@ -118,6 +118,7 @@ from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
 from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry, TimedPlotPlan, validate_timed_plot_plans
+from coc_runner.domain.npc_investigation import MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationSpec
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -4200,6 +4201,9 @@ class SessionState(BaseModel):
     timed_plot: list[TimedPlotEntry] = Field(
         default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
     )
+    npc_investigations: list[NpcInvestigation] = Field(
+        default_factory=list, max_length=MAX_NPC_INVESTIGATIONS, exclude_if=lambda value: not value,
+    )
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
@@ -4291,6 +4295,14 @@ class SessionState(BaseModel):
     def validate_timed_plot_ids(cls, records: list[TimedPlotEntry]) -> list[TimedPlotEntry]:
         if len({record.plan_id for record in records}) != len(records):
             raise ValueError("同一模组固定事件不能重复载入。")
+        return records
+
+    @field_validator("npc_investigations")
+    @classmethod
+    def validate_npc_investigation_ids(cls, records: list[NpcInvestigation]) -> list[NpcInvestigation]:
+        active = [record.npc_id for record in records if record.status == "pending"]
+        if len({record.task_id for record in records}) != len(records) or len(set(active)) != len(active):
+            raise ValueError("NPC 调查编号重复，或同一人物已有进行中的任务。")
         return records
 
     @field_validator("campaign_world_memory_history")
@@ -8169,6 +8181,35 @@ class KeeperTimedPlotResponse(BaseModel):
     session_id: str
     state_version: int
     entry: TimedPlotEntry
+
+
+class KeeperNpcInvestigationStartRequest(NpcInvestigationSpec, KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1, strict=True)
+    confirmed: bool = Field(strict=True)
+
+
+class KeeperNpcInvestigationDecisionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    confirmed: bool = Field(strict=True)
+
+
+class KeeperNpcInvestigationCancelRequest(KeeperNpcInvestigationDecisionRequest):
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):
+    delivery: Literal["in_person", "remote"]
+    recipient_actor_ids: list[str] = Field(min_length=1, max_length=4)
+    narration: str = Field(min_length=1, max_length=1200)
+    share_linked_clue: bool = Field(default=False, strict=True)
+
+
+class KeeperNpcInvestigationResponse(BaseModel):
+    session_id: str
+    state_version: int
+    task: NpcInvestigation
 
 
 class KeeperNpcAttitudeRequest(KeeperLiveControlRequest):
