@@ -31,22 +31,45 @@ class NpcInvestigationSpec(BaseModel):
     clue_id: str | None = Field(default=None, min_length=1, max_length=160)
 
 
+class NpcInvestigationPlan(NpcInvestigationSpec):
+    """Private module preparation, not a registered or timed task."""
+
+    plan_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
+    scene_id: str = Field(min_length=1, max_length=160)
+    title: str = Field(min_length=1, max_length=120)
+
+
+def validate_npc_investigation_plans(
+    plans: list[NpcInvestigationPlan], *, npc_ids: set[str], scene_clue_ids: dict[str, set[str]],
+) -> None:
+    if len({plan.plan_id for plan in plans}) != len(plans):
+        raise ValueError("NPC 查访方案编号不能重复。")
+    for plan in plans:
+        if plan.npc_id not in npc_ids or plan.scene_id not in scene_clue_ids:
+            raise ValueError("NPC 查访方案须引用本剧本已登记的人物和场景。")
+        if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
+            raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
+
+
 class NpcInvestigation(NpcInvestigationSpec):
     task_id: str = Field(default_factory=lambda: f"npc-search-{uuid4().hex}", pattern=r"^npc-search-[0-9a-f]{32}$")
     scene_id: str = Field(min_length=1, max_length=160)
     start_elapsed: int = Field(ge=0, strict=True)
     due_day: int = Field(ge=1, strict=True)
     due_minute: int = Field(ge=0, le=1439, strict=True)
-    status: Literal["pending", "rolled", "reported", "cancelled"] = "pending"
+    status: Literal["pending", "rolled", "reported", "cancelled", "withheld"] = "pending"
     roll: D100Roll | None = None
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+    source_plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$", exclude_if=lambda value: value is None)
+    withheld_event_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def consistent_result(self) -> Self:
-        if ((self.roll is not None) != (self.status in {"rolled", "reported"})
+        if ((self.roll is not None) != (self.status in {"rolled", "reported", "withheld"})
                 or (self.resolution_event_id is not None) != (self.status != "pending")
-                or (self.report_event_id is not None) != (self.status == "reported")):
+                or (self.report_event_id is not None) != (self.status == "reported")
+                or (self.withheld_event_id is not None) != (self.status == "withheld")):
             raise ValueError("NPC 调查的状态与回执不一致。")
         if self.roll and (self.roll.target != self.skill_value
                           or self.roll.bonus_dice != max(0, self.dice_modifier)

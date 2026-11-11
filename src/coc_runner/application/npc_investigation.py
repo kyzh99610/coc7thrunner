@@ -7,13 +7,14 @@ from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ActionEffects, ActorType, AuditActionType, AuthoritativeActionSource, ClueProgressState, ClueStateEffect,
-    EffectContractOrigin, EventType, KeeperNpcInvestigationCancelRequest, KeeperNpcInvestigationDecisionRequest,
+    EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationSpec, available_npc_for_investigation, npc_investigation_is_due,
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    available_npc_for_investigation, npc_investigation_is_due,
 )
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
@@ -71,25 +72,46 @@ def start_npc_investigation(
     service: SessionService, session_id: str, request: KeeperNpcInvestigationStartRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
+    return _start(service, session, request, expected=expected, language=language)
+
+
+def start_prepared_npc_investigation(
+    service: SessionService, session_id: str, plan_id: str, request: KeeperNpcInvestigationDecisionRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    plan = next((plan for plan in session.scenario.npc_investigation_plans if plan.plan_id == plan_id), None)
+    if plan is None:
+        raise LookupError("找不到本局剧本中的 NPC 查访方案。")
+    if any(task.source_plan_id == plan_id for task in session.npc_investigations):
+        raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
+    return _start(service, session, plan, expected=expected, language=language)
+
+
+def _start(
+    service: SessionService, session: SessionState, spec: NpcInvestigationSpec, *, expected: int, language: LanguagePreference,
+) -> KeeperNpcInvestigationResponse:
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if clock is None or not clock.clock_configured:
         raise ValueError("请先确认游戏内时钟，再登记 NPC 调查。")
     if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
         raise ValueError("本案已达 NPC 调查记录上限，不会覆盖旧记录。")
-    if any(task.npc_id == request.npc_id and task.status == "pending" for task in session.npc_investigations):
+    if any(task.npc_id == spec.npc_id and task.status == "pending" for task in session.npc_investigations):
         raise ValueError("这位 NPC 已有进行中的调查，请先结算或取消。")
-    runtime = available_npc_for_investigation(session, request.npc_id)
+    runtime = available_npc_for_investigation(session, spec.npc_id)
     scene = next((scene for scene in session.scenario.scenes if scene.scene_id == runtime.active_scene_id), None)
     if scene is None:
         raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
-    if request.clue_id is not None and not (
-        request.clue_id in scene.linked_clue_ids and any(clue.clue_id == request.clue_id for clue in session.scenario.clues)
+    plan = spec if isinstance(spec, NpcInvestigationPlan) else None
+    if plan is not None and plan.scene_id != scene.scene_id:
+        raise ValueError("NPC 尚未到达方案指定的查访地点；请先按实际情况安排移动。")
+    if spec.clue_id is not None and not (
+        spec.clue_id in scene.linked_clue_ids and any(clue.clue_id == spec.clue_id for clue in session.scenario.clues)
     ):
         raise ValueError("关联线索须在此场景已有可查路径。请核对地点，或选择不关联线索。")
-    days, minute = divmod(clock.minute_of_day + request.duration_minutes, 1440)
-    task = NpcInvestigation(**request.model_dump(include=set(NpcInvestigationSpec.model_fields)),
+    days, minute = divmod(clock.minute_of_day + spec.duration_minutes, 1440)
+    task = NpcInvestigation(**spec.model_dump(include=set(NpcInvestigationSpec.model_fields)),
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
-                            due_day=clock.game_day + days, due_minute=minute)
+                            due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
     return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
 
@@ -112,13 +134,24 @@ def roll_npc_investigation(
 
 
 def cancel_npc_investigation(
-    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationCancelRequest,
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     task = _get_task(session, task_id, status="pending")
     event = _private_event(session, language, "keeper_npc_investigation_cancelled", f"已取消 NPC 调查：{request.reason}")
     cancelled = NpcInvestigation.model_validate({**task.model_dump(), "status": "cancelled", "resolution_event_id": event.event_id})
     return _save(service, session, cancelled, event, kind="keeper_npc_investigation_cancelled", expected=expected, language=language)
+
+
+def withhold_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="rolled")
+    kind = "keeper_npc_investigation_withheld"
+    event = _private_event(session, language, kind, f"NPC 查访结果仅留私档：{request.reason}")
+    withheld = NpcInvestigation.model_validate({**task.model_dump(), "status": "withheld", "withheld_event_id": event.event_id})
+    return _save(service, session, withheld, event, kind=kind, expected=expected, language=language)
 
 
 def _clue_effects(

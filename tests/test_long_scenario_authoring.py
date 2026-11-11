@@ -87,6 +87,11 @@ def long_payload(*, at_limit: bool = False) -> dict:
             "key": key, "scene": last if key % 2 else None, "game_day": key, "hour": 8, "minute": 30,
             "title": f"第{key}日固定事件", "keeper_note": "PRIVATE：核对是否仍适用。",
         } for key in range(1, ROW_LIMITS["timed"] + 1)]
+        payload["npc_investigation_plans"] = [{
+            "key": key, "npc": 1, "scene": last, "clue": key, "title": f"查访记录{key}",
+            "assignment": "NPC_SEARCH_PRIVATE：确认能够接触原始记录。", "skill": "图书馆使用",
+            "skill_value": 50, "duration_minutes": 30,
+        } for key in range(1, ROW_LIMITS["search"] + 1)]
     for ending in payload["endings"]:
         ending["required_clues"] = list(range(1, counts["clue"] + 1))
     payload["scenes"] = [payload["scenes"][-1], *payload["scenes"][:-1]]
@@ -120,7 +125,7 @@ def test_empty_editor_is_small_and_addition_retains_incomplete_text_without_writ
         for key, value in values.items():
             if key != f"{kind}_order":
                 assert after[key] == value, key
-        new_key = 3 if kind == "scene" else 2
+        new_key = 3 if kind == "scene" else 1 if kind == "search" else 2
         assert f'id="authoring-{kind}-{new_key}" open' in response.text
         assert "<script>不执行</script>" not in response.text
         assert response.headers["cache-control"] == "no-store"

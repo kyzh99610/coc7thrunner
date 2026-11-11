@@ -7,7 +7,9 @@ from urllib.parse import quote
 
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target
-from coc_runner.domain.npc_investigation import MAX_NPC_INVESTIGATIONS, NpcInvestigation, npc_investigation_is_due
+from coc_runner.domain.npc_investigation import (
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, npc_investigation_is_due,
+)
 from coc_runner.domain.world_time import format_world_time
 
 
@@ -38,6 +40,69 @@ def _options(values: Mapping[str, str], selected: str) -> str:
 
 def _confirm(label: str) -> str:
     return f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />{label}</label>'
+
+
+def _check_parameters(spec: NpcInvestigationSpec) -> str:
+    return (f'{spec.duration_minutes} 分钟 · {escape(spec.skill)} {spec.skill_value} · '
+            f'{difficulty_label(spec.difficulty)}（阈值 {difficulty_target(spec.skill_value, spec.difficulty)}） · '
+            f'净奖惩骰 {spec.dice_modifier:+}')
+
+
+def render_npc_investigation_plan(plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None) -> str:
+    return (f'<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
+            f'<p>关联线索：{escape(clue or "无，按实际情况回报")}</p>'
+            f'<p>仅 Keeper：{escape(plan.assignment)}</p>')
+
+
+def _prepared_cards(
+    plans: list[NpcInvestigationPlan], tasks: list[NpcInvestigation], *, prefix: str, hidden: str,
+    can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
+    scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
+) -> str:
+    if not plans:
+        return ""
+    used = {task.source_plan_id for task in tasks if task.source_plan_id}
+    cards = []
+    for plan in plans:
+        if plan.plan_id in used:
+            label = "本场已登记"
+        elif not can_start:
+            label = "当前不能登记：核对本场状态与游戏时钟"
+        elif runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
+            label = "等 NPC 实际到达查访地点"
+        elif plan.npc_id not in placed:
+            label = "等 NPC 可用并完成手头查访"
+        else:
+            label = "可核对后登记"
+        allowed = label == "可核对后登记"
+        plan_id = quote(plan.plan_id, safe="")
+        button = (
+            f'<form method="post" action="{prefix}/{plan_id}/prepared" class="form-stack">{hidden}'
+            + _confirm("我已核对人物地点和查访条件，确认按剧本参数登记")
+            + '<button type="submit" class="button-button secondary">按方案登记查访</button></form>'
+            if allowed else ""
+        )
+        detail = render_npc_investigation_plan(
+            plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
+            clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None,
+        )
+        opened = "open" if allowed or values.get("task_id") == plan.plan_id else ""
+        cards.append(f'<details class="list-card" {opened}><summary>{escape(plan.title)} · {label}</summary>{detail}{button}</details>')
+    return '<h4>模组预备查访</h4><p>方案只作准备，地点、时间和动机仍按本场实际情况核对。需要改参数时可另填临场查访。</p>' + "".join(cards)
+
+
+def _close_form(action: str, hidden: str, current: Mapping[str, str], *, withhold: bool = False) -> str:
+    step = "withhold" if withhold else "cancel"
+    summary, reason, confirm, button = (
+        ("仅留私档，不回报", "留档理由", "我确认保留已掷骰结果，不向玩家发送，也不发放线索", "确认仅留私档")
+        if withhold else ("取消未结算任务", "取消理由", "我确认取消，不掷骰或回报", "确认取消 NPC 调查")
+    )
+    active = current.get("step") == step
+    reason_value = escape(current.get("reason", ""), quote=True) if active else ""
+    return (f'<details {"open" if active else ""}><summary>{summary}</summary>'
+            f'<form method="post" action="{action}/{step}" class="form-stack">{hidden}'
+            f'<label>仅 Keeper：{reason}<input name="reason" maxlength="300" value="{reason_value}" required /></label>'
+            + _confirm(confirm) + f'<button type="submit" class="button-button secondary">{button}</button></form></details>')
 
 
 def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[str, str], values: Mapping[str, str]) -> str:
@@ -119,11 +184,13 @@ def render_keeper_npc_investigations(
               f'<input type="hidden" name="expected_state_version" value="{version}" />')
     values = values or {}
     tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
+    plans = [NpcInvestigationPlan.model_validate(row) for row in scenario.get("npc_investigation_plans") or []]
+    plan_titles = {plan.plan_id: plan.title for plan in plans}
     pending_npcs = {task.npc_id for task in tasks if task.status == "pending"}
     placed = {npc: f'{name} · {scenes[runtime[npc]["active_scene_id"]]["title"]}' for npc, name in npcs.items()
               if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
               and runtime[npc].get("combat_status") != "defeated"}
-    labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消"}
+    labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消", "withheld": "仅留私档"}
     outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                 "success": "普通成功", "failure": "失败", "fumble": "大失败"}
     cards = []
@@ -135,8 +202,7 @@ def render_keeper_npc_investigations(
         action = f"{prefix}/{task.task_id}"
         at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
         place = scenes.get(task.scene_id, {}).get("title", "原调查地点")
-        task_info = (f'<p>{escape(place)} · {task.duration_minutes} 分钟 · {escape(task.skill)} {task.skill_value} · '
-                     f'{difficulty_label(task.difficulty)}（阈值 {difficulty_target(task.skill_value, task.difficulty)}） · 净奖惩骰 {task.dice_modifier:+}</p>'
+        task_info = (f'<p>{escape(place)} · {_check_parameters(task)}</p>'
                      f'<p>仅 Keeper：{escape(task.assignment)}</p>')
         if task.roll:
             task_info += (f'<p>骰点 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
@@ -146,17 +212,17 @@ def render_keeper_npc_investigations(
                 task_info += (f'<form method="post" action="{action}/roll" class="form-stack">{hidden}'
                               + _confirm("我确认 NPC 实际完成这段查访，现在只结算一次检定，不公开结果")
                               + '<button type="submit" class="button-button secondary">结算 NPC 调查检定</button></form>')
-            task_info += (f'<details {"open" if current.get("step") == "cancel" else ""}><summary>取消未结算任务</summary>'
-                          f'<form method="post" action="{action}/cancel" class="form-stack">{hidden}'
-                          f'<label>仅 Keeper：取消理由<input name="reason" maxlength="300" value="{escape(current.get("reason", ""), quote=True)}" required /></label>'
-                          + _confirm("我确认取消，不掷骰或回报")
-                          + '<button type="submit" class="button-button secondary">确认取消 NPC 调查</button></form></details>')
+            task_info += _close_form(action, hidden, current)
         if active and task.status == "rolled":
             task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), current, clue)
+            task_info += _close_form(action, hidden, current, withhold=True)
         opened = "open" if current or (active and (due or task.status == "rolled")) else ""
-        cards.append(f'<details class="list-card" {opened}><summary>{escape(npcs.get(task.npc_id, "NPC"))} · {escape(at)} · {label}</summary>{task_info}</details>')
+        title = plan_titles.get(task.source_plan_id) if task.source_plan_id else None
+        name = npcs.get(task.npc_id, "NPC") + (f" · {title}" if title else "")
+        cards.append(f'<details class="list-card" {opened}><summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')
     start = ""
-    if active and clock and clock.clock_configured and placed and len(tasks) < MAX_NPC_INVESTIGATIONS:
+    can_start = bool(active and clock and clock.clock_configured and len(tasks) < MAX_NPC_INVESTIGATIONS)
+    if can_start and placed:
         clue_places: dict[str, list[str]] = {}
         for scene_id in dict.fromkeys(runtime[npc]["active_scene_id"] for npc in placed):
             for clue_id in scenes[scene_id].get("linked_clue_ids") or []:
@@ -166,6 +232,8 @@ def render_keeper_npc_investigations(
         start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
     elif active:
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
+    prepared = _prepared_cards(plans, tasks, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
+                               runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values)
     return ('<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
-            + start + "".join(cards) + '</section>')
+            + prepared + start + "".join(cards) + '</section>')

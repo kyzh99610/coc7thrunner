@@ -794,6 +794,7 @@ def filter_session_for_viewer(
                 "authoring_source": session.scenario.authoring_source if viewer_role == ViewerRole.KEEPER else None,
                 "npc_schedule": session.scenario.npc_schedule if viewer_role == ViewerRole.KEEPER else [],
                 "timed_plot": session.scenario.timed_plot if viewer_role == ViewerRole.KEEPER else [],
+                "npc_investigation_plans": session.scenario.npc_investigation_plans if viewer_role == ViewerRole.KEEPER else [],
                 "clues": visible_clues,
                 "beats": session.scenario.beats if viewer_role == ViewerRole.KEEPER else [],
                 "scenes": (

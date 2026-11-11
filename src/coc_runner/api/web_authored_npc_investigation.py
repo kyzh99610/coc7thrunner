@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from html import escape
+from urllib.parse import quote
+
+from coc_runner.api.web_npc_investigation import render_npc_investigation_plan
+from coc_runner.domain.models import ScenarioScaffold
+
+
+def render_npc_investigation_fields(
+    values: Mapping[str, str], number: int, *, npc_keys: list[int], scene_keys: list[int], clue_keys: list[int],
+) -> str:
+    prefix = f"search_{number}_"
+
+    def value(name: str, default: str = "") -> str:
+        return escape(values.get(prefix + name, default), quote=True)
+
+    def select(name: str, label: str, choices: Mapping[str, str], *, default: str = "") -> str:
+        selected = values.get(prefix + name, default)
+        options = "".join(f'<option value="{key}" {"selected" if key == selected else ""}>{escape(text)}</option>'
+                          for key, text in choices.items())
+        return f'<label>{label}<select name="{prefix}{name}">{options}</select></label>'
+
+    people = {str(key): f"NPC {key} · {values.get(f'npc_{key}_name') or '待填写'}" for key in npc_keys}
+    places = {str(key): f"场景 {key} · {values.get(f'scene_{key}_title') or '待填写'}" for key in scene_keys}
+    clues = {str(key): f"线索 {key} · {values.get(f'clue_{key}_title') or '待填写'}" for key in clue_keys}
+    return (
+        f'<label>方案标题<input name="{prefix}title" maxlength="120" value="{value("title")}" /></label>'
+        + select("npc", "执行 NPC", {"": "请选择人物", **people})
+        + select("scene", "查访场景", {"": "请选择地点", **places})
+        + select("clue", "关联线索（可空，须在查访地点已有路径）", {"": "无关联线索", **clues})
+        + f'<label>仅 Keeper：查访内容与启动条件<textarea name="{prefix}assignment" rows="3" maxlength="600">{value("assignment")}</textarea></label>'
+        + f'<label>技能名称<input name="{prefix}skill" maxlength="80" value="{value("skill")}" /></label>'
+        + f'<label>NPC 技能值<input type="number" name="{prefix}skill_value" min="1" max="99" value="{value("skill_value")}" /></label>'
+        + select("difficulty", "难度", {"regular": "常规", "hard": "困难", "extreme": "极难"}, default="regular")
+        + select("dice_modifier", "净奖惩骰", {"0": "无", "1": "奖励 1", "2": "奖励 2", "-1": "惩罚 1", "-2": "惩罚 2"}, default="0")
+        + f'<label>调查耗时（游戏分钟）<input type="number" name="{prefix}duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" /></label>'
+    )
+
+
+def render_npc_investigation_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None) -> str:
+    if not scenario.npc_investigation_plans:
+        return ""
+    people = {npc.npc_id: npc.name for npc in scenario.npcs}
+    places = {scene.scene_id: scene.title for scene in scenario.scenes}
+    clues = {clue.clue_id: clue.title for clue in scenario.clues}
+    cards = "".join(
+        f'<article class="list-card"><h4>{escape(plan.title)}</h4>'
+        + render_npc_investigation_plan(plan, npc=people[plan.npc_id], place=places[plan.scene_id],
+                                        clue=clues.get(plan.clue_id) if plan.clue_id else None) + '</article>'
+        for plan in scenario.npc_investigation_plans
+    )
+    link = (f'<p><a href="/app/sessions/{quote(session_id, safe="")}/keeper#keeper-npc-investigation">去主持台核对 NPC 查访</a></p>'
+            if session_id else "")
+    return ('<section class="surface"><h3>模组预备查访 · 仅 Keeper</h3>'
+            '<p>NPC 必须实际在指定地点，Keeper 确认后才从当前游戏时刻计时。此处不开始调查、不掷骰、不交付线索。</p>'
+            + link + cards + '</section>')

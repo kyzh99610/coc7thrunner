@@ -9,11 +9,12 @@ from coc_runner.api.dependencies import get_session_service
 from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
+    start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    KeeperNpcInvestigationCancelRequest, KeeperNpcInvestigationDecisionRequest,
+    KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest,
 )
 from coc_runner.error_details import extract_error_detail
@@ -23,7 +24,8 @@ router = APIRouter()
 PREFIX = "/app/sessions/{session_id}/keeper/npc-investigation"
 BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
 STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes", "clue_id"},
-               "roll": set(), "cancel": {"reason"}, "report": {"delivery", "narration", "share_linked_clue"}}
+               "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
+               "report": {"delivery", "narration", "share_linked_clue"}}
 
 
 async def _read_form(request: Request, step: str) -> dict[str, str]:
@@ -54,10 +56,13 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             "dice_modifier": int(fields.get("dice_modifier", "0")), "duration_minutes": int(fields.get("duration_minutes", "0")),
             "clue_id": fields.get("clue_id") or None,
         }))
+    elif step == "prepared":
+        start_prepared_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
     elif step == "roll":
         roll_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
-    elif step == "cancel":
-        cancel_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationCancelRequest(**common, reason=fields.get("reason", "")))
+    elif step in {"cancel", "withhold"}:
+        decide = cancel_npc_investigation if step == "cancel" else withhold_npc_investigation
+        decide(service, session_id, task_id, KeeperNpcInvestigationReasonRequest(**common, reason=fields.get("reason", "")))
     else:
         report_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationReportRequest.model_validate({
             **common, "delivery": fields.get("delivery"), "narration": fields.get("narration", ""),
@@ -90,6 +95,6 @@ async def start_form(session_id: str, request: Request, service: SessionService 
 @router.post(PREFIX + "/{task_id}/{step}")
 async def decision_form(session_id: str, task_id: str, step: str, request: Request,
                         service: SessionService = Depends(get_session_service)) -> Response:
-    if step not in {"roll", "report", "cancel"}:
+    if step not in {"prepared", "roll", "report", "cancel", "withhold"}:
         return Response(status_code=404)
     return await _submit(request, service, session_id, task_id, step)

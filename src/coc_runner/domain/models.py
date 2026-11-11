@@ -118,7 +118,10 @@ from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
 from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry, TimedPlotPlan, validate_timed_plot_plans
-from coc_runner.domain.npc_investigation import MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationSpec
+from coc_runner.domain.npc_investigation import (
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
+)
+from coc_runner.domain.scenario_authoring_limits import ROW_LIMITS
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -3242,6 +3245,9 @@ class ScenarioScaffold(BaseModel):
     timed_plot: list[TimedPlotPlan] = Field(
         default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
     )
+    npc_investigation_plans: list[NpcInvestigationPlan] = Field(
+        default_factory=list, max_length=ROW_LIMITS["search"], exclude_if=lambda value: not value,
+    )
     pressure_clock: ScenarioPressureClock | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -3494,8 +3500,13 @@ class ScenarioScaffold(BaseModel):
             self.npc_schedule, scene_ids=scene_id_set,
             initial_locations={npc.npc_id: npc.initial_scene_id for npc in self.npcs},
         )
-        if self.npc_schedule and len({npc.npc_id for npc in self.npcs}) != len(self.npcs):
-            raise ValueError("模组 NPC 编号重复，不能唯一定位日程人物。")
+        npc_ids = {npc.npc_id for npc in self.npcs}
+        if (self.npc_schedule or self.npc_investigation_plans) and len(npc_ids) != len(self.npcs):
+            raise ValueError("模组 NPC 编号重复，不能唯一定位计划中的人物。")
+        if self.npc_investigation_plans:
+            clue_ids = {clue.clue_id for clue in self.clues}
+            validate_npc_investigation_plans(self.npc_investigation_plans, npc_ids=npc_ids,
+                scene_clue_ids={scene.scene_id: set(scene.linked_clue_ids) & clue_ids for scene in self.scenes})
         scene_title_set = {scene.title for scene in self.scenes}
         scene_phase_set = {scene.phase for scene in self.scenes}
         clue_refs = {
@@ -4303,6 +4314,9 @@ class SessionState(BaseModel):
         active = [record.npc_id for record in records if record.status == "pending"]
         if len({record.task_id for record in records}) != len(records) or len(set(active)) != len(active):
             raise ValueError("NPC 调查编号重复，或同一人物已有进行中的任务。")
+        sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
+        if len(set(sources)) != len(sources):
+            raise ValueError("同一模组 NPC 查访方案不能重复登记。")
         return records
 
     @field_validator("campaign_world_memory_history")
@@ -8195,7 +8209,7 @@ class KeeperNpcInvestigationDecisionRequest(KeeperLiveControlRequest):
     confirmed: bool = Field(strict=True)
 
 
-class KeeperNpcInvestigationCancelRequest(KeeperNpcInvestigationDecisionRequest):
+class KeeperNpcInvestigationReasonRequest(KeeperNpcInvestigationDecisionRequest):
     reason: str = Field(min_length=1, max_length=300)
 
 

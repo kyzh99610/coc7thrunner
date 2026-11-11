@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
+from coc_runner.domain.check_difficulty import CheckDifficulty
+from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
 from coc_runner.domain.timed_plot import TimedPlotPlan
 
 if TYPE_CHECKING:
@@ -132,6 +134,28 @@ class AuthoredTimedPlot(AuthoringFields):
         )
 
 
+class AuthoredNpcInvestigation(AuthoringFields):
+    key: int = Field(ge=1, le=ROW_LIMITS["search"], strict=True)
+    npc: int = Field(ge=1, le=ROW_LIMITS["npc"], strict=True)
+    scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
+    clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    assignment: str = Field(min_length=1, max_length=600)
+    skill: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=99, strict=True)
+    difficulty: CheckDifficulty = CheckDifficulty.REGULAR
+    dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
+    duration_minutes: int = Field(ge=1, le=1440, strict=True)
+
+    def compile(self, prefix: str) -> NpcInvestigationPlan:
+        return NpcInvestigationPlan(
+            plan_id=f"{prefix}.search.{self.key}", npc_id=f"{prefix}.npc.{self.npc}", scene_id=f"{prefix}.scene.{self.scene}",
+            clue_id=f"{prefix}.clue.{self.clue}" if self.clue is not None else None,
+            title=self.title, assignment=self.assignment, skill=self.skill, skill_value=self.skill_value,
+            difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,
+        )
+
+
 class ScenarioAuthoringDraft(AuthoringFields):
     format: Literal["coc-original-scenario/v1"] = AUTHORING_FORMAT
     title: str = Field(min_length=1, max_length=120)
@@ -143,13 +167,14 @@ class ScenarioAuthoringDraft(AuthoringFields):
     endings: list[AuthoredEnding] = Field(min_length=1, max_length=ROW_LIMITS["ending"])
     npc_schedule: list[AuthoredNpcSchedule] = Field(default_factory=list, max_length=ROW_LIMITS["schedule"], exclude_if=lambda value: not value)
     timed_plot: list[AuthoredTimedPlot] = Field(default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value)
+    npc_investigation_plans: list[AuthoredNpcInvestigation] = Field(default_factory=list, max_length=ROW_LIMITS["search"], exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
-        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot):
+        for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot, self.npc_investigation_plans):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
-                raise ValueError("同类场景、线索、NPC、结局、日程或固定事件的序号不能重复。")
+                raise ValueError("同类条目的序号不能重复。")
         scenes = {entry.key for entry in self.scenes}
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
@@ -167,6 +192,13 @@ class ScenarioAuthoringDraft(AuthoringFields):
             scene_ids={f"authoring.scene.{key}" for key in scenes},
             initial_locations={f"authoring.npc.{npc.key}": f"authoring.scene.{npc.initial_scene}" if npc.initial_scene is not None else None for npc in self.npcs},
         )
+        if self.npc_investigation_plans:
+            validate_npc_investigation_plans(
+                [plan.compile("authoring") for plan in self.npc_investigation_plans],
+                npc_ids={f"authoring.npc.{npc.key}" for npc in self.npcs},
+                scene_clue_ids={f"authoring.scene.{key}": {f"authoring.clue.{clue.key}" for clue in self.clues
+                    if key in {clue.primary_scene, clue.alternate_scene}} for key in scenes},
+            )
         for scene in self.scenes:
             if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
                 raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
@@ -251,6 +283,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             authoring_source=self.model_copy(deep=True),
             npc_schedule=[plan.compile(prefix) for plan in self.npc_schedule],
             timed_plot=[plan.compile(prefix) for plan in self.timed_plot],
+            npc_investigation_plans=[plan.compile(prefix) for plan in self.npc_investigation_plans],
             scenes=scenes, clues=clues, beats=beats,
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
                               role=npc.role, keeper_notes=[npc.motive, npc.boundary],
