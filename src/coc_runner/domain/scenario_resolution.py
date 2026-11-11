@@ -7,7 +7,10 @@ from coc_runner.domain.development import (
     COC7_DEVELOPMENT_RULE_REFERENCE,
 )
 from coc_runner.domain.models import (
+    ActorType,
+    AuditActionType,
     ClueProgressState,
+    EventType,
     ScenarioConclusion,
     ScenarioResolutionRecord,
     ScenarioResolutionView,
@@ -18,6 +21,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_pressure import clock_outcome_allowed
+from coc_runner.domain.timed_plot import TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION
 
 
 KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE = "keeper_supervised_scenario_resolution"
@@ -36,6 +40,28 @@ class ScenarioConclusionAssessment:
     blocker_codes: tuple[str, ...]
     missing_keeper_confirmed_beat_ids: tuple[str, ...] = ()
     clock_outcome_allowed: bool = True
+    missing_narrated_timed_plot_ids: tuple[str, ...] = ()
+
+
+def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
+    # Rollback retains audit history. A matching narration must still exist in the restored timeline.
+    narrations = {
+        event.event_id for event in session.timeline
+        if event.event_type == EventType.MANUAL_ACTION and event.is_authoritative
+        and event.actor_type == ActorType.KEEPER and event.actor_id == session.keeper_id
+        and event.structured_payload.get("type") == TIMED_PLOT_NARRATION
+    }
+    confirmed = {
+        (entry.plan_id, entry.resolution_event_id) for entry in session.timed_plot
+        if entry.status == "narrated" and entry.resolution_event_id in narrations
+    }
+    return {
+        plan_id for audit in session.audit_log
+        if audit.action == AuditActionType.KEEPER_LIVE_CONTROL and audit.actor_id == session.keeper_id
+        and (plan_id := audit.subject_id) is not None
+        and audit.details.get("control_type") == TIMED_PLOT_RESOLUTION and audit.details.get("decision") == "narrate"
+        and isinstance(event_id := audit.details.get("event_id"), str) and (plan_id, event_id) in confirmed
+    }
 
 
 def find_scenario_conclusion(
@@ -95,11 +121,15 @@ def assess_scenario_conclusion(
         and beat.beat_id not in confirmed_ids
     )
     clock_allowed = clock_outcome_allowed(session, conclusion.required_clock_outcome)
+    required_events = conclusion.required_narrated_timed_plot_ids
+    confirmed_events = keeper_narrated_timed_plot_ids(session) if required_events else set()
+    missing_events = tuple(plan_id for plan_id in required_events if plan_id not in confirmed_events)
     blocker_codes = (
         *((f"scenario_clock_outcome:{conclusion.required_clock_outcome}",) if not clock_allowed else ()),
         *(f"missing_completed_beat:{beat_id}" for beat_id in missing_beat_ids),
         *(f"missing_keeper_beat_outcome:{beat_id}" for beat_id in missing_confirmation_ids),
         *(f"missing_discovered_clue:{clue_id}" for clue_id in missing_clue_ids),
+        *(f"missing_narrated_timed_plot:{plan_id}" for plan_id in missing_events),
         *(
             ()
             if current_scene_allowed
@@ -115,6 +145,7 @@ def assess_scenario_conclusion(
         blocker_codes=tuple(blocker_codes),
         missing_keeper_confirmed_beat_ids=missing_confirmation_ids,
         clock_outcome_allowed=clock_allowed,
+        missing_narrated_timed_plot_ids=missing_events,
     )
 
 

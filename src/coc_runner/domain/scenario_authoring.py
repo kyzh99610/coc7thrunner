@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
@@ -96,6 +96,9 @@ class AuthoredEnding(AuthoringFields):
     follow_up: str = Field(default="", max_length=600)
     keeper_notes: str = Field(default="", max_length=1200)
     required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
+    required_timed_events: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["timed"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value,
+    )
 
 
 class AuthoredNpcSchedule(AuthoringFields):
@@ -228,11 +231,15 @@ class ScenarioAuthoringDraft(AuthoringFields):
             if clue.core_clue_flag and not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
                                  "请让两处取证地点在尚未取得这条线索时也能抵达。")
+        timed_events = {plan.key for plan in self.timed_plot}
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
             if not set(ending.required_clues).issubset(core_clues):
                 raise ValueError("普通线索不能作为场景或结局的必要条件；请改为核心线索并补齐双路径与失败推进。")
+            required_events = set(ending.required_timed_events)
+            if len(required_events) != len(ending.required_timed_events) or not required_events <= timed_events:
+                raise ValueError(f"结局 {ending.key} 的必要固定事件序号无效或重复。")
         return self
 
     def compile(self, namespace: str) -> ScenarioScaffold:
@@ -297,6 +304,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 public_follow_up_hook=ending.follow_up or None,
                 keeper_notes=[ending.keeper_notes] if ending.keeper_notes else [],
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
+                required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
             ) for ending in self.endings],
         )
 

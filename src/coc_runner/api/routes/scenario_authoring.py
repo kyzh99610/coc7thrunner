@@ -37,7 +37,7 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
-from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES
+from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, MAX_TIMED_EVENT_REFERENCES_TEXT
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
 
@@ -56,6 +56,7 @@ LABELS = {
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
+    "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
     "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
     "initial_attitude": "初始可见态度（可空，请勿填写隐藏动机）",
@@ -191,6 +192,14 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["entry_policy"] = row["entry_policy"] or "keeper"
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
+                references = row["required_timed_events"]
+                if len(references) > MAX_TIMED_EVENT_REFERENCES_TEXT:
+                    raise ValueError(f"结局 {number} 的必要固定事件序号过长。")
+                try:
+                    row["required_timed_events"] = [int(part.strip()) for part in
+                        references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
+                except ValueError as exc:
+                    raise ValueError(f"结局 {number} 的必要固定事件请填写数字序号。") from exc
             if kind == "npc":
                 row = {field: value for field, value in row.items() if field not in NPC_COMBAT_FIELDS}
                 row["combat_profile"] = profile
@@ -287,10 +296,13 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     pieces.append(render_schedule_run_sheet(scenario))
     pieces.append(render_timed_plot_run_sheet(scenario))
     pieces.append(render_npc_investigation_run_sheet(scenario, session_id=session_id))
+    timed_titles = {plan.plan_id: plan.title for plan in scenario.timed_plot}
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
         f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
-        f'<p>后续：{escape(ending.public_follow_up_hook or "无")}</p>'
+        + (f'<p>必要固定事件（须由 Keeper 发布）：{escape("、".join(timed_titles[ref] for ref in ending.required_narrated_timed_plot_ids))}</p>'
+           if ending.required_narrated_timed_plot_ids else '')
+        + f'<p>后续：{escape(ending.public_follow_up_hook or "无")}</p>'
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in ending.keeper_notes) + '</article>' for ending in scenario.conclusions) + '</section>')
     return '<div class="card-list">' + ''.join(pieces) + '</div>'
 
@@ -351,6 +363,11 @@ def render_editor(
                     default = "true" if item == "core_clue_flag" else "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
+                elif item == "required_timed_events":
+                    controls.append(field(name, LABELS[item], limit=MAX_TIMED_EVENT_REFERENCES_TEXT)
+                                    + '<p class="helper"><a href="#authoring-timed">查看固定事件编号</a>。'
+                                    '全部列出的事件须经 Keeper 发布；仅到点或跳过均不计。'
+                                    '如事件可能不发生，可另写不要求它的结局。</p>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,

@@ -8,7 +8,7 @@ from coc_runner.domain.models import (
     ActorType, AuditActionType, EventType, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
     SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
-from coc_runner.domain.timed_plot import TimedPlotEntry, timed_plot_is_due
+from coc_runner.domain.timed_plot import TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, timed_plot_is_due
 
 if TYPE_CHECKING:
     from coc_runner.application.session_service import SessionService
@@ -59,7 +59,7 @@ def resolve_timed_plot(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=scope, visible_to=visible_to,
         text=request.text if narrated else f"已跳过固定事件「{entry.title}」：{request.text}",
-        structured_payload={"type": "keeper_timed_plot_narration" if narrated else "keeper_timed_plot_skip"},
+        structured_payload={"type": TIMED_PLOT_NARRATION if narrated else "keeper_timed_plot_skip"},
         is_authoritative=True, language_preference=language, created_at=now,
     )
     resolved = TimedPlotEntry.model_validate({
@@ -70,9 +70,9 @@ def resolve_timed_plot(
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
         subject_id=plan_id, current_time=now,
-        details={"control_type": "keeper_timed_plot_resolution", "decision": request.decision, "event_id": event.event_id},
+        details={"control_type": TIMED_PLOT_RESOLUTION, "decision": request.decision, "event_id": event.event_id},
     )
     session.state_version += 1
     session.updated_at = now
-    service._save_session(session, expected_version=expected, reason="keeper_timed_plot_resolution", language=language)
+    service._save_session(session, expected_version=expected, reason=TIMED_PLOT_RESOLUTION, language=language)
     return KeeperTimedPlotResponse(session_id=session_id, state_version=session.state_version, entry=resolved)

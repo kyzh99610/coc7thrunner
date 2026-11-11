@@ -494,7 +494,9 @@ from coc_runner.domain.world_time import (
     format_world_time,
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
-from coc_runner.api.web_timed_plot import render_keeper_timed_plot, render_timed_plot_notice, timed_plot_due_count
+from coc_runner.api.web_timed_plot import (
+    missing_timed_plot_reason, render_keeper_timed_plot, render_timed_plot_notice, timed_plot_due_count,
+)
 from coc_runner.api.web_npc_investigation import (
     npc_investigation_attention, render_keeper_npc_investigations, render_npc_investigation_notice,
 )
@@ -17199,6 +17201,9 @@ def _render_keeper_scenario_resolution_controls(
         clue.clue_id for clue in session.scenario.clues
         if clue.status == ClueProgressState.PARTIALLY_UNDERSTOOD
     }
+    timed_titles = {plan.plan_id: plan.title for plan in session.scenario.timed_plot}
+    timed_entries = {entry.plan_id: entry for entry in session.timed_plot}
+    world_clock = session.canonical_state.world_time_state if session.canonical_state else None
     conclusion_by_id = {
         conclusion.conclusion_id: conclusion
         for conclusion in session.scenario.conclusions
@@ -17223,6 +17228,10 @@ def _render_keeper_scenario_resolution_controls(
             "重大结果尚未经 Keeper 确认：" + beat_title_by_id.get(beat_id, beat_id)
             for beat_id in assessment.missing_keeper_confirmed_beat_ids
         )
+        missing_labels.extend(
+            f"必要固定事件「{timed_titles[plan_id]}」：{missing_timed_plot_reason(timed_entries.get(plan_id), world_clock)}"
+            for plan_id in assessment.missing_narrated_timed_plot_ids
+        )
         if not assessment.clock_outcome_allowed:
             missing_labels.append(
                 "救援计时结果不符合此结局：" + (
@@ -17241,6 +17250,8 @@ def _render_keeper_scenario_resolution_controls(
         missing_html = "".join(
             f"<li>{escape(label)}</li>" for label in missing_labels
         )
+        timed_plot_link = ('<p><a href="#keeper-timed-plot">去核对固定剧情事件</a></p>'
+                           if assessment.missing_narrated_timed_plot_ids else '')
         override_html = ""
         if not assessment.eligible:
             override_html = f"""
@@ -17264,6 +17275,7 @@ def _render_keeper_scenario_resolution_controls(
               </div>
               <p>{escape(conclusion.public_epilogue)}</p>
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
+              {timed_plot_link}
               <label>公开尾声
                 <textarea name="public_epilogue" rows="5" maxlength="1200" required>{escape(conclusion.public_epilogue)}</textarea>
               </label>

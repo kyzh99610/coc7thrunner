@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
 
 MAX_TIMED_PLOT_ENTRIES = 128
+TIMED_PLOT_RESOLUTION = "keeper_timed_plot_resolution"
+TIMED_PLOT_NARRATION = "keeper_timed_plot_narration"
 
 
 class TimedPlotPlan(BaseModel):

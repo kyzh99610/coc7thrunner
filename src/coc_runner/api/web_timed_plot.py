@@ -36,6 +36,18 @@ def _when(plan: TimedPlotPlan) -> str:
     return format_world_time(game_day=plan.game_day, minute_of_day=plan.minute_of_day)
 
 
+def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeState | None) -> str:
+    if entry is None:
+        return "尚未载入，请核对本案游戏时钟"
+    if entry.status == "skipped":
+        return "已跳过，不满足此结局"
+    if entry.status == "narrated":
+        return "缺少有效的 Keeper 发布回执"
+    if timed_plot_is_due(clock, entry):
+        return "已到点，等待 Keeper 发布"
+    return f"尚未到点（{_when(entry)}）"
+
+
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
     return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
 
@@ -90,6 +102,10 @@ def render_keeper_timed_plot(
         entry.scene_id is not None and timed_plot_is_due(clock, entry) for entry in entries
     ) else None
     names = {participant["actor_id"]: participant["display_name"] for participant in snapshot.get("participants", [])}
+    required_by: dict[str, list[str]] = {}
+    for ending in scenario.get("conclusions") or []:
+        for ref in ending.get("required_narrated_timed_plot_ids", []):
+            required_by.setdefault(ref, []).append(ending["title"])
     version = int(snapshot.get("state_version") or 0)
     values = values or {}
     cards = []
@@ -102,6 +118,9 @@ def render_keeper_timed_plot(
                   f'<input type="hidden" name="expected_state_version" value="{version}" />')
         forms = []
         audience_html = ""
+        endings = required_by.get(entry.plan_id, [])
+        ending_notice = (f'<p>以下结局要求发布此事件：{escape("、".join(endings))}。'
+                         '跳过不会满足这些结局的条件。</p>' if endings else '')
         witnesses: list[str] | None = None
         if session is not None and entry.scene_id is not None and due:
             witnesses = present_investigators_at_scene(session, entry.scene_id)
@@ -123,6 +142,6 @@ def render_keeper_timed_plot(
                              f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')
         cards.append(f'<details class="list-card" {"open" if current or (due and controls_allowed) else ""}>'
                      f'<summary>{escape(_when(entry))} · {escape(entry.title)} · {label}</summary>'
-                     f'<p>{escape(_audience(entry, scenes))}</p>{audience_html}<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
+                     f'<p>{escape(_audience(entry, scenes))}</p>{audience_html}{ending_notice}<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
                      f'{"".join(forms)}</details>')
     return intro + "".join(cards) + '</section>'

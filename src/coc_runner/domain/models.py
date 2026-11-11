@@ -1095,6 +1095,9 @@ class ScenarioConclusion(BaseModel):
     keeper_notes: list[str] = Field(default_factory=list)
     required_completed_beat_ids: list[str] = Field(default_factory=list)
     required_discovered_clue_ids: list[str] = Field(default_factory=list)
+    required_narrated_timed_plot_ids: list[str] = Field(
+        default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
+    )
     required_current_scene_ids: list[str] = Field(default_factory=list)
     required_clock_outcome: Literal["timely", "late"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -1117,6 +1120,7 @@ class ScenarioConclusion(BaseModel):
         "keeper_notes",
         "required_completed_beat_ids",
         "required_discovered_clue_ids",
+        "required_narrated_timed_plot_ids",
         "required_current_scene_ids",
     )
     @classmethod
@@ -3723,6 +3727,7 @@ class ScenarioScaffold(BaseModel):
             clock_beat = next((beat for beat in self.beats if beat.beat_id == self.pressure_clock.resolution_beat_id), None)
             if clock_beat is None or not clock_beat.keeper_confirmation_required:
                 raise ValueError("scenario pressure clock requires a Keeper-confirmed resolution beat")
+        timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         for conclusion in self.conclusions:
             if conclusion.required_clock_outcome is not None and self.pressure_clock is None:
                 raise ValueError("scenario conclusion clock outcome requires a pressure clock")
@@ -3735,6 +3740,11 @@ class ScenarioScaffold(BaseModel):
                 if clue_id not in clue_id_set:
                     raise ValueError(
                         f"scenario conclusion {conclusion.conclusion_id} references unknown clue {clue_id}"
+                    )
+            for plan_id in conclusion.required_narrated_timed_plot_ids:
+                if plan_id not in timed_plot_ids:
+                    raise ValueError(
+                        f"scenario conclusion {conclusion.conclusion_id} references unknown timed plot event {plan_id}"
                     )
             for scene_id in conclusion.required_current_scene_ids:
                 if scene_id not in scene_id_set:

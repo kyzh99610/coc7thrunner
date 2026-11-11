@@ -2,3 +2,4 @@
 
 ROW_LIMITS = {"scene": 32, "clue": 64, "npc": 32, "ending": 16, "schedule": 128, "timed": 128, "search": 64}
 MAX_CONTENT_BYTES = 256 * 1024
+MAX_TIMED_EVENT_REFERENCES_TEXT = 640
