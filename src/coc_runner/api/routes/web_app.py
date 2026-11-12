@@ -14702,10 +14702,16 @@ def _render_keeper_narration_controls(
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
     session_status = str(snapshot.get("status") or "")
+    scene_title_by_actor: dict[str, str] = {}
     try:
         narration_session = SessionState.model_validate(snapshot)
         beat_outcome_fields = render_keeper_beat_outcome_fields(narration_session)
         npc_outcome_fields = render_keeper_npc_outcome_fields(narration_session)
+        if narration_session.investigator_scenes:
+            scene_title_by_actor = {
+                participant.actor_id: investigator_scene(narration_session, participant.actor_id).title
+                for participant in narration_session.participants
+            }
     except ValidationError:
         beat_outcome_fields = ""
         npc_outcome_fields = ""
@@ -14743,6 +14749,8 @@ def _render_keeper_narration_controls(
             continue
         participant = participant_by_id.get(actor_id) or {}
         display_name = str(participant.get("display_name") or actor_id)
+        scene_title = scene_title_by_actor.get(actor_id)
+        scene_copy = f'<span class="helper">所在地点：{escape(scene_title)}</span>' if scene_title else ""
         receipt = receipt_by_source_id.get(action_id)
         receipt_copy = ""
         if receipt is not None:
@@ -14771,6 +14779,7 @@ def _render_keeper_narration_controls(
             <label class="checkbox-row keeper-pending-declaration">
               <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
               <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=220))}{receipt_copy}{draft_copy}
+              {scene_copy}
               {('<span class="helper">提交时间：' + escape(str(action['created_at'])) + '</span>') if action.get('created_at') else ''}
               {render_npc_conversation_action_reference(action)}
               {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>

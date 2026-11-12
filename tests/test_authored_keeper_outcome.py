@@ -8,7 +8,8 @@ from httpx import Response
 from pydantic import ValidationError
 
 from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
-from coc_runner.domain.models import SessionState, SessionStatus, ViewerRole
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest, SessionState, SessionStatus, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
@@ -197,3 +198,84 @@ def test_sharing_confirmed_result_beyond_witnesses_requires_explicit_consent(cli
         initial.session_id, viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR,
     ).model_dump_json()
     assert RESULT_TEXT in view and TITLE not in view and NOTE not in view
+
+
+def test_authored_outcome_leaves_another_scene_pending_but_ending_does_not(client: TestClient) -> None:
+    sid = start(client).session_id
+    discover_clue(client, sid)
+    move(client, state(client, sid), "investigator-2", 1)
+    move(client, state(client, sid), "investigator-4", 1)
+    _submit(client, sid, "investigator-1", "我留在调度室，继续等待记录员回话。")
+    _submit(client, sid, "investigator-2", "我在站台确认失踪者已经脱离危险。")
+    _submit(client, sid, "investigator-4", "我在同一站台核对受困者是否需要搀扶。")
+    pending = state(client, sid)
+    remote = _source(client, sid, "investigator-1")
+    local = _source(client, sid, "investigator-2")
+    other_local = _source(client, sid, "investigator-4")
+    assert pending.current_scene.scene_id != pending.scenario.scenes[1].scene_id
+
+    blocked = record(client, pending, source_player_action_ids=[local])
+    assert blocked.status_code == 409 and "本场景还有未裁定" in blocked.text
+    crossed = record(client, pending, visibility_scope="public", recipient_actor_ids=[],
+                     audience_expansion_confirmed=True, source_player_action_ids=[local, other_local, remote])
+    assert crossed.status_code == 400 and "只能关联指定场景" in crossed.text
+    assert state(client, sid) == pending
+
+    page = client.get(f"/app/sessions/{sid}/keeper").text
+    narration_form = page.split(f'action="/app/sessions/{sid}/keeper/narration"', 1)[1].split("</form>", 1)[0]
+    for action_id, scene in ((remote, pending.scenario.scenes[0]), (local, pending.scenario.scenes[1])):
+        checkbox = narration_form.split(f'name="resolve_player_action__{action_id}"', 1)[1].split("</label>", 1)[0]
+        assert f"所在地点：{scene.title}" in checkbox
+    assert "本场景 2 条待裁定声明" in narration_form
+
+    result = record(client, pending, source_player_action_ids=[local, other_local])
+    assert result.status_code == 201, result.text
+    one_done = state(client, sid)
+    assert inspect_player_turn(one_done).source_action_ids == (remote,)
+    assert record(client, pending, 1).status_code == 409
+    assert record(client, one_done, 1, narration_text="现场的信号已经核实。").status_code == 201
+    ready = state(client, sid)
+    assert inspect_player_turn(ready).source_action_ids == (remote,)
+    assert assess_scenario_conclusion(ready, ready.scenario.conclusions[0]).eligible
+    premature = conclude(client, ready)
+    assert premature.status_code == 409 and "unresolved_player_turn" in premature.text
+    assert state(client, sid) == ready
+
+    for i in range(1, 5):
+        actor = f"investigator-{i}"
+        recap = client.get(f"/app/sessions/{sid}/investigator/{actor}/recap").text
+        assert (RESULT_TEXT in recap) is (i in {2, 4})
+        assert TITLE not in recap and NOTE not in recap
+
+    ordinary = record(client, ready, recipient_actor_ids=["investigator-1", "investigator-3"],
+                      source_player_action_ids=[remote], confirmed_beat_id=None, beat_outcome_confirmed=False,
+                      narration_text="调度室终于核对清楚了记录。")
+    assert ordinary.status_code == 201, ordinary.text
+    assert conclude(client, state(client, sid)).status_code == 201
+
+
+def test_authored_outcome_does_not_bypass_an_unrolled_local_check(client: TestClient) -> None:
+    sid = start(client).session_id
+    move(client, state(client, sid), "investigator-2", 1)
+    _submit(client, sid, "investigator-1", "我留在原地继续看登记。")
+    _submit(client, sid, "investigator-2", "我想查验现场受困者的安全。")
+    pending = state(client, sid)
+    source = _source(client, sid, "investigator-2")
+    service = client.app.state.session_service
+    prompt = service.request_investigator_check(sid, KeeperCheckPromptRequest(
+        operator_id=pending.keeper_id, expected_state_version=pending.state_version,
+        target_actor_id="investigator-2", source_player_action_id=source, check_kind="skill", check_name="侦查",
+    ))
+    prompted = state(client, sid)
+    request_fields = {
+        "source_player_action_ids": [source], "visibility_scope": "investigator_private",
+        "recipient_actor_ids": [], "recipient_actor_id": "investigator-2",
+    }
+    blocked = record(client, prompted, **request_fields)
+    assert blocked.status_code == 409 and "待执行检定" in blocked.text
+    assert state(client, sid) == prompted
+    service.cancel_investigator_check(sid, prompt.action_id, KeeperCheckPromptCancelRequest(
+        operator_id=prompted.keeper_id, expected_state_version=prompted.state_version,
+    ))
+    assert record(client, state(client, sid), **request_fields).status_code == 201
+    assert inspect_player_turn(state(client, sid)).submitted_actor_ids == ("investigator-1",)

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections import Counter
 from html import escape
 
-from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
@@ -15,6 +17,11 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     beats = [beat for beat in session.scenario.beats if requires_keeper_outcome(session, beat)]
     if not beats:
         return ""
+    has_scene_outcomes = any(beat.keeper_outcome is not None for beat in beats)
+    pending_by_scene = Counter(
+        investigator_scene(session, action.actor_id).scene_id
+        for action in inspect_player_turn(session).source_actions
+    ) if has_scene_outcomes else Counter()
     confirmed = keeper_confirmed_beat_ids(session)
     available = {
         *session.progress_state.unlocked_beats,
@@ -39,8 +46,10 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             if not present_investigators_at_scene(session, outcome.scene_id):
                 status = "该场景没有在场调查员"
                 disabled = " disabled"
+            pending_count = pending_by_scene[outcome.scene_id]
+            pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
-                           f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
+                           f"{pending_note}<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'
             f"{title} · {status}</option>"
@@ -60,11 +69,16 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
               <label>逾时补救与代价说明（仅 Keeper 可见）<textarea name="beat_outcome_override_reason" maxlength="600"></textarea></label>
               <label class="checkbox-row"><input type="checkbox" name="beat_outcome_override_confirmed" value="true" /> 我确认已实际完成逾时补救，且在叙事中说明经过与代价；不是自动无代价成功</label>
             """
+    scene_help = (
+        '<p class="helper">指定场景的结果只核对本场景的待裁定声明。请按地点选择；其他场景的声明保持待处理，整局结案前仍须处理完。</p>'
+        if has_scene_outcomes else ""
+    )
     return f"""
       <fieldset id="keeper-beat-outcomes">
         <legend>重大剧情结果确认</legend>
         <p class="helper">发现线索不代表已完成对应行动，例如听到求救信号不代表已经救出失踪者。请在下方正式叙事中写明实际经过与结果，再选择节点并单独确认；AI 草稿和公开线索不会代替这次决定。</p>
         <p class="helper">确认会完成对应剧情节点与模组预设的后续条件，但不会自动移动 NPC、改变人物数值或公开未选择的私密内容。可在本次叙事中单独确认同步 NPC 结果，也可使用 NPC 控件另行核对。</p>
+        {scene_help}
         {f'<ul class="meta-list">{"".join(records)}</ul>' if records else ''}
         {controls}
       </fieldset>

@@ -21328,20 +21328,28 @@ class SessionService:
             raise ValueError("当前结果并非逾时补救，不应使用逾时确认。")
         blockers = set(collect_scenario_resolution_runtime_blockers(session))
         pending_actions = inspect_player_turn(session).source_actions
-        pending_ids = {action.action_id for action in pending_actions}
-        if pending_ids <= set(request.source_player_action_ids):
+        source_ids = set(request.source_player_action_ids)
+        expands_outcome_audience = False
+        local_actions = pending_actions
+        if beat.keeper_outcome is not None:
+            scene_id = beat.keeper_outcome.scene_id
+            witnesses = set(present_investigators_at_scene(session, scene_id))
+            if not witnesses:
+                raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
+            if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
+                raise ValueError("重大结果只能关联指定场景在场调查员的声明。")
+            # Movement cannot carry an unresolved declaration to a different scene.
+            local_actors = set(investigators_at_scene(session, scene_id))
+            local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)
+
+        if all(action.action_id in source_ids for action in local_actions):
             blockers.discard("unresolved_player_turn")
+        if beat.keeper_outcome is not None and blockers == {"unresolved_player_turn"}:
+            raise ConflictError("本场景还有未裁定的调查员声明。请先处理，或勾选要随本次叙事一并裁定的声明。")
         if blockers:
             raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
 
-        expands_outcome_audience = False
         if beat.keeper_outcome is not None:
-            witnesses = set(present_investigators_at_scene(session, beat.keeper_outcome.scene_id))
-            if not witnesses:
-                raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
-            source_ids = set(request.source_player_action_ids)
-            if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
-                raise ValueError("重大结果只能关联指定场景在场调查员的声明。")
             if request.visibility_scope == VisibilityScope.PUBLIC:
                 recipients = {participant.actor_id for participant in session.participants}
             elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
