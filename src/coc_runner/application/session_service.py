@@ -845,8 +845,11 @@ from coc_runner.domain.scenario_resolution import (
 from coc_runner.domain.scenario_beat_outcome import (
     BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
+    KEEPER_OUTCOME_REPORT_KEY,
+    PRIVATE_BEAT_OUTCOME_KEYS,
     action_confirms_beat,
     keeper_confirmed_beat_ids,
+    keeper_outcome_reporter_available,
     requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_pressure import (
@@ -21235,8 +21238,7 @@ class SessionService:
                 structured_action["audience_expansion_confirmed"] = True
 
         if request.confirmed_beat_id is not None:
-            if self._validate_keeper_beat_outcome(session, request, effective_language):
-                structured_action["audience_expansion_confirmed"] = True
+            structured_action.update(self._validate_keeper_beat_outcome(session, request, effective_language))
             structured_action[KEEPER_CONFIRMED_BEAT_KEY] = request.confirmed_beat_id
             structured_action[BEAT_OUTCOME_CONFIRMED_KEY] = True
             pressure = scenario_pressure(session)
@@ -21312,7 +21314,7 @@ class SessionService:
         session: SessionState,
         request: KeeperNarrationRequest,
         language: LanguagePreference,
-    ) -> bool:
+    ) -> dict[str, Any]:
         assert request.confirmed_beat_id is not None
         beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
         if not requires_keeper_outcome(session, beat):
@@ -21329,27 +21331,51 @@ class SessionService:
         blockers = set(collect_scenario_resolution_runtime_blockers(session))
         pending_actions = inspect_player_turn(session).source_actions
         source_ids = set(request.source_player_action_ids)
-        expands_outcome_audience = False
+        details: dict[str, Any] = {}
         local_actions = pending_actions
-        if beat.keeper_outcome is not None:
-            scene_id = beat.keeper_outcome.scene_id
+        outcome = beat.keeper_outcome
+        report = request.beat_outcome_report
+        if report is not None and (outcome is None or outcome.reporter_npc_id is None):
+            raise ValueError("该结果未授权 NPC 异地回报；请按现场见证确认。")
+        if outcome is not None:
+            scene_id = outcome.scene_id
+            if report is not None:
+                if not keeper_outcome_reporter_available(session, outcome):
+                    raise ValueError("指定回报 NPC 不在结果发生地点，或目前无法回报。")
+                receiver = self._get_participant(session, report.receiver_actor_id, language=language)
+                receiving_scene_id = investigator_scene(session, receiver.actor_id).scene_id
+                if (receiver.kind != ParticipantKind.HUMAN or receiving_scene_id == scene_id
+                        or receiver.actor_id not in present_investigators_at_scene(session, receiving_scene_id)):
+                    raise ValueError("请选择在另一地点实际接到回报的人类调查员；同地点请使用现场确认。")
+                origin_actors = set(investigators_at_scene(session, scene_id))
+                if any(action.actor_id in origin_actors for action in pending_actions):
+                    raise ConflictError("结果发生地点还有未裁定的调查员声明，不能用异地回报替代现场裁定。")
+                details[KEEPER_OUTCOME_REPORT_KEY] = {
+                    "reporter_npc_id": outcome.reporter_npc_id, "origin_scene_id": scene_id,
+                    "receiver_actor_id": receiver.actor_id, "receiving_scene_id": receiving_scene_id,
+                    "keeper_note": report.keeper_note,
+                }
+                scene_id = receiving_scene_id
             witnesses = set(present_investigators_at_scene(session, scene_id))
             if not witnesses:
                 raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
             if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
-                raise ValueError("重大结果只能关联指定场景在场调查员的声明。")
+                raise ValueError(
+                    "异地回报只能关联接收地点在场调查员的声明。" if report is not None
+                    else "重大结果只能关联指定场景在场调查员的声明。"
+                )
             # Movement cannot carry an unresolved declaration to a different scene.
             local_actors = set(investigators_at_scene(session, scene_id))
             local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)
 
         if all(action.action_id in source_ids for action in local_actions):
             blockers.discard("unresolved_player_turn")
-        if beat.keeper_outcome is not None and blockers == {"unresolved_player_turn"}:
+        if outcome is not None and blockers == {"unresolved_player_turn"}:
             raise ConflictError("本场景还有未裁定的调查员声明。请先处理，或勾选要随本次叙事一并裁定的声明。")
         if blockers:
             raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
 
-        if beat.keeper_outcome is not None:
+        if outcome is not None:
             if request.visibility_scope == VisibilityScope.PUBLIC:
                 recipients = {participant.actor_id for participant in session.participants}
             elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
@@ -21358,9 +21384,13 @@ class SessionService:
                 recipients = {request.recipient_actor_id}
             else:
                 recipients = set()
-            expands_outcome_audience = bool(recipients - witnesses)
-            if expands_outcome_audience and not request.audience_expansion_confirmed:
-                raise ValueError("叙事接收范围超出结果发生地点；请仅向在场调查员发布，或单独确认扩大范围。")
+            if report is not None and report.receiver_actor_id not in recipients:
+                raise ValueError("这段叙事必须交付给所选的回报接收者。")
+            if recipients - witnesses:
+                if not request.audience_expansion_confirmed:
+                    place = "回报接收地点" if report is not None else "结果发生地点"
+                    raise ValueError(f"叙事接收范围超出{place}；请仅向在场调查员发布，或单独确认扩大范围。")
+                details["audience_expansion_confirmed"] = True
 
         candidate = AuthoritativeAction(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
@@ -21394,7 +21424,7 @@ class SessionService:
         }
         if beat.beat_id not in available_ids and (unlock is None or not matches(unlock)):
             raise ValueError("该剧情节点尚未解锁，请先完成前序调查。")
-        return expands_outcome_audience
+        return details
 
     def resolve_keeper_group_skill_check(
         self,
@@ -23276,7 +23306,7 @@ class SessionService:
             if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
                 raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
             if (
-                {KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, *PRESSURE_OUTCOME_KEYS}
+                {*PRIVATE_BEAT_OUTCOME_KEYS, *PRESSURE_OUTCOME_KEYS}
                 & request.structured_action.keys()
                 and not _validated_beat_outcome
             ):

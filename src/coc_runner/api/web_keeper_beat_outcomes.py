@@ -5,9 +5,12 @@ from html import escape
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
-from coc_runner.domain.models import SessionState
+from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
+    KEEPER_OUTCOME_REPORT_KEY,
+    action_confirms_beat,
     keeper_confirmed_beat_ids,
+    keeper_outcome_reporter_available,
     requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_pressure import scenario_pressure
@@ -30,11 +33,26 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     }
     options = ['<option value="">不确认剧情节点，仅记录叙事</option>']
     records: list[str] = []
+    npc_names = {npc.npc_id: npc.name for npc in session.scenario.npcs}
+    actor_names = {person.actor_id: person.display_name for person in session.participants}
+    report_option_present = False
     for beat in beats:
         title = escape(beat.title)
         outcome = beat.keeper_outcome
         if beat.beat_id in confirmed:
-            records.append(f"<li>{title}：已由 Keeper 确认实际结果</li>")
+            receipt = next((
+                report for action in session.authoritative_actions
+                if action_confirms_beat(session, action, beat.beat_id)
+                and isinstance(report := action.structured_action.get(KEEPER_OUTCOME_REPORT_KEY), dict)
+            ), None)
+            details = ""
+            if receipt is not None:
+                reporter = npc_names.get(str(receipt.get("reporter_npc_id") or ""), "历史回报人")
+                receiver = actor_names.get(str(receipt.get("receiver_actor_id") or ""), "历史接收者")
+                note = str(receipt.get("keeper_note") or "")
+                details = (f"（已核实 NPC 回报）<p>仅 Keeper：{escape(reporter)} → {escape(receiver)}"
+                           f" · {escape(note)}</p>")
+            records.append(f"<li>{title}：已由 Keeper 确认实际结果{details}</li>")
             continue
         legacy = beat.beat_id in session.progress_state.completed_beats
         status = "旧记录待人工复核" if legacy else "尚待实际结果确认"
@@ -43,13 +61,23 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             status = "前序调查尚未完成"
         if outcome is not None:
             scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
+            reporter_available = keeper_outcome_reporter_available(session, outcome)
+            report_option_present |= outcome.reporter_npc_id is not None and not disabled
             if not present_investigators_at_scene(session, outcome.scene_id):
-                status = "该场景没有在场调查员"
-                disabled = " disabled"
+                if not disabled and reporter_available:
+                    status = "无调查员在场，可核实 NPC 回报"
+                else:
+                    status = "该场景没有在场调查员"
+                    disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
             pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
+            reporter_note = (
+                f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"
+                f" · {'在结果发生地' if reporter_available else '不在结果发生地或无法回报'}</p>"
+                if outcome.reporter_npc_id is not None else ""
+            )
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
-                           f"{pending_note}<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
+                           f"{pending_note}{reporter_note}<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'
             f"{title} · {status}</option>"
@@ -62,6 +90,20 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
           </label>
           <label class="checkbox-row"><input type="checkbox" name="beat_outcome_confirmed" value="true" /> 我已核对实际行动与结果，确认所选节点已经完成，而不只是发现相关线索</label>
         """
+        if report_option_present:
+            receivers = "".join(
+                f'<option value="{escape(person.actor_id, quote=True)}">{escape(person.display_name)}</option>'
+                for person in session.participants if person.kind == ParticipantKind.HUMAN
+            )
+            controls += f"""
+              <details>
+                <summary>核实 NPC 异地回报（仅在所选结果允许时使用）</summary>
+                <p class="helper">只核实指定 NPC 从现场回报的实际结果。先处理结果发生地的待办，再勾选接收地的待办；正文须发给接收者，扩大范围仍需单独确认。不移动调查员或 NPC。</p>
+                <label>实际接到回报的调查员<select name="beat_report_receiver"><option value="">未使用回报</option>{receivers}</select></label>
+                <label>核实经过（仅 Keeper）<textarea name="beat_report_note" maxlength="600" rows="3"></textarea></label>
+                <label class="checkbox-row"><input type="checkbox" name="beat_report_confirmed" value="true" /> 我已核对指定 NPC 的现场回报及接收者</label>
+              </details>
+            """
         pressure = scenario_pressure(session)
         if pressure is not None and pressure.expired and pressure.outcome_timing is None:
             controls += """

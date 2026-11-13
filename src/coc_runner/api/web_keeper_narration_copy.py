@@ -14,12 +14,14 @@ _SOURCE_PREFIX = "resolve_player_action__"
 _TEXT_FIELDS = {
     "narration_text": 8192,
     "beat_outcome_override_reason": 2048,
+    "beat_report_note": 2048,
     "npc_outcome_stance": 512,
 }
 _FORM_FIELDS = {
     *_TEXT_FIELDS, "operator_id", "expected_state_version", "visibility_scope",
     "recipient_actor_id", "narration_confirmed", "audience_expansion_confirmed",
     "confirmed_beat_id", "beat_outcome_confirmed", "beat_outcome_override_confirmed",
+    "beat_report_receiver", "beat_report_confirmed",
     "npc_outcome_id", "npc_outcome_present", "npc_outcome_confirmed", "npc_introduction_only",
 }
 _VALIDATION_MESSAGES = {
@@ -43,6 +45,7 @@ def keeper_narration_validation_message(exc: ValidationError) -> str:
         "narration_text": "裁定正文", "npc_outcome": "NPC 结果", "stance": "NPC 状态文字",
         "beat_outcome_override_reason": "剧情结果例外说明", "visibility_scope": "叙事可见范围",
         "recipient_actor_id": "私语目标", "recipient_actor_ids": "小组接收者",
+        "receiver_actor_id": "回报接收者", "keeper_note": "回报核实经过",
         "source_player_action_ids": "来源声明", "operator_id": "主持人身份",
     }
     messages: list[str] = []
@@ -101,6 +104,7 @@ class KeeperNarrationWorkingCopy:
     beat_outcome_override_reason: str
     npc_outcome_stance: str
     source_ids: tuple[str, ...]
+    beat_report_note: str = ""
 
     @classmethod
     def from_form(cls, form: Mapping[str, str]) -> KeeperNarrationWorkingCopy | None:
@@ -110,6 +114,7 @@ class KeeperNarrationWorkingCopy:
             narration_text=form.get("narration_text", ""),
             beat_outcome_override_reason=form.get("beat_outcome_override_reason", ""),
             npc_outcome_stance=form.get("npc_outcome_stance", ""),
+            beat_report_note=form.get("beat_report_note", ""),
             source_ids=tuple(key.removeprefix(_SOURCE_PREFIX) for key, value in form.items()
                              if key.startswith(_SOURCE_PREFIX) and value == "true"),
         )
@@ -142,6 +147,7 @@ def render_keeper_narration_working_copy(
         for name, label, rows in (
             ("narration_text", "未提交的裁定正文", 6),
             ("beat_outcome_override_reason", "未提交的剧情结果例外说明", 3),
+            ("beat_report_note", "未提交的回报核实经过（仅 Keeper）", 3),
             ("npc_outcome_stance", "未提交的 NPC 状态文字", 2),
         )
         if getattr(copy, name)
@@ -188,7 +194,7 @@ KEEPER_NARRATION_COPY_SCRIPT = r"""
       const target = form.elements.namedItem(source.dataset.narrationCopyField);
       return !target || (target.value && target.value !== source.value);
     })) {
-      output.textContent = '表单已有不同文字，未覆盖。请先复制保存或处理当前文字，再填回副本。';
+      output.textContent = '表单已变化或已有不同文字，未覆盖。请按当前表单手动复制所需文字。';
       return;
     }
     // Carry prose only: never revive recipients, source selections, or approval.

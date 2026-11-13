@@ -46,8 +46,9 @@ from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
 )
 from coc_runner.domain.scenario_beat_outcome import (
-    BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
+    KEEPER_OUTCOME_REPORT_KEY,
+    PRIVATE_BEAT_OUTCOME_KEYS,
 )
 from coc_runner.domain.scenario_pressure import PRESSURE_OUTCOME_KEYS
 from coc_runner.domain.narration_npc_outcome import NARRATION_NPC_OUTCOME_KEY
@@ -401,9 +402,9 @@ def _sanitize_event_for_investigator(
     if sanitized_event.structured_payload.get("type") in _CLUE_SHARE_DECISIONS:
         sanitized_event.structured_payload.pop("keeper_note", None)
     sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
-    if KEEPER_CONFIRMED_BEAT_KEY in sanitized_event.structured_payload:
+    if {KEEPER_CONFIRMED_BEAT_KEY, KEEPER_OUTCOME_REPORT_KEY} & sanitized_event.structured_payload.keys():
         for key in (
-            KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY,
+            *PRIVATE_BEAT_OUTCOME_KEYS,
             "applied_beat_transitions", "applied_effects", "execution_summary",
             *PRESSURE_OUTCOME_KEYS,
         ):
@@ -454,6 +455,7 @@ def _sanitize_action_for_investigator(action: AuthoritativeAction) -> Authoritat
     has_private_outcome = (
         KEEPER_CONFIRMED_BEAT_KEY in action.structured_action
         or NARRATION_NPC_OUTCOME_KEY in action.structured_action
+        or KEEPER_OUTCOME_REPORT_KEY in action.structured_action
     )
     is_clue_share_decision = action.structured_action.get("type") in _CLUE_SHARE_DECISIONS
     has_clue_reference = "clue_reference" in action.structured_action
@@ -474,9 +476,7 @@ def _sanitize_action_for_investigator(action: AuthoritativeAction) -> Authoritat
     if not has_private_outcome:
         return safe
     safe.structured_action.pop(NARRATION_NPC_OUTCOME_KEY, None)
-    safe.structured_action.pop(KEEPER_CONFIRMED_BEAT_KEY, None)
-    safe.structured_action.pop(BEAT_OUTCOME_CONFIRMED_KEY, None)
-    for key in PRESSURE_OUTCOME_KEYS:
+    for key in (*PRIVATE_BEAT_OUTCOME_KEYS, *PRESSURE_OUTCOME_KEYS):
         safe.structured_action.pop(key, None)
     safe.applied_beat_transitions = []
     safe.applied_effects = []

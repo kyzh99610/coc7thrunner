@@ -185,8 +185,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             if kind == "result":
                 try:
                     row["scene"] = int(row["scene"])
+                    row["reporter_npc"] = int(row["reporter_npc"]) if row["reporter_npc"] else None
                 except ValueError as exc:
-                    raise ValueError(f"重大结果 {number} 请选择实际发生的场景。") from exc
+                    raise ValueError(f"重大结果 {number} 请选择实际发生的场景和有效的可选回报人。") from exc
             if kind == "clue":
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
@@ -315,10 +316,14 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     outcomes = [(beat, beat.keeper_outcome) for beat in scenario.beats if beat.keeper_outcome is not None]
     if outcomes:
         scene_titles = {scene.scene_id: scene.title for scene in scenario.scenes}
+        npc_names = {npc.npc_id: npc.name for npc in scenario.npcs}
         pieces.append('<section class="surface"><h3>重大结果 · 仅 Keeper</h3>' + ''.join(
             f'<article class="list-card"><h4>{escape(beat.title)}</h4>'
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
-            f'<p>确认依据：{escape(outcome.keeper_note)}</p></article>'
+            f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
+            + (f'<p>可核实的异地回报人：{escape(npc_names[outcome.reporter_npc_id])}</p>'
+               if outcome.reporter_npc_id is not None else '')
+            + '</article>'
             for beat, outcome in outcomes) + '</section>')
     pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
@@ -384,6 +389,18 @@ def render_editor(
                         for key, title in options.items()) + '</select></label>')
                 elif kind == "result" and item == "keeper_note":
                     controls.append(field(name, "仅 Keeper：看到什么实际结果才可以确认", large=True, limit=600))
+                elif kind == "result" and item == "reporter_npc":
+                    reporters = {"": "仅现场见证（默认）", **{
+                        str(key): values[f"npc_{key}_name"] for key in safe_row_keys("npc")
+                        if values.get(f"npc_{key}_name", "").strip()
+                    }}
+                    selected = values.get(name, "")
+                    if selected not in reporters:
+                        reporters[selected] = "该 NPC 尚未填写"
+                    controls.append(f'<label>可从现场回报的 NPC（可选）<select name="{name}">' + ''.join(
+                        f'<option value="{escape(key, quote=True)}" {"selected" if selected == key else ""}>{escape(title)}</option>'
+                        for key, title in reporters.items()) + '</select></label>'
+                        + '<p class="helper">只允许指定 NPC 在结果发生地时回报。Keeper 必须另行核对实际回报及接收者。</p>')
                 elif item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}

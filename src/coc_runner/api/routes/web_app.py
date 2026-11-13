@@ -599,6 +599,7 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
+    KeeperOutcomeReportRequest,
     KeeperCampaignWorldTimeAdoptRequest,
     KeeperClueCreateRequest,
     KeeperSceneCreateRequest,
@@ -35736,6 +35737,13 @@ async def web_app_keeper_narration(
                 ),
                 confirmed_beat_id=_normalize_form_text(form.get("confirmed_beat_id")) or None,
                 beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
+                beat_outcome_report=(
+                    KeeperOutcomeReportRequest(
+                        receiver_actor_id=_normalize_form_text(form.get("beat_report_receiver")) or "",
+                        keeper_note=_normalize_form_text(form.get("beat_report_note")) or "",
+                        confirmed=form.get("beat_report_confirmed") == "true",
+                    ) if any(form.get(key) for key in ("beat_report_receiver", "beat_report_note", "beat_report_confirmed")) else None
+                ),
                 beat_outcome_override_confirmed=(form.get("beat_outcome_override_confirmed") == "true"),
                 beat_outcome_override_reason=_normalize_form_text(form.get("beat_outcome_override_reason")) or None,
                 npc_outcome=(

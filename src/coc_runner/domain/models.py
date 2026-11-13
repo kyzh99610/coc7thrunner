@@ -1050,6 +1050,7 @@ class ScenarioNPC(BaseModel):
 class KeeperOutcomeSpec(BaseModel):
     scene_id: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
+    reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
 
 
 class ScenarioBeat(BaseModel):
@@ -3647,6 +3648,9 @@ class ScenarioScaffold(BaseModel):
 
             if beat.keeper_outcome is not None and beat.keeper_outcome.scene_id not in scene_ids:
                 raise ValueError(f"scenario beat {beat.beat_id} references an unknown outcome scene")
+            if (beat.keeper_outcome is not None and beat.keeper_outcome.reporter_npc_id is not None
+                    and beat.keeper_outcome.reporter_npc_id not in npc_ids):
+                raise ValueError(f"scenario beat {beat.beat_id} references an unknown outcome reporter")
             validate_condition_refs(unlock_condition, beat_id=beat.beat_id)
             validate_condition_refs(block_condition, beat_id=beat.beat_id)
             validate_condition_refs(complete_condition, beat_id=beat.beat_id)
@@ -7233,6 +7237,14 @@ class KeeperNarrationNpcOutcome(BaseModel):
         return self
 
 
+class KeeperOutcomeReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    receiver_actor_id: str = Field(min_length=1, max_length=80)
+    keeper_note: str = Field(min_length=1, max_length=600)
+    confirmed: bool = Field(strict=True)
+
+
 class KeeperNarrationRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
@@ -7245,6 +7257,7 @@ class KeeperNarrationRequest(BaseModel):
     audience_expansion_confirmed: bool = False
     confirmed_beat_id: str | None = Field(default=None, min_length=1, max_length=120)
     beat_outcome_confirmed: bool = False
+    beat_outcome_report: KeeperOutcomeReportRequest | None = Field(default=None, exclude_if=lambda value: value is None)
     beat_outcome_override_confirmed: bool = False
     beat_outcome_override_reason: str | None = Field(default=None, min_length=1, max_length=600)
     npc_outcome: KeeperNarrationNpcOutcome | None = Field(
@@ -7276,6 +7289,13 @@ class KeeperNarrationRequest(BaseModel):
     def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
         if bool(self.confirmed_beat_id) != self.beat_outcome_confirmed:
             raise ValueError("选择剧情节点后必须单独确认实际结果；不能只勾选确认而未选择节点。")
+        if self.beat_outcome_report is not None:
+            if self.confirmed_beat_id is None or not self.beat_outcome_report.confirmed:
+                raise ValueError("异地回报必须同时选择重大结果、确认结果并明确核实回报。")
+            if self.visibility_scope == VisibilityScope.KP_ONLY:
+                raise ValueError("已核实的回报必须交付给接收调查员；仅 Keeper 的记录不能代替交付。")
+            if self.npc_outcome is not None:
+                raise ValueError("核实异地回报不能同时改写 NPC 状态；请分开裁定。")
         if self.beat_outcome_override_reason is not None:
             self.beat_outcome_override_reason = self.beat_outcome_override_reason.strip()
         if bool(self.beat_outcome_override_reason) != self.beat_outcome_override_confirmed:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
     AuthoritativeActionSource,
+    KeeperOutcomeSpec,
     ScenarioBeat,
     SessionState,
 )
@@ -11,6 +13,18 @@ from coc_runner.domain.models import (
 
 KEEPER_CONFIRMED_BEAT_KEY = "keeper_confirmed_beat_id"
 BEAT_OUTCOME_CONFIRMED_KEY = "beat_outcome_confirmed"
+KEEPER_OUTCOME_REPORT_KEY = "keeper_outcome_report"
+PRIVATE_BEAT_OUTCOME_KEYS = (KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_OUTCOME_REPORT_KEY)
+
+
+def keeper_outcome_reporter_available(session: SessionState, outcome: KeeperOutcomeSpec) -> bool:
+    if session.canonical_state is None or outcome.reporter_npc_id is None:
+        return False
+    npc = session.canonical_state.npc_runtime.get(outcome.reporter_npc_id)
+    return (
+        npc is not None and npc.active_scene_id == outcome.scene_id
+        and npc.combat_status != NpcCombatStatus.DEFEATED and npc.current_hit_points != 0
+    )
 
 
 def requires_keeper_outcome(session: SessionState, beat: ScenarioBeat) -> bool:

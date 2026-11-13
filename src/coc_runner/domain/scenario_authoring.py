@@ -109,6 +109,9 @@ class AuthoredKeeperOutcome(AuthoringFields):
     scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
+    reporter_npc: int | None = Field(
+        default=None, ge=1, le=ROW_LIMITS["npc"], strict=True, exclude_if=lambda value: value is None,
+    )
 
 
 class AuthoredNpcSchedule(AuthoringFields):
@@ -247,9 +250,12 @@ class ScenarioAuthoringDraft(AuthoringFields):
                                  "请让两处取证地点在尚未取得这条线索时也能抵达。")
         timed_events = {plan.key for plan in self.timed_plot}
         outcomes = {outcome.key for outcome in self.keeper_outcomes}
+        npc_keys = {npc.key for npc in self.npcs}
         for outcome in self.keeper_outcomes:
             if outcome.scene not in scenes:
                 raise ValueError(f"重大结果 {outcome.key} 的地点指向了未填写的场景。")
+            if outcome.reporter_npc is not None and outcome.reporter_npc not in npc_keys:
+                raise ValueError(f"重大结果 {outcome.key} 的回报人指向了未填写的 NPC。")
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
@@ -307,7 +313,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
         beats.extend(ScenarioBeat(
             beat_id=f"{prefix}.outcome.{outcome.key}", title=outcome.title, start_unlocked=True,
             keeper_confirmation_required=True,
-            keeper_outcome=KeeperOutcomeSpec(scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note),
+            keeper_outcome=KeeperOutcomeSpec(
+                scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note,
+                reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
+            ),
         ) for outcome in self.keeper_outcomes)
         return ScenarioScaffold(
             scenario_id=prefix, title=self.title, hook=self.hook,
