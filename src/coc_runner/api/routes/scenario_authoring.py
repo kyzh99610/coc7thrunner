@@ -61,6 +61,7 @@ LABELS = {
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
     "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
     "alternative_outcome_routes": "替代结果路径（可选，任意一条做完即可）",
+    "excluded_outcomes": "排除此结局的重大结果序号（逗号分隔；无则留空）",
     "scene": "实际结果发生的场景",
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
     "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
@@ -184,6 +185,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"查访方案 {number} 请填写完整的人物、场景、技能值与耗时。") from exc
             if kind == "result":
+                if row["requires_player_declaration"] not in {"", "true"}:
+                    raise ValueError(f"重大结果 {number} 的玩家声明选项无效。")
+                row["requires_player_declaration"] = row["requires_player_declaration"] == "true"
                 try:
                     row["scene"] = int(row["scene"])
                     row["reporter_npc"] = int(row["reporter_npc"]) if row["reporter_npc"] else None
@@ -205,17 +209,18 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
                 for item, label, limit in (
-                    ("required_timed_events", "固定事件", MAX_TIMED_EVENT_REFERENCES_TEXT),
-                    ("required_outcomes", "重大结果", MAX_OUTCOME_REFERENCES_TEXT),
+                    ("required_timed_events", "必要固定事件", MAX_TIMED_EVENT_REFERENCES_TEXT),
+                    ("required_outcomes", "必要重大结果", MAX_OUTCOME_REFERENCES_TEXT),
+                    ("excluded_outcomes", "排除结果", MAX_OUTCOME_REFERENCES_TEXT),
                 ):
                     references = row[item]
                     if len(references) > limit:
-                        raise ValueError(f"结局 {number} 的必要{label}序号过长。")
+                        raise ValueError(f"结局 {number} 的{label}序号过长。")
                     try:
                         row[item] = [int(part.strip()) for part in
                             references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
                     except ValueError as exc:
-                        raise ValueError(f"结局 {number} 的必要{label}请填写数字序号。") from exc
+                        raise ValueError(f"结局 {number} 的{label}请填写数字序号。") from exc
                 routes = row["alternative_outcome_routes"].replace("；", ";").replace("，", ",").replace("、", ",")
                 if len(routes) > MAX_ENDING_OUTCOME_ROUTES_TEXT:
                     raise ValueError(f"结局 {number} 的替代结果路径过长。")
@@ -250,6 +255,9 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
                 value = getattr(row, field)
+                if field == "requires_player_declaration":
+                    values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
+                    continue
                 if field == "alternative_outcome_routes":
                     values[f"{kind}_{row.key}_{field}"] = ";".join(",".join(map(str, route)) for route in value)
                     continue
@@ -335,6 +343,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             f'<article class="list-card"><h4>{escape(beat.title)}</h4>'
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
             f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
+            + ('<p>须关联一条在场真人调查员亲自提交的声明。</p>' if outcome.requires_player_declaration else '')
             + (f'<p>可核实的异地回报人：{escape(npc_names[outcome.reporter_npc_id])}</p>'
                if outcome.reporter_npc_id is not None else '')
             + '</article>'
@@ -350,6 +359,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             '<li>' + escape(" ＋ ".join(outcome_titles[ref] for ref in route)) + '</li>'
             for route in ending.alternative_keeper_outcome_routes
         ) + '</ol>' if ending.alternative_keeper_outcome_routes else '')
+        + (f'<p>以下任一结果经 Keeper 确认后，即排除此结局：{escape("、".join(outcome_titles[ref] for ref in ending.excluded_keeper_outcome_ids))}</p>'
+           if ending.excluded_keeper_outcome_ids else '')
         + f'<p>后续：{escape(ending.public_follow_up_hook or "无")}</p>'
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in ending.keeper_notes) + '</article>' for ending in scenario.conclusions) + '</section>')
     return '<div class="card-list">' + ''.join(pieces) + '</div>'
@@ -419,6 +430,11 @@ def render_editor(
                         f'<option value="{escape(key, quote=True)}" {"selected" if selected == key else ""}>{escape(title)}</option>'
                         for key, title in reporters.items()) + '</select></label>'
                         + '<p class="helper">只允许指定 NPC 在结果发生地时回报。Keeper 必须另行核对实际回报及接收者。</p>')
+                elif kind == "result" and item == "requires_player_declaration":
+                    checked = " checked" if values.get(name) == "true" else ""
+                    controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
+                                    '这个结果须由真人玩家亲自声明</label>'
+                                    '<p class="helper">用于告别、离队等个人决定。确认时须关联一条在场玩家的待裁定声明；不能用 NPC 回报替代。</p>')
                 elif item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
@@ -449,6 +465,11 @@ def render_editor(
                     controls.append(field(name, LABELS[item], limit=MAX_ENDING_OUTCOME_ROUTES_TEXT)
                                     + '<p class="helper">例如 2,3；4 表示确认 2 和 3，或者单独确认 4。'
                                     '可写 2–4 条路径。每条都需另满足上面的共同线索、固定事件和重大结果。</p>')
+                elif item == "excluded_outcomes":
+                    controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
+                                    + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
+                                    '任一项实际发生并由 Keeper 确认，就不能按常规采用此结局，即使其他条件齐全。'
+                                    '可为该选择另写一个结局；系统不会替玩家选择。</p>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,

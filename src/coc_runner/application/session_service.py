@@ -851,6 +851,8 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_CONFIRMED_BEAT_KEY,
     KEEPER_OUTCOME_REPORT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
+    PLAYER_DECLARATION_ROLE_PROOF,
+    is_authenticated_player_declaration,
     action_confirms_beat,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
@@ -4121,6 +4123,8 @@ class SessionService:
         self,
         session_id: str,
         request: PlayerActionRequest,
+        *,
+        authenticated_investigator_id: str | None = None,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -4178,6 +4182,8 @@ class SessionService:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
             if TRAVEL_REQUEST_KEY in request.structured_action:
                 raise ValueError("目的地引用由存档生成，不能由请求改写。")
+            if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
+                raise ValueError("调查员本人声明的凭据由工作区生成，不能由请求指定。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -4324,6 +4330,9 @@ class SessionService:
                     draft_action=draft_action,
                 )
 
+            structured_action = request.structured_action
+            if authenticated_investigator_id == request.actor_id and action_type == "free_text_action":
+                structured_action = {**structured_action, PLAYER_DECLARATION_ROLE_PROOF: True}
             authoritative_action = self._build_authoritative_action(
                 source_type=AuthoritativeActionSource.HUMAN_PLAYER,
                 actor_id=request.actor_id,
@@ -4331,7 +4340,7 @@ class SessionService:
                 visibility_scope=request.visibility_scope,
                 visible_to=visible_to,
                 text=request.action_text,
-                structured_action=request.structured_action,
+                structured_action=structured_action,
                 effects=resolved_effects,
                 effect_contract_origin=effect_contract_origin,
                 rules_grounding=rules_grounding,
@@ -21420,6 +21429,10 @@ class SessionService:
                     "异地回报只能关联接收地点在场调查员的声明。" if report is not None
                     else "重大结果只能关联指定场景在场调查员的声明。"
                 )
+            if outcome.requires_player_declaration:
+                chosen = [action for action in pending_actions if action.action_id in source_ids]
+                if len(chosen) != 1 or not is_authenticated_player_declaration(session, chosen[0]):
+                    raise ValueError("此结果须关联一条在场真人调查员亲自提交、尚待裁定的自由行动声明。")
             # Movement cannot carry an unresolved declaration to a different scene.
             local_actors = set(investigators_at_scene(session, scene_id))
             local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)

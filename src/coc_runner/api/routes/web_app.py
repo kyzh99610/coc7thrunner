@@ -656,6 +656,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.scenario_beat_outcome import BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_CONFIRMED_BEAT_KEY
 from coc_runner.domain.scenario_resolution import (
+    EXCLUDED_OUTCOME_BLOCKER_PREFIX,
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
     assess_scenario_conclusion,
 )
@@ -17160,6 +17161,17 @@ def _render_keeper_scenario_resolution_controls(
             "结案时已满足的替代路径：" + "、".join(str(number) for number in route_numbers)
             if route_numbers else ""
         )
+        outcome_titles = {
+            beat["beat_id"]: str(beat.get("title") or "")
+            for beat in scenario.get("beats") or []
+            if isinstance(beat, dict) and isinstance(beat.get("beat_id"), str)
+        }
+        exclusions_copy = "、".join(
+            title for code in existing_resolution.get("eligibility_blockers") or []
+            if isinstance(code, str) and code.startswith(EXCLUDED_OUTCOME_BLOCKER_PREFIX)
+            if (title := outcome_titles.get(code.removeprefix(EXCLUDED_OUTCOME_BLOCKER_PREFIX)))
+        )
+        exception_reason = str(existing_resolution.get("override_reason") or "").strip()
         closure_guidance = (
             "下一场已创建，本局人物卡与正式历史保持只读；后续成长请在下一场处理。"
             if snapshot.get("follow_up_sessions") else
@@ -17177,6 +17189,8 @@ def _render_keeper_scenario_resolution_controls(
             <ul class="meta-list">
               <li>结局类型：<code>{escape(str(existing_resolution.get('outcome') or ''))}</code></li>
               {f'<li>{escape(routes_copy)}（仅 Keeper）</li>' if routes_copy else ''}
+              {f'<li>确认时原本排除此结局的结果：{escape(exclusions_copy)}（仅 Keeper）</li>' if exclusions_copy else ''}
+              {f'<li>例外结案理由：{escape(exception_reason)}（仅 Keeper）</li>' if exclusions_copy and exception_reason else ''}
               <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
               <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
             </ul>
@@ -17260,6 +17274,10 @@ def _render_keeper_scenario_resolution_controls(
         missing_labels.extend(
             f"替代路径 {index} 仍缺：" + "、".join(beat_title_by_id.get(beat_id, beat_id) for beat_id in route)
             for index, route in enumerate(assessment.missing_alternative_outcome_routes, 1)
+        )
+        missing_labels.extend(
+            "此结局被已确认的结果排除：" + beat_title_by_id.get(beat_id, beat_id)
+            for beat_id in assessment.confirmed_excluded_outcome_ids
         )
         if not assessment.clock_outcome_allowed:
             missing_labels.append(
@@ -32301,9 +32319,11 @@ async def web_app_investigator_action(
     private_choice = form.get("private_action")
     demo_session = False
     try:
+        access = request.app.state.session_role_access
+        protected = access.is_protected(session_id)
+        authenticated_role = session_role_from_request(request, access, session_id) if protected else None
         if travel_destination_scene_id is not None:
-            access = request.app.state.session_role_access
-            if access.is_protected(session_id) and session_role_from_request(request, access, session_id) != viewer_id:
+            if protected and authenticated_role != viewer_id:
                 raise PermissionError("前往请求只能由调查员本人提交；Keeper 请使用主持台的人工移动。")
         session, _, _, _ = service.get_keeper_workspace(session_id)
         demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
@@ -32330,6 +32350,7 @@ async def web_app_investigator_action(
                 travel_destination_scene_id=travel_destination_scene_id,
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
+            authenticated_investigator_id=viewer_id if authenticated_role == viewer_id else None,
         )
         if request.headers.get("x-coc-action-receipt") == "1":
             return JSONResponse({

@@ -6,6 +6,7 @@ from coc_runner.domain.models import (
     AuthoritativeAction,
     AuthoritativeActionSource,
     KeeperOutcomeSpec,
+    ParticipantKind,
     ScenarioBeat,
     SessionState,
 )
@@ -14,7 +15,19 @@ from coc_runner.domain.models import (
 KEEPER_CONFIRMED_BEAT_KEY = "keeper_confirmed_beat_id"
 BEAT_OUTCOME_CONFIRMED_KEY = "beat_outcome_confirmed"
 KEEPER_OUTCOME_REPORT_KEY = "keeper_outcome_report"
+PLAYER_DECLARATION_ROLE_PROOF = "authenticated_player_declaration"
 PRIVATE_BEAT_OUTCOME_KEYS = (KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_OUTCOME_REPORT_KEY)
+
+
+def is_authenticated_player_declaration(session: SessionState, action: AuthoritativeAction) -> bool:
+    return (
+        action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.actor_type == ActorType.INVESTIGATOR
+        and action.invalidated_by_rollback_version is None
+        and action.structured_action.get("type") == "free_text_action"
+        and action.structured_action.get(PLAYER_DECLARATION_ROLE_PROOF) is True
+        and any(person.actor_id == action.actor_id and person.kind == ParticipantKind.HUMAN for person in session.participants)
+    )
 
 
 def keeper_outcome_reporter_available(session: SessionState, outcome: KeeperOutcomeSpec) -> bool:
@@ -40,7 +53,7 @@ def requires_keeper_outcome(session: SessionState, beat: ScenarioBeat) -> bool:
 def action_confirms_beat(
     session: SessionState, action: AuthoritativeAction, beat_id: str
 ) -> bool:
-    return (
+    confirmed = (
         action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
         and action.actor_type == ActorType.KEEPER
         and action.actor_id == session.keeper_id
@@ -49,6 +62,22 @@ def action_confirms_beat(
         and action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY) == beat_id
         and action.structured_action.get(BEAT_OUTCOME_CONFIRMED_KEY) is True
     )
+    if not confirmed:
+        return False
+    beat = next((item for item in session.scenario.beats if item.beat_id == beat_id), None)
+    if beat is None:
+        return False
+    if beat.keeper_outcome is None or not beat.keeper_outcome.requires_player_declaration:
+        return True
+    links = action.structured_action.get("source_player_action_ids")
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], str):
+        return False
+    for previous in session.authoritative_actions:
+        if previous.action_id == action.action_id:
+            break
+        if previous.action_id == links[0]:
+            return is_authenticated_player_declaration(session, previous)
+    return False
 
 
 def keeper_confirmed_beat_ids(session: SessionState) -> set[str]:

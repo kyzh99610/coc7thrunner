@@ -25,6 +25,7 @@ from coc_runner.domain.timed_plot import TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLU
 
 
 KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE = "keeper_supervised_scenario_resolution"
+EXCLUDED_OUTCOME_BLOCKER_PREFIX = "confirmed_excluded_outcome:"
 SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE = (
     "house_rules.md · 11.1 / 11.3 结局走向必须由 Keeper 人工确认"
 )
@@ -43,6 +44,7 @@ class ScenarioConclusionAssessment:
     missing_narrated_timed_plot_ids: tuple[str, ...] = ()
     missing_alternative_outcome_routes: tuple[tuple[str, ...], ...] = ()
     satisfied_outcome_route_numbers: tuple[int, ...] = ()
+    confirmed_excluded_outcome_ids: tuple[str, ...] = ()
 
 
 def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
@@ -115,6 +117,10 @@ def assess_scenario_conclusion(
     )
     confirmed_ids = keeper_confirmed_beat_ids(session)
     ready_outcomes = completed_beat_ids & confirmed_ids
+    # A confirmed choice still rules out an ending if the derived progress marker is missing.
+    excluded_outcomes = tuple(
+        beat_id for beat_id in conclusion.excluded_keeper_outcome_ids if beat_id in confirmed_ids
+    )
     route_deficits = tuple(
         tuple(beat_id for beat_id in route if beat_id not in ready_outcomes)
         for route in conclusion.alternative_keeper_outcome_routes
@@ -134,6 +140,7 @@ def assess_scenario_conclusion(
     confirmed_events = keeper_narrated_timed_plot_ids(session) if required_events else set()
     missing_events = tuple(plan_id for plan_id in required_events if plan_id not in confirmed_events)
     blocker_codes = (
+        *(EXCLUDED_OUTCOME_BLOCKER_PREFIX + beat_id for beat_id in excluded_outcomes),
         *(("no_confirmed_outcome_route",) if missing_routes else ()),
         *((f"scenario_clock_outcome:{conclusion.required_clock_outcome}",) if not clock_allowed else ()),
         *(f"missing_completed_beat:{beat_id}" for beat_id in missing_beat_ids),
@@ -158,6 +165,7 @@ def assess_scenario_conclusion(
         missing_narrated_timed_plot_ids=missing_events,
         missing_alternative_outcome_routes=missing_routes,
         satisfied_outcome_route_numbers=satisfied_routes,
+        confirmed_excluded_outcome_ids=excluded_outcomes,
     )
 
 

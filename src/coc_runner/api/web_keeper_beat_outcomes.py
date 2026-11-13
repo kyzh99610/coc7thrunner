@@ -9,6 +9,7 @@ from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     action_confirms_beat,
+    is_authenticated_player_declaration,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
@@ -21,10 +22,15 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     if not beats:
         return ""
     has_scene_outcomes = any(beat.keeper_outcome is not None for beat in beats)
+    pending_actions = inspect_player_turn(session).source_actions if has_scene_outcomes else ()
     pending_by_scene = Counter(
         investigator_scene(session, action.actor_id).scene_id
-        for action in inspect_player_turn(session).source_actions
-    ) if has_scene_outcomes else Counter()
+        for action in pending_actions
+    )
+    authenticated_by_scene = Counter(
+        investigator_scene(session, action.actor_id).scene_id
+        for action in pending_actions if is_authenticated_player_declaration(session, action)
+    )
     confirmed = keeper_confirmed_beat_ids(session)
     available = {
         *session.progress_state.unlocked_beats,
@@ -70,6 +76,12 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     status = "该场景没有在场调查员"
                     disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
+            if outcome.requires_player_declaration and not disabled:
+                if not authenticated_by_scene[outcome.scene_id]:
+                    status = "等待在场玩家本人提交声明"
+                    disabled = " disabled"
+                else:
+                    status = "须关联一条在场玩家声明"
             pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
             reporter_note = (
                 f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"

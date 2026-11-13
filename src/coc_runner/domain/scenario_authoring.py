@@ -104,6 +104,9 @@ class AuthoredEnding(AuthoringFields):
     required_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
+    excluded_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
     alternative_outcome_routes: list[Annotated[
         list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]],
         Field(min_length=1, max_length=MAX_ENDING_OUTCOME_ROUTE_SIZE),
@@ -118,6 +121,13 @@ class AuthoredKeeperOutcome(AuthoringFields):
     reporter_npc: int | None = Field(
         default=None, ge=1, le=ROW_LIMITS["npc"], strict=True, exclude_if=lambda value: value is None,
     )
+    requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def player_choice_cannot_be_reported(self) -> Self:
+        if self.requires_player_declaration and self.reporter_npc is not None:
+            raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
+        return self
 
 
 class AuthoredNpcSchedule(AuthoringFields):
@@ -273,6 +283,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
             required_outcomes = set(ending.required_outcomes)
             if len(required_outcomes) != len(ending.required_outcomes) or not required_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的必要重大结果序号无效或重复。")
+            excluded_outcomes = set(ending.excluded_outcomes)
+            if len(excluded_outcomes) != len(ending.excluded_outcomes) or not excluded_outcomes <= outcomes:
+                raise ValueError(f"结局 {ending.key} 的排除结果序号无效或重复。")
+            if excluded_outcomes & required_outcomes:
+                raise ValueError(f"结局 {ending.key} 的排除结果不能同时是必要结果。")
             if ending.alternative_outcome_routes:
                 routes = [frozenset(route) for route in ending.alternative_outcome_routes]
                 if len(routes) < 2 or len(set(routes)) != len(routes):
@@ -280,6 +295,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 for items, route in zip(ending.alternative_outcome_routes, routes, strict=True):
                     if len(items) != len(route) or not route <= outcomes or route & required_outcomes:
                         raise ValueError(f"结局 {ending.key} 的替代结果路径引用无效、重复或混入共同结果。")
+                    if route & excluded_outcomes:
+                        raise ValueError(f"结局 {ending.key} 的排除结果不能同时出现在替代路径中。")
                 if any(left < right for left in routes for right in routes):
                     raise ValueError(f"结局 {ending.key} 的替代结果路径不能完全包含另一条路径。")
         return self
@@ -331,6 +348,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             keeper_outcome=KeeperOutcomeSpec(
                 scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note,
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
+                requires_player_declaration=outcome.requires_player_declaration,
             ),
         ) for outcome in self.keeper_outcomes)
         return ScenarioScaffold(
@@ -356,6 +374,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
                 required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
                 required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.required_outcomes],
+                excluded_keeper_outcome_ids=[f"{prefix}.outcome.{key}" for key in ending.excluded_outcomes],
                 alternative_keeper_outcome_routes=[
                     [f"{prefix}.outcome.{key}" for key in route] for route in ending.alternative_outcome_routes
                 ],

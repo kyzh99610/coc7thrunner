@@ -1051,6 +1051,13 @@ class KeeperOutcomeSpec(BaseModel):
     scene_id: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
+    requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def player_choice_cannot_be_reported(self) -> "KeeperOutcomeSpec":
+        if self.requires_player_declaration and self.reporter_npc_id is not None:
+            raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
+        return self
 
 
 class ScenarioBeat(BaseModel):
@@ -1103,6 +1110,9 @@ class ScenarioConclusion(BaseModel):
     )
     keeper_notes: list[str] = Field(default_factory=list)
     required_completed_beat_ids: list[str] = Field(default_factory=list)
+    excluded_keeper_outcome_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
     alternative_keeper_outcome_routes: list[list[str]] = Field(
         default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value,
     )
@@ -1131,6 +1141,7 @@ class ScenarioConclusion(BaseModel):
     @field_validator(
         "keeper_notes",
         "required_completed_beat_ids",
+        "excluded_keeper_outcome_ids",
         "required_discovered_clue_ids",
         "required_narrated_timed_plot_ids",
         "required_current_scene_ids",
@@ -1163,6 +1174,9 @@ class ScenarioConclusion(BaseModel):
         if (any(set(self.required_completed_beat_ids) & route for route in routes)
                 or any(left < right for left in routes for right in routes)):
             raise ValueError("结局的替代结果路径不能混入共同结果或完全包含另一条路径。")
+        excluded = set(self.excluded_keeper_outcome_ids)
+        if excluded & set(self.required_completed_beat_ids) or any(excluded & route for route in routes):
+            raise ValueError("结局的排除结果不能同时是必要结果或出现在替代路径中。")
         return self
 
 
@@ -3777,6 +3791,8 @@ class ScenarioScaffold(BaseModel):
                     )
             if any(not set(route).issubset(authored_outcome_ids) for route in conclusion.alternative_keeper_outcome_routes):
                 raise ValueError("结局的替代结果路径只能引用已定义的 Keeper 重大结果。")
+            if not set(conclusion.excluded_keeper_outcome_ids).issubset(authored_outcome_ids):
+                raise ValueError("结局的排除结果只能引用已定义的 Keeper 重大结果。")
             for clue_id in conclusion.required_discovered_clue_ids:
                 if clue_id not in clue_id_set:
                     raise ValueError(
