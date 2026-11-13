@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
 import re
 from typing import Any
@@ -10,7 +10,13 @@ from urllib.parse import parse_qsl, quote
 from fastapi import Request
 from pydantic import ValidationError
 
+from coc_runner.domain.scenario_epilogue import (
+    MAX_EPILOGUE_ACTOR_ID_LENGTH, MAX_PERSONAL_EPILOGUE_LENGTH, MAX_PERSONAL_EPILOGUES,
+)
 
+
+_PERSONAL_PREFIX = 'personal_epilogue__'
+_PERSONAL_COPY_LIMIT = 2048
 _TEXT_FIELDS = {
     'public_epilogue': ('未提交的公开尾声', 2048),
     'keeper_note': ('未提交的 Keeper 私密备注', 2048),
@@ -23,24 +29,86 @@ _LIMITS = {
 }
 
 
+def _personal_field(actor_id: str) -> str:
+    return _PERSONAL_PREFIX + actor_id.encode('utf-8').hex()
+
+
+def _personal_recipient(name: str) -> str | None:
+    if not name.startswith(_PERSONAL_PREFIX):
+        return None
+    encoded = name.removeprefix(_PERSONAL_PREFIX)
+    if not 2 <= len(encoded) <= MAX_EPILOGUE_ACTOR_ID_LENGTH * 8 or not re.fullmatch(r'[0-9a-f]+', encoded):
+        return None
+    try:
+        actor_id = bytes.fromhex(encoded).decode('utf-8')
+    except ValueError:
+        return None
+    return actor_id if len(actor_id) <= MAX_EPILOGUE_ACTOR_ID_LENGTH and actor_id == actor_id.strip() else None
+
+
+def personal_epilogues_from_form(form: Mapping[str, str], *, trim: bool = True) -> dict[str, str]:
+    return {
+        actor_id: value.strip() if trim else value
+        for key, value in form.items()
+        if (actor_id := _personal_recipient(key)) is not None and value.strip()
+    }
+
+
+def render_personal_epilogue_fields(investigators: Mapping[str, str]) -> str:
+    if not investigators:
+        return ''
+    fields = ''.join(
+        f'<label>{escape(name)} 的个人尾声'
+        f'<textarea name="{_personal_field(actor_id)}" rows="3" maxlength="{MAX_PERSONAL_EPILOGUE_LENGTH}"></textarea></label>'
+        for actor_id, name in investigators.items()
+    )
+    return f'''<details class="web-shell-advanced" data-personal-epilogue-fields>
+      <summary>个人尾声（可选，仅对应调查员和 Keeper 可见）</summary>
+      <p class="helper">只写对应调查员本人知道的收束。确认结案时随公开尾声一并保存，不进入全桌公开记录，也不会带入下一场或改动人物卡。</p>
+      {fields}
+    </details>'''
+
+
+def human_ending_recipients(snapshot: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        actor_id: str(item.get('display_name') or actor_id)
+        for item in snapshot.get('participants') or []
+        if isinstance(item, dict) and item.get('kind') == 'human'
+        and isinstance(actor_id := item.get('actor_id'), str) and actor_id != snapshot.get('keeper_id')
+    }
+
+
+def render_saved_personal_epilogues(epilogues: object, investigators: Mapping[str, str]) -> str:
+    if not isinstance(epilogues, dict):
+        return ''
+    cards = ''.join(
+        f'<li><strong>{escape(name)}</strong><p class="personal-epilogue-prose">{escape(text)}</p></li>'
+        for actor_id, name in investigators.items()
+        if isinstance(text := epilogues.get(actor_id), str) and text
+    )
+    return (f'<details class="web-shell-advanced"><summary>已保存的个人尾声（非公开）</summary>'
+            f'<ul class="meta-list">{cards}</ul></details>') if cards else ''
+
+
 async def read_keeper_ending_form(request: Request) -> dict[str, str]:
     if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/x-www-form-urlencoded':
         raise ValueError('请使用主持台的结局表单；未结束本局。')
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > 65536:
+        if len(body) + len(chunk) > 160 * 1024:
             raise ValueError('输入超出副本保留上限，未结束本局；请返回原页检查文字。')
         body.extend(chunk)
     try:
         text = body.decode('utf-8')
         if re.search(r'%(?![0-9a-fA-F]{2})', text):
             raise ValueError('Invalid percent encoding')
-        pairs = parse_qsl(text, keep_blank_values=True, errors='strict', max_num_fields=len(_LIMITS))
+        pairs = parse_qsl(text, keep_blank_values=True, errors='strict', max_num_fields=len(_LIMITS) + MAX_PERSONAL_EPILOGUES)
     except (ValueError, UnicodeError) as exc:
         raise ValueError('结局表单编码或字段数量无效，未结束本局；请返回原页检查文字。') from exc
-    if len({key for key, _ in pairs}) != len(pairs) or any(
-        key not in _LIMITS or len(value) > _LIMITS[key] for key, value in pairs
-    ):
+    if (len({key for key, _ in pairs}) != len(pairs)
+            or sum(key not in _LIMITS for key, _ in pairs) > MAX_PERSONAL_EPILOGUES
+            or any(len(value) > _LIMITS.get(key, _PERSONAL_COPY_LIMIT if _personal_recipient(key) is not None else -1)
+                   for key, value in pairs)):
         raise ValueError('结局表单有重复、不支持或超长字段，未结束本局；请返回原页检查文字。')
     return dict(pairs)
 
@@ -52,7 +120,8 @@ def keeper_ending_validation_message(exc: ValidationError) -> str:
     messages = []
     for error in exc.errors(include_input=False, include_url=False):
         path = error.get('loc') or ()
-        label = labels.get(str(path[-1]), '结局填写内容') if path else '结局填写内容'
+        label = ('个人尾声' if path and path[0] == 'personal_epilogues'
+                 else labels.get(str(path[-1]), '结局填写内容') if path else '结局填写内容')
         if error['type'] == 'string_too_long':
             message = f"{label}不能超过 {error['ctx']['max_length']} 字。"
         elif error['type'] == 'string_too_short':
@@ -71,13 +140,15 @@ class KeeperEndingWorkingCopy:
     public_epilogue: str
     keeper_note: str
     override_reason: str
+    personal_epilogues: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_form(cls, form: Mapping[str, str]) -> KeeperEndingWorkingCopy | None:
-        if not any(form.get(key) for key in _TEXT_FIELDS):
+        personal = personal_epilogues_from_form(form, trim=False)
+        if not personal and not any(form.get(key) for key in _TEXT_FIELDS):
             return None
         return cls(form.get('conclusion_id', '').strip(), form.get('expected_state_version', ''),
-                   *(form.get(key, '') for key in _TEXT_FIELDS))
+                   *(form.get(key, '') for key in _TEXT_FIELDS), personal_epilogues=personal)
 
 
 def render_keeper_ending_working_copy(
@@ -93,6 +164,15 @@ def render_keeper_ending_working_copy(
         f'{escape(getattr(copy, key))}</textarea></label>'
         for key, (label, _) in _TEXT_FIELDS.items() if getattr(copy, key)
     )
+    recipients = human_ending_recipients(snapshot)
+    fields += ''.join(
+        f'<label>{escape(recipients[actor_id])} 未提交的个人尾声'
+        f'<textarea rows="4" readonly data-ending-copy-field="{_personal_field(actor_id)}">\n'
+        f'{escape(value)}</textarea></label>'
+        for actor_id, value in copy.personal_epilogues.items() if actor_id in recipients
+    )
+    if copy.personal_epilogues.keys() - recipients.keys():
+        fields += '<p>已省略不属于本团真人调查员的个人尾声。</p>'
     title = str(conclusion.get('title') or copy.conclusion_id) if conclusion else '原结局已不可选'
     restore = ('<button type="button" class="button-button secondary" data-ending-copy-restore>'
                '仅填回本结局文字，重新审阅</button>' if available else '')
@@ -104,7 +184,7 @@ def render_keeper_ending_working_copy(
         当前版本：{int(snapshot.get('state_version') or 0)}。</p>
       <p>{'可填回同一结局的文字，再核对当前证据、尾声与人工确认。' if available else '会话不在进行中、已经结案或原结局不再可选。副本仅供复制参考，不能套用到其他结局或场次。'}</p>
       <p class="helper">只在当前 Keeper 页面保留，未写入历史、存档、草稿或行为记忆；刷新或关闭会丢失。
-        不会自动重试、结束本局，也不会恢复旧版本或确认勾选。私密备注与 override 理由不会变成公开尾声。</p>
+        不会自动重试、结束本局，也不会恢复旧版本或确认勾选。个人尾声、私密备注与 override 理由不会变成公开尾声。</p>
       {fields}
       <div class="toolbar">{restore}
         <button type="button" class="button-button ghost" data-ending-copy-discard>放弃这份未提交的结局副本</button>
@@ -138,7 +218,12 @@ KEEPER_ENDING_COPY_SCRIPT = r"""
     for (const input of form.elements) {
       if (input.type === 'checkbox' || input.type === 'radio') input.checked = false;
     }
-    for (const source of fields) form.elements.namedItem(source.dataset.endingCopyField).value = source.value;
+    for (const source of fields) {
+      const target = form.elements.namedItem(source.dataset.endingCopyField);
+      target.value = source.value;
+      const section = target.closest?.('[data-personal-epilogue-fields]');
+      if (section) section.open = true;
+    }
     adopted = true;
     output.textContent = '只填回了本结局的文字，尚未提交。请核对最新证据条件、公开与私密范围，并重新勾选确认；override 仍须单独审阅。';
     window.CocKeeperTools?.reveal(form);

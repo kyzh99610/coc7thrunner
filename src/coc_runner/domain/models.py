@@ -122,6 +122,7 @@ from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS
+from coc_runner.domain.scenario_epilogue import PersonalEpilogues, PersonalEpilogueText, validate_personal_epilogue_recipients
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -3874,6 +3875,7 @@ class ScenarioResolutionRecord(BaseModel):
     conclusion_title: str = Field(min_length=1, max_length=120)
     outcome: ScenarioConclusionOutcome
     public_epilogue: str = Field(min_length=1, max_length=1200)
+    personal_epilogues: PersonalEpilogues = Field(default_factory=dict, exclude_if=lambda value: not value)
     public_follow_up_hook: str | None = Field(
         default=None,
         min_length=1,
@@ -3914,6 +3916,7 @@ class ScenarioResolutionView(BaseModel):
     conclusion_title: str
     outcome: ScenarioConclusionOutcome
     public_epilogue: str
+    own_personal_epilogue: PersonalEpilogueText | None = Field(default=None, exclude_if=lambda value: value is None)
     public_follow_up_hook: str | None = None
     resolved_at: datetime
     development_rule_reference: str
@@ -4473,6 +4476,10 @@ class SessionState(BaseModel):
         }
         if len(actor_ids) != len(set(actor_ids)):
             raise ValueError("participant actor_ids must be unique")
+        if self.scenario_resolution is not None:
+            validate_personal_epilogue_recipients(
+                self.scenario_resolution.personal_epilogues, human_actor_ids - {self.keeper_id},
+            )
         if any(actor not in human_actor_ids or len(entries) > 128
                or any(entry.actor_id != actor for entry in entries)
                for actor, entries in self.investigator_notebooks.items()):
@@ -8049,6 +8056,7 @@ class KeeperScenarioResolutionRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     conclusion_id: str = Field(min_length=1, max_length=120)
     public_epilogue: str = Field(min_length=1, max_length=1200)
+    personal_epilogues: PersonalEpilogues = Field(default_factory=dict, exclude_if=lambda value: not value)
     keeper_note: str | None = Field(default=None, min_length=1, max_length=1200)
     override_reason: str | None = Field(default=None, min_length=5, max_length=600)
     resolution_confirmed: bool

@@ -27,6 +27,12 @@ other.elements.namedItem = name=>other.elements.find(e=>e.name===name) ?? null;
 const fields = ['public_epilogue','keeper_note','override_reason'].map(name=>new Element({
   dataset:{endingCopyField:name}, value:'\n 保留的 '+name+' <script>只是文字</script>\n',
 }));
+const privateSection = {open:false};
+const privateName = 'personal_epilogue__e8b083e69fa5e59198';
+if (scenario === 'personal') {
+  inputs[privateName] = new Element({tagName:'TEXTAREA',closest: () => privateSection});
+  fields.push(new Element({dataset:{endingCopyField:privateName},value:'仅对这位调查员可见'}));
+}
 copy.querySelector = key=>({'[data-ending-copy-status]':output,'[data-ending-copy-restore]':restore,
   '[data-ending-copy-discard]':discard}[key]);
 copy.querySelectorAll = ()=>fields;
@@ -37,13 +43,14 @@ vm.runInNewContext(script,{document,window,HTMLFormElement:Form,queueMicrotask:f
 const event = target=>({target,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;}});
 const submit = target=>{const e=event(target);document.fire('submit',e);while(jobs.length)jobs.shift()();return e;};
 const unload = ()=>{const e=event(window);window.fire('beforeunload',e);return e.defaultPrevented;};
-if(scenario==='restore') {
+if(scenario==='restore' || scenario==='personal') {
   restore.fire('click');
   for(const field of fields) assert.equal(inputs[field.dataset.endingCopyField].value,field.value);
   assert.equal(inputs.resolution_confirmed.checked,false);assert.equal(inputs.override_confirmed.checked,false);
   assert.equal(inputs.expected_state_version.value,'8');assert.equal(inputs.operator_id.value,'keeper-current');
   assert.equal(inputs.conclusion_id.value,'ending-original');assert.equal(other.elements[0].value,'ending-other');
   assert(inputs.public_epilogue.focused);assert(unload());
+  if (scenario==='personal') assert(privateSection.open);
 } else if(scenario==='overwrite' || scenario==='blank_edit') {
   const edit = scenario==='overwrite'?'我在当前表单另写了结局':'';
   inputs.public_epilogue.value=edit;restore.fire('click');

@@ -171,6 +171,8 @@ def assess_scenario_conclusion(
 
 def build_public_scenario_resolution_view(
     resolution: ScenarioResolutionRecord | None,
+    *,
+    investigator_id: str | None = None,
 ) -> ScenarioResolutionView | None:
     if resolution is None:
         return None
@@ -180,6 +182,7 @@ def build_public_scenario_resolution_view(
         conclusion_title=resolution.conclusion_title,
         outcome=resolution.outcome,
         public_epilogue=resolution.public_epilogue,
+        own_personal_epilogue=resolution.personal_epilogues.get(investigator_id) if investigator_id is not None else None,
         public_follow_up_hook=resolution.public_follow_up_hook,
         resolved_at=resolution.resolved_at,
         development_rule_reference=COC7_DEVELOPMENT_RULE_REFERENCE,

@@ -8261,6 +8261,10 @@ a {
   line-height: 1.7;
   white-space: pre-wrap;
 }
+.personal-epilogue-prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .keeper-review-form {
   padding: 16px;
   border-radius: 16px;

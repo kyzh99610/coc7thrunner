@@ -79,15 +79,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         database.create_all()
         session_repository = SqlAlchemySessionRepository(database.session_factory)
         knowledge_repository = SqlAlchemyKnowledgeRepository(database.session_factory)
+        app.state.session_role_access = SessionRoleAccessService(
+            SqlAlchemySessionRoleAccessRepository(database.session_factory)
+        )
         app.state.session_service = SessionService(
             session_repository,
             knowledge_repository=knowledge_repository,
             dice_execution_backend=dice_execution_backend,
             default_language=runtime_settings.default_language,
             behavior_memory_limit=runtime_settings.behavior_memory_limit,
-        )
-        app.state.session_role_access = SessionRoleAccessService(
-            SqlAlchemySessionRoleAccessRepository(database.session_factory)
+            session_role_protected=app.state.session_role_access.is_protected,
         )
         app.state.scenario_workcopy_service = ScenarioWorkCopyService(
             SqlAlchemyScenarioWorkCopyRepository(database.session_factory)

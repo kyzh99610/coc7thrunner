@@ -170,7 +170,7 @@ def test_renderer_escapes_prose_and_limits_restore_to_current_active_conclusion(
 
 @pytest.mark.parametrize('scenario', [
     'restore', 'overwrite', 'blank_edit', 'unresolved', 'adopted', 'discard',
-    'navigation', 'canceled', 'no_form', 'missing_field', 'method_shadow',
+    'navigation', 'canceled', 'no_form', 'missing_field', 'method_shadow', 'personal',
 ])
 def test_shipped_ending_copy_script(scenario: str) -> None:
     node = shutil.which('node')

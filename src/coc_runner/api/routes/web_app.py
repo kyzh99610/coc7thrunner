@@ -88,7 +88,8 @@ from coc_runner.api.web_keeper_narration_copy import (
 )
 from coc_runner.api.web_keeper_ending_copy import (
     KEEPER_ENDING_COPY_SCRIPT, KeeperEndingWorkingCopy, keeper_ending_validation_message,
-    read_keeper_ending_form, render_keeper_ending_working_copy,
+    human_ending_recipients, personal_epilogues_from_form, read_keeper_ending_form,
+    render_keeper_ending_working_copy, render_personal_epilogue_fields, render_saved_personal_epilogues,
 )
 from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
@@ -13076,13 +13077,20 @@ def _render_public_event_cards(
     )
 
 
-def _render_public_scenario_resolution(payload: object) -> str:
+def _render_public_scenario_resolution(payload: object, *, include_own_epilogue: bool = False) -> str:
     if not isinstance(payload, dict):
         return ""
     title = str(payload.get("conclusion_title") or "本局已收束")
     outcome = str(payload.get("outcome") or "")
     epilogue = str(payload.get("public_epilogue") or "")
     follow_up = str(payload.get("public_follow_up_hook") or "").strip()
+    personal = payload.get("own_personal_epilogue") if include_own_epilogue else None
+    personal_html = (
+        '<div class="list-card" id="investigator-personal-epilogue">'
+        '<h3>我的个人尾声</h3><p class="helper">仅你和 Keeper 可见。</p>'
+        f'<p class="personal-epilogue-prose">{escape(personal)}</p></div>'
+        if isinstance(personal, str) and personal else ""
+    )
     development_reference = str(
         payload.get("development_rule_reference")
         or COC7_DEVELOPMENT_RULE_REFERENCE
@@ -13102,6 +13110,7 @@ def _render_public_scenario_resolution(payload: object) -> str:
           <span class="tag success">{escape(outcome)}</span>
         </div>
         {f'<p class="meta-line">后续公开线索：{escape(follow_up)}</p>' if follow_up else ''}
+        {personal_html}
         <p class="helper">这是 Keeper 已确认的本局结局。幕间成长与下一场需另行安排；回顾本页不会自动修改角色。</p>
         <details class="web-shell-advanced">
           <summary>规则与人物卡来源</summary>
@@ -17143,6 +17152,7 @@ def _render_keeper_scenario_resolution_controls(
     *,
     session_id: str,
     snapshot: dict[str, Any],
+    allow_personal_epilogues: bool,
 ) -> str:
     scenario = snapshot.get("scenario") or {}
     conclusions = [
@@ -17154,6 +17164,7 @@ def _render_keeper_scenario_resolution_controls(
         return ""
 
     existing_resolution = snapshot.get("scenario_resolution")
+    investigators = human_ending_recipients(snapshot)
     if isinstance(existing_resolution, dict):
         follow_up = str(existing_resolution.get("public_follow_up_hook") or "").strip()
         route_numbers = existing_resolution.get("satisfied_outcome_route_numbers") or []
@@ -17194,6 +17205,7 @@ def _render_keeper_scenario_resolution_controls(
               <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
               <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
             </ul>
+            {render_saved_personal_epilogues(existing_resolution.get("personal_epilogues"), investigators) if allow_personal_epilogues else ""}
             <p class="helper">{escape(closure_guidance)}</p>
           </article>
         """
@@ -17247,6 +17259,10 @@ def _render_keeper_scenario_resolution_controls(
         for conclusion in session.scenario.conclusions
     }
     cards: list[str] = []
+    personal_fields = render_personal_epilogue_fields(investigators) if allow_personal_epilogues else (
+        f'<p class="helper">旧团只支持公开尾声。如需个人尾声，请先<a href="/app/sessions/'
+        f'{escape(quote(session_id, safe=""), quote=True)}/access">创建启用角色隔离的副本</a>。</p>'
+    )
     for payload in conclusions:
         conclusion_id = str(payload.get("conclusion_id") or "")
         conclusion = conclusion_by_id.get(conclusion_id)
@@ -17337,6 +17353,7 @@ def _render_keeper_scenario_resolution_controls(
               <label>Keeper 私密结局备注（可选）
                 <textarea name="keeper_note" rows="3" maxlength="1200" placeholder="仅 Keeper 快照与审计可见。"></textarea>
               </label>
+              {personal_fields}
               {override_html}
               <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> 我确认该结局与公开尾声，并结束本局。</label>
               <button class="button-button danger" type="submit"{disabled}>确认此结局</button>
@@ -22121,7 +22138,10 @@ def _render_keeper_workspace_page(
             _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
         )), expanded=bool(npc_schedule_values or timed_plot_values) or npc_schedule_due_count(snapshot) > 0 or due_timed_plot_count > 0),
         render_keeper_tool_group("ending", "结局与续场", "人工确认结局，或从已结束案件继续下一场。", "".join((
-            _render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot),
+            _render_keeper_scenario_resolution_controls(
+                session_id=session_id, snapshot=snapshot,
+                allow_personal_epilogues=snapshot.get("personal_epilogue_available") is True,
+            ),
             _render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot, form_values=follow_up_form_values),
         )), expanded=tool_defaults["ending"]),
     ))
@@ -26481,7 +26501,7 @@ def _render_investigator_workspace_page(
         + render_campaign_settings(view.get("campaign_settings"))
         + completed_notice
         + _render_investigator_attendance_status(viewer_id=viewer_id, view=view)
-        + _render_public_scenario_resolution(view.get("scenario_resolution"))
+        + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
@@ -28007,6 +28027,7 @@ def _render_app_keeper_from_service(
             context_pack=context_pack,
         )
     snapshot = session.model_dump(mode="json")
+    snapshot["personal_epilogue_available"] = service.can_deliver_personal_epilogues(session_id)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
@@ -32281,7 +32302,7 @@ def web_app_investigator_recap(
                      ("查找旧发言或裁定", workspace + "/recap#investigator-recap-history", "ghost"),
                      ("我的私人笔记", workspace + "#investigator-notebook", "ghost")],
         )
-        + _render_public_scenario_resolution(view.get("scenario_resolution"))
+        + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + render_investigator_clues(clues)
@@ -32512,6 +32533,8 @@ async def web_app_keeper_scenario_resolution(
     working_copy = None
     try:
         form = await read_keeper_ending_form(request)
+        if personal_epilogues_from_form(form) and not service.can_deliver_personal_epilogues(session_id):
+            raise ValueError("旧团未启用角色隔离，不能保存个人尾声。可先创建受保护副本，或只写公开尾声。")
         working_copy = KeeperEndingWorkingCopy.from_form(form)
         version_text = (form.get("expected_state_version") or "").strip()
         if not version_text.isascii() or not version_text.isdecimal():
@@ -32534,6 +32557,7 @@ async def web_app_keeper_scenario_resolution(
                 public_epilogue=(
                     _normalize_form_text(form.get("public_epilogue")) or ""
                 ),
+                personal_epilogues=personal_epilogues_from_form(form),
                 keeper_note=(
                     _normalize_form_text(form.get("keeper_note")) or None
                 ),

@@ -907,7 +907,7 @@ def filter_session_for_viewer(
         else None,
         active_development_phase=active_development_phase,
         scenario_resolution=build_public_scenario_resolution_view(
-            session.scenario_resolution
+            session.scenario_resolution, investigator_id=viewer_id if viewer_role == ViewerRole.INVESTIGATOR else None,
         ),
         continuity=(
             session.continuity.model_copy(deep=True)

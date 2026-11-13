@@ -86,6 +86,7 @@ class RecordEnding(RecordFields):
     title: str
     epilogue: str
     follow_up: str | None = None
+    own_personal_epilogue: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SessionRecord(RecordFields):
@@ -138,7 +139,9 @@ def _entry(event: SessionEvent, category: RecordCategory, author: str) -> Record
     )
 
 
-def build_session_record(session: SessionState, *, actor_id: str | None = None) -> SessionRecord:
+def build_session_record(
+    session: SessionState, *, actor_id: str | None = None, include_personal_epilogue: bool = False,
+) -> SessionRecord:
     """Export explicit player-visible text, never a serialized session or Keeper view."""
     names = {p.actor_id: p.display_name for p in session.participants}
     if actor_id is not None and actor_id not in names:
@@ -167,6 +170,8 @@ def build_session_record(session: SessionState, *, actor_id: str | None = None) 
     ending = RecordEnding(
         title=resolution.conclusion_title, epilogue=resolution.public_epilogue,
         follow_up=resolution.public_follow_up_hook,
+        own_personal_epilogue=(resolution.personal_epilogues.get(actor_id)
+                               if actor_id is not None and include_personal_epilogue else None),
     ) if resolution is not None else None
     return SessionRecord(
         session_id=session.session_id, scenario_title=session.scenario.title,

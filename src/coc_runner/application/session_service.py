@@ -846,6 +846,7 @@ from coc_runner.domain.scenario_resolution import (
     assess_scenario_conclusion,
     find_scenario_conclusion,
 )
+from coc_runner.domain.scenario_epilogue import validate_personal_epilogue_recipients
 from coc_runner.domain.scenario_beat_outcome import (
     BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
@@ -1067,8 +1068,10 @@ class SessionService:
         default_language: LanguagePreference = LanguagePreference.ZH_CN,
         behavior_memory_limit: int = 5,
         development_die_roller: Callable[[int], int] | None = None,
+        session_role_protected: Callable[[str], bool] | None = None,
     ) -> None:
         self.repository = repository
+        self._session_role_protected = session_role_protected
         self._ordinary_check_lock = RLock()
         self.knowledge_repository = knowledge_repository
         self.dice_execution_backend = dice_execution_backend
@@ -1868,9 +1871,16 @@ class SessionService:
             ),
         )
 
+    def can_deliver_personal_epilogues(self, session_id: str) -> bool:
+        return self._session_role_protected is not None and self._session_role_protected(session_id)
+
     def export_readable_session_record(self, session_id: str, *, actor_id: str | None = None) -> SessionRecord:
         session = self._load_session(session_id, language=self._resolve_language(None))
-        return build_session_record(session, actor_id=actor_id)
+        return build_session_record(
+            session, actor_id=actor_id,
+            include_personal_epilogue=bool(session.scenario_resolution and session.scenario_resolution.personal_epilogues
+                                          and self.can_deliver_personal_epilogues(session_id)),
+        )
 
     def get_session_view(
         self,
@@ -2067,6 +2077,9 @@ class SessionService:
             viewer_id=viewer_id,
             viewer_role=viewer_role,
         )
+        if (view.scenario_resolution is not None and view.scenario_resolution.own_personal_epilogue is not None
+                and not self.can_deliver_personal_epilogues(session.session_id)):
+            view.scenario_resolution = view.scenario_resolution.model_copy(update={"own_personal_epilogue": None})
         if session.status == SessionStatus.COMPLETED and viewer_role == ViewerRole.INVESTIGATOR and viewer_id is not None:
             targets = [
                 target for child in self.list_follow_up_sessions(session.session_id)
@@ -3918,6 +3931,9 @@ class SessionService:
 
         restored_session = imported_session.model_copy(deep=True)
         restored_session.session_id = new_session_id or f"session-{uuid4().hex}"
+        if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
+                and not self.can_deliver_personal_epilogues(restored_session.session_id)):
+            raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")
         restored_session.state_version = 1
         restored_session.created_at = current_time
         restored_session.updated_at = current_time
@@ -29333,6 +29349,13 @@ class SessionService:
                     )
                 override_reason = request.override_reason
 
+            if request.personal_epilogues:
+                if not self.can_deliver_personal_epilogues(session_id):
+                    raise ValueError("旧团未启用角色隔离，不能保存个人尾声。可先创建受保护副本，或只写公开尾声。")
+                validate_personal_epilogue_recipients(request.personal_epilogues, {
+                    person.actor_id for person in session.participants
+                    if person.kind == ParticipantKind.HUMAN and person.actor_id != session.keeper_id
+                })
             current_time = datetime.now(timezone.utc)
             resulting_state_version = session.state_version + 1
             resolution = ScenarioResolutionRecord(
@@ -29340,6 +29363,7 @@ class SessionService:
                 conclusion_title=conclusion.title,
                 outcome=conclusion.outcome,
                 public_epilogue=request.public_epilogue,
+                personal_epilogues=request.personal_epilogues,
                 public_follow_up_hook=conclusion.public_follow_up_hook,
                 keeper_note=request.keeper_note,
                 eligibility_met=assessment.eligible,

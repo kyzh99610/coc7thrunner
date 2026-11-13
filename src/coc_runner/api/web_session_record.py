@@ -78,6 +78,8 @@ def render_record_text(record: SessionRecord) -> str:
         lines.extend(["", f"本局结局：{record.ending.title}", record.ending.epilogue])
         if record.ending.follow_up:
             lines.append(f"后续：{record.ending.follow_up}")
+        if record.ending.own_personal_epilogue:
+            lines.extend(["", "我的个人尾声 · 请勿公开转发", record.ending.own_personal_epilogue])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -113,6 +115,8 @@ def render_record_html(record: SessionRecord) -> str:
         ending = '<section><h2>本局结局：' + escape(record.ending.title) + '</h2>' + paragraph(record.ending.epilogue)
         if record.ending.follow_up:
             ending += paragraph('后续：' + record.ending.follow_up)
+        if record.ending.own_personal_epilogue:
+            ending += '<h3>我的个人尾声 · 请勿公开转发</h3>' + paragraph(record.ending.own_personal_epilogue)
         ending += '</section>'
     viewer = f'<p>调查员：{escape(record.viewer_name)}</p>' if record.viewer_name else ''
     return f"""<!doctype html>
