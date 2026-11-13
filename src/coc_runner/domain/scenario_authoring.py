@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
-from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
+from coc_runner.domain.scenario_authoring_limits import (
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS,
+)
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
@@ -102,6 +104,10 @@ class AuthoredEnding(AuthoringFields):
     required_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
+    alternative_outcome_routes: list[Annotated[
+        list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]],
+        Field(min_length=1, max_length=MAX_ENDING_OUTCOME_ROUTE_SIZE),
+    ]] = Field(default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value)
 
 
 class AuthoredKeeperOutcome(AuthoringFields):
@@ -267,6 +273,15 @@ class ScenarioAuthoringDraft(AuthoringFields):
             required_outcomes = set(ending.required_outcomes)
             if len(required_outcomes) != len(ending.required_outcomes) or not required_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的必要重大结果序号无效或重复。")
+            if ending.alternative_outcome_routes:
+                routes = [frozenset(route) for route in ending.alternative_outcome_routes]
+                if len(routes) < 2 or len(set(routes)) != len(routes):
+                    raise ValueError(f"结局 {ending.key} 的替代结果路径至少需要两条不同路径。")
+                for items, route in zip(ending.alternative_outcome_routes, routes, strict=True):
+                    if len(items) != len(route) or not route <= outcomes or route & required_outcomes:
+                        raise ValueError(f"结局 {ending.key} 的替代结果路径引用无效、重复或混入共同结果。")
+                if any(left < right for left in routes for right in routes):
+                    raise ValueError(f"结局 {ending.key} 的替代结果路径不能完全包含另一条路径。")
         return self
 
     def compile(self, namespace: str) -> ScenarioScaffold:
@@ -341,6 +356,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
                 required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
                 required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.required_outcomes],
+                alternative_keeper_outcome_routes=[
+                    [f"{prefix}.outcome.{key}" for key in route] for route in ending.alternative_outcome_routes
+                ],
             ) for ending in self.endings],
         )
 

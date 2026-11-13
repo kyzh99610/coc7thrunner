@@ -29331,6 +29331,7 @@ class SessionService:
                 keeper_note=request.keeper_note,
                 eligibility_met=assessment.eligible,
                 eligibility_blockers=list(assessment.blocker_codes),
+                satisfied_outcome_route_numbers=list(assessment.satisfied_outcome_route_numbers),
                 override_reason=override_reason,
                 resolved_by_operator_id=request.operator_id,
                 resolved_at=current_time,

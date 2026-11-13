@@ -17155,6 +17155,11 @@ def _render_keeper_scenario_resolution_controls(
     existing_resolution = snapshot.get("scenario_resolution")
     if isinstance(existing_resolution, dict):
         follow_up = str(existing_resolution.get("public_follow_up_hook") or "").strip()
+        route_numbers = existing_resolution.get("satisfied_outcome_route_numbers") or []
+        routes_copy = (
+            "结案时已满足的替代路径：" + "、".join(str(number) for number in route_numbers)
+            if route_numbers else ""
+        )
         closure_guidance = (
             "下一场已创建，本局人物卡与正式历史保持只读；后续成长请在下一场处理。"
             if snapshot.get("follow_up_sessions") else
@@ -17171,6 +17176,7 @@ def _render_keeper_scenario_resolution_controls(
             {f'<p class="meta-line">后续钩子：{escape(follow_up)}</p>' if follow_up else ''}
             <ul class="meta-list">
               <li>结局类型：<code>{escape(str(existing_resolution.get('outcome') or ''))}</code></li>
+              {f'<li>{escape(routes_copy)}（仅 Keeper）</li>' if routes_copy else ''}
               <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
               <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
             </ul>
@@ -17251,6 +17257,10 @@ def _render_keeper_scenario_resolution_controls(
             f"必要固定事件「{timed_titles[plan_id]}」：{missing_timed_plot_reason(timed_entries.get(plan_id), world_clock)}"
             for plan_id in assessment.missing_narrated_timed_plot_ids
         )
+        missing_labels.extend(
+            f"替代路径 {index} 仍缺：" + "、".join(beat_title_by_id.get(beat_id, beat_id) for beat_id in route)
+            for index, route in enumerate(assessment.missing_alternative_outcome_routes, 1)
+        )
         if not assessment.clock_outcome_allowed:
             missing_labels.append(
                 "救援计时结果不符合此结局：" + (
@@ -17266,13 +17276,17 @@ def _render_keeper_scenario_resolution_controls(
             if assessment.eligible
             else '<span class="tag warn">需要 Keeper override</span>'
         )
+        route_ready_html = (
+            '<p>已满足替代路径：' + "、".join(map(str, assessment.satisfied_outcome_route_numbers)) + '</p>'
+            if assessment.satisfied_outcome_route_numbers else ''
+        )
         missing_html = "".join(
             f"<li>{escape(label)}</li>" for label in missing_labels
         )
         timed_plot_link = ('<p><a href="#keeper-timed-plot">去核对固定剧情事件</a></p>'
                            if assessment.missing_narrated_timed_plot_ids else '')
         outcome_link = ('<p><a href="#keeper-beat-outcomes">去记录实际剧情结果</a></p>'
-                        if assessment.missing_keeper_confirmed_beat_ids else '')
+                        if assessment.missing_keeper_confirmed_beat_ids or assessment.missing_alternative_outcome_routes else '')
         override_html = ""
         if not assessment.eligible:
             override_html = f"""
@@ -17296,6 +17310,7 @@ def _render_keeper_scenario_resolution_controls(
               </div>
               <p>{escape(conclusion.public_epilogue)}</p>
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
+              {route_ready_html}
               {timed_plot_link}
               {outcome_link}
               <label>公开尾声

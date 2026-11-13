@@ -121,7 +121,7 @@ from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry,
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
 )
-from coc_runner.domain.scenario_authoring_limits import ROW_LIMITS
+from coc_runner.domain.scenario_authoring_limits import MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -1103,6 +1103,9 @@ class ScenarioConclusion(BaseModel):
     )
     keeper_notes: list[str] = Field(default_factory=list)
     required_completed_beat_ids: list[str] = Field(default_factory=list)
+    alternative_keeper_outcome_routes: list[list[str]] = Field(
+        default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value,
+    )
     required_discovered_clue_ids: list[str] = Field(default_factory=list)
     required_narrated_timed_plot_ids: list[str] = Field(
         default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
@@ -1140,6 +1143,27 @@ class ScenarioConclusion(BaseModel):
         if len(set(normalized)) != len(normalized):
             raise ValueError("scenario conclusion lists must contain unique values")
         return normalized
+
+    @field_validator("alternative_keeper_outcome_routes")
+    @classmethod
+    def validate_alternative_keeper_outcome_routes(cls, values: list[list[str]]) -> list[list[str]]:
+        if not values:
+            return values
+        routes = [frozenset(route) for route in values]
+        if (len(values) < 2 or any(not 1 <= len(route) <= MAX_ENDING_OUTCOME_ROUTE_SIZE for route in values)
+                or any(not key.strip() or key != key.strip() or len(key) > 120 for route in values for key in route)
+                or any(len(route) != len(keys) for route, keys in zip(values, routes, strict=True))
+                or len(set(routes)) != len(routes)):
+            raise ValueError("结局的替代结果路径须有 2–4 条不同的非空路径；每条最多 8 项且不能重复。")
+        return values
+
+    @model_validator(mode="after")
+    def require_distinct_alternative_outcome_routes(self) -> "ScenarioConclusion":
+        routes = [set(route) for route in self.alternative_keeper_outcome_routes]
+        if (any(set(self.required_completed_beat_ids) & route for route in routes)
+                or any(left < right for left in routes for right in routes)):
+            raise ValueError("结局的替代结果路径不能混入共同结果或完全包含另一条路径。")
+        return self
 
 
 class ScenarioPressureClock(BaseModel):
@@ -3742,6 +3766,7 @@ class ScenarioScaffold(BaseModel):
             if clock_beat is None or not clock_beat.keeper_confirmation_required:
                 raise ValueError("scenario pressure clock requires a Keeper-confirmed resolution beat")
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
+        authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
         for conclusion in self.conclusions:
             if conclusion.required_clock_outcome is not None and self.pressure_clock is None:
                 raise ValueError("scenario conclusion clock outcome requires a pressure clock")
@@ -3750,6 +3775,8 @@ class ScenarioScaffold(BaseModel):
                     raise ValueError(
                         f"scenario conclusion {conclusion.conclusion_id} references unknown beat {beat_id}"
                     )
+            if any(not set(route).issubset(authored_outcome_ids) for route in conclusion.alternative_keeper_outcome_routes):
+                raise ValueError("结局的替代结果路径只能引用已定义的 Keeper 重大结果。")
             for clue_id in conclusion.required_discovered_clue_ids:
                 if clue_id not in clue_id_set:
                     raise ValueError(
@@ -3839,6 +3866,9 @@ class ScenarioResolutionRecord(BaseModel):
     keeper_note: str | None = Field(default=None, min_length=1, max_length=1200)
     eligibility_met: bool
     eligibility_blockers: list[str] = Field(default_factory=list)
+    satisfied_outcome_route_numbers: list[Annotated[int, Field(ge=1, le=MAX_ENDING_OUTCOME_ROUTES, strict=True)]] = Field(
+        default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value,
+    )
     override_reason: str | None = Field(default=None, min_length=5, max_length=600)
     resolved_by_operator_id: str = Field(min_length=1, max_length=80)
     resolved_at: datetime = Field(default_factory=utc_now)
@@ -3849,6 +3879,8 @@ class ScenarioResolutionRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_resolution_override(self) -> "ScenarioResolutionRecord":
+        if self.satisfied_outcome_route_numbers != sorted(set(self.satisfied_outcome_route_numbers)):
+            raise ValueError("confirmed outcome route numbers must be unique and in authored order")
         if not self.eligibility_met and self.override_reason is None:
             raise ValueError(
                 "ineligible scenario resolution requires an explicit override reason"

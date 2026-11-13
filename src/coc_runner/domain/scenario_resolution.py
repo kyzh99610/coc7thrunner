@@ -41,6 +41,8 @@ class ScenarioConclusionAssessment:
     missing_keeper_confirmed_beat_ids: tuple[str, ...] = ()
     clock_outcome_allowed: bool = True
     missing_narrated_timed_plot_ids: tuple[str, ...] = ()
+    missing_alternative_outcome_routes: tuple[tuple[str, ...], ...] = ()
+    satisfied_outcome_route_numbers: tuple[int, ...] = ()
 
 
 def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
@@ -112,6 +114,13 @@ def assess_scenario_conclusion(
         or session.current_scene.scene_id in conclusion.required_current_scene_ids
     )
     confirmed_ids = keeper_confirmed_beat_ids(session)
+    ready_outcomes = completed_beat_ids & confirmed_ids
+    route_deficits = tuple(
+        tuple(beat_id for beat_id in route if beat_id not in ready_outcomes)
+        for route in conclusion.alternative_keeper_outcome_routes
+    )
+    satisfied_routes = tuple(i for i, deficit in enumerate(route_deficits, 1) if not deficit)
+    missing_routes = route_deficits if not satisfied_routes else ()
     relevant_ids = completed_beat_ids | set(conclusion.required_completed_beat_ids)
     missing_confirmation_ids = tuple(
         beat.beat_id
@@ -125,6 +134,7 @@ def assess_scenario_conclusion(
     confirmed_events = keeper_narrated_timed_plot_ids(session) if required_events else set()
     missing_events = tuple(plan_id for plan_id in required_events if plan_id not in confirmed_events)
     blocker_codes = (
+        *(("no_confirmed_outcome_route",) if missing_routes else ()),
         *((f"scenario_clock_outcome:{conclusion.required_clock_outcome}",) if not clock_allowed else ()),
         *(f"missing_completed_beat:{beat_id}" for beat_id in missing_beat_ids),
         *(f"missing_keeper_beat_outcome:{beat_id}" for beat_id in missing_confirmation_ids),
@@ -146,6 +156,8 @@ def assess_scenario_conclusion(
         missing_keeper_confirmed_beat_ids=missing_confirmation_ids,
         clock_outcome_allowed=clock_allowed,
         missing_narrated_timed_plot_ids=missing_events,
+        missing_alternative_outcome_routes=missing_routes,
+        satisfied_outcome_route_numbers=satisfied_routes,
     )
 
 

@@ -7,7 +7,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
 )
 
 
@@ -31,7 +31,7 @@ ROW_FIELDS = {
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note"),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes"),
     "result": ("title", "scene", "keeper_note", "reporter_npc"),
-    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes"),
+    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -45,6 +45,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5,
                     "required_timed_events": MAX_TIMED_EVENT_REFERENCES_TEXT,
                     "required_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
+                    "alternative_outcome_routes": MAX_ENDING_OUTCOME_ROUTES_TEXT,
                     "npc": 2, "reporter_npc": 2, "expected_origin_scene": 2, "target_scene": 2, "game_day": 4,
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4}

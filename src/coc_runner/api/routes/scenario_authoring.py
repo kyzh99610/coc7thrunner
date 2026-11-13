@@ -38,7 +38,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 
@@ -60,6 +60,7 @@ LABELS = {
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
     "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
+    "alternative_outcome_routes": "替代结果路径（可选，任意一条做完即可）",
     "scene": "实际结果发生的场景",
     "entry_policy": "何时可安排前往（不会自动移动或公开地点）",
     "initial_scene": "初始驻留地点（仅安排位置，不介绍给调查员）",
@@ -215,6 +216,16 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                             references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
                     except ValueError as exc:
                         raise ValueError(f"结局 {number} 的必要{label}请填写数字序号。") from exc
+                routes = row["alternative_outcome_routes"].replace("；", ";").replace("，", ",").replace("、", ",")
+                if len(routes) > MAX_ENDING_OUTCOME_ROUTES_TEXT:
+                    raise ValueError(f"结局 {number} 的替代结果路径过长。")
+                try:
+                    row["alternative_outcome_routes"] = [
+                        [int(part.strip()) for part in route.split(",")]
+                        for route in routes.split(";")
+                    ] if routes.strip() else []
+                except ValueError as exc:
+                    raise ValueError(f"结局 {number} 的替代结果路径请填数字，如 2,3；4。") from exc
             if kind == "npc":
                 row = {field: value for field, value in row.items() if field not in NPC_COMBAT_FIELDS}
                 row["combat_profile"] = profile
@@ -239,6 +250,9 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
                 value = getattr(row, field)
+                if field == "alternative_outcome_routes":
+                    values[f"{kind}_{row.key}_{field}"] = ";".join(",".join(map(str, route)) for route in value)
+                    continue
                 values[f"{kind}_{row.key}_{field}"] = ("table" if kind == "timed" and field == "scene" and value is None else
                     "" if value is None else
                     str(value).lower() if isinstance(value, bool) else
@@ -332,6 +346,10 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
            if ending.required_narrated_timed_plot_ids else '')
         + (f'<p>必要重大结果（须由 Keeper 确认）：{escape("、".join(outcome_titles[ref] for ref in ending.required_completed_beat_ids))}</p>'
            if ending.required_completed_beat_ids else '')
+        + ('<p>另需完成下列任意一条路径；每条内的结果都须确认：</p><ol>' + ''.join(
+            '<li>' + escape(" ＋ ".join(outcome_titles[ref] for ref in route)) + '</li>'
+            for route in ending.alternative_keeper_outcome_routes
+        ) + '</ol>' if ending.alternative_keeper_outcome_routes else '')
         + f'<p>后续：{escape(ending.public_follow_up_hook or "无")}</p>'
         + ''.join(f'<p>仅 Keeper：{escape(note)}</p>' for note in ending.keeper_notes) + '</article>' for ending in scenario.conclusions) + '</section>')
     return '<div class="card-list">' + ''.join(pieces) + '</div>'
@@ -427,6 +445,10 @@ def render_editor(
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
                                     '知道做法、骰出成功或时间到了，都不能代替 Keeper 确认实际结果。</p>')
+                elif item == "alternative_outcome_routes":
+                    controls.append(field(name, LABELS[item], limit=MAX_ENDING_OUTCOME_ROUTES_TEXT)
+                                    + '<p class="helper">例如 2,3；4 表示确认 2 和 3，或者单独确认 4。'
+                                    '可写 2–4 条路径。每条都需另满足上面的共同线索、固定事件和重大结果。</p>')
                 else:
                     limit = {"name": 80, "title": 120, "role": 200, "objective": 400,
                              "primary_method": 400, "alternate_method": 400, "motive": 600, "boundary": 600,
