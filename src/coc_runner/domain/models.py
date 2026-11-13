@@ -4673,6 +4673,9 @@ class PlayerActionRequest(BaseModel):
     archived_clue_key: str | None = Field(
         default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
     )
+    travel_destination_scene_id: str | None = Field(
+        default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda value: value is None,
+    )
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "free_text_action"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None

@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TypedDict
+
+from pydantic import ConfigDict, Field
+
+from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
+from coc_runner.domain.investigator_activity import active_action_block_reason
+from coc_runner.domain.investigator_location import investigator_movement_blocker, investigator_scene
+from coc_runner.domain.models import KeeperLiveControlRequest, ScenarioScene, SessionState, SessionStatus, VisibilityScope
+from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
+
+
+TRAVEL_REQUEST_KEY = "travel_request"
+
+
+class KeeperTravelConfirmationRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=1, max_length=200)
+    confirmed: bool = Field(strict=True)
+
+
+class TravelRequestReference(TypedDict):
+    destination_scene_id: str
+    destination_title: str
+
+
+def known_travel_destination(session: SessionState, actor_id: str, scene_id: str) -> ScenarioScene | None:
+    # A privately framed location still needs the manual Keeper movement workflow.
+    target = next((scene for scene in session.scenario.scenes if scene.scene_id == scene_id), None)
+    if (target is None or target.visibility_scope != VisibilityScope.PUBLIC
+            or not is_scene_known_to_investigator(target, actor_id)
+            or investigator_scene(session, actor_id).scene_id == scene_id):
+        return None
+    return target
+
+
+def travel_request_reference(session: SessionState, actor_id: str, scene_id: str) -> TravelRequestReference:
+    target = known_travel_destination(session, actor_id, scene_id)
+    if target is None:
+        raise ValueError("只能选择自己已知、且与当前不同的普通地点；行动尚未提交。")
+    return {"destination_scene_id": target.scene_id, "destination_title": target.title}
+
+
+def recorded_travel_request(structured_action: Mapping[str, object]) -> TravelRequestReference | None:
+    data = structured_action.get(TRAVEL_REQUEST_KEY)
+    if not isinstance(data, dict):
+        return None
+    scene_id = data.get("destination_scene_id")
+    title = data.get("destination_title")
+    if not isinstance(scene_id, str) or not scene_id or not isinstance(title, str) or not title:
+        return None
+    return {"destination_scene_id": scene_id, "destination_title": title}
+
+
+def can_use_direct_travel_confirmation(session: SessionState, actor_id: str, scene_id: str) -> bool:
+    if session.status != SessionStatus.ACTIVE or active_action_block_reason(session, actor_id):
+        return False
+    target = known_travel_destination(session, actor_id, scene_id)
+    if target is None or investigator_movement_blocker(session, actor_ids=(actor_id,), target_scene_id=scene_id):
+        return False
+    gate = session.canonical_state.scene_gate_runtime.get(scene_id) if session.canonical_state else None
+    return (gate.status in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}
+            if gate is not None else target.revealed)

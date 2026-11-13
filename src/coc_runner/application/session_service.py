@@ -53,6 +53,10 @@ from coc_runner.domain.scene_knowledge import (
     KeeperSceneIntroductionRequest, extended_scene_knowledge, remember_scene_arrival,
     scene_disclosure_recipients, plan_shared_scene_introductions,
 )
+from coc_runner.domain.investigator_travel_request import (
+    TRAVEL_REQUEST_KEY, KeeperTravelConfirmationRequest, can_use_direct_travel_confirmation,
+    recorded_travel_request, travel_request_reference,
+)
 from coc_runner.application.scene_knowledge import append_scene_introduction, introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
@@ -4172,6 +4176,8 @@ class SessionService:
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
             if "archived_clue_reference" in request.structured_action:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
+            if TRAVEL_REQUEST_KEY in request.structured_action:
+                raise ValueError("目的地引用由存档生成，不能由请求改写。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -4190,6 +4196,23 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            if request.travel_destination_scene_id is not None:
+                if (participant.kind != ParticipantKind.HUMAN or session.status != SessionStatus.ACTIVE
+                        or request.expected_state_version is None or not request.action_text.strip()):
+                    raise ValueError("请在进行中的会话里用调查员身份选择目的地并说明行动。")
+                require_active_investigator_action(session, request.actor_id)
+                if (request.structured_action != {"type": "free_text_action"} or request.effects is not None
+                        or request.npc_conversation_record_id is not None or request.clue_id is not None
+                        or request.archived_clue_key is not None):
+                    raise ValueError("请求前往地点不能同时附带线索引用或状态修改。")
+                if any(action.actor_id == request.actor_id for action in inspect_player_turn(session).source_actions):
+                    raise ConflictError("这名调查员已有待裁定声明；请先处理或撤回。")
+                reference = travel_request_reference(session, request.actor_id, request.travel_destination_scene_id)
+                visible_to = [request.actor_id]
+                request = request.model_copy(update={
+                    "visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "visible_to": visible_to,
+                    "structured_action": {"type": "free_text_action", TRAVEL_REQUEST_KEY: reference},
+                })
             if (request.npc_conversation_record_id is not None or request.clue_id is not None
                     or request.archived_clue_key is not None):
                 if session.status != SessionStatus.ACTIVE or not request.action_text.strip():
@@ -4315,13 +4338,17 @@ class SessionService:
                 language_preference=effective_language,
                 created_at=current_time,
             )
-            authoritative_event = self._apply_authoritative_action(
-                session=session,
-                authoritative_action=authoritative_action,
-                event_type=EventType.PLAYER_ACTION,
-                language=effective_language,
-                current_time=current_time,
-            )
+            if request.travel_destination_scene_id is not None:
+                # A travel request records a player's intent, not a result that can trigger progress.
+                authoritative_event = self._append_authoritative_fact(
+                    session=session, authoritative_action=authoritative_action,
+                    event_type=EventType.PLAYER_ACTION, current_time=current_time,
+                )
+            else:
+                authoritative_event = self._apply_authoritative_action(
+                    session=session, authoritative_action=authoritative_action,
+                    event_type=EventType.PLAYER_ACTION, language=effective_language, current_time=current_time,
+                )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -20282,6 +20309,29 @@ class SessionService:
     ) -> SessionEvent:
         return introduce_keeper_scene(self, session_id, scene_id, request)
 
+    def confirm_investigator_travel_request(
+        self, session_id: str, request: KeeperTravelConfirmationRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if not request.confirmed:
+            raise ValueError("请先确认已裁定这名调查员的前往请求。")
+        source = next((action for action in inspect_player_turn(session).source_actions
+                       if action.action_id == request.source_player_action_id), None)
+        reference = recorded_travel_request(source.structured_action) if source else None
+        if source is None or reference is None:
+            raise ConflictError("原前往请求已结清、撤回或不存在，请刷新核对。")
+        destination = reference["destination_scene_id"]
+        if not can_use_direct_travel_confirmation(session, source.actor_id, destination):
+            raise ConflictError("当前位置或调查员状态已变化，不能按原请求直接抵达，请先核对。")
+        return self.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
+            operator_id=request.operator_id, expected_state_version=request.expected_state_version,
+            actor_ids=[source.actor_id], target_scene_id=destination,
+            source_player_action_ids=[source.action_id], reason=request.reason, transition_confirmed=True,
+        ))
+
     def move_keeper_investigators(
         self,
         session_id: str,
@@ -20305,6 +20355,12 @@ class SessionService:
         )
         pending = self._validate_investigator_movement_sources(session, request)
         selected_sources = set(request.source_player_action_ids)
+        if any(
+            (travel := recorded_travel_request(pending[source].structured_action)) is not None
+            and travel["destination_scene_id"] != request.target_scene_id
+            for source in selected_sources
+        ):
+            raise ValueError("移动目的地与调查员的请求不一致。请先裁定原请求，再处理改道。")
         locations = plan_investigator_locations(
             session, actor_ids=tuple(request.actor_ids), target_scene_id=request.target_scene_id,
             visible_title=request.public_title, visible_summary=request.public_summary,

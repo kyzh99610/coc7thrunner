@@ -104,6 +104,12 @@ from coc_runner.api.web_san_int import render_investigator_san_int, render_keepe
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, player_declaration_audience, investigator_movement_blocker,
 )
+from coc_runner.domain.investigator_travel_request import (
+    TRAVEL_REQUEST_KEY, KeeperTravelConfirmationRequest, recorded_travel_request,
+)
+from coc_runner.api.web_investigator_travel_request import (
+    render_keeper_travel_requests, render_pending_travel_reference, render_travel_request_selector,
+)
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.api.web_ordinary_check_feedback import ordinary_check_failure_detail
@@ -1601,6 +1607,7 @@ def _player_turn_status_payload(
                 **npc_conversation_reference_payload(action.structured_action),
                 **clue_reference_payload(action.structured_action),
                 **archived_clue_reference_payload(action.structured_action),
+                **({TRAVEL_REQUEST_KEY: travel} if (travel := recorded_travel_request(action.structured_action)) else {}),
             }
             for action in visible_actions
         ],
@@ -14520,6 +14527,7 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) 
         <p>只移动勾选的人，不移动留守调查员，也不切换主持人的全桌场景。结果说明只给移动者；锁定地点仍需明确 override。</p>
         <p class="helper">移动者的待办声明需先裁定，或明确勾选随本次移动收束，不能留到新地点套用旧检定。</p>
         <p class="helper">另一地点发生战斗或追逐时，无关分组仍可继续移动，不改变冲突顺序或主持焦点。涉及冲突地点或参与者，仍须专用加入 / 撤离流程；未结算伤害的调查员不能移动。</p>
+        {render_keeper_travel_requests(session, snapshot.get("player_turn_status") or {})}
         <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigator-movement">
           <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
@@ -25376,6 +25384,7 @@ def _pending_player_action_displays(
             "actor_id": action.get("actor_id"),
             "text": action.get("text"),
             "structured_payload": {"authoritative_action_id": action.get("action_id")},
+            TRAVEL_REQUEST_KEY: action.get(TRAVEL_REQUEST_KEY),
         }
         for action in (view.get("player_turn_status") or {}).get("pending_actions") or []
         if isinstance(action, dict)
@@ -25525,6 +25534,8 @@ def _render_investigator_free_action_form(
     case_history: list[dict[str, Any]] | None = None,
     archived_clue_key: str | None = None,
     private_action: bool = False,
+    known_travel_scenes: list[dict[str, Any]] | None = None,
+    current_scene_id: str = "",
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
         return (
@@ -25556,6 +25567,7 @@ def _render_investigator_free_action_form(
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
           <textarea id="investigator-action-text" name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
         </label>
+        {render_travel_request_selector(known_travel_scenes or [], current_scene_id=current_scene_id)}
         {render_npc_conversation_action_selector(npc_conversations or [])}
         {render_clue_action_selector(clues or [])}
         {render_archived_clue_selector(case_history or [], archive_href=investigator_href(session_id, viewer_id) + '/case-history', selected_key=archived_clue_key)}
@@ -25754,6 +25766,7 @@ def _render_investigator_turn_status(
             <p class="eyebrow">本轮状态</p>
             <h3>行动已提交，等待 Keeper</h3>
             <p>{escape(_excerpt(own_current_action.get('text'), limit=220))}</p>
+            {render_pending_travel_reference(own_current_action)}
             {own_rule_check_copy}
             <p class="helper">其他调查员仍可各自声明一次；Keeper 可在当前行动到齐或有人暂不行动时收束本轮。</p>
           </article>
@@ -25808,6 +25821,7 @@ def _render_investigator_turn_status(
             <p class="eyebrow">本轮状态</p>
             <h3>{escape(heading)}</h3>
             <p>{escape(_excerpt(own_current_action.get('text'), limit=220))}</p>
+            {render_pending_travel_reference(own_current_action)}
             {own_rule_check_copy}
             <p class="helper">{escape(helper)}</p>
           </article>
@@ -26534,6 +26548,8 @@ def _render_investigator_workspace_page(
                     case_history=own_character_state.get("case_memory_history") or [],
                     archived_clue_key=archived_clue_key,
                     private_action=action_draft_private,
+                    known_travel_scenes=(view.get("scenario") or {}).get("scenes") or [],
+                    current_scene_id=str((view.get("current_scene") or {}).get("scene_id") or ""),
                 )}
               </article>
               <div class="surface-grid">
@@ -32266,9 +32282,14 @@ async def web_app_investigator_action(
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
     archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
+    travel_destination_scene_id = _normalize_form_text(form.get("travel_destination_scene_id")) or None
     private_choice = form.get("private_action")
     demo_session = False
     try:
+        if travel_destination_scene_id is not None:
+            access = request.app.state.session_role_access
+            if access.is_protected(session_id) and session_role_from_request(request, access, session_id) != viewer_id:
+                raise PermissionError("前往请求只能由调查员本人提交；Keeper 请使用主持台的人工移动。")
         session, _, _, _ = service.get_keeper_workspace(session_id)
         demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
         expected_state_version = _guard_player_turn_action_write(
@@ -32291,6 +32312,7 @@ async def web_app_investigator_action(
                 npc_conversation_record_id=conversation_record_id,
                 clue_id=clue_id,
                 archived_clue_key=archived_clue_key,
+                travel_destination_scene_id=travel_destination_scene_id,
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
             ),
         )
@@ -32305,14 +32327,14 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and conversation_record_id is None and clue_id is None and archived_clue_key is None and form.get("keep_action_draft") != "true" and private_choice is None:
+        if demo_session and travel_destination_scene_id is None and conversation_record_id is None and clue_id is None and archived_clue_key is None and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
                 fragment="investigator-free-action",
             )
         detail = extract_error_detail(exc)
-        if demo_session and conversation_record_id is None and clue_id is None and archived_clue_key is None:
+        if demo_session and travel_destination_scene_id is None and conversation_record_id is None and clue_id is None and archived_clue_key is None:
             code = _demo_loop_error_code(exc)
             _, friendly_detail = _demo_loop_feedback(None, code)
             detail = friendly_detail or detail
@@ -35507,6 +35529,35 @@ async def web_app_keeper_scene_introduction(
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-scene-introduced",
             fragment="keeper-scene-introductions",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/travel-request/confirm", response_class=HTMLResponse)
+async def web_app_keeper_confirm_travel_request(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        if set(form) - {"operator_id", "expected_state_version", "source_player_action_id", "reason", "transition_confirmed"}:
+            raise ValueError("按原请求抵达时不能另外指定调查员、目的地或其他变更。")
+        service.confirm_investigator_travel_request(session_id, KeeperTravelConfirmationRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            source_player_action_id=_normalize_form_text(form.get("source_player_action_id")) or "",
+            reason=_normalize_form_text(form.get("reason")) or "",
+            confirmed=form.get("transition_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-investigators-moved",
+            fragment="keeper-split-movement",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
