@@ -32274,6 +32274,7 @@ def web_app_investigator_recap(
     viewer_id: str,
     page: int = Query(default=1, ge=1, le=999999),
     q: str = Query(default="", max_length=120),
+    clue_q: str = Query(default="", max_length=120),
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     try:
@@ -32305,10 +32306,12 @@ def web_app_investigator_recap(
         + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
-        + render_investigator_clues(clues)
+        + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
+                                    history_query=q, history_page=page)
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
         + _render_investigator_known_npcs({**view, "npc_conversation_share_targets": []})
-        + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page, query=q)
+        + render_investigator_history(session_id=session_id, viewer_id=viewer_id, view=view, page=page,
+                                      query=q, clue_query=clue_q.strip())
         + render_record_downloads(session_id, actor_id=viewer_id)
     )
     response = render_web_app_shell(

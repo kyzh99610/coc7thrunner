@@ -94,7 +94,7 @@ def render_investigator_session_card(entry: dict[str, str]) -> str:
 
 
 def render_investigator_history(
-    *, session_id: str, viewer_id: str, view: dict[str, Any], page: int, query: str = "",
+    *, session_id: str, viewer_id: str, view: dict[str, Any], page: int, query: str = "", clue_query: str = "",
 ) -> str:
     query = query.strip()
     needle = query.casefold()
@@ -127,13 +127,19 @@ def render_investigator_history(
         message = "没有找到匹配的可见记录；可换个关键词，或清空搜索查看全部历史。" if query else "还没有可见记录；等待开场或主持人裁定。"
         cards = f'<p class="empty" role="status">{message}</p>'
     recap = investigator_href(session_id, viewer_id) + "/recap"
+    clue_filter = {"clue_q": clue_query} if clue_query else {}
+    cleared_history = recap + ("?" + urlencode(clue_filter) if clue_filter else "")
+    clue_filter_input = (
+        f'<input type="hidden" name="clue_q" value="{escape(clue_query, quote=True)}">'
+        if clue_query else ""
+    )
     clear = (
-        f'<a class="button-link ghost" href="{escape(recap, quote=True)}#investigator-recap-history">清空搜索，查看全部</a>'
+        f'<a class="button-link ghost" href="{escape(cleared_history, quote=True)}#investigator-recap-history">清空历史搜索</a>'
         if query else ""
     )
     links = "".join(
         '<a class="button-link ghost" href="'
-        + escape(recap + "?" + urlencode({"page": number, **({"q": query} if query else {})}), quote=True)
+        + escape(recap + "?" + urlencode({"page": number, **({"q": query} if query else {}), **clue_filter}), quote=True)
         + f'#investigator-recap-history">{label}</a>'
         for label, number, available in (
             ("较新的记录", selected_page - 1, selected_page > 1),
@@ -146,6 +152,7 @@ def render_investigator_history(
           <p>行动声明和骰点是已记录的尝试，不等同成功；以主持人确认的结果为准。未批准草稿不会进入此回顾。</p>
         </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(events)} 条{"匹配记录" if query else ""}</span></div>
         <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索我的可见历史">
+          {clue_filter_input}
           <label for="investigator-history-query">查找旧发言或裁定</label>
           <p class="helper" id="investigator-history-search-help">按正文及提交时引用的线索搜索本局所有可见历史，而不只当前页；不会搜索未获知信息或未审草稿。</p>
           <input id="investigator-history-query" name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
@@ -157,17 +164,49 @@ def render_investigator_history(
     """
 
 
-def render_investigator_clues(clues: list[dict[str, Any]]) -> str:
+def render_investigator_clues(
+    clues: list[dict[str, Any]], *, recap_href: str, query: str = "", history_query: str = "", history_page: int = 1,
+) -> str:
+    """Search only the clue projection already granted to this investigator."""
+    query = query.strip()
+    needle = query.casefold()
+    matches = [clue for clue in clues if any(
+        needle in str(clue.get(field) or "").casefold() for field in ("title", "text")
+    )]
     cards = "".join(
-        '<details class="list-card"><summary>'
+        f'<details class="list-card"{" open" if len(matches) == 1 and query else ""}><summary>'
         f'{escape(str(clue.get("title") or "已知线索"))}</summary>'
         f'<p class="helper">{CLUE_STATUS_LABELS.get(clue.get("status"), "已知材料，内容仍可核对")}</p>'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(clue.get("text") or ""))}</p>'
         '</details>'
-        for clue in clues
-    ) or '<p class="empty">目前还没有获知线索。</p>'
+        for clue in matches
+    )
+    if not cards:
+        message = "没有匹配的已知线索。可换个关键词，或清空线索搜索。" if query else "目前还没有获知线索。"
+        cards = f'<p class="empty" role="status">{message}</p>'
+    history_filters: dict[str, str | int] = {}
+    if history_query:
+        history_filters["q"] = history_query
+    if history_page > 1:
+        history_filters["page"] = history_page
+    hidden_history = "".join(
+        f'<input type="hidden" name="{key}" value="{escape(str(value), quote=True)}">'
+        for key, value in history_filters.items()
+    )
+    cleared_clues = recap_href + ("?" + urlencode(history_filters) if history_filters else "")
+    clear = (
+        f'<a class="button-link ghost" href="{escape(cleared_clues, quote=True)}#investigator-recap-clues">清空线索搜索</a>'
+        if query else ""
+    )
     return (
         '<section id="investigator-recap-clues" class="surface"><h2>我已知的线索</h2>'
         '<p>包含已公开和明确分享给你的线索；个人获知不代表全队已经知道。展开可阅读完整正文。</p>'
+        f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
+        ' role="search" aria-label="搜索我的已知线索">'
+        f'{hidden_history}<label for="investigator-clue-query">按线索标题或正文查找</label>'
+        f'<input id="investigator-clue-query" name="clue_q" type="search" maxlength="120" value="{escape(query, quote=True)}"'
+        ' placeholder="例如：潮汐记录、信封、目击者">'
+        f'<div class="toolbar"><button class="button-button" type="submit">查找线索</button>{clear}</div></form>'
+        f'<p class="helper" role="status">{"找到 " if query else "已获知 "}{len(matches)} 条线索。</p>'
         f'<div class="card-list">{cards}</div></section>'
     )

@@ -143,7 +143,8 @@ def test_recap_has_complete_known_clues_and_scoped_history_without_drafts(role_c
     assert "未发现的公开证据" not in combined
     assert "第 1 / 3 页" in pages[0].text and "较早的记录" in pages[0].text
     assert "第 3 / 3 页" in pages[2].text and "较新的记录" in pages[2].text
-    assert all(page.text.count('<form method="get"') == 1 for page in pages)
+    assert all(page.text.count('<form method="get"') == 2 for page in pages)
+    assert all('aria-label="搜索我的已知线索"' in page.text for page in pages)
     assert all('<button class="button-button" type="submit">查找记录</button>' in page.text for page in pages)
     assert '<form method="post"' not in combined
     assert "行动声明和骰点是已记录的尝试，不等同成功" in combined
@@ -260,6 +261,84 @@ def _history(html: str) -> str:
     return html.split('<section id="investigator-recap-history"', 1)[1].split('</section>', 1)[0]
 
 
+def _clues(html: str) -> str:
+    return html.split('<section id="investigator-recap-clues"', 1)[1].split("</section>", 1)[0]
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_current_clue_search_only_counts_owned_or_public_material(role_clients, index: int) -> None:
+    keeper, players, _, _ = role_clients
+    player = players[index]
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-{index + 1}/recap"
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    exact = player.get(recap, params={"clue_q": "  第8条证据的完整原文  "})
+    section = _clues(exact.text)
+    assert exact.status_code == 200 and "找到 1 条线索" in section
+    assert '<details class="list-card" open><summary>公开线索8' in section
+    assert "第8条证据的完整原文。" * 20 in section and "公开线索7" not in section
+    own = player.get(recap, params={"clue_q": f"只能告知调查员{index + 1}的证据内容"})
+    assert f"<summary>调查员{index + 1}专属证据" in _clues(own.text)
+    for term in (SECRET, "未发现的公开证据", "没有这条线索",
+                 *(f"调查员{j}专属证据" for j in range(1, 5) if j != index + 1)):
+        other = player.get(recap, params={"clue_q": term})
+        assert other.status_code == 200
+        section = _clues(other.text)
+        assert "找到 0 条线索" in section and "<details" not in section
+        assert "没有匹配的已知线索" in section and detail_not_rendered(other.text, term)
+        assert other.headers["cache-control"] == "no-store"
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def detail_not_rendered(html: str, term: str) -> bool:
+    # Reflected search values are user input, not a disclosed result.
+    return all(f">{term}<" not in area for area in (_clues(html), _history(html)))
+
+
+def test_clue_and_history_search_keep_each_others_filters_and_clear_independently(role_clients) -> None:
+    keeper, players, _, _ = role_clients
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
+    page = players[0].get(recap, params={"q": "公开历史", "clue_q": "完整原文", "page": "2"})
+    clues, history = _clues(page.text), _history(page.text)
+    assert "找到 9 条线索" in clues and "第 2 / 3 页 · 45 条匹配记录" in history
+    assert 'name="q" value="公开历史"' in clues and 'name="page" value="2"' in clues
+    assert 'name="clue_q" value="完整原文"' in history
+    forward = next(link for link in _links(history) if parse_qs(urlsplit(link).query).get("page") == ["3"])
+    assert parse_qs(urlsplit(forward).query) == {"q": ["公开历史"], "page": ["3"], "clue_q": ["完整原文"]}
+    clear_clue, = _links(clues)
+    assert parse_qs(urlsplit(clear_clue).query) == {"q": ["公开历史"], "page": ["2"]}
+    clear_history = next(link for link in _links(history) if not parse_qs(urlsplit(link).query).get("page"))
+    both = players[0].get(clear_history)
+    assert "找到 9 条线索" in _clues(both.text) and "第 1 / 3 页 · 47 条" in _history(both.text)
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def test_clue_search_does_not_build_keeper_data_and_renders_queries_literally(role_clients, monkeypatch) -> None:
+    keeper, players, _, _ = role_clients
+    service = keeper.app.state.session_service
+    session = service.repository.get(SESSION_ID)
+    version = session.state_version
+    query = 'Café + A&B <img src="https://external.invalid/x">'
+    session.scenario.clues[0].text = query + "\nB2"
+    session.state_version += 1
+    service.repository.save(session, reason="test_clue_body_search", expected_version=version)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("clue search cannot inspect private keeper data or send prompts")
+
+    monkeypatch.setattr(service, "get_keeper_workspace", forbidden)
+    monkeypatch.setattr(keeper.app.state.local_llm_service, "generate_assistant", forbidden)
+    recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
+    found = players[0].get(recap, params={"clue_q": query.casefold()})
+    assert found.status_code == 200
+    assert "找到 1 条线索" in _clues(found.text)
+    assert "Café + A&amp;B &lt;img" in _clues(found.text) and "\nB2" in _clues(found.text)
+    assert '<img src="https://external.invalid/x">' not in found.text
+    assert players[0].get(recap, params={"clue_q": "a" * 121}).status_code == 422
+
+
 def test_search_finds_older_history_across_all_pages_and_keeps_query_when_paging(role_clients) -> None:
     keeper, players, _, _ = role_clients
     recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
@@ -270,7 +349,7 @@ def test_search_finds_older_history_across_all_pages_and_keeps_query_when_paging
     assert _history(exact.text).count('<article') == 1
     assert "公开历史00</p>" in exact.text
     assert 'value="公开历史00"' in exact.text
-    assert "清空搜索，查看全部" in exact.text
+    assert "清空历史搜索" in exact.text
     page = players[0].get(recap, params={"q": "公开历史"})
     seen: list[str] = []
     for index in range(3):
