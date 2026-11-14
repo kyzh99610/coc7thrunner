@@ -106,10 +106,10 @@ from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, player_declaration_audience, investigator_movement_blocker,
 )
 from coc_runner.domain.investigator_travel_request import (
-    TRAVEL_REQUEST_KEY, KeeperTravelConfirmationRequest, recorded_travel_request,
+    TRAVEL_REQUEST_KEY, KeeperGroupTravelConfirmationRequest, KeeperTravelConfirmationRequest, recorded_travel_request,
 )
 from coc_runner.api.web_investigator_travel_request import (
-    render_keeper_travel_requests, render_pending_travel_reference, render_travel_request_selector,
+    read_group_travel_form, render_keeper_travel_requests, render_pending_travel_reference, render_travel_request_selector,
 )
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
@@ -35614,6 +35614,37 @@ async def web_app_keeper_confirm_travel_request(
             source_player_action_id=_normalize_form_text(form.get("source_player_action_id")) or "",
             reason=_normalize_form_text(form.get("reason")) or "",
             confirmed=form.get("transition_confirmed") == "true",
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-investigators-moved",
+            fragment="keeper-split-movement",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/travel-request/confirm-group", response_class=HTMLResponse)
+async def web_app_keeper_confirm_group_travel_request(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    try:
+        form = await read_group_travel_form(request)
+        allowed = {"operator_id", "expected_state_version", "reason", "group_travel_confirmed"}
+        sources = _selected_player_turn_resolution_source_ids(form)
+        if set(form) - allowed - {PLAYER_TURN_RESOLUTION_FIELD_PREFIX + item for item in sources}:
+            raise ValueError("合并前往请求时不能另外指定调查员、目的地或其他变更。")
+        service.confirm_investigator_group_travel_request(session_id, KeeperGroupTravelConfirmationRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            source_player_action_ids=sources,
+            reason=_normalize_form_text(form.get("reason")) or "",
+            confirmed=form.get("group_travel_confirmed") == "true",
         ))
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-investigators-moved",

@@ -392,6 +392,7 @@ def _sanitize_rules_grounding_payload_for_investigator(
 
 def _sanitize_event_for_investigator(
     event: SessionEvent,
+    viewer_id: str | None,
 ) -> SessionEvent:
     sanitized_event = event.model_copy(deep=True)
     reference = clue_reference_payload(sanitized_event.structured_payload)
@@ -404,6 +405,19 @@ def _sanitize_event_for_investigator(
         sanitized_event.structured_payload.pop("keeper_note", None)
     sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
     sanitized_event.structured_payload.pop(PLAYER_DECLARATION_ROLE_PROOF, None)
+    if sanitized_event.structured_payload.get("control_type") == "investigator_scene_assignment":
+        payload = sanitized_event.structured_payload
+        source_ids = payload.pop("source_player_action_ids", None)
+        source_actors = payload.pop("source_actor_ids", None)
+        if (
+            viewer_id and isinstance(source_ids, list) and isinstance(source_actors, list)
+            and len(source_ids) == len(source_actors)
+        ):
+            own_sources = [source_id for source_id, actor_id in zip(source_ids, source_actors, strict=True)
+                           if actor_id == viewer_id and isinstance(source_id, str)]
+            if own_sources:
+                payload["source_player_action_ids"] = own_sources
+                payload["source_actor_ids"] = [viewer_id] * len(own_sources)
     if {KEEPER_CONFIRMED_BEAT_KEY, KEEPER_OUTCOME_REPORT_KEY} & sanitized_event.structured_payload.keys():
         for key in (
             *PRIVATE_BEAT_OUTCOME_KEYS,
@@ -592,7 +606,7 @@ def filter_session_for_viewer(
             )
         ]
     else:
-        visible_events = [_sanitize_event_for_investigator(event) for event in visible_events]
+        visible_events = [_sanitize_event_for_investigator(event, viewer_id) for event in visible_events]
         visible_draft_actions = []
         visible_reviewed_actions = []
         visible_authoritative_actions = [

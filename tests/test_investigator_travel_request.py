@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +11,8 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus, CanonicalSceneStatus
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.investigator_travel_request import TRAVEL_REQUEST_KEY
-from coc_runner.domain.models import SessionState, ViewerRole
+from coc_runner.domain.models import KeeperInvestigatorSceneRequest, SessionState, ViewerRole
+from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.main import create_app
 from tests.helpers import make_participant
 from tests.test_keeper_supervised_scene_transition import (
@@ -264,3 +267,194 @@ def test_failed_travel_preserves_private_text_without_reselecting_destination(cl
     assert 'name="private_action" value="true" checked' in response.text
     assert PRIVATE_VAULT_ID not in response.text
     assert state(client, initial.session_id) == initial
+
+
+def group_confirm(client: TestClient, pending: SessionState, sources: list[str], **fields: Any):
+    return client.post(f"/app/sessions/{pending.session_id}/keeper/travel-request/confirm-group", data={
+        "operator_id": pending.keeper_id, "expected_state_version": pending.state_version,
+        **{f"resolve_player_action__{source}": "true" for source in sources},
+        "group_travel_confirmed": "true", "reason": "同意从前厅一起抵达。",
+        **fields,
+    }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+
+
+def group_case(client: TestClient, *, split_origin: bool = False, split_destination: bool = False) -> SessionState:
+    service = client.app.state.session_service
+    if split_origin or split_destination:
+        from tests.test_investigator_known_places import INN, START, _start
+
+        sid = _start(client)
+        current = state(client, sid)
+        service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
+            operator_id=current.keeper_id, expected_state_version=current.state_version,
+            actor_ids=["investigator-2"], target_scene_id="scene.places.unrevealed" if split_origin else INN,
+            reason="确认另一位调查员先去不同地点。", transition_confirmed=True,
+            keeper_override_confirmed=split_origin,
+        ))
+        destinations = (INN, START if split_destination else INN, INN)
+    else:
+        initial = start(client)
+        sid = initial.session_id
+        service.introduce_keeper_scene(sid, PUBLIC_ARCHIVE_ID, KeeperSceneIntroductionRequest(
+            operator_id=initial.keeper_id, expected_state_version=initial.state_version,
+            actor_ids=["investigator-2", "investigator-3"], introduction_confirmed=True,
+        ))
+        destinations = (PUBLIC_ARCHIVE_ID,) * 3
+    for index, destination in enumerate(destinations, start=1):
+        actor = f"investigator-{index}"
+        result = choose(client, state(client, sid), actor=actor,
+                        travel_destination_scene_id=destination, action_text=f"私密请求正文 {actor}")
+        assert result.status_code == 303, result.text[:800]
+    return state(client, sid)
+
+
+def test_selected_same_route_investigators_travel_together_without_sharing_sources(client: TestClient) -> None:
+    pending = group_case(client)
+    sid = pending.session_id
+    actions = {action.actor_id: action for action in inspect_player_turn(pending).source_actions}
+    selected = ("investigator-1", "investigator-2")
+    source_ids = [actions[actor].action_id for actor in selected]
+    ui = client.get(f"/app/sessions/{sid}/keeper").text
+    assert "确认所选调查员一起抵达" in ui
+    for actor in (*selected, "investigator-3", "investigator-4"):
+        assert "confirm-group" not in client.get(f"/app/sessions/{sid}/investigator/{actor}").text
+    assert group_confirm(client, pending, source_ids, group_travel_confirmed="false").status_code == 400
+    assert group_confirm(client, pending, source_ids, target_scene_id=PRIVATE_VAULT_ID).status_code == 400
+    assert group_confirm(client, pending, source_ids[:1]).status_code == 400
+    assert state(client, sid) == pending
+    assert group_confirm(client, pending, source_ids).status_code == 303
+    done = state(client, sid)
+    assert done.state_version == pending.state_version + 1
+    assert done.timeline[-1].structured_payload["source_player_action_ids"] == source_ids
+    assert done.timeline[-1].visibility_scope.value == "shared_subset"
+    assert done.timeline[-1].visible_to == list(selected)
+    assert [item.actor_id for item in inspect_player_turn(done).source_actions] == ["investigator-3"]
+    assert group_confirm(client, pending, source_ids).status_code == 409
+    assert group_confirm(client, done, source_ids).status_code == 409
+    assert state(client, sid) == done
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
+        assert state(resumed, sid) == done
+        for actor in (*selected, "investigator-3", "investigator-4"):
+            projection = view(resumed, sid, actor)
+            assert ("同意从前厅一起抵达。" in projection) is (actor in selected)
+            for source_actor, item in actions.items():
+                assert (item.action_id in projection) is (source_actor == actor)
+                assert (f"私密请求正文 {source_actor}" in projection) is (source_actor == actor)
+            assert investigator_scene(done, actor).scene_id == (
+                PUBLIC_ARCHIVE_ID if actor in selected else PUBLIC_START_ID
+            )
+
+
+@pytest.mark.parametrize("mismatch", ["origin", "destination", "missing-authentication"])
+def test_group_travel_requires_matching_authenticated_intents_and_is_atomic(client: TestClient, mismatch: str) -> None:
+    pending = group_case(client, split_origin=mismatch == "origin", split_destination=mismatch == "destination")
+    if mismatch == "missing-authentication":
+        from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROOF
+        source = inspect_player_turn(pending).source_actions[1]
+        source.structured_action.pop(PLAYER_DECLARATION_ROLE_PROOF)
+        version = pending.state_version
+        pending.state_version += 1
+        client.app.state.session_service.repository.save(pending, expected_version=version, reason="legacy_test")
+    original = state(client, pending.session_id)
+    source_ids = [item.action_id for item in inspect_player_turn(original).source_actions[:2]]
+    assert group_confirm(client, original, source_ids).status_code == 409
+    assert state(client, pending.session_id) == original
+
+
+def test_player_cannot_confirm_group_and_withdrawal_keeps_everyone_in_place(client: TestClient) -> None:
+    pending = group_case(client)
+    sid = pending.session_id
+    first, second, _ = inspect_player_turn(pending).source_actions
+    with _network_client(client.app) as player:
+        join = f"/app/sessions/{sid}/join"
+        assert player.get(join).status_code == 200
+        code = client.app.state.session_role_access.code_for(sid, first.actor_id)
+        assert player.post(join, data={"code": code}, headers={"origin": LOCAL_ORIGIN},
+                           follow_redirects=False).status_code == 303
+        forbidden = group_confirm(player, pending, [first.action_id, second.action_id])
+        assert forbidden.status_code == 403
+        assert "私密请求正文 investigator-2" not in forbidden.text
+        assert state(client, sid) == pending
+        withdrawal = player.post(f"/app/sessions/{sid}/investigator/{first.actor_id}/action/withdraw", data={
+            "source_player_action_id": first.action_id, "expected_state_version": pending.state_version,
+            "reason": "我决定留在前厅。", "withdrawal_confirmed": "true",
+        }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert withdrawal.status_code == 303
+    withdrawn = state(client, sid)
+    assert group_confirm(client, withdrawn, [first.action_id, second.action_id]).status_code == 409
+    assert withdrawn.investigator_scenes == pending.investigator_scenes
+    assert state(client, sid) == withdrawn
+
+
+def test_concurrent_confirmations_record_one_shared_arrival(client: TestClient) -> None:
+    pending = group_case(client)
+    sources = [action.action_id for action in inspect_player_turn(pending).source_actions[:2]]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = sorted(pool.map(lambda _: group_confirm(client, pending, sources).status_code, range(2)))
+    assert codes == [303, 409]
+    done = state(client, pending.session_id)
+    assert done.state_version == pending.state_version + 1
+    arrivals = [event for event in done.timeline if event.structured_payload.get("control_type") == "investigator_scene_assignment"]
+    assert len(arrivals) == 1
+    assert arrivals[0].structured_payload["source_player_action_ids"] == sources
+
+
+def test_repeated_fields_do_not_override_group_confirmation(client: TestClient) -> None:
+    pending = group_case(client)
+    sid = pending.session_id
+    ids = [action.action_id for action in inspect_player_turn(pending).source_actions[:2]]
+    post = client.post(f"/app/sessions/{sid}/keeper/travel-request/confirm-group",
+        content=urlencode([
+            ("operator_id", pending.keeper_id), ("expected_state_version", pending.state_version),
+            ("reason", "预期不会保存"), ("group_travel_confirmed", "false"),
+            ("group_travel_confirmed", "true"), *((f"resolve_player_action__{item}", "true") for item in ids),
+        ]),
+        headers={"origin": LOCAL_ORIGIN, "content-type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert post.status_code == 400 and "表单含重复字段" in post.text
+    assert state(client, sid) == pending
+
+
+def test_group_cannot_skip_one_travellers_pending_check(client: TestClient) -> None:
+    pending = group_case(client)
+    sid = pending.session_id
+    first, second, third = inspect_player_turn(pending).source_actions
+    requested = client.post(f"/app/sessions/{sid}/keeper/check-prompts", data={
+        "operator_id": pending.keeper_id, "expected_state_version": pending.state_version,
+        "target_actor_id": first.actor_id, "source_player_action_id": first.action_id,
+        "check_selection": "attribute:strength", "difficulty": "hard", "dice_modifier": "normal",
+    }, follow_redirects=False)
+    assert requested.status_code == 303, requested.text[:1200]
+    waiting = state(client, sid)
+    rejected = group_confirm(client, waiting, [first.action_id, second.action_id])
+    assert rejected.status_code == 409
+    assert "所选行动仍有待执行检定" in rejected.text
+    assert state(client, sid) == waiting
+    assert group_confirm(client, waiting, [second.action_id, third.action_id]).status_code == 303
+    done = state(client, sid)
+    assert investigator_scene(done, first.actor_id).scene_id == PUBLIC_START_ID
+    assert [item.action_id for item in inspect_player_turn(done).source_actions] == [first.action_id]
+
+
+@pytest.mark.parametrize("count", [3, 4])
+def test_larger_group_can_confirm_every_independent_request_in_one_arrival(client: TestClient, count: int) -> None:
+    pending = group_case(client)
+    sid = pending.session_id
+    if count == 4:
+        client.app.state.session_service.introduce_keeper_scene(sid, PUBLIC_ARCHIVE_ID, KeeperSceneIntroductionRequest(
+            operator_id=pending.keeper_id, expected_state_version=pending.state_version,
+            actor_ids=["investigator-4"], introduction_confirmed=True,
+        ))
+        assert choose(client, state(client, sid), actor="investigator-4").status_code == 303
+        pending = state(client, sid)
+    sources = [action.action_id for action in inspect_player_turn(pending).source_actions]
+    assert len(sources) == count
+    assert group_confirm(client, pending, sources).status_code == 303
+    arrived = state(client, sid)
+    assert arrived.state_version == pending.state_version + 1
+    assert arrived.timeline[-1].structured_payload["source_player_action_ids"] == sources
+    assert not inspect_player_turn(arrived).source_actions
+    for index in range(1, 5):
+        actor = f"investigator-{index}"
+        assert investigator_scene(arrived, actor).scene_id == (PUBLIC_ARCHIVE_ID if index <= count else PUBLIC_START_ID)

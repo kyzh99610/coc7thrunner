@@ -3,12 +3,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TypedDict
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StrictStr, field_validator
 
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.investigator_location import investigator_movement_blocker, investigator_scene
-from coc_runner.domain.models import KeeperLiveControlRequest, ScenarioScene, SessionState, SessionStatus, VisibilityScope
+from coc_runner.domain.models import (
+    AuthoritativeAction, KeeperLiveControlRequest, ScenarioScene, SessionState, SessionStatus, VisibilityScope,
+)
+from coc_runner.domain.scenario_beat_outcome import is_authenticated_player_declaration
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
 
@@ -22,6 +25,24 @@ class KeeperTravelConfirmationRequest(KeeperLiveControlRequest):
     source_player_action_id: str = Field(min_length=1, max_length=120)
     reason: str = Field(min_length=1, max_length=200)
     confirmed: bool = Field(strict=True)
+
+
+class KeeperGroupTravelConfirmationRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    source_player_action_ids: list[StrictStr] = Field(min_length=2, max_length=4)
+    reason: str = Field(min_length=1, max_length=200)
+    confirmed: bool = Field(strict=True)
+
+    @field_validator("source_player_action_ids")
+    @classmethod
+    def unique_sources(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value) or any(
+            not 1 <= len(source) <= 120 or source.strip() != source for source in value
+        ):
+            raise ValueError("同行请求必须来自不同声明。")
+        return value
 
 
 class TravelRequestReference(TypedDict):
@@ -66,3 +87,22 @@ def can_use_direct_travel_confirmation(session: SessionState, actor_id: str, sce
     gate = session.canonical_state.scene_gate_runtime.get(scene_id) if session.canonical_state else None
     return (gate.status in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}
             if gate is not None else target.revealed)
+
+
+def group_travel_destination(session: SessionState, sources: tuple[AuthoritativeAction, ...]) -> str | None:
+    if not 2 <= len(sources) <= 4 or len({source.actor_id for source in sources}) != len(sources):
+        return None
+    origins: set[str] = set()
+    destinations: set[str] = set()
+    for source in sources:
+        reference = recorded_travel_request(source.structured_action)
+        if reference is None or not is_authenticated_player_declaration(session, source):
+            return None
+        destination = reference["destination_scene_id"]
+        if not can_use_direct_travel_confirmation(session, source.actor_id, destination):
+            return None
+        origins.add(investigator_scene(session, source.actor_id).scene_id)
+        destinations.add(destination)
+    if len(origins) != 1 or len(destinations) != 1:
+        return None
+    return next(iter(destinations))

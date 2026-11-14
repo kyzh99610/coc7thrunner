@@ -54,8 +54,8 @@ from coc_runner.domain.scene_knowledge import (
     scene_disclosure_recipients, plan_shared_scene_introductions,
 )
 from coc_runner.domain.investigator_travel_request import (
-    TRAVEL_REQUEST_KEY, KeeperTravelConfirmationRequest, can_use_direct_travel_confirmation,
-    recorded_travel_request, travel_request_reference,
+    TRAVEL_REQUEST_KEY, KeeperGroupTravelConfirmationRequest, KeeperTravelConfirmationRequest,
+    can_use_direct_travel_confirmation, group_travel_destination, recorded_travel_request, travel_request_reference,
 )
 from coc_runner.application.scene_knowledge import append_scene_introduction, introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
@@ -20357,6 +20357,29 @@ class SessionService:
             source_player_action_ids=[source.action_id], reason=request.reason, transition_confirmed=True,
         ))
 
+    def confirm_investigator_group_travel_request(
+        self, session_id: str, request: KeeperGroupTravelConfirmationRequest,
+    ) -> SessionEvent:
+        language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=language)
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if not request.confirmed:
+            raise ValueError("请先确认每名选中的调查员都同意同行。")
+        pending = {action.action_id: action for action in inspect_player_turn(session).source_actions}
+        if any(source_id not in pending for source_id in request.source_player_action_ids):
+            raise ConflictError("有前往请求已经结清、撤回或不存在；请刷新后重新选择。")
+        sources = tuple(pending[source_id] for source_id in request.source_player_action_ids)
+        destination = group_travel_destination(session, sources)
+        if destination is None:
+            raise ConflictError("只能合并同一出发地、同一目的地且当前可裁定的前往请求。")
+        return self.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
+            operator_id=request.operator_id, expected_state_version=request.expected_state_version,
+            actor_ids=[source.actor_id for source in sources], target_scene_id=destination,
+            source_player_action_ids=request.source_player_action_ids, reason=request.reason,
+            transition_confirmed=True,
+        ))
+
     def move_keeper_investigators(
         self,
         session_id: str,
@@ -20400,6 +20423,7 @@ class SessionService:
         npc_names = "、".join(npc.name for npc in session.scenario.npcs if npc.npc_id in npc_updates)
         current_time = datetime.now(timezone.utc)
         destination = locations[request.actor_ids[0]]
+        addressee = "你" if len(request.actor_ids) == 1 else "你们"
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION,
             actor_id=request.operator_id,
@@ -20409,7 +20433,7 @@ class SessionService:
                 else VisibilityScope.SHARED_SUBSET
             ),
             visible_to=list(request.actor_ids),
-            text=(f"Keeper 确认你们抵达{destination.title}。{destination.summary} {request.reason}"
+            text=(f"Keeper 确认{addressee}抵达{destination.title}。{destination.summary} {request.reason}"
                   + (f" 同行人物：{npc_names}。" if npc_names else "")),
             structured_payload={
                 "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
