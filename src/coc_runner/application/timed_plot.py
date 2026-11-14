@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING
 
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
-    ActorType, AuditActionType, EventType, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
-    SessionEvent, SessionState, SessionStatus, VisibilityScope,
+    ActorType, AuditActionType, EventType, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
+    KeeperWorldTimeAdvanceRequest, KeeperWorldTimeResponse, SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
-from coc_runner.domain.timed_plot import TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, timed_plot_is_due
+from coc_runner.domain.timed_plot import (
+    TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, next_timed_plot_stop, timed_plot_is_due,
+)
 
 if TYPE_CHECKING:
     from coc_runner.application.session_service import SessionService
@@ -25,6 +27,27 @@ def load_module_timed_plot(session: SessionState) -> None:
     session.timed_plot = [TimedPlotEntry.model_validate({
         **plan.model_dump(), "game_day": clock.game_day + plan.game_day - 1,
     }) for plan in session.scenario.timed_plot]
+
+
+def advance_to_next_timed_plot(
+    service: SessionService, session_id: str, request: KeeperNextTimedPlotRequest,
+) -> KeeperWorldTimeResponse:
+    session, language, _ = service._load_keeper_live_control_context(session_id, request)
+    service._validate_keeper_world_time_mutation(session, language=language)
+    expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+    if not request.advance_confirmed:
+        raise ValueError("请明确确认桌上已经过这段时间。")
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if any(timed_plot_is_due(clock, entry) for entry in session.timed_plot):
+        raise ValueError("先处理已到点的固定事件，再使用下一个时点快捷入口。")
+    stop = next_timed_plot_stop(clock, session.timed_plot)
+    if stop is None:
+        raise ValueError("没有可以在本次时间范围内抵达的固定事件时点。")
+    # Reuse the guarded write and its version check; the public receipt must not reveal event labels.
+    return service.advance_keeper_world_time(session_id, KeeperWorldTimeAdvanceRequest(
+        operator_id=request.operator_id, language_preference=language, expected_state_version=expected,
+        elapsed_minutes=stop.elapsed_minutes, elapsed_interval_confirmed=True, reason="调查时间经过",
+    ))
 
 
 def resolve_timed_plot(

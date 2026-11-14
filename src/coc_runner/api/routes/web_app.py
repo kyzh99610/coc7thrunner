@@ -502,7 +502,8 @@ from coc_runner.domain.world_time import (
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
-    missing_timed_plot_reason, render_keeper_timed_plot, render_timed_plot_notice, timed_plot_due_count,
+    missing_timed_plot_reason, render_keeper_timed_plot, render_next_timed_plot_advance,
+    render_timed_plot_notice, timed_plot_due_count,
 )
 from coc_runner.api.web_npc_investigation import (
     npc_investigation_attention, render_keeper_npc_investigations, render_npc_investigation_notice,
@@ -14313,6 +14314,7 @@ def _render_keeper_world_time_controls(
             <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
             <button class="button-button secondary" type="submit">推进游戏内时间</button>
           </form>
+          {render_next_timed_plot_advance(session_id, snapshot, operator_id=operator_id)}
         """
     return f"""
       <article id="keeper-world-time" class="list-card">

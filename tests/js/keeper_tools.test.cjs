@@ -32,6 +32,7 @@ if(scenario === 'initial') {
   reset();click('#group');assert(group.open);assert(!nested.open);assert.equal(group.scrolls,1);
 } else if(scenario === 'same_hash') {
   reset();click('#narration');assert(group.open && nested.open);assert.equal(form.scrolls,1);
+  click('#narration');assert(group.open && nested.open);assert.equal(form.scrolls,2);
 } else if(scenario === 'history') {
   reset();window.fire('hashchange');assert(group.open && nested.open);
   reset();window.fire('pageshow');assert(group.open && nested.open);

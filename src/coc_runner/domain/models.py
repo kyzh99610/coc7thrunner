@@ -8290,6 +8290,13 @@ class KeeperTimedPlotRequest(KeeperLiveControlRequest):
     confirmed: bool = Field(strict=True)
 
 
+class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    advance_confirmed: bool = Field(strict=True)
+
+
 class KeeperTimedPlotResponse(BaseModel):
     session_id: str
     state_version: int

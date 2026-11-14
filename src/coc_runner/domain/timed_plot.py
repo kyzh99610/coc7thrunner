@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, MINUTES_PER_DAY
 
 if TYPE_CHECKING:
     from coc_runner.domain.canonical_state import WorldTimeState
@@ -48,3 +52,26 @@ class TimedPlotEntry(TimedPlotPlan):
 def timed_plot_is_due(clock: WorldTimeState | None, entry: TimedPlotEntry) -> bool:
     return bool(entry.status == "pending" and clock and clock.clock_configured
                 and (clock.game_day, clock.minute_of_day) >= (entry.game_day, entry.minute_of_day))
+
+
+@dataclass(frozen=True, slots=True)
+class TimedPlotStop:
+    game_day: int
+    minute_of_day: int
+    elapsed_minutes: int
+    event_count: int
+
+
+def next_timed_plot_stop(clock: WorldTimeState | None, entries: Sequence[TimedPlotEntry]) -> TimedPlotStop | None:
+    """Stop before the next unresolved scene changes could be overlooked."""
+    if clock is None or not clock.clock_configured:
+        return None
+    pending = [entry for entry in entries if entry.status == "pending"]
+    if not pending:
+        return None
+    day, minute = min((entry.game_day, entry.minute_of_day) for entry in pending)
+    advance = (day - clock.game_day) * MINUTES_PER_DAY + minute - clock.minute_of_day
+    if not 1 <= advance <= MAX_KEEPER_TIME_ADVANCE_MINUTES:
+        return None
+    return TimedPlotStop(day, minute, advance,
+                         sum((entry.game_day, entry.minute_of_day) == (day, minute) for entry in pending))

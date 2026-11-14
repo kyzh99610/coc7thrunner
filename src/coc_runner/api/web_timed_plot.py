@@ -8,8 +8,8 @@ from urllib.parse import quote
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
-from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, timed_plot_is_due
-from coc_runner.domain.world_time import format_world_time
+from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, next_timed_plot_stop, timed_plot_is_due
+from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 
 
 def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_keys: list[int]) -> str:
@@ -78,11 +78,37 @@ def timed_plot_due_count(snapshot: Mapping[str, Any]) -> int:
     return sum(timed_plot_is_due(clock, entry) for entry in entries)
 
 
+def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:
+    entries, clock = _read_runtime(snapshot)
+    if any(timed_plot_is_due(clock, entry) for entry in entries):
+        return ('<p class="helper">先处理<a href="#keeper-timed-plot">已到点的固定事件</a>，'
+                '再使用下一个时点快捷入口。仍可手动推进时间。</p>')
+    stop = next_timed_plot_stop(clock, entries)
+    if stop is None:
+        return ""
+    action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/advance-to-next-event'
+    label = format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day)
+    return f"""
+      <details class="list-card" id="keeper-next-timed-plot">
+        <summary>推进到下一个固定事件时点</summary>
+        <p>下一时点：<strong>{escape(label)}</strong> · 经过 {escape(format_elapsed_minutes(stop.elapsed_minutes))} · {stop.event_count} 条待核对事件。</p>
+        <p class="helper">全桌只会看到新的游戏时间，不会看到幕后事件。到点后仍需分别核对现场和接收者。需要先处理其他行动时，请改用手动推进。</p>
+        <form method="post" action="{action}" class="form-stack">
+          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+          <input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />
+          <label class="checkbox-row"><input type="checkbox" name="advance_confirmed" value="true" required />我确认桌上已经过这段时间，可以停在该时点</label>
+          <button type="submit" class="button-button secondary">确认推进时钟至此</button>
+        </form>
+      </details>
+    """
+
+
 def render_timed_plot_notice(count: int) -> str:
     if not count:
         return ""
-    return (f'<section class="surface" role="status"><p>{count} 条固定剧情事件已到点，尚未发布。'
-            ' <a href="#keeper-timed-plot">核对、发布或跳过</a></p></section>')
+    return (f'<section class="surface" role="status"><p>{count} 条固定剧情事件已到点，尚未发布。</p>'
+            '<div class="toolbar"><a class="button-link ghost" href="#keeper-timed-plot">'
+            '核对、发布或跳过</a></div></section>')
 
 
 def render_keeper_timed_plot(

@@ -74,19 +74,19 @@ KEEPER_TOOLS_SCRIPT = r"""
     return changed;
   };
   window.CocKeeperTools = {reveal};
-  const fromHash = hash => {
+  const fromHash = (hash, clicked = false) => {
     if (!hash || hash === '#') return;
     let target;
     try { target = document.getElementById(decodeURIComponent(hash.slice(1))); }
     catch { return; }
-    if (!target) return;
+    if (!target?.closest('[data-keeper-tool]')) return;
     // A group itself may be linked, not just a field inside it.
     let changed = false;
     if (target.matches('details[data-keeper-tool]') && !target.open) {
       target.open = true;
       changed = true;
     }
-    if (reveal(target) || changed) target.scrollIntoView({block: 'start'});
+    if (reveal(target) || changed || clicked) target.scrollIntoView({block: 'start'});
   };
   document.addEventListener('click', event => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
@@ -95,7 +95,7 @@ KEEPER_TOOLS_SCRIPT = r"""
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
     const url = new URL(link.href, window.location.href);
     if (url.origin === window.location.origin && url.pathname === window.location.pathname
-        && url.search === window.location.search) fromHash(url.hash);
+        && url.search === window.location.search) fromHash(url.hash, true);
   });
   window.addEventListener('hashchange', () => fromHash(window.location.hash));
   window.addEventListener('pageshow', () => fromHash(window.location.hash));
