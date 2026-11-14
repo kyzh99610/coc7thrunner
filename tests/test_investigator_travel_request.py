@@ -253,3 +253,14 @@ def test_withdrawn_request_does_not_move_the_investigator(client: TestClient) ->
     assert not inspect_player_turn(after).source_actions
     assert confirm(client, after, source.action_id).status_code == 409
     assert state(client, sid) == after
+
+
+def test_failed_travel_preserves_private_text_without_reselecting_destination(client: TestClient) -> None:
+    initial = start(client)
+    response = choose(client, initial, travel_destination_scene_id=PRIVATE_VAULT_ID)
+    assert response.status_code == 400
+    assert TRAVEL_TEXT in response.text
+    assert 'data-live-draft-private="true"' in response.text
+    assert 'name="private_action" value="true" checked' in response.text
+    assert PRIVATE_VAULT_ID not in response.text
+    assert state(client, initial.session_id) == initial

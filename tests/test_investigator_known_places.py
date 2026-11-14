@@ -82,6 +82,10 @@ def test_directory_uses_only_role_known_places_and_clues_without_writes(client: 
         assert "公开登记记录" in section
         assert "你在这里" in section and "已获知地点" in section
         assert "提出前往：潮线旅店" in section
+        assert f'data-adopt-travel-destination="{INN}"' in section
+        assert "填入前往请求（不提交）" in section
+        assert f'data-adopt-travel-destination="scene.places.private{i}"' not in section
+        assert "加入私密行动文字（不提交）" in section
         assert "提出前往：雾港码头" not in section
         assert "不是移动结果" in section and 'data-adopt-mode="append"' in section
         assert "隐藏名单" not in section and HIDDEN not in section and SECRET not in section
@@ -210,7 +214,11 @@ def test_places_escape_titles_summaries_and_drafts_and_keep_empty_state() -> Non
     assert "尚未获知其他地点" in render_investigator_places({})
 
 
-@pytest.mark.parametrize("scenario", ["append", "duplicate", "maxlength", "replace", "missing_target"])
+@pytest.mark.parametrize("scenario", [
+    "append", "duplicate", "maxlength", "replace", "missing_target",
+    "travel_ready", "travel_unknown", "travel_existing", "travel_reference", "travel_length",
+    "travel_private_ready", "travel_private_existing", "travel_private_no_privacy",
+])
 def test_shipped_text_adoption_keeps_travel_intent_local_and_preserves_existing_input(scenario: str) -> None:
     node = shutil.which("node")
     if node is None:

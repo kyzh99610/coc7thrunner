@@ -22,6 +22,21 @@ const trigger = new Button({
   "data-adopt-source": "source", "data-adopt-target": "target", "data-adopt-mode": "append",
   "data-adopt-status": "status", "data-adopt-status-text": "NOT SUBMITTED",
 });
+const travel = { value: "", options: [{value: "inn"}], events: [], dispatchEvent(e) { this.events.push(e.type); } };
+const privateChoice = { checked: false, events: [], dispatchEvent(e) { this.events.push(e.type); } };
+if (scenario.startsWith("travel_")) {
+  trigger.attrs["data-adopt-private-action"] = "true";
+  if (!scenario.startsWith("travel_private")) trigger.attrs["data-adopt-travel-destination"] = "inn";
+  const controls = { travel_destination_scene_id: travel, private_action: privateChoice };
+  target.form = { elements: { namedItem: name => controls[name] } };
+  if (scenario === "travel_unknown") travel.options = [];
+  if (scenario === "travel_existing") travel.value = "my-other-destination";
+  if (scenario === "travel_reference") controls.clue_id = {value:"known-clue"};
+  if (scenario === "travel_length") target.maxLength = 16;
+  if (scenario === "travel_private_existing") travel.value = "my-other-destination";
+  if (scenario === "travel_private_ready") delete controls.travel_destination_scene_id;
+  if (scenario === "travel_private_no_privacy") delete controls.private_action;
+}
 if (scenario === "maxlength") target.maxLength = 16;
 if (scenario === "replace") trigger.attrs["data-adopt-mode"] = "";
 if (scenario === "missing_target") delete nodes.target;
@@ -36,7 +51,20 @@ vm.runInNewContext(script, {
   fetch() { throw Error("Must not call transport"); },
 });
 handlers.get("click")({ target: trigger });
-if (scenario === "maxlength") {
+if (scenario === "travel_ready") {
+  assert.equal(target.value, "KEEP MY OWN PLAN\nGO TO THE INN");
+  assert.equal(travel.value, "inn"); assert.equal(privateChoice.checked, true);
+  assert.deepEqual(travel.events, ["change"]); assert.deepEqual(privateChoice.events, ["change"]);
+  assert(status.textContent.includes("尚未提交"));
+} else if (scenario === "travel_private_ready") {
+  assert.equal(target.value, "KEEP MY OWN PLAN\nGO TO THE INN");
+  assert.equal(privateChoice.checked, true);
+  assert.deepEqual(travel.events, []); assert.deepEqual(privateChoice.events, ["change"]);
+} else if (scenario.startsWith("travel_")) {
+  assert.equal(target.value, "KEEP MY OWN PLAN"); assert.equal(privateChoice.checked, false);
+  assert.equal(travel.value, scenario.endsWith("_existing") ? "my-other-destination" : "");
+  assert.deepEqual(travel.events, []); assert.deepEqual(target.events, []);
+} else if (scenario === "maxlength") {
   assert.equal(target.value, "KEEP MY OWN PLAN");
   assert.notEqual(status.textContent, "NOT SUBMITTED");
   assert.deepEqual(target.events, []);

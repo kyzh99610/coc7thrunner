@@ -9877,24 +9877,52 @@ WEB_APP_SHELL_SCRIPT = """
     if (!(source instanceof HTMLTextAreaElement) || !(target instanceof HTMLTextAreaElement)) {
       return;
     }
+    const travelDestination = trigger.getAttribute("data-adopt-travel-destination") || "";
+    const privateAction = Boolean(travelDestination) || trigger.getAttribute("data-adopt-private-action") === "true";
+    const travelSelector = privateAction ? target.form?.elements.namedItem("travel_destination_scene_id") : null;
+    const privacy = privateAction ? target.form?.elements.namedItem("private_action") : null;
+    const statusNode = statusId ? document.getElementById(statusId) : null;
+    if (privateAction && (!privacy || privacy.disabled ||
+        (travelSelector?.value && travelSelector.value !== travelDestination))) {
+      if (statusNode) statusNode.textContent = "没有改动原输入：请核对私密选项，或先清除已选的其他目的地。";
+      return;
+    }
+    if (travelDestination) {
+      const hasReference = ["clue_id", "archived_clue_key", "npc_conversation_record_id"]
+        .some(name => target.form?.elements.namedItem(name)?.value);
+      if (!travelSelector || travelSelector.disabled ||
+          !Array.from(travelSelector.options || []).some(option => option.value === travelDestination && !option.disabled) ||
+          hasReference) {
+        if (statusNode) statusNode.textContent = "没有改动原输入：请核对地点，或先清除已选的其他目的地或材料，再填写前往请求。";
+        return;
+      }
+    }
     if (trigger.getAttribute("data-adopt-mode") === "append") {
       const addition = source.value;
       const next = target.value.includes(addition) ? target.value
         : target.value + (target.value ? "\\n" : "") + addition;
       if (target.maxLength >= 0 && next.length > target.maxLength) {
-        const statusNode = statusId ? document.getElementById(statusId) : null;
         if (statusNode) statusNode.textContent = "行动文字已接近长度上限；原输入没有修改，请自行整理后再加入意图。";
         target.focus();
         return;
       }
       target.value = next;
     } else target.value = source.value;
+    if (travelDestination && travelSelector) {
+      travelSelector.value = travelDestination;
+      travelSelector.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (privacy) {
+      privacy.checked = true;
+      privacy.dispatchEvent(new Event("change", { bubbles: true }));
+    }
     target.focus();
     target.setSelectionRange(target.value.length, target.value.length);
     target.dispatchEvent(new Event("input", { bubbles: true }));
-    const statusNode = statusId ? document.getElementById(statusId) : null;
     if (statusNode) {
-      statusNode.textContent = statusText;
+      statusNode.textContent = travelDestination
+        ? "已填入私密前往请求，原行动文字保留；尚未提交或移动。"
+        : statusText;
     }
     const flowStatusNode = flowStatusId ? document.getElementById(flowStatusId) : null;
     if (flowStatusNode) {

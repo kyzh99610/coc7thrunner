@@ -111,7 +111,8 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   const valueOf = node => ["checkbox", "radio"].includes(node.type) ? String(node.checked) : node.value;
   function actionIsPrivate(node) {
     return node.name === "action_text" && editable().some(candidate => candidate.form === node.form &&
-      candidate.name === "private_action" && candidate.type === "checkbox" && candidate.checked);
+      ((candidate.name === "private_action" && candidate.type === "checkbox" && candidate.checked) ||
+        (candidate.name === "travel_destination_scene_id" && Boolean(candidate.value))));
   }
   function keepActionPrivate(target, privately) {
     if (!privately || target.name !== "action_text") return;

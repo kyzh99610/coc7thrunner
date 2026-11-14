@@ -27,6 +27,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
     "saved_receipt_selector",
     "invisible_prompt", "visible_revision_validation", "scoped_receipt_selector",
     "private_action_retention",
+    "private_travel_retention",
     "peer_declarations_keep_draft_submittable", "meaningful_changes_still_block_declaration",
     "peer_declarations_reconnect",
     "detached_form_action",

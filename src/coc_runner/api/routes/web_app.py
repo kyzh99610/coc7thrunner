@@ -32404,7 +32404,7 @@ async def web_app_investigator_action(
             detail=detail,
             status_code=_exception_status_code(exc),
             action_draft_text=action_text,
-            action_draft_private=private_choice not in {None, "false"},
+            action_draft_private=travel_destination_scene_id is not None or private_choice not in {None, "false"},
         )
 
 

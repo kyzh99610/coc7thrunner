@@ -255,6 +255,23 @@ const cases = {
     await publicDraft.node("drafts").children[0].children[1].fire("click");
     assert.equal(form.children[2].checked, true, "restoring public text never widens a chosen private audience");
   },
+  async private_travel_retention() {
+    const env = setup();
+    const form = env.text().form;
+    const destination = new Node();
+    Object.assign(destination, {name:"travel_destination_scene_id", value:"public-place", type:"select-one", form});
+    form.append(destination);
+    env.text().value = "仅我与 Keeper 知道的前往计划";
+    assert.equal(form.children[2].checked, false);
+    await env.tick(5000);
+    await env.node("apply").fire("click");
+    const card = env.node("drafts").children[0];
+    await card.children.find(node => node.textContent === "填回未提交文字").fire("click");
+    assert.equal(env.text().value, "仅我与 Keeper 知道的前往计划");
+    assert.equal(env.text().form.children[2].checked, true);
+    assert.ok(!env.text().form.children.some(node => node.name === "travel_destination_scene_id"));
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
   async invisible_prompt() {
     const first = "a".repeat(64), second = "b".repeat(64);
     const env = setup({ revision: first });
