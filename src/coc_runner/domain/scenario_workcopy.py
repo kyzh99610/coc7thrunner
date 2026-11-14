@@ -24,7 +24,7 @@ NPC_COMBAT_LIMITS = {field: 12 for field in NPC_COMBAT_FIELDS} | {
     "firearm_attacks": 20, "firearm_auto_skill_name": 80, "firearm_source": 160,
 }
 ROW_FIELDS = {
-    "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues"),
+    "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues", "known_at_start"),
     "clue": ("title", "text", "core_clue_flag", "primary_scene", "alternate_scene", "primary_method", "alternate_method", "fail_forward"),
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
@@ -42,7 +42,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
                     "primary_scene": 2, "alternate_scene": 2, "initial_scene": 2, "initial_attitude": 120,
-                    "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5,
+                    "outcome": 16, "entry_policy": 16, "required_clues": 256, "core_clue_flag": 5, "known_at_start": 5,
                     "required_timed_events": MAX_TIMED_EVENT_REFERENCES_TEXT,
                     "required_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
                     "excluded_outcomes": MAX_OUTCOME_REFERENCES_TEXT,

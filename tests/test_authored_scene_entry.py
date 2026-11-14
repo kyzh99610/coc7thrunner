@@ -39,6 +39,83 @@ def test_entry_form_compile_and_private_draft_backup_roundtrip() -> None:
     assert scenario.authoring_source == draft
 
 
+def test_starting_place_opt_in_roundtrips_without_revealing_other_places() -> None:
+    old = authored()
+    assert not old.scenes[1].known_at_start
+    assert "known_at_start" not in old.scenes[1].model_dump()
+    fields = draft_form_values(old)
+    assert fields["scene_2_known_at_start"] == ""
+    fields["scene_2_known_at_start"] = "true"
+    saved = ScenarioWorkCopy.model_validate_json(ScenarioWorkCopy(fields=fields).model_dump_json())
+    selected = parse_draft(saved.fields)
+    assert draft_form_values(selected)["scene_2_known_at_start"] == "true"
+    assert ScenarioAuthoringDraft.model_validate_json(selected.model_dump_json()) == selected
+    scenario = selected.compile("a" * 32)
+    assert [scene.revealed for scene in scenario.scenes] == [True, True, False]
+    assert all(clue.status == ClueProgressState.UNDISCOVERED for clue in scenario.clues)
+
+
+@pytest.mark.parametrize("case", ["clues", "keeper", "truthy-json", "truthy-form"])
+def test_opening_place_wont_publish_a_locked_location_or_accept_implicit_true(case: str) -> None:
+    payload = authored().model_dump()
+    if case == "truthy-form":
+        with pytest.raises(ValueError, match="开场地点公开选项无效"):
+            parse_draft(draft_form_values(authored()) | {"scene_2_known_at_start": "on"})
+        return
+    if case == "clues":
+        payload["scenes"][2]["known_at_start"] = True
+    else:
+        payload["scenes"][1]["known_at_start"] = True if case == "keeper" else "true"
+        if case == "keeper":
+            payload["scenes"][1]["entry_policy"] = "keeper"
+    with pytest.raises(ValidationError, match="起初可前往|valid boolean"):
+        ScenarioAuthoringDraft.model_validate(payload)
+
+
+@pytest.mark.parametrize("players", [1, 2, 3, 4])
+def test_all_players_can_request_authored_public_opening_place_but_get_no_secrets(
+    client: TestClient, players: int,
+) -> None:
+    fields = form_payload(count=players) | draft_form_values(authored()) | {"scene_2_known_at_start": "true"}
+    draft = parse_draft(fields)
+    imported = client.post("/app/scenarios/import", files={"scenario_file": (
+        "case.json", draft.model_dump_json(), "application/json",
+    )})
+    assert imported.status_code == 200 and 'name="scene_2_known_at_start" value="true" checked' in imported.text
+    preview = client.post("/app/scenarios/preview", data=fields)
+    assert preview.status_code == 200 and "地点已公开；由 Keeper 在主持台核对并安排前往" in preview.text
+    sid = create(client, fields)
+    exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
+    assert exported.status_code == 200
+    assert ScenarioAuthoringDraft.model_validate(exported.json()) == draft
+    initial = _state(client, sid)
+    start, known, hidden = initial.scenario.scenes
+    assert initial.current_scene.scene_id == start.scene_id
+    gate = initial.canonical_state.scene_gate_runtime[hidden.scene_id]
+    assert gate.status == CanonicalSceneGateStatus.LOCKED
+    response = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
+        "operator_id": initial.keeper_id, "expected_state_version": initial.state_version, "target_status": "active",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    active = _state(client, sid)
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
+        service = restarted.app.state.session_service
+        for index in range(1, players + 1):
+            actor = f"investigator-{index}"
+            player = restarted.get(f"/app/sessions/{sid}/investigator/{actor}")
+            assert player.status_code == 200
+            assert f'data-adopt-travel-destination="{known.scene_id}"' in player.text
+            assert 'value="' + known.scene_id + '"' in player.text
+            assert "霉湿的包装绳堆在门边。" in player.text
+            assert all(marker not in player.text for marker in (
+                hidden.title, hidden.scene_id, "隐藏真相标记", "仓库门可由邮差协助打开",
+                "两张凭条时间不同", "NPC 私密动机标记",
+            ))
+            safe = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+            assert safe.current_scene.scene_id == start.scene_id
+        assert _state(restarted, sid) == active
+
+
 @pytest.mark.parametrize('case', ['missing', 'duplicate', 'unknown', 'wrong_mode', 'start_locked', 'self_locked', 'cycle'])
 def test_unplayable_or_ambiguous_entry_conditions_are_rejected(case: str) -> None:
     payload = authored().model_dump()

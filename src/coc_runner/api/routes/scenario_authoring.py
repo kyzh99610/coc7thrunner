@@ -206,6 +206,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     raise ValueError(f"{'场景' if kind == 'scene' else '结局'} {number} 的必要线索请填写数字序号。") from exc
             if kind == "scene":
                 row["entry_policy"] = row["entry_policy"] or "keeper"
+                if row["known_at_start"] not in {"", "true"}:
+                    raise ValueError(f"场景 {number} 的开场地点公开选项无效。")
+                row["known_at_start"] = row["known_at_start"] == "true"
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
                 for item, label, limit in (
@@ -255,7 +258,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
                 value = getattr(row, field)
-                if field == "requires_player_declaration":
+                if field in {"requires_player_declaration", "known_at_start"}:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
                 if field == "alternative_outcome_routes":
@@ -430,6 +433,12 @@ def render_editor(
                         f'<option value="{escape(key, quote=True)}" {"selected" if selected == key else ""}>{escape(title)}</option>'
                         for key, title in reporters.items()) + '</select></label>'
                         + '<p class="helper">只允许指定 NPC 在结果发生地时回报。Keeper 必须另行核对实际回报及接收者。</p>')
+                elif kind == "scene" and item == "known_at_start":
+                    checked = " checked" if values.get(name) == "true" else ""
+                    controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
+                                    '开场就让全桌知道这个地点</label>'
+                                    '<p class="helper">仅适用于「起初可前往」的场景。全桌可从「已知地点」看到标题和描述，'
+                                    '请勿写未公开的真相。不会移动角色、公开线索或介绍 NPC；默认仅开场地点已知。</p>')
                 elif kind == "result" and item == "requires_player_declaration":
                     checked = " checked" if values.get(name) == "true" else ""
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'

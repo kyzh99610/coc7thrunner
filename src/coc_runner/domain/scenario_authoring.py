@@ -44,9 +44,12 @@ class AuthoredScene(AuthoringFields):
     keeper_notes: str = Field(default="", max_length=2000)
     entry_policy: SceneEntryPolicy = "keeper"
     required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
+    known_at_start: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_entry_policy(self) -> Self:
+        if self.known_at_start and self.entry_policy != "open":
+            raise ValueError(f"场景 {self.key} 要在开场让全桌知道，请先设为起初可前往。")
         if self.entry_policy == "clues" and not self.required_clues:
             raise ValueError(f"场景 {self.key} 按线索开放时，请填写必要线索序号。")
         if self.entry_policy != "clues" and self.required_clues:
@@ -321,7 +324,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
         first = self.scenes[0]
         scenes = [ScenarioScene(
             scene_id=scene_id(scene.key), title=scene.title, summary=scene.summary,
-            revealed=scene.key == first.key,
+            revealed=scene.key == first.key or scene.known_at_start,
             entry_policy=scene.entry_policy,
             entry_clue_ids=[clue_id(key) for key in scene.required_clues],
             linked_clue_ids=[clue_id(clue.key) for clue in self.clues
