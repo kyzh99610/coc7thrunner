@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from coc_runner.infrastructure.database import require_independent_sqlite_file
+
 
 ARCHIVE_FORMAT = "coc7thrunner-local-campaign-v1"
 REQUIRED_TABLES = frozenset({"sessions", "session_snapshots", "session_role_access"})
@@ -49,6 +51,13 @@ class _DatabaseCheck:
     character_tables: tuple[tuple[str, str], ...] = ()
 
 
+def _require_independent_archive_file(path: Path, *, error: str) -> None:
+    try:
+        require_independent_sqlite_file(path)
+    except (OSError, ValueError) as exc:
+        raise CampaignArchiveError(error) from exc
+
+
 def _campaign_paths(project_root: Path) -> tuple[Path, Path]:
     root = project_root.resolve()
     local_dir = root / "local-data"
@@ -63,6 +72,7 @@ def _campaign_paths(project_root: Path) -> tuple[Path, Path]:
         or campaign_db.resolve() != campaign_db
     ):
         raise CampaignArchiveError("unsafe_campaign_path")
+    _require_independent_archive_file(campaign_db, error="unsafe_campaign_path")
     return campaign_db, backups_dir
 
 
@@ -187,6 +197,7 @@ def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _Da
         or not backup_path.name.startswith("campaigns-")
     ):
         raise CampaignArchiveError("unsafe_backup_path")
+    _require_independent_archive_file(backup_path, error="unsafe_backup_path")
     manifest_path = backup_path.with_suffix(".json")
     if not manifest_path.is_file() or manifest_path.is_symlink():
         raise CampaignArchiveError("invalid_manifest")

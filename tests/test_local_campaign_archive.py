@@ -141,6 +141,47 @@ def test_restore_rejects_outside_path_and_symlink(tmp_path: Path) -> None:
     assert database.read_bytes() == before
 
 
+def test_archive_operations_reject_aliased_campaign_without_opening_it(tmp_path: Path) -> None:
+    independent = _campaign_db(tmp_path / "outside-campaign")
+    room = tmp_path / "room"
+    db_path = _campaign_db(room)
+    backup = create_campaign_backup(room)
+    before = independent.read_bytes()
+    db_path.unlink()
+    db_path.hardlink_to(independent)
+    before_names = set(backup.path.parent.iterdir())
+
+    with patch("coc_runner.infrastructure.local_campaign_archive.sqlite3.connect",
+               side_effect=AssertionError("An alias must be rejected before any SQLite open")):
+        with pytest.raises(CampaignArchiveError, match="unsafe_campaign_path"):
+            create_campaign_backup(room)
+        with pytest.raises(CampaignArchiveError, match="unsafe_campaign_path"):
+            export_campaign_bundle(room, room / "copy.cocsave")
+        with pytest.raises(CampaignArchiveError, match="unsafe_campaign_path"):
+            restore_campaign_backup(room, backup.path)
+
+    assert independent.read_bytes() == before
+    assert db_path.samefile(independent)
+    assert not (room / "copy.cocsave").exists()
+    assert set(backup.path.parent.iterdir()) == before_names
+
+
+def test_restore_and_listing_reject_aliased_backup_with_valid_manifest(tmp_path: Path) -> None:
+    room = tmp_path / "room"
+    campaign = _campaign_db(room)
+    backup = create_campaign_backup(room)
+    before = campaign.read_bytes()
+    outside_link = tmp_path / "outside-backup.sqlite"
+    outside_link.hardlink_to(backup.path)
+
+    assert list_campaign_backups(room) == []
+    with pytest.raises(CampaignArchiveError, match="unsafe_backup_path"):
+        restore_campaign_backup(room, backup.path)
+
+    assert campaign.read_bytes() == before
+    assert backup.path.samefile(outside_link)
+
+
 def test_restore_rejects_unsettled_sqlite_journal_and_schema_mismatch(tmp_path: Path) -> None:
     database = _campaign_db(tmp_path)
     backup = create_campaign_backup(tmp_path)
