@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from ipaddress import IPv4Address, ip_address, ip_network
+import re
+from urllib.parse import parse_qsl
+
+from fastapi import Request
+from starlette.requests import ClientDisconnect
+
+
+_PRIVATE_NETWORKS = tuple(ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}"
+_PAGE_NAMES = frozenset({
+    "", "live", "character-card", "character-card.json", "case-history", "recap", "recap/export",
+    "investigation-map", "investigation-map.json",
+})
+# Do not authorize new investigator routes implicitly on the network listener.
+_FORM_NAMES = frozenset({
+    "action", "action/withdraw", "attribute-check", "skill-check", "combined-skill-check",
+    "requested-check", "opposed-check", "san-check", "clue-share-requests", "notebook",
+    "luck-spends", "push-check-requests", "development/luck", "development/skill", "chase/action",
+    "chase/quarry-action", "chase/firearm-attack", "chase/melee-attack", "firearm-aim",
+    "firearm-reload", "npc-melee-attack", "npc-firearm-attack", "npc-defense",
+    "npc-fighting-maneuver", "npc-fighting-maneuver-defense", "npc-firearm-response",
+    "npc-automatic-fire", "npc-automatic-fire-response", "npc-automatic-fire-sweep",
+    "npc-automatic-fire-sweep-response", "melee-attack", "ranged-attack", "damage-resolution", "first-aid",
+})
+_FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    rf"notebook/{_SEGMENT}", rf"notebook-shares/{_SEGMENT}(?:/withdraw)?",
+    rf"npc-conversations/{_SEGMENT}/share", rf"san-aftermath/{_SEGMENT}/int-check",
+    rf"push-check-authorizations/{_SEGMENT}/execute",
+))
+MAX_PLAYER_FORM_BYTES = 32 * 1024
+
+
+def private_ipv4(value: str) -> IPv4Address:
+    try:
+        addr = ip_address(value)
+    except ValueError as exc:
+        raise ValueError("请输入有效的私有局域网 IPv4 地址。") from exc
+    if not isinstance(addr, IPv4Address) or not any(addr in network for network in _PRIVATE_NETWORKS):
+        raise ValueError("玩家入口必须使用明确的私有局域网 IPv4 地址。")
+    return addr
+
+
+def valid_session_id(value: str) -> bool:
+    return len(value) <= 80 and re.fullmatch(_SEGMENT, value) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class LanInvestigatorAccess:
+    session_id: str
+    host: str
+    port: int
+
+    def __post_init__(self) -> None:
+        if str(private_ipv4(self.host)) != self.host:
+            raise ValueError("玩家入口必须使用规范的局域网地址。")
+        if not 1024 <= self.port <= 65535:
+            raise ValueError("玩家入口需要一个明确的非系统端口。")
+        if not valid_session_id(self.session_id):
+            raise ValueError("请选择一个有效的跑团。")
+
+    @property
+    def authority(self) -> str:
+        return f"{self.host}:{self.port}"
+
+    @property
+    def join_path(self) -> str:
+        return f"/app/sessions/{self.session_id}/join"
+
+    @property
+    def invite_url(self) -> str:
+        return f"https://{self.authority}{self.join_path}"
+
+    def accepts_connection(self, request: Request) -> bool:
+        if request.scope.get("scheme") != "https" or request.headers.getlist("host") != [self.authority]:
+            return False
+        if request.client is None:
+            return False
+        try:
+            private_ipv4(request.client.host)
+        except ValueError:
+            return False
+        return not any(name in request.headers for name in (
+            "forwarded", "x-forwarded-host", "x-forwarded-for", "x-forwarded-proto",
+        ))
+
+    def allows(self, request: Request) -> bool:
+        path, method = request.url.path, request.method.upper()
+        raw_path = request.scope.get("raw_path")
+        if isinstance(raw_path, bytes) and raw_path != path.encode("utf-8"):
+            return False
+        if path == self.join_path:
+            return method in {"GET", "POST"}
+        prefix = f"/app/sessions/{self.session_id}/investigator/"
+        if not path.startswith(prefix):
+            return False
+        actor_id, _, suffix = path.removeprefix(prefix).partition("/")
+        if not re.fullmatch(_SEGMENT, actor_id) or path.endswith("/"):
+            return False
+        if method == "GET":
+            return suffix in _PAGE_NAMES
+        return method == "POST" and (suffix in _FORM_NAMES or any(p.fullmatch(suffix) for p in _FORM_PATTERNS))
+
+
+def _valid_player_form_headers(request: Request) -> bool:
+    if request.method != "POST":
+        return True
+    if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
+        return False
+    lengths = request.headers.getlist("content-length")
+    return (len(lengths) == 1 and re.fullmatch(r"[0-9]{1,5}", lengths[0]) is not None
+            and int(lengths[0]) <= MAX_PLAYER_FORM_BYTES
+            and not any(key in request.headers for key in ("transfer-encoding", "content-encoding")))
+
+
+async def valid_player_form(request: Request) -> bool:
+    if not _valid_player_form_headers(request):
+        return False
+    if request.method != "POST":
+        return True
+    try:
+        # Starlette caches the verified bytes for the downstream form parser.
+        body = await request.body()
+        if len(body) != int(request.headers["content-length"]):
+            return False
+        encoded = body.decode("utf-8")
+        if re.search(r"%(?![0-9a-fA-F]{2})", encoded):
+            return False
+        pairs = parse_qsl(encoded, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=128)
+    except (ClientDisconnect, UnicodeError, ValueError):
+        return False
+    return len({key for key, _ in pairs}) == len(pairs)

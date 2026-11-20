@@ -18,7 +18,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 from urllib.parse import quote, unquote
+from uuid import uuid4
 
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
     create_campaign_backup,
@@ -60,6 +62,16 @@ LOCAL_ELECTRON_BINARY = (
 FATAL_ERROR_LOG_NAME = "internal-local-launcher-fatal.log"
 FATAL_ERROR_TITLE = "CoC Runner Internal Local Launcher"
 _UNSET = object()
+
+
+def build_player_gateway_command(*, service_python: Path, project_root: Path, settings: LanInvestigatorAccess,
+                                 certificate: Path, key: Path) -> list[str]:
+    prefix = [str(service_python)] if _uses_embedded_runtime(service_python) else [
+        str(service_python), "-m", "coc_runner.internal_local_launcher",
+    ]
+    return [*prefix, "--runtime-player-gateway", "--project-root", str(project_root), "--host", settings.host,
+            "--port", str(settings.port), "--player-session", settings.session_id,
+            "--player-tls-cert", str(certificate), "--player-tls-key", str(key)]
 
 _PYTHON_INFO_SCRIPT = """
 import json
@@ -1648,6 +1660,12 @@ def run_launcher_window(
         label: tk.StringVar(value="尚未检查") for label in audit.status_cards
     }
     advanced_visible = tk.BooleanVar(value=False)
+    player_process: subprocess.Popen[bytes] | None = None
+    player_ready: Path | None = None
+    player_url = tk.StringVar()
+    player_status = tk.StringVar(value="未开放 · 默认只在本机主持")
+    player_invite: str | None = None
+    player_deadline = 0.0
 
     content_canvas = tk.Canvas(root, background="#171b1f", highlightthickness=0)
     content_scrollbar = ttk.Scrollbar(
@@ -1756,6 +1774,16 @@ def run_launcher_window(
         style="CardBody.TLabel",
         wraplength=800,
     ).grid(row=3, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
+    player_controls = ttk.Frame(campaign_frame, style="Card.TFrame")
+    player_controls.grid(row=4, column=0, columnspan=2, sticky="ew", padx=5, pady=(12, 0))
+    ttk.Button(player_controls, text="开放局域网玩家入口…", command=lambda: _open_player_gateway(),
+               style="Secondary.TButton").pack(side="left")
+    ttk.Button(player_controls, text="关闭玩家入口", command=lambda: _stop_player_gateway(),
+               style="Secondary.TButton").pack(side="left", padx=8)
+    ttk.Label(player_controls, textvariable=player_status, style="CardBody.TLabel").pack(side="left")
+    ttk.Entry(campaign_frame, textvariable=player_url, state="readonly").grid(
+        row=5, column=0, columnspan=2, sticky="ew", padx=5, pady=(4, 0),
+    )
 
     primary_frame = ttk.LabelFrame(
         frame,
@@ -2074,6 +2102,9 @@ def run_launcher_window(
         )
 
     def _restore_campaign() -> None:
+        if player_process is not None and player_process.poll() is None:
+            messagebox.showwarning("请先关闭玩家入口", "恢复前请先关闭局域网玩家入口。", parent=root)
+            return
         if manager.poll().status != "not_running":
             messagebox.showwarning("请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。")
             return
@@ -2116,8 +2147,55 @@ def run_launcher_window(
         )
 
     def _stop_service() -> None:
+        _stop_player_gateway()
         manager.stop()
         _apply_snapshot(manager.snapshot())
+
+    def _stop_player_gateway(message: str = "未开放 · 默认只在本机主持") -> None:
+        nonlocal player_process, player_invite, player_ready
+        if player_process is not None and player_process.poll() is None:
+            player_process.terminate()
+            try:
+                player_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                player_process.kill()
+                player_process.wait(timeout=5)
+        if player_ready is not None:
+            player_ready.unlink(missing_ok=True)
+        player_process = player_ready = player_invite = None
+        player_url.set("")
+        player_status.set(message)
+
+    def _open_player_gateway() -> None:
+        nonlocal player_process, player_ready, player_invite, player_deadline
+        from coc_runner.launcher_player_gateway import select_player_gateway
+
+        if player_process is not None and player_process.poll() is None:
+            messagebox.showinfo("玩家入口已开启", "要切换跑团，请先关闭当前玩家入口。", parent=root)
+            return
+        local = manager.poll()
+        if local.status != "running" or local.storage_mode != "campaign" or not local.owns_process:
+            messagebox.showinfo("请先打开本地团", "请先用此启动器创建或继续本地团，再开放玩家入口。", parent=root)
+            return
+        try:
+            selected = select_player_gateway(root, default_launcher_campaign_db_path(manager.project_root))
+            if selected is None:
+                return
+            child_env = build_launcher_subprocess_env(manager.project_root, manager.base_env, storage_mode="campaign")
+            player_ready = manager.project_root / ".tmp" / f"players-{uuid4().hex}.ready"
+            child_env["COC_RUNNER_PLAYER_READY_FILE"] = str(player_ready)
+            command = build_player_gateway_command(
+                service_python=manager.service_python, project_root=manager.project_root, settings=selected.access,
+                certificate=selected.certificate, key=selected.key,
+            )
+            player_process = subprocess.Popen(command, cwd=manager.project_root, env=child_env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (ValueError, OSError):
+            _stop_player_gateway("未能开启 · 请核对存档、地址和证书")
+            return
+        player_invite = selected.access.invite_url
+        player_deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        player_status.set("正在开启玩家入口…")
 
     def _open_browser() -> None:
         manager.open_browser()
@@ -2132,10 +2210,28 @@ def run_launcher_window(
         _apply_snapshot(manager.snapshot())
 
     def _poll() -> None:
-        _apply_snapshot(manager.poll())
+        current = manager.poll()
+        _apply_snapshot(current)
+        if player_process is not None:
+            ready = False
+            if player_ready is not None:
+                try:
+                    ready = player_ready.read_text(encoding="ascii") == str(player_process.pid)
+                except (OSError, UnicodeError):
+                    pass
+            if current.status != "running" or current.storage_mode != "campaign":
+                _stop_player_gateway()
+            elif player_process.poll() is not None:
+                _stop_player_gateway("玩家入口已退出 · 请核对地址、端口和证书")
+            elif ready:
+                player_url.set(player_invite or "")
+                player_status.set("已开放 · 只分享地址和各自的玩家码")
+            elif time.monotonic() > player_deadline:
+                _stop_player_gateway("开启超时 · 未保留玩家连接")
         root.after(300, _poll)
 
     def _close() -> None:
+        _stop_player_gateway()
         if manager.snapshot().owns_process:
             manager.stop()
         root.destroy()
@@ -2157,8 +2253,12 @@ def main(argv: list[str] | None = None) -> int:
     runtime_modes = parser.add_mutually_exclusive_group()
     runtime_modes.add_argument("--runtime-service", action="store_true", help=argparse.SUPPRESS)
     runtime_modes.add_argument("--runtime-probe", choices=("python", "app"), help=argparse.SUPPRESS)
+    runtime_modes.add_argument("--runtime-player-gateway", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--runtime-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--runtime-storage-mode", choices=("demo", "campaign"), default="demo", help=argparse.SUPPRESS)
+    parser.add_argument("--player-session", help=argparse.SUPPRESS)
+    parser.add_argument("--player-tls-cert", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--player-tls-key", type=Path, help=argparse.SUPPRESS)
     parser.add_argument(
         "--smoke-json",
         action="store_true",
@@ -2172,6 +2272,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        if args.runtime_player_gateway:
+            from coc_runner.lan_player_runtime import run_player_runtime
+
+            if not (args.project_root and args.player_session and args.player_tls_cert and args.player_tls_key):
+                raise ValueError("玩家入口缺少跑团或 HTTPS 配置。")
+            if args.smoke_json or args.service_python or args.runtime_output:
+                raise ValueError("无效的局域网玩家服务启动参数。")
+            settings = LanInvestigatorAccess(args.player_session, args.host, args.port)
+            runtime_root = args.project_root.resolve()
+            certificate, key = args.player_tls_cert.resolve(), args.player_tls_key.resolve()
+            child_env = build_launcher_subprocess_env(runtime_root, os.environ, storage_mode="campaign")
+            os.environ.update(child_env)
+            os.chdir(runtime_root)
+            return run_player_runtime(settings, certificate=certificate, key=key)
+        if args.player_session or args.player_tls_cert or args.player_tls_key:
+            raise ValueError("玩家入口参数不能用于主持人服务。")
         if args.runtime_service or args.runtime_probe:
             host = require_loopback_launcher_host(args.host)
             if args.smoke_json or args.service_python or not 1 <= args.port <= 65535:
@@ -2215,7 +2331,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     except Exception as exc:
-        if args.runtime_service or args.runtime_probe:
+        if args.runtime_service or args.runtime_probe or args.runtime_player_gateway:
             report_fatal_launcher_error(
                 exc, project_root=args.project_root,
                 reporter=lambda _title, _message: None,

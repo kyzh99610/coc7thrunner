@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.engine import make_url
 
 from coc_runner.api.exception_handlers import request_validation_exception_handler
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import (
     LocalWebTrustBoundaryMiddleware,
     workspace_cookie_namespace,
@@ -60,8 +63,23 @@ from coc_runner.infrastructure.session_role_access_repository import (
 )
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, investigator_guest: LanInvestigatorAccess | None = None) -> FastAPI:
     runtime_settings = settings or get_settings()
+    if investigator_guest:
+        url = make_url(runtime_settings.db_url)
+        local_db = Path(url.database) if url.database else None
+        if (url.drivername != "sqlite" or url.query
+                or local_db is None or not local_db.is_absolute() or not local_db.is_file()
+                or local_db.parts[-2:] != ("local-data", "campaigns.sqlite")
+                or local_db.resolve() != local_db):
+            raise ValueError("玩家入口只可使用启动器已创建的本地团存档。")
+        if local_db.stat().st_nlink != 1:
+            raise ValueError("玩家入口不能使用历史正式数据库的别名。")
+        runtime_settings = runtime_settings.model_copy(update={
+            "local_llm_enabled": False, "local_llm_base_url": None, "local_llm_api_key": None,
+            "enable_internal_ai_table_loop_api": False, "enable_internal_ai_sandbox_shell": False,
+            "dice_backend_mode": "local",
+        })
     database = Database(runtime_settings.db_url)
     dice_execution_backend = None
     if runtime_settings.dice_backend_mode == "dice_style_subprocess":
@@ -82,6 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_role_access = SessionRoleAccessService(
             SqlAlchemySessionRoleAccessRepository(database.session_factory)
         )
+        if investigator_guest and not app.state.session_role_access.is_protected(investigator_guest.session_id):
+            raise ValueError("找不到已启用角色加入码的目标跑团。")
         app.state.session_service = SessionService(
             session_repository,
             knowledge_repository=knowledge_repository,
@@ -103,7 +123,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.local_ai_configuration = LocalAIConfigurationService(
             SqlAlchemyLocalAIConfigurationRepository(database.session_factory), runtime_settings,
         )
-        app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
+        if not investigator_guest:
+            app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.experimental_autonomous_session_loop_store = {}
         app.state.investigator_rolls = InvestigatorRollService(
@@ -122,17 +143,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = runtime_settings
         yield
 
-    app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan)
-    app.state.local_cookie_namespace = workspace_cookie_namespace(runtime_settings.db_url)
+    docs = {"openapi_url": None, "docs_url": None, "redoc_url": None} if investigator_guest else {}
+    app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan, **docs)
+    namespace = workspace_cookie_namespace(runtime_settings.db_url)
+    app.state.local_cookie_namespace = (
+        f"{namespace}:lan-player:{investigator_guest.session_id}" if investigator_guest else namespace
+    )
     app.add_middleware(
         LocalWebTrustBoundaryMiddleware,
         enforce_session_roles=True,
         cookie_namespace=app.state.local_cookie_namespace,
+        investigator_guest=investigator_guest,
     )
     app.add_exception_handler(
         RequestValidationError,
         request_validation_exception_handler,
     )
+    if investigator_guest:
+        app.include_router(web_app_router)
+        app.include_router(session_records_router)
+        return app
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(playtest_router)

@@ -11,11 +11,12 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.engine import make_url
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from coc_runner.application.session_role_access import SessionRoleAccessService
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_player_form
 
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
@@ -227,11 +228,13 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         signing_secret: bytes | None = None,
         enforce_session_roles: bool = False,
         cookie_namespace: str | None = None,
+        investigator_guest: LanInvestigatorAccess | None = None,
     ) -> None:
         super().__init__(app)
         self._signing_secret = signing_secret or secrets.token_bytes(32)
         self._enforce_session_roles = enforce_session_roles
         self._cookie_namespace = cookie_namespace
+        self._investigator_guest = investigator_guest
 
     async def dispatch(
         self,
@@ -239,9 +242,22 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         call_next: RequestResponseEndpoint,
     ) -> Response:
         host = _request_host(request)
-        if _is_in_process_test_request(request, host):
+        guest = self._investigator_guest
+        if guest is not None:
+            if not guest.accepts_connection(request):
+                return _rejection_response(request, code="investigator_guest_untrusted_connection",
+                                           message="请从可信局域网使用主持人给出的 HTTPS 玩家入口。")
+            if request.url.path == "/app/sessions" and request.method == "GET":
+                return RedirectResponse(guest.join_path, status_code=303, headers={
+                    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                })
+            if not guest.allows(request) or request.query_params.getlist("session_id"):
+                return _rejection_response(request, code="investigator_guest_scope",
+                                           message="玩家入口只开放当前团的调查员工作区。", join_href=guest.join_path)
+            request.state.investigator_guest = True
+        elif _is_in_process_test_request(request, host):
             return await call_next(request)
-        if host not in _LOOPBACK_HOSTS:
+        elif host not in _LOOPBACK_HOSTS:
             return _rejection_response(
                 request,
                 code="local_web_untrusted_host",
@@ -254,7 +270,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         request.state.local_cookie_origin = f"{request.url.scheme}://{origin_host}:{port}"
 
         scope = local_trust_scope_for_path(request.url.path)
-        if self._enforce_session_roles:
+        if self._enforce_session_roles or guest is not None:
             global_role_error = self._global_role_error(request)
             if global_role_error is not None:
                 return global_role_error
@@ -295,6 +311,9 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                     code="local_web_capability_invalid",
                     message="本地会话凭证已失效，请重新打开页面后再试。",
                 )
+            if guest is not None and not await valid_player_form(request):
+                return _rejection_response(request, code="investigator_guest_invalid_form",
+                                           message="请使用玩家页面的普通表单；请求格式无效或过长。")
 
         context_id, context_cookie = self._resolve_context_for_safe_request(request)
         response = await call_next(request)
@@ -317,6 +336,11 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                 context_cookie=context_cookie,
                 scope=scope,
             )
+        if guest is not None:
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @staticmethod
@@ -350,7 +374,8 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         *,
         require_keeper: bool = False,
     ) -> Response | None:
-        if not require_keeper and _JOIN_PATH.fullmatch(request.url.path):
+        guest = getattr(request.state, "investigator_guest", False)
+        if not guest and not require_keeper and _JOIN_PATH.fullmatch(request.url.path):
             return None
         access: SessionRoleAccessService | None = getattr(
             request.app.state, "session_role_access", None
@@ -363,12 +388,17 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             )
         session_id = scope.value.removeprefix("session:")
         if not access.is_protected(session_id):
+            if guest:
+                return _rejection_response(request, code="investigator_guest_missing_session",
+                                           message="这个团没有启用独立角色加入码。")
+            return None
+        if guest and _JOIN_PATH.fullmatch(request.url.path):
             return None
         role = session_role_from_request(request, access, session_id)
         actor_match = _INVESTIGATOR_PATH.match(request.url.path)
         actor_id = unquote(actor_match.group("actor_id")) if actor_match else None
-        if role == "keeper" or (
-            not require_keeper and actor_id is not None and role == actor_id
+        if (not guest and role == "keeper") or (
+            not require_keeper and actor_id is not None and role == actor_id and role != "keeper"
         ):
             return None
         return _rejection_response(

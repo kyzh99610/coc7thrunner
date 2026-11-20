@@ -1,0 +1,189 @@
+from contextlib import ExitStack
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from httpx import Response
+import pytest
+
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
+from coc_runner.api.local_web_trust import session_role_cookie_name
+from coc_runner.config import Settings
+from coc_runner.launcher_player_gateway import playable_protected_sessions
+from coc_runner.main import create_app
+from tests.test_investigator_navigation_and_recap import SECRET, SESSION_ID, _seed
+from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+
+HOST = "192.168.24.8"
+ORIGIN = f"https://{HOST}:8443"
+SESSION = f"/app/sessions/{SESSION_ID}"
+JOIN = SESSION + "/join"
+
+
+@pytest.fixture
+def table(tmp_path: Path):
+    data = tmp_path / "local-data"
+    data.mkdir()
+    path = data / "campaigns.sqlite"
+    settings = Settings(db_url=f"sqlite:///{path.as_posix()}")
+    with _network_client(create_app(settings)) as keeper:
+        _seed(keeper)
+        assert keeper.get(SESSION + "/keeper").status_code == 200
+        service = keeper.app.state.session_service
+        seeded = service.snapshot_session(SESSION_ID)
+        begun = keeper.post(SESSION + "/keeper/lifecycle", data={
+            "operator_id": seeded["keeper_id"], "expected_state_version": seeded["state_version"], "target_status": "active",
+        }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert begun.status_code == 303
+        guest_settings = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
+        with TestClient(create_app(settings, investigator_guest=guest_settings), base_url=ORIGIN,
+                        client=("192.168.24.15", 42000)) as guest:
+            yield keeper, guest, path
+
+
+def code(client: TestClient, role: str) -> str:
+    return client.app.state.session_role_access.code_for(SESSION_ID, role)
+
+
+def sign_in(keeper: TestClient, guest: TestClient, role: str) -> Response:
+    assert guest.get(JOIN).status_code == 200
+    return guest.post(JOIN, data={"code": code(keeper, role)}, headers={"origin": ORIGIN}, follow_redirects=False)
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0", "8.8.8.8", "::", "169.254.20.6", "100.64.0.1", "192.0.2.1"])
+def test_address_is_exact_private_ipv4_only(address: str) -> None:
+    with pytest.raises(ValueError):
+        LanInvestigatorAccess("session-foo", address, 8443)
+
+
+def test_network_port_session_and_tls_fail_closed(tmp_path: Path) -> None:
+    from coc_runner.lan_player_runtime import validate_player_tls
+
+    for args in [("other/sign-in", HOST, 8443), ("other", HOST, 443), ("other", HOST, 65536)]:
+        with pytest.raises(ValueError):
+            LanInvestigatorAccess(*args)
+    with pytest.raises(ValueError, match="独立的私钥"):
+        validate_player_tls(tmp_path / "cert.pem", tmp_path / "key.pem")
+    cfg = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
+    for database in ("sqlite:///:memory:", f"sqlite:///{tmp_path.as_posix()}/local-data/campaigns.sqlite",
+                     "sqlite:///data/coc_runner.db"):
+        with pytest.raises(ValueError, match="本地团存档"):
+            create_app(Settings(db_url=database), investigator_guest=cfg)
+
+
+def test_default_application_does_not_enable_guest_authority(table) -> None:
+    keeper, _, _ = table
+    assert keeper.get(ORIGIN + JOIN).status_code == 403
+    assert keeper.get(f"{LOCAL_ORIGIN}/app/sessions").status_code == 200
+
+
+def test_guest_never_enters_keeper_or_another_session_even_with_a_valid_role_cookie(table) -> None:
+    keeper, guest, path = table
+    assert playable_protected_sessions(path) == ((SESSION_ID, "迷雾中的旅店"),)
+    initial = guest.get(JOIN)
+    assert initial.status_code == 200 and "此地址只供调查员加入本团" in initial.text
+    assert '/keeper"' not in initial.text and "Secure" in initial.headers["set-cookie"]
+    assert sign_in(keeper, guest, "keeper").status_code == 403
+    assert all("keeper." not in cookie.value for cookie in guest.cookies.jar)
+    name = session_role_cookie_name(SESSION_ID, namespace=guest.app.state.local_cookie_namespace)
+    guest.cookies.set(name, "keeper." + code(keeper, "keeper"), domain=HOST, path="/")
+    assert guest.get(SESSION + "/investigator/investigator-1").status_code == 403
+    assert "返回我的工作区" not in guest.get(JOIN).text
+    guest.cookies.delete(name, domain=HOST, path="/")
+    result = sign_in(keeper, guest, "investigator-1")
+    assert result.status_code == 303
+    assert result.headers["location"] == SESSION + "/investigator/investigator-1"
+    assert all(flag in result.headers["set-cookie"].lower() for flag in ("secure", "httponly", "samesite=strict"))
+    for path in (SESSION + "/keeper", SESSION + "/access", SESSION + "/recap", "/docs", "/openapi.json",
+                 "/app/local-ai", "/app/setup", "/app/scenarios/new", "/app/knowledge", "/playtest/sessions",
+                 f"/sessions/{SESSION_ID}/state", SESSION + "/investigator/investigator-2",
+                 "/app/sessions/other/join", "/app/sessions/other/investigator/investigator-1",
+                 SESSION + "/investigator/investigator-1/not-a-player-route",
+                 SESSION + "/investigator/investigator-1/recap?session_id=other",
+                 SESSION + "/investigat%6fr/investigator-1"):
+        blocked = guest.get(path, follow_redirects=False)
+        assert blocked.status_code == 403 and SECRET not in blocked.text, path
+    assert guest.get("/app/sessions", follow_redirects=False).headers["location"] == JOIN
+
+
+@pytest.mark.parametrize("host,client,headers", [
+    ("http://192.168.24.8:8443", "192.168.24.15", {}),
+    ("https://192.168.24.7:8443", "192.168.24.15", {}),
+    ("https://192.168.24.8:8444", "192.168.24.15", {}),
+    (ORIGIN, "8.8.8.8", {}),
+    (ORIGIN, "127.0.0.1", {}),
+    (ORIGIN, "192.168.24.15", {"x-forwarded-for": "127.0.0.1"}),
+])
+def test_transport_rejects_insecure_or_forwarded_requests(table, host: str, client: str, headers: dict) -> None:
+    _, guest, _ = table
+    with TestClient(guest.app, base_url=host, client=(client, 42000)) as candidate:
+        result = candidate.get(JOIN, headers=headers)
+        assert result.status_code == 403 and not result.headers.get("set-cookie")
+
+
+def test_four_independent_player_connections_keep_own_secrets_and_write_only_their_action(table) -> None:
+    keeper, guest, _ = table
+    with ExitStack() as stack:
+        players = [stack.enter_context(TestClient(guest.app, base_url=ORIGIN, client=(f"192.168.24.{i+20}", 42000 + i)))
+                   for i in range(1, 5)]
+        for i, client in enumerate(players, 1):
+            assert sign_in(keeper, client, f"investigator-{i}").status_code == 303
+        service = keeper.app.state.session_service
+        before = service.snapshot_session(SESSION_ID)
+        for i, client in enumerate(players, 1):
+            root = SESSION + f"/investigator/investigator-{i}"
+            for suffix in ("", "/live", "/case-history", "/recap", "/character-card.json", "/investigation-map.json", "/recap/export?format=json"):
+                reply = client.get(root + suffix)
+                assert reply.status_code == 200, (suffix, reply.status_code)
+                assert reply.headers["cache-control"] == "no-store" and SECRET not in reply.text
+                assert all(f"调查员{j}专属证据" not in reply.text for j in range(1, 5) if j != i)
+            payload = {"action_text": f"第 {i} 位调查员独立查勘。", "private_action": "true",
+                       "expected_state_version": service.snapshot_session(SESSION_ID)["state_version"]}
+            assert client.post(root + "/action", data=payload, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 403
+            denied = client.post(root + "/action", content=b"action_text=a&action_text=b",
+                headers={"origin": ORIGIN, "content-type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+            assert denied.status_code == 403
+            assert client.post(root + "/action", data={"action_text": "x" * 35000}, headers={"origin": ORIGIN},
+                               follow_redirects=False).status_code == 403
+            good = client.post(root + "/action", data=payload,
+                               headers={"origin": ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
+            assert good.status_code == 201, good.text[:800]
+            assert good.json()["viewer_id"] == f"investigator-{i}"
+            assert client.post(root + "/action", data=payload, headers={"origin": ORIGIN},
+                               follow_redirects=False).status_code == 409
+        after = service.snapshot_session(SESSION_ID)
+        assert after["state_version"] == before["state_version"] + 4
+        assert after["character_states"] == before["character_states"]
+        assert after["reviewed_actions"] == before["reviewed_actions"]
+        for i, client in enumerate(players, 1):
+            body = client.get(SESSION + f"/investigator/investigator-{i}/recap").text
+            for j in range(1, 5):
+                assert (f"第 {j} 位调查员独立查勘。" in body) is (i == j)
+
+
+def test_host_rotation_revokes_player_at_guest_without_changing_the_game(table) -> None:
+    keeper, guest, _ = table
+    assert sign_in(keeper, guest, "investigator-1").status_code == 303
+    own = SESSION + "/investigator/investigator-1"
+    assert guest.get(own).status_code == 200
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    rotated = keeper.app.state.session_role_access.rotate_code(
+        SESSION_ID, "investigator-1", code(keeper, "investigator-1"),
+    )
+    assert guest.get(own).status_code == 403
+    reply = guest.post(JOIN, data={"code": rotated}, headers={"origin": ORIGIN}, follow_redirects=False)
+    assert reply.status_code == 303 and guest.get(own).status_code == 200
+    assert service.snapshot_session(SESSION_ID) == before
+
+
+def test_guest_refuses_an_alias_to_the_historical_db(tmp_path: Path) -> None:
+    original = tmp_path / "data" / "coc_runner.db"
+    original.parent.mkdir()
+    original.write_bytes(b"never open for writing")
+    alias = tmp_path / "local-data" / "campaigns.sqlite"
+    alias.parent.mkdir()
+    alias.hardlink_to(original)
+    with pytest.raises(ValueError, match="数据库的别名"):
+        create_app(Settings(db_url=f"sqlite:///{alias.as_posix()}"),
+                   investigator_guest=LanInvestigatorAccess(SESSION_ID, HOST, 8443))
+    assert original.read_bytes() == b"never open for writing"

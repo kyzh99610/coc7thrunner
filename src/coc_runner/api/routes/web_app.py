@@ -29667,6 +29667,7 @@ def _render_session_join_page(
     current_role: str | None = None,
     login_marker: str = "",
     left: bool = False,
+    player_only: bool = False,
 ) -> HTMLResponse:
     join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
     current_access = ""
@@ -29694,8 +29695,9 @@ def _render_session_join_page(
         _page_head(
             eyebrow="会话角色访问",
             title="加入本地跑团",
-            summary="向主持人索取此团对应角色的加入码。不同调查员请使用不同浏览器配置文件。",
-            actions=[("返回会话列表", "/app/sessions", "ghost")],
+            summary=("此地址只供调查员加入本团。向 Keeper 私下领取自己的加入码。"
+                     if player_only else "向主持人索取此团对应角色的加入码。不同调查员请使用不同浏览器配置文件。"),
+            actions=[] if player_only else [("返回会话列表", "/app/sessions", "ghost")],
         )
         + (
             '<p class="notice warn">加入码无效或不属于此团，请向主持人核对。</p>'
@@ -29713,13 +29715,13 @@ def _render_session_join_page(
             </label>
             <button class="button-button" type="submit">进入我的角色视图</button>
           </form>
-          <p class="helper">加入码仅用于当前本地团。不要把主持人恢复码发给调查员。</p>
+          <p class="helper">{"如浏览器提示证书不受信任，请不要输入加入码。" if player_only else "加入码仅用于当前本地团。不要把主持人恢复码发给调查员。"}</p>
         </section>
         """
     )
     response = render_web_app_shell(
         title="加入本地跑团",
-        sidebar_html=_render_sidebar(active_section="sessions"),
+        sidebar_html=render_investigator_directory_sidebar() if player_only else _render_sidebar(active_section="sessions"),
         body_html=body,
         status_code=status.HTTP_403_FORBIDDEN if invalid_code else status.HTTP_200_OK,
     )
@@ -29738,8 +29740,10 @@ def web_app_session_join(
     if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
     role = session_role_from_request(request, access, session_id)
+    player_only = getattr(request.state, "investigator_guest", False)
     marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
-    return _render_session_join_page(session_id, current_role=role, login_marker=marker, left=left == "1")
+    return _render_session_join_page(session_id, current_role=None if player_only and role == "keeper" else role,
+                                     login_marker=marker, left=left == "1", player_only=player_only)
 
 
 @router.post("/sessions/{session_id}/join", response_class=HTMLResponse)
@@ -29749,6 +29753,7 @@ async def web_app_session_join_submit(
     service: SessionService = Depends(get_session_service),
 ) -> Response:
     access = request.app.state.session_role_access
+    player_only = getattr(request.state, "investigator_guest", False)
     if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
     form = await _read_form_payload(request)
@@ -29756,7 +29761,7 @@ async def web_app_session_join_submit(
         role = session_role_from_request(request, access, session_id)
         marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
         submitted_marker = str(form.get("login_marker") or "")
-        if not role or form.get("expected_role") != role or not re.fullmatch(r"[0-9a-f]{64}", submitted_marker) or not hmac.compare_digest(marker, submitted_marker):
+        if not role or (player_only and role == "keeper") or form.get("expected_role") != role or not re.fullmatch(r"[0-9a-f]{64}", submitted_marker) or not hmac.compare_digest(marker, submitted_marker):
             return HTMLResponse("当前角色已变化或凭证已失效，未退出新角色。请刷新加入页。", status_code=409,
                                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/join?left=1", status_code=303)
@@ -29772,12 +29777,13 @@ def _join_session_with_code(
     session_id: str, request: Request, service: SessionService, code: str,
 ) -> Response:
     access = request.app.state.session_role_access
+    player_only = getattr(request.state, "investigator_guest", False)
     recovering_unreadable_session = False
     try:
         snapshot = service.snapshot_session(session_id)
     except (LookupError, ValueError):
-        if not access.verify_code(session_id, "keeper", code):
-            return _render_session_join_page(session_id, invalid_code=True)
+        if player_only or not access.verify_code(session_id, "keeper", code):
+            return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
         role = "keeper"
         recovering_unreadable_session = True
     else:
@@ -29787,8 +29793,8 @@ def _join_session_with_code(
             if participant.get("kind") == "human"
         ]
         role = access.match_join_code(session_id, code, investigator_ids)
-    if role is None:
-        return _render_session_join_page(session_id, invalid_code=True)
+    if role is None or (player_only and role == "keeper"):
+        return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
     destination = (
         f"/app/sessions/{quote(session_id, safe='')}/keeper"
         if role == "keeper"

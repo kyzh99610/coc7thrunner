@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+import sqlite3
+from typing import TYPE_CHECKING
+
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_session_id
+from coc_runner.domain.models import SessionState
+
+if TYPE_CHECKING:
+    from tkinter import Tk
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerGatewaySelection:
+    access: LanInvestigatorAccess
+    certificate: Path
+    key: Path
+
+
+def playable_protected_sessions(database: Path) -> tuple[tuple[str, str], ...]:
+    if not database.is_file():
+        return ()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+        rows = conn.execute(
+            "SELECT s.session_id, s.session_json FROM sessions s "
+            "JOIN session_role_access r ON r.session_id = s.session_id "
+            "ORDER BY s.updated_at DESC, s.session_id DESC LIMIT 200"
+        ).fetchall()
+    choices = []
+    for sid, payload in rows:
+        try:
+            session = SessionState.model_validate_json(payload)
+        except ValueError:
+            continue
+        if valid_session_id(sid) and session.status.value != "completed" and any(p.kind == "human" for p in session.participants):
+            choices.append((sid, session.scenario.title))
+    return tuple(choices)
+
+
+def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | None:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    from coc_runner.lan_player_runtime import validate_player_tls
+
+    try:
+        choices = playable_protected_sessions(database)
+    except sqlite3.DatabaseError:
+        messagebox.showwarning("局域网玩家入口", "无法读取本地团；请先从启动器打开本地团，核对存档。", parent=root)
+        return None
+    if not choices:
+        messagebox.showinfo("局域网玩家入口", "请先创建一个有调查员加入码且未结案的本地团。", parent=root)
+        return None
+    box = tk.Toplevel(root)
+    box.title("开放局域网玩家入口")
+    box.transient(root)
+    box.grab_set()
+    frame = ttk.Frame(box, padding=20)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text="只开放调查员页面。主持台仍限本机，不开放公网、不添加防火墙规则。",
+              wraplength=510).pack(anchor="w", pady=4)
+    ttk.Label(frame, text="请选择玩家设备已信任、且包含本机局域网 IP 的 HTTPS 证书；不要忽略证书警告。",
+              wraplength=510).pack(anchor="w", pady=4)
+    selector = ttk.Combobox(frame, state="readonly", values=tuple(f"{i}. {title}" for i, (_, title) in enumerate(choices, 1)))
+    selector.pack(fill="x", pady=4)
+    host = tk.StringVar()
+    port = tk.StringVar(value="8443")
+    certificate = tk.StringVar()
+    key = tk.StringVar()
+    confirmed = tk.BooleanVar(value=False)
+    for label, value in (("主持机的局域网 IPv4 地址", host), ("HTTPS 端口", port)):
+        ttk.Label(frame, text=label).pack(anchor="w")
+        ttk.Entry(frame, textvariable=value).pack(fill="x", pady=4)
+    for label, value in (("选择 HTTPS 证书（PEM）", certificate), ("选择私钥（PEM，只留在主持机）", key)):
+        def choose(field: tk.StringVar = value, title: str = label) -> None:
+            selection = filedialog.askopenfilename(parent=box, title=title, filetypes=(("PEM", "*.pem"), ("所有文件", "*.*")))
+            if selection:
+                field.set(selection)
+        ttk.Button(frame, text=label, command=choose).pack(anchor="w", pady=4)
+        ttk.Entry(frame, textvariable=value, state="readonly").pack(fill="x")
+    ttk.Checkbutton(frame, text="我选择了可信局域网和正确的团；只把各自的玩家码私发给对应玩家。",
+                    variable=confirmed).pack(anchor="w", pady=8)
+    result = None
+
+    def accept() -> None:
+        nonlocal result
+        try:
+            if selector.current() < 0 or not confirmed.get():
+                raise ValueError("请明确选择跑团，并确认只向可信的调查员开放。")
+            raw_port = port.get().strip()
+            if not raw_port.isascii() or not raw_port.isdecimal() or len(raw_port) > 5:
+                raise ValueError("端口请输入 1024 到 65535 之间的数字。")
+            access = LanInvestigatorAccess(choices[selector.current()][0], host.get().strip(), int(raw_port))
+            cert_path, key_path = Path(certificate.get()), Path(key.get())
+            validate_player_tls(cert_path, key_path)
+        except ValueError as exc:
+            messagebox.showwarning("没有开放玩家入口", str(exc), parent=box)
+            return
+        result = PlayerGatewaySelection(access, cert_path, key_path)
+        box.destroy()
+
+    ttk.Button(frame, text="确认开启玩家入口", command=accept).pack(fill="x")
+    root.wait_window(box)
+    return result
