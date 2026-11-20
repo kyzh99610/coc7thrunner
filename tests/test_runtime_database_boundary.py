@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -82,3 +84,60 @@ def test_explicit_isolated_database_still_boots(tmp_path: Path) -> None:
     with TestClient(create_app(Settings(db_url=f"sqlite:///{target.as_posix()}"))) as client:
         assert client.get("/healthz").status_code == 200
     assert target.is_file()
+
+
+@pytest.mark.parametrize("variant", ["absolute", "pysqlite", "uri-relative", "uri-absolute"])
+def test_runtime_rejects_hardlink_before_constructing_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    original = tmp_path / "data" / "coc_runner.db"
+    original.parent.mkdir()
+    alias = tmp_path / "new games.sqlite"
+    marker = b"disposable boundary test"
+    original.write_bytes(marker)
+    try:
+        alias.hardlink_to(original)
+    except OSError:
+        pytest.skip("Hard link creation is unavailable on this host")
+    urls = {
+        "absolute": f"sqlite:///{alias.as_posix()}",
+        "pysqlite": f"sqlite+pysqlite:///{alias.as_posix()}",
+        "uri-relative": "sqlite:///file:./new%20games.sqlite?mode=rw&uri=true",
+        "uri-absolute": f"sqlite:///{alias.as_uri()}?mode=rw&uri=true",
+    }
+    def unexpected_engine(*_: object, **__: object) -> None:
+        pytest.fail("Attempted to construct an engine for the shared file")
+    monkeypatch.setattr("coc_runner.infrastructure.database.create_engine", unexpected_engine)
+    assert alias.samefile(original)
+    with pytest.raises(ValueError, match="硬链接"):
+        Database(urls[variant])
+    with pytest.raises(ValueError, match="硬链接"):
+        create_app(Settings(db_url=urls[variant]))
+    assert original.read_bytes() == marker
+
+
+def test_runtime_rechecks_path_before_connecting(tmp_path: Path) -> None:
+    original = tmp_path / "original.sqlite"
+    alias = tmp_path / "late.sqlite"
+    with closing(sqlite3.connect(original)) as fixture:
+        fixture.execute("CREATE TABLE preserved (id INTEGER)")
+        fixture.commit()
+    before = original.read_bytes()
+    database = Database(f"sqlite:///{alias.as_posix()}")
+    try:
+        try:
+            alias.hardlink_to(original)
+        except OSError:
+            pytest.skip("Hard link creation is unavailable on this host")
+        assert alias.samefile(original)
+        with pytest.raises(ValueError, match="硬链接"):
+            database.create_all()
+        assert original.read_bytes() == before
+    finally:
+        database.engine.dispose()
+
+
+def test_isolated_escaped_sqlite_uri_still_boots(tmp_path: Path) -> None:
+    independent = tmp_path / "isolated games" / "workcopy.sqlite"
+    with TestClient(create_app(Settings(db_url=f"sqlite:///{independent.as_uri()}?mode=rwc&uri=true"))) as client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+    assert independent.is_file()

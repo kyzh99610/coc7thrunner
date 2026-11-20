@@ -1,11 +1,50 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.util import asbool
+
+
+PROTECTED_SQLITE_ERROR = "data/coc_runner.db is read-only; choose an isolated local SQLite database."
+
+
+def sqlite_database_file(db_url: str, *, base_dir: Path | None = None) -> Path | None:
+    if not db_url.startswith("sqlite"):
+        return None
+    url = make_url(db_url)
+    name = url.database
+    if not name or name == ":memory:":
+        return None
+    if asbool(url.query.get("uri", False)):
+        location = urlsplit(name)
+        if location.scheme != "file" or location.netloc.casefold() not in {"", "localhost"}:
+            raise ValueError("SQLite URI 必须指向本机文件。")
+        name = unquote(location.path)
+        if not name or name == ":memory:":
+            return None
+        if os.name == "nt" and name.startswith("/") and name[2:3] == ":":
+            name = name[1:]
+    path = Path(name)
+    if path.drive and not path.is_absolute():
+        raise ValueError("SQLite 路径不能使用相对于盘符当前目录的地址。")
+    return (base_dir or Path.cwd()) / path
+
+
+def require_independent_sqlite_file(path: Path) -> None:
+    resolved = path.resolve()
+    if tuple(part.casefold() for part in resolved.parts[-2:]) == ("data", "coc_runner.db"):
+        raise ValueError(PROTECTED_SQLITE_ERROR)
+    try:
+        link_count = resolved.stat().st_nlink
+    except FileNotFoundError:
+        return
+    if link_count != 1:
+        raise ValueError("SQLite 存档有多个硬链接，已拒绝写入。请使用独立复制的本地存档。")
 
 
 class Base(DeclarativeBase):
@@ -17,11 +56,12 @@ class Database:
 
     def __init__(self, db_url: str) -> None:
         if _targets_protected_production_db(db_url):
-            raise ValueError(
-                "data/coc_runner.db is read-only; choose an isolated local SQLite database."
-            )
+            raise ValueError(PROTECTED_SQLITE_ERROR)
+        sqlite_file = sqlite_database_file(db_url)
+        if sqlite_file is not None:
+            require_independent_sqlite_file(sqlite_file)
+            sqlite_file.parent.mkdir(parents=True, exist_ok=True)
         self.db_url = db_url
-        self._ensure_sqlite_directory()
         connect_args = (
             {
                 "check_same_thread": False,
@@ -33,6 +73,10 @@ class Database:
         self.engine = create_engine(db_url, future=True, connect_args=connect_args)
         if db_url.startswith("sqlite"):
             event.listen(self.engine, "connect", self._configure_sqlite_connection)
+        if sqlite_file is not None:
+            @event.listens_for(self.engine, "do_connect")
+            def _guard_new_sqlite_connection(*_: object) -> None:
+                require_independent_sqlite_file(sqlite_file)
         self.session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
 
     def create_all(self) -> None:
@@ -66,14 +110,6 @@ class Database:
                 InvestigatorWorkCopyRecord.__table__,
             ],
         )
-
-    def _ensure_sqlite_directory(self) -> None:
-        if not self.db_url.startswith("sqlite:///"):
-            return
-        raw_path = self.db_url.removeprefix("sqlite:///")
-        path = Path(raw_path)
-        if path != Path(":memory:"):
-            path.parent.mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def _configure_sqlite_connection(cls, dbapi_connection, _connection_record) -> None:

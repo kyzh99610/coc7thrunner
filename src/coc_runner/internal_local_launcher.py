@@ -21,6 +21,7 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
+from coc_runner.infrastructure.database import require_independent_sqlite_file, sqlite_database_file
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
     create_campaign_backup,
@@ -482,6 +483,7 @@ def _safe_default_launcher_db_path(project_root: Path, relative_path: Path) -> P
         raise ValueError("本地存档路径包含符号链接，已拒绝连接。")
     if candidate.resolve() == (root / "data" / "coc_runner.db").resolve():
         raise ValueError("本地存档不能指向历史 production DB。")
+    require_independent_sqlite_file(candidate)
     return candidate
 
 
@@ -528,6 +530,10 @@ def build_launcher_subprocess_env(
             "Local launcher refuses to use data/coc_runner.db; "
             "provide an isolated dev/test SQLite URL instead."
         )
+    if configured_db_url:
+        configured_file = sqlite_database_file(configured_db_url, base_dir=project_root)
+        if configured_file is not None:
+            require_independent_sqlite_file(configured_file)
     if storage_mode == "campaign":
         campaign_db_url = default_launcher_campaign_db_url(project_root)
         if configured_db_url and configured_db_url != campaign_db_url:

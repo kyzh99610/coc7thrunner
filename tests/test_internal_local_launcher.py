@@ -44,6 +44,7 @@ from coc_runner.internal_local_launcher import (
     default_launcher_campaign_db_path,
     default_launcher_campaign_db_url,
     default_launcher_demo_db_url,
+    default_launcher_demo_db_path,
     local_electron_runner,
     probe_healthz,
     report_fatal_launcher_error,
@@ -354,6 +355,32 @@ def test_launcher_rejects_symlinked_campaign_storage(tmp_path: Path) -> None:
 def test_launcher_env_rejects_unknown_storage_mode(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="存档模式"):
         build_launcher_subprocess_env(tmp_path, storage_mode="unknown")
+
+
+@pytest.mark.parametrize("variant", ["campaign", "demo", "explicit", "explicit-uri"])
+def test_launcher_rejects_hardlinked_sqlite_storage(tmp_path: Path, variant: str) -> None:
+    original = tmp_path / "data" / "coc_runner.db"
+    original.parent.mkdir()
+    marker = b"disposable boundary test"
+    original.write_bytes(marker)
+    target = {
+        "campaign": default_launcher_campaign_db_path(tmp_path),
+        "demo": default_launcher_demo_db_path(tmp_path),
+    }.get(variant, tmp_path / "developer.sqlite")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.hardlink_to(original)
+    except OSError:
+        pytest.skip("Hard link creation is unavailable on this host")
+    assert target.samefile(original)
+    env = {"PATH": "test-path"}
+    if variant == "explicit":
+        env["COC_RUNNER_DB_URL"] = f"sqlite+pysqlite:///{target.as_posix()}"
+    elif variant == "explicit-uri":
+        env["COC_RUNNER_DB_URL"] = f"sqlite:///{target.as_uri()}?mode=rw&uri=true"
+    with pytest.raises(ValueError, match="硬链接"):
+        build_launcher_subprocess_env(tmp_path, env, storage_mode="campaign" if variant == "campaign" else "demo")
+    assert original.read_bytes() == marker
 
 
 def test_launcher_subprocess_env_preserves_explicit_dev_database(

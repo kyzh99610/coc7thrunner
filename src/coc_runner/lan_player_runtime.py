@@ -6,6 +6,7 @@ import socket
 import ssl
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
+from coc_runner.packaged_runtime import ensure_runtime_output_streams
 
 
 def validate_player_tls(certificate: Path, key: Path) -> None:
@@ -20,6 +21,7 @@ def validate_player_tls(certificate: Path, key: Path) -> None:
 
 
 def run_player_runtime(settings: LanInvestigatorAccess, *, certificate: Path, key: Path) -> int:
+    ensure_runtime_output_streams()
     import uvicorn
 
     from coc_runner.config import get_settings

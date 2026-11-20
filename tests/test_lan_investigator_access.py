@@ -1,5 +1,6 @@
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -74,6 +75,43 @@ def test_default_application_does_not_enable_guest_authority(table) -> None:
     keeper, _, _ = table
     assert keeper.get(ORIGIN + JOIN).status_code == 403
     assert keeper.get(f"{LOCAL_ORIGIN}/app/sessions").status_code == 200
+
+
+def test_windowed_player_runtime_supplies_streams_before_logging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    from coc_runner import lan_player_runtime, packaged_runtime
+
+    streams = SimpleNamespace(stdout=None, stderr=None)
+    monkeypatch.setattr(packaged_runtime, "sys", streams)
+    monkeypatch.setattr("coc_runner.main.create_app", lambda *args, **kwargs: object())
+    monkeypatch.setattr(lan_player_runtime, "validate_player_tls", lambda *args: None)
+    monkeypatch.delenv("COC_RUNNER_PLAYER_READY_FILE", raising=False)
+
+    def config(*_: object, **__: object) -> object:
+        assert streams.stdout is not None and streams.stderr is not None
+        assert isinstance(streams.stdout.isatty(), bool)
+        assert isinstance(streams.stderr.isatty(), bool)
+        return object()
+
+    class Server:
+        def __init__(self, _: object) -> None:
+            self.started = False
+
+        def run(self) -> None:
+            self.started = True
+
+    monkeypatch.setattr(uvicorn, "Config", config)
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    try:
+        options = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
+        assert lan_player_runtime.run_player_runtime(
+            options, certificate=tmp_path / "cert.pem", key=tmp_path / "key.pem",
+        ) == 0
+    finally:
+        for stream in (streams.stdout, streams.stderr):
+            if stream is not None:
+                stream.close()
 
 
 def test_guest_never_enters_keeper_or_another_session_even_with_a_valid_role_cookie(table) -> None:

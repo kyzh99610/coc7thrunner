@@ -7,6 +7,14 @@ import sys
 from typing import Literal
 
 
+def ensure_runtime_output_streams() -> None:
+    # PyInstaller's windowed process has no console streams for Uvicorn's formatter.
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def run_packaged_runtime(
     *,
     host: str,
@@ -15,10 +23,7 @@ def run_packaged_runtime(
     output_path: Path | None = None,
 ) -> int:
     """Run one embedded service or a bounded probe, never another launcher UI."""
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    ensure_runtime_output_streams()
     if probe == "python":
         payload = {
             "python_version": sys.version.split()[0],
