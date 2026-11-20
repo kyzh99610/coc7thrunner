@@ -6,6 +6,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
+from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
 )
@@ -37,7 +38,7 @@ MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
 
 def workcopy_field_limits() -> dict[str, int]:
-    limits = {"title": 120, "hook": 1200, "keeper_truth": 4000}
+    limits = {"title": 120, "hook": 1200, "keeper_truth": 4000, "suggested_campaign_era": max(map(len, CampaignEra))}
     field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
@@ -74,6 +75,8 @@ class ScenarioWorkCopy(BaseModel):
         limits = workcopy_field_limits()
         if any(key not in limits or len(value) > limits[key] for key, value in self.fields.items()):
             raise ValueError("草稿含不支持的字段或过长内容；只允许保存剧本写作内容。")
+        if (era := self.fields.get("suggested_campaign_era")) and era not in CampaignEra:
+            raise ValueError("剧本建议时代无效；请选择受支持的时代或留空。")
         if len(json.dumps(self.fields, ensure_ascii=False).encode("utf-8")) > MAX_WORKCOPY_BYTES:
             raise ValueError("剧本草稿过大，请缩短内容后重试。")
         for kind, maximum in ROW_LIMITS.items():

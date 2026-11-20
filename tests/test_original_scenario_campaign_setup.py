@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -7,8 +9,8 @@ from fastapi.testclient import TestClient
 
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.domain.models import ViewerRole
-from tests.test_original_scenario_authoring import create, form_payload
-from tests.test_original_scenario_follow_up import _completed_source, _counts, _prefix
+from tests.test_original_scenario_authoring import create, draft_payload, form_payload
+from tests.test_original_scenario_follow_up import _completed_source, _counts, _create_follow_up, _form, _prefix
 
 
 def _setup(count: int = 1) -> dict[str, str]:
@@ -18,6 +20,73 @@ def _setup(count: int = 1) -> dict[str, str]:
     for number in range(1, count + 1):
         form[f"investigator_{number}_inventory"] = f"第{number}人的手电\r\n\r\n第{number}人的记录本"
     return form
+
+
+def _selected(html: str, name: str) -> str:
+    select = re.search(rf'<select name="{name}"[^>]*>(.*?)</select>', html, flags=re.DOTALL)
+    assert select is not None
+    option = re.search(r'<option value="([^"]*)"\s+selected\s*>', select[1]) or re.search(r'<option value="([^"]*)"', select[1])
+    assert option is not None
+    return option[1]
+
+
+@pytest.mark.parametrize(("hint", "effective"), [(None, "1980s"), ("modern", "modern"), ("1920s", "1920s")])
+def test_import_suggests_era_but_does_not_choose_finances_or_confirm(
+    client: TestClient, hint: str | None, effective: str,
+) -> None:
+    payload = draft_payload()
+    if hint is not None:
+        payload["suggested_campaign_era"] = hint
+    before = _counts(client)
+    result = client.post("/app/scenarios/import", files={
+        "scenario_file": ("scenario.json", json.dumps(payload).encode(), "application/json"),
+    })
+    assert result.status_code == 200
+    assert _selected(result.text, "campaign_era") == effective
+    assert _selected(result.text, "financial_reference") == ""
+    assert not re.search(r'name="(?:authoring_confirmed|campaign_era_review_confirmed)"[^>]*\bchecked\b', result.text)
+    assert ("剧本建议时代：" in result.text) == (hint is not None)
+    assert _counts(client) == before
+
+
+@pytest.mark.parametrize("setting_fields", [False, True])
+def test_era_hint_cannot_be_used_as_review_confirmation(client: TestClient, setting_fields: bool) -> None:
+    form = (_setup() | {"campaign_era_review_confirmed": ""}) if setting_fields else form_payload(count=1)
+    form["suggested_campaign_era"] = "modern"
+    before = _counts(client)
+    response = client.post("/app/scenarios/create", data=form)
+    assert response.status_code == 400 and "尚未创建游戏" in response.text
+    assert _counts(client) == before
+
+
+def test_reviewed_era_overrides_suggestion_without_rewriting_it(client: TestClient) -> None:
+    form = _setup() | {"suggested_campaign_era": "modern", "campaign_era": "1920s", "financial_reference": "1920s"}
+    preview = client.post("/app/scenarios/preview", data=form)
+    assert preview.status_code == 200
+    assert _selected(preview.text, "campaign_era") == "1920s"
+    assert _selected(preview.text, "suggested_campaign_era") == "modern"
+    sid = create(client, form)
+    service = client.app.state.session_service
+    state = service.repository.get(sid)
+    assert state.campaign_settings.era.value == "1920s"
+    assert state.campaign_settings.financial_reference.value == "1920s"
+    public = service.get_session_view(sid, viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR)
+    assert "suggested_campaign_era" not in public.model_dump_json()
+    exported = client.get(f"/app/sessions/{sid}/keeper/module/export").json()
+    assert exported["suggested_campaign_era"] == "modern"
+    assert "campaign_era" not in exported and "financial_reference" not in exported
+
+
+@pytest.mark.parametrize("format", ["coc-original-scenario/v1", "coc-scenario-workcopy/v1"])
+def test_import_rejects_unknown_suggested_era(client: TestClient, format: str) -> None:
+    payload = ({**draft_payload(), "suggested_campaign_era": "future"} if format == "coc-original-scenario/v1"
+               else {"format": format, "fields": {"suggested_campaign_era": "future"}})
+    before = _counts(client)
+    response = client.post("/app/scenarios/import", files={
+        "scenario_file": ("scenario.json", json.dumps(payload).encode(), "application/json"),
+    })
+    assert response.status_code == 400 and "剧本建议时代" in response.text
+    assert _counts(client) == before
 
 
 def test_original_editor_offers_same_reviewed_campaign_setup_as_template_start(client: TestClient) -> None:
@@ -119,18 +188,28 @@ def test_gear_failure_keeps_safe_escaped_text_and_requires_fresh_confirmation(cl
     assert not client.app.state.session_service.repository.list_sessions()
 
 
-def test_scenario_draft_storage_excludes_gear_era_and_review_permissions(client: TestClient) -> None:
+def test_scenario_draft_preserves_suggested_but_not_reviewed_era_or_gear(client: TestClient) -> None:
     client.get("/app/scenarios/new")
-    form = _setup() | {"workcopy_id": uuid4().hex, "workcopy_revision": "0"}
+    form = _setup() | {"workcopy_id": uuid4().hex, "workcopy_revision": "0", "suggested_campaign_era": "modern"}
     counts = _counts(client)
     response = client.post("/app/scenarios/workcopies/save", data=form)
     assert response.status_code == 200
     item = client.app.state.scenario_workcopy_service.get(client.cookies.get(WRITER_COOKIE), form["workcopy_id"])
+    assert item.content.fields["suggested_campaign_era"] == "modern"
     for field in ("investigator_1_inventory", "campaign_era", "financial_reference",
                   "starting_inventory_confirmed", "campaign_era_review_confirmed", "authoring_confirmed"):
         assert field not in item.content.fields
     reopened = client.get(f'/app/scenarios/workcopies/{form["workcopy_id"]}')
     assert reopened.status_code == 200 and "第1人的手电" not in reopened.text
+    assert _selected(reopened.text, "campaign_era") == "modern"
+    assert _selected(reopened.text, "financial_reference") == ""
+    backup = client.get(f'/app/scenarios/workcopies/{form["workcopy_id"]}/export')
+    imported = client.post("/app/scenarios/import", files={
+        "scenario_file": ("scenario.cocdraft", backup.content, "application/json"),
+    })
+    assert imported.status_code == 200
+    assert _selected(imported.text, "campaign_era") == "modern"
+    assert not re.search(r'name="campaign_era_review_confirmed"[^>]*\bchecked\b', imported.text)
     assert _counts(client) == counts
 
 
@@ -147,3 +226,23 @@ def test_follow_up_editor_cannot_replace_carried_era_or_inventory(client: TestCl
         assert client.post(_prefix(source_id) + "/preview", data=form | {field: value}).status_code == 400
         assert service.repository.get(source_id) == source
         assert _counts(client) == counts
+
+
+def test_follow_up_exposes_mismatch_but_keeps_campaign_settings(client: TestClient) -> None:
+    source_id = _completed_source(client, era="1920s")
+    service = client.app.state.session_service
+    source, counts = service.repository.get(source_id), _counts(client)
+    payload = draft_payload() | {"suggested_campaign_era": "modern"}
+    imported = client.post(_prefix(source_id) + "/import", files={
+        "scenario_file": ("scenario.json", json.dumps(payload).encode(), "application/json"),
+    })
+    assert imported.status_code == 200
+    assert "沿用前案时代：1920 年代。剧本建议时代：现代。" in imported.text
+    assert "两者不一致" in imported.text
+    assert 'name="campaign_era"' not in imported.text and 'name="financial_reference"' not in imported.text
+    assert _counts(client) == counts
+    child_id = _create_follow_up(client, source_id, _form(client, source_id) | {"suggested_campaign_era": "modern"})
+    child = service.repository.get(child_id)
+    assert child.campaign_settings == source.campaign_settings
+    assert child.scenario.authoring_source.suggested_campaign_era.value == "modern"
+    assert service.repository.get(source_id) == source

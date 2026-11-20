@@ -34,6 +34,7 @@ from coc_runner.api.web_timed_plot import render_timed_plot_fields, render_timed
 from coc_runner.api.web_authored_npc_investigation import render_npc_investigation_fields, render_npc_investigation_run_sheet
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
+from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
@@ -91,7 +92,7 @@ async def read_authoring_form(
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
-    allowed = {"title", "hook", "keeper_truth", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
+    allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
     if follow_up_source is None:
@@ -148,6 +149,7 @@ def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
 
 def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload: dict[str, Any] = {key: form.get(key, "") for key in ("title", "hook", "keeper_truth")}
+    payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
     for kind, fields in ROW_FIELDS.items():
         rows = []
         for number in range(1, ROW_LIMITS[kind] + 1):
@@ -251,6 +253,8 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
 
 def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
     values = {key: getattr(draft, key) for key in ("title", "hook", "keeper_truth")}
+    if draft.suggested_campaign_era is not None:
+        values["suggested_campaign_era"] = draft.suggested_campaign_era.value
     for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
@@ -307,8 +311,12 @@ def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> 
 
 
 def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = None) -> str:
+    suggestion = scenario.authoring_source.suggested_campaign_era if scenario.authoring_source is not None else None
+    era_notice = (f'<p>剧本建议时代：{escape(CAMPAIGN_ERA_LABELS[suggestion])}。以开团时确认的时代为准。</p>'
+                  if suggestion is not None else '')
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
-              '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
+              + era_notice
+              + '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
               '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
               '取得私有线索不会把隐藏地点交给其他玩家。临时绕路可使用明确的未开放场景确认。</p></section>']
@@ -376,6 +384,9 @@ def render_editor(
 ) -> HTMLResponse:
     prefix = (f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
               if follow_up_source is not None else "/app/scenarios")
+    era_value = values.get("suggested_campaign_era", "")
+    suggested_era = CampaignEra(era_value) if era_value in CampaignEra else None
+    suggested_label = CAMPAIGN_ERA_LABELS[suggested_era] if suggested_era is not None else None
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
         value = escape(values.get(name, ""), quote=True)
         control = (f'<textarea name="{name}" rows="3" maxlength="{limit}">{value}</textarea>' if large
@@ -517,9 +528,13 @@ def render_editor(
                      + f'<label>初始幸运<input type="number" name="investigator_{index}_luck" min="0" max="99" value="{escape(values.get(f"investigator_{index}_luck", "50"), quote=True)}" /></label>'
                      + _render_starting_inventory_input(index, setup_values)
                      + _render_starting_weapon_input(index, setup_values) + '</article>')
+    campaign_values = ({"campaign_era": suggested_era.value, **values} if suggested_era is not None else values)
+    era_hint = (f'<p class="helper">剧本建议时代：{escape(suggested_label)}。'
+                '请核对下方实际开团时代；剧本没有替你选择财务参考表，也没有替你确认。</p>'
+                if suggested_label else '')
     party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
                   + field("playtest_group", "团名 / 分组（可空）", limit=80)
-                  + render_campaign_settings_form(values) + ''.join(party)
+                  + era_hint + render_campaign_settings_form(campaign_values) + ''.join(party)
                   + _render_starting_inventory_confirmation(setup_values))
     request_identity = f'<input type="hidden" name="start_request_id" value="{escape(values.get("start_request_id", ""), quote=True)}" />'
     confirmation = '我已审阅本剧本的公开内容、隐藏真相、NPC 动机、私有日程和预备查访、核心线索备用路径，确认用此剧本创建独立的新团。'
@@ -528,8 +543,17 @@ def render_editor(
     if follow_up_source is not None:
         prefix = f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
         request_identity = f'<input type="hidden" name="expected_state_version" value="{escape(values.get("expected_state_version", str(follow_up_source.state_version)), quote=True)}" />'
+        settings = follow_up_source.campaign_settings
+        inherited_label = CAMPAIGN_ERA_LABELS[settings.era] if settings is not None else "前案未记录"
+        era_hint = (
+            f'<p class="helper">沿用前案时代：{escape(inherited_label)}。剧本建议时代：{escape(suggested_label)}。'
+            + ('两者不一致或前案未记录时代。请先核对场景、职业、装备和知识背景；导入不会改变前案的时代或财务。'
+               if settings is None or settings.era != suggested_era else '续场不会改变前案的时代或财务。')
+            + '</p>' if suggested_label else ''
+        )
         party_html = ('<h2 id="authoring-party">沿用队伍与人物卡</h2>'
                       '<p>人物当前资源、成长后技能、物品与各自私密案件记忆沿用原团；不会重建人物卡或替玩家行动。</p>'
+                      + era_hint
                       + render_follow_up_roster(follow_up_source, imported_cards=cards, form_values=values)
                       + render_follow_up_time_notice(follow_up_source)
                       + '<label class="checkbox-line"><input type="checkbox" name="carryover_confirmed" value="true" '
@@ -566,6 +590,10 @@ def render_editor(
             + '<p class="helper">隐藏真相也会保存在草稿中。请勿把草稿备份发给玩家；更换浏览器或电脑前，可在草稿库下载备份，再从编写台导入。</p></section>'
             + ''.join(order_fields)
             + field("title", "剧本标题", limit=120) + field("hook", "可公开的开场委托", large=True)
+            + '<label>剧本建议时代（可选）<select name="suggested_campaign_era"><option value="">不指定</option>'
+            + ''.join(f'<option value="{era.value}"{" selected" if era == suggested_era else ""}>{escape(label)}</option>'
+                      for era, label in CAMPAIGN_ERA_LABELS.items())
+            + '</select></label><p class="helper">建议随剧本和私有草稿保存。导入或重新打开时可预填新团时代；实际时代须在开团时核对。</p>'
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
@@ -589,6 +617,7 @@ def render_editor(
 def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
+                 "suggested_campaign_era": "剧本建议时代",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:
@@ -603,6 +632,7 @@ def error_copy(exc: Exception) -> str:
                 "too_short": f'至少填写 {context.get("min_length", "规定数量")} 项。',
                 "too_long": f'最多填写 {context.get("max_length", "规定数量")} 项。',
                 "int_parsing": "请填写有效的整数。", "literal_error": "请选择支持的类型或使用受支持的剧本版本。",
+                "enum": "请选择受支持的值。",
                 "greater_than_equal": f'数值不得小于 {context.get("ge", "规定下限")}。',
                 "less_than_equal": f'数值不得大于 {context.get("le", "规定上限")}。',
                 "string_pattern_mismatch": "格式不受支持，请核对伤害表达式或标识。",
@@ -660,7 +690,10 @@ async def create_scenario_session(
         values = await read_authoring_form(request)
         if values.get("authoring_confirmed") != "true":
             raise ValueError("请先核对剧本并明确勾选人工审阅确认，再创建新团。")
-        scenario = parse_draft(values).compile(values.get("start_request_id", ""))
+        draft = parse_draft(values)
+        scenario = draft.compile(values.get("start_request_id", ""))
+        if draft.suggested_campaign_era is not None and "campaign_settings_version" not in values:
+            raise ValueError("剧本的时代仅供参考；请在开团表单选择实际时代与财务参考表，并由 Keeper 确认。")
         start = _build_playtest_setup_request(_normalize_playtest_setup_form_values(values), scenario=scenario)
         start, protected = prepare_session_role_start(request=request, service=service, start_request=start)
         result = service.start_session(start)

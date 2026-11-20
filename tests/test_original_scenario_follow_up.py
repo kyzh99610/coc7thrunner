@@ -20,8 +20,12 @@ from coc_runner.main import create_app
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
 
 
-def _completed_source(client: TestClient, count: int = 2) -> str:
-    session_id = create(client, form_payload(count=count))
+def _completed_source(client: TestClient, count: int = 2, *, era: str | None = None) -> str:
+    form = form_payload(count=count)
+    if era is not None:
+        form.update(campaign_settings_version="1", campaign_era=era, financial_reference="modern",
+                    campaign_era_review_confirmed="true")
+    session_id = create(client, form)
     service = client.app.state.session_service
     source = service.repository.get(session_id)
     service.update_keeper_session_lifecycle(session_id, UpdateSessionLifecycleRequest(

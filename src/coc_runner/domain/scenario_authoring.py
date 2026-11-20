@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
+from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS,
@@ -196,6 +197,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
     title: str = Field(min_length=1, max_length=120)
     hook: str = Field(min_length=1, max_length=1200)
     keeper_truth: str = Field(min_length=1, max_length=4000)
+    suggested_campaign_era: CampaignEra | None = Field(default=None, exclude_if=lambda value: value is None)
     scenes: list[AuthoredScene] = Field(min_length=2, max_length=ROW_LIMITS["scene"])
     clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
