@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
+import errno
 from pathlib import Path
+import socket
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,28 @@ class PlayerGatewaySelection:
     access: LanInvestigatorAccess
     certificate: Path
     key: Path
+
+
+def validate_player_bind(access: LanInvestigatorAccess) -> None:
+    """Check the chosen endpoint without listening or changing the firewall."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as endpoint:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            endpoint.bind((access.host, access.port))
+    except OSError as exc:
+        error = getattr(exc, "winerror", None) or exc.errno
+        if error in {errno.EADDRNOTAVAIL, 10049}:
+            message = "此地址不在主持机上。请填写主持机在当前局域网的 IPv4 地址。"
+        elif error in {errno.EADDRINUSE, 10048}:
+            message = f"端口 {access.port} 已被占用。请选择其他端口，或先关闭原有的玩家入口。"
+        elif error in {errno.EACCES, 10013}:
+            message = f"端口 {access.port} 不可用或受系统限制。请选择其他端口；无需关闭防火墙。"
+        else:
+            message = "无法使用这个地址和端口。请核对主持机的局域网连接后重试。"
+        raise ValueError(message) from exc
 
 
 def playable_protected_sessions(database: Path) -> tuple[tuple[str, str], ...]:
@@ -95,7 +119,8 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
                 raise ValueError("端口请输入 1024 到 65535 之间的数字。")
             access = LanInvestigatorAccess(choices[selector.current()][0], host.get().strip(), int(raw_port))
             cert_path, key_path = Path(certificate.get()), Path(key.get())
-            validate_player_tls(cert_path, key_path)
+            validate_player_tls(cert_path, key_path, host=access.host)
+            validate_player_bind(access)
         except ValueError as exc:
             messagebox.showwarning("没有开放玩家入口", str(exc), parent=box)
             return

@@ -84,8 +84,9 @@ function setup({ actionUrl = false, recovered = false, query = "", revision = ""
   const document = new Node(); document.hidden = false; document.activeElement = null;
   const window = new Node(); const controls = new Node("investigator-live-controls");
   controls.dataset.liveUrl = path + "/live";
-  const fixed = new Map([workspace, controls, ...["status", "check", "apply", "pause", "drafts", "retained"]
+  const fixed = new Map([workspace, controls, ...["status", "check", "apply", "pause", "drafts", "retained", "rejoin"]
     .map(name => new Node("investigator-live-" + name))].map(node => [node.id, node]));
+  fixed.get("investigator-live-rejoin").hidden = true;
   document.getElementById = id => fixed.get(id) || workspace.querySelector("#" + id);
   let nextRoot = build(2), response = null, calls = 0, requests = [];
   let release = null, deferred = false;
@@ -429,14 +430,17 @@ const cases = {
   },
   async authorization_and_invalid_scope() {
     const env = setup(); env.text().value = "private draft";
+    assert.equal(env.node("rejoin").hidden, true);
     env.setResponse({ status: 403 }); await env.tick(5000);
     assert.equal(env.node("check").disabled, true); assert.equal((await env.submit()).prevented, true);
     assert.equal(env.text().value, "private draft"); assert.equal(env.jobs.size, 0);
+    assert.equal(env.node("rejoin").hidden, false);
     const invalid = setup(); invalid.setResponse({ status: 200, ok: true, headers: { get: () => "application/json" },
       json: async () => ({ session_id: "other-session", viewer_id: "player-1", read_only: true, changed: true }) });
     await invalid.tick(5000); assert.equal(invalid.workspace.dataset.version, "1");
     for (let i = 0; i < 3; i++) await invalid.node("check").fire("click");
     assert.equal(invalid.jobs.size, 0); assert.equal(invalid.node("pause").textContent, "继续同步");
+    assert.equal(invalid.node("rejoin").hidden, true);
   },
   async foreground_single_flight() {
     const env = setup(); env.setDeferred(true);

@@ -1,6 +1,12 @@
 from contextlib import ExitStack
+import errno
 from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -9,7 +15,9 @@ import pytest
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.config import Settings
-from coc_runner.launcher_player_gateway import playable_protected_sessions
+from coc_runner.launcher_player_gateway import (
+    PlayerGatewaySelection, playable_protected_sessions, select_player_gateway, validate_player_bind,
+)
 from coc_runner.main import create_app
 from tests.test_investigator_navigation_and_recap import SECRET, SESSION_ID, _seed
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
@@ -63,12 +71,128 @@ def test_network_port_session_and_tls_fail_closed(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             LanInvestigatorAccess(*args)
     with pytest.raises(ValueError, match="独立的私钥"):
-        validate_player_tls(tmp_path / "cert.pem", tmp_path / "key.pem")
+        validate_player_tls(tmp_path / "cert.pem", tmp_path / "key.pem", host=HOST)
     cfg = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
     for database in ("sqlite:///:memory:", f"sqlite:///{tmp_path.as_posix()}/local-data/campaigns.sqlite",
                      "sqlite:///data/coc_runner.db"):
         with pytest.raises(ValueError, match="本地团存档"):
             create_app(Settings(db_url=database), investigator_guest=cfg)
+
+
+@pytest.fixture
+def lan_certificate_pair(tmp_path: Path) -> tuple[Path, Path]:
+    executable = shutil.which("openssl")
+    git = shutil.which("git")
+    if executable is None and git is not None:
+        executable = next((str(binary) for toolchain in ("ucrt64", "mingw64")
+                           if (binary := Path(git).resolve().parent.parent / toolchain / "bin" / "openssl.exe").is_file()), None)
+    if executable is None:
+        pytest.skip("OpenSSL is needed to generate a disposable certificate for this test")
+    certificate, key = tmp_path / "证书.pem", tmp_path / "私钥.pem"
+    subprocess.run([
+        executable, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=synthetic-local-player-cert", "-addext", f"subjectAltName=IP:{HOST}",
+        "-keyout", "local-key.pem", "-out", "local-cert.pem",
+    ], cwd=tmp_path, check=True, capture_output=True, timeout=15)
+    (tmp_path / "local-cert.pem").rename(certificate)
+    (tmp_path / "local-key.pem").rename(key)
+    return certificate, key
+
+
+def test_certificate_must_cover_the_selected_player_ip(lan_certificate_pair: tuple[Path, Path]) -> None:
+    from coc_runner.lan_player_runtime import validate_player_tls
+
+    certificate, key = lan_certificate_pair
+    validate_player_tls(certificate, key, host=HOST)
+    with pytest.raises(ValueError, match=r"证书对 192\.168\.24\.9 无效"):
+        validate_player_tls(certificate, key, host="192.168.24.9")
+
+
+def test_wrong_player_certificate_blocks_startup_before_app_exists(
+    lan_certificate_pair: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from coc_runner.lan_player_runtime import run_player_runtime
+
+    def unexpected_app(*args: object, **kwargs: object) -> object:
+        pytest.fail("An invalid certificate must not start the player app")
+
+    monkeypatch.setattr("coc_runner.main.create_app", unexpected_app)
+    cfg = LanInvestigatorAccess(SESSION_ID, "192.168.24.9", 8443)
+    certificate, key = lan_certificate_pair
+    with pytest.raises(ValueError, match="没有打开玩家入口"):
+        run_player_runtime(cfg, certificate=certificate, key=key)
+
+
+@pytest.mark.parametrize(("error", "hint"), [
+    (None, ""),
+    (errno.EADDRNOTAVAIL, "此地址不在主持机上"),
+    (errno.EADDRINUSE, "端口 8443 已被占用"),
+    (errno.EACCES, "端口 8443 不可用或受系统限制"),
+    (errno.EINVAL, "无法使用这个地址和端口"),
+])
+def test_player_endpoint_preflight_diagnoses_bind_without_listening(
+    error: int | None, hint: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = MagicMock(spec=socket.socket)
+    connection.__enter__.return_value = connection
+    make_socket = MagicMock(return_value=connection)
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.socket.socket", make_socket)
+    cfg = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
+    if error is None:
+        validate_player_bind(cfg)
+    else:
+        connection.bind.side_effect = OSError(error, "synthetic bind failure")
+        with pytest.raises(ValueError, match=hint):
+            validate_player_bind(cfg)
+    make_socket.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
+    connection.bind.assert_called_once_with((HOST, 8443))
+    connection.listen.assert_not_called()
+    connection.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize(("issue", "hint"), [
+    ("certificate", "请核对证书的 IP 地址和有效期"),
+    ("port", "端口 8443 已被占用"),
+    ("none", ""),
+])
+def test_launcher_player_form_keeps_invalid_configuration_open_for_correction(
+    issue: str, hint: str, lan_certificate_pair: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    certificate, key = lan_certificate_pair
+    host = "192.168.24.9" if issue == "certificate" else HOST
+    fields = [host, "8443", str(certificate), str(key)]
+    ttk = MagicMock()
+    ttk.Combobox.return_value.current.return_value = 0
+    messagebox = MagicMock()
+    dialog = MagicMock()
+    fake_tk = SimpleNamespace(
+        Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=MagicMock(), messagebox=messagebox,
+        StringVar=MagicMock(side_effect=[SimpleNamespace(get=lambda value=value: value) for value in fields]),
+        BooleanVar=MagicMock(return_value=SimpleNamespace(get=lambda: True)),
+    )
+    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.playable_protected_sessions", lambda _: ((SESSION_ID, "测试团"),))
+    probe = MagicMock(side_effect=ValueError(hint) if issue == "port" else None)
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.validate_player_bind", probe)
+    root = MagicMock()
+    root.wait_window.side_effect = lambda _: ttk.Button.call_args.kwargs["command"]()
+
+    selected = select_player_gateway(root, certificate.parent / "unused.sqlite")
+
+    if issue == "none":
+        assert selected == PlayerGatewaySelection(LanInvestigatorAccess(SESSION_ID, HOST, 8443), certificate, key)
+        dialog.destroy.assert_called_once()
+        messagebox.showwarning.assert_not_called()
+    else:
+        assert selected is None
+        dialog.destroy.assert_not_called()
+        messagebox.showwarning.assert_called_once()
+        assert messagebox.showwarning.call_args.args[0] == "没有开放玩家入口"
+        assert hint in messagebox.showwarning.call_args.args[1]
+    if issue == "certificate":
+        probe.assert_not_called()
+    else:
+        probe.assert_called_once_with(LanInvestigatorAccess(SESSION_ID, HOST, 8443))
 
 
 def test_default_application_does_not_enable_guest_authority(table) -> None:
@@ -85,7 +209,7 @@ def test_windowed_player_runtime_supplies_streams_before_logging(tmp_path: Path,
     streams = SimpleNamespace(stdout=None, stderr=None)
     monkeypatch.setattr(packaged_runtime, "sys", streams)
     monkeypatch.setattr("coc_runner.main.create_app", lambda *args, **kwargs: object())
-    monkeypatch.setattr(lan_player_runtime, "validate_player_tls", lambda *args: None)
+    monkeypatch.setattr(lan_player_runtime, "validate_player_tls", lambda *args, **kwargs: None)
     monkeypatch.delenv("COC_RUNNER_PLAYER_READY_FILE", raising=False)
 
     def config(*_: object, **__: object) -> object:

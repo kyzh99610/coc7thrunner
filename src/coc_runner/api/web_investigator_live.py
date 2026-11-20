@@ -4,6 +4,7 @@ from html import escape
 import hashlib
 import json
 from typing import Any
+from urllib.parse import quote
 
 
 def investigator_live_revision(view: dict[str, Any]) -> str:
@@ -22,6 +23,7 @@ def investigator_live_revision(view: dict[str, Any]) -> str:
 
 def render_investigator_live_controls(session_id: str, viewer_id: str) -> str:
     href = f"/app/sessions/{session_id}/investigator/{viewer_id}/live"
+    join = f"/app/sessions/{quote(session_id, safe='')}/join"
     return f"""
       <section id="investigator-live-controls" class="feedback-panel" data-live-url="{escape(href, quote=True)}">
         <h2>桌面消息</h2>
@@ -31,6 +33,8 @@ def render_investigator_live_controls(session_id: str, viewer_id: str) -> str:
           <button id="investigator-live-check" class="button-button secondary" type="button">检查桌面消息</button>
           <button id="investigator-live-apply" class="button-button secondary" type="button" hidden>核对新情况并更新操作区</button>
           <button id="investigator-live-pause" class="button-button secondary" type="button">暂停同步</button>
+          <a id="investigator-live-rejoin" class="button-link secondary" href="{escape(join, quote=True)}"
+             target="_blank" rel="noopener noreferrer" hidden>在新标签页核对角色码</a>
         </div>
         <div id="investigator-live-retained" class="card-list" hidden>
           <h3>更新前的未提交内容</h3>
@@ -92,6 +96,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   const check = document.getElementById("investigator-live-check");
   const apply = document.getElementById("investigator-live-apply");
   const pause = document.getElementById("investigator-live-pause");
+  const rejoin = document.getElementById("investigator-live-rejoin");
   const drafts = document.getElementById("investigator-live-drafts");
   const retainedPanel = document.getElementById("investigator-live-retained");
   const readonlyIds = ["investigator-live-reading", "investigator-live-character"];
@@ -163,6 +168,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   function lock(message) {
     closed = true; stopTimer(); request?.abort(); pending = null; apply.hidden = true;
     check.disabled = true; pause.disabled = true;
+    if (rejoin) rejoin.hidden = false;
     status.textContent = message;
   }
   function parseWorkspace(data) {
@@ -336,7 +342,11 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   });
   window.addEventListener("pagehide", () => { closed = true; stopTimer(); request?.abort(); });
   window.addEventListener("pageshow", event => {
-    if (event.persisted) { closed = false; paused = false; checksRemaining = 720; check.disabled = false; pause.disabled = false; poll(); }
+    if (event.persisted) {
+      closed = false; paused = false; checksRemaining = 720; check.disabled = false; pause.disabled = false;
+      if (rejoin) rejoin.hidden = true;
+      poll();
+    }
   });
   remember(); schedule();
 })();

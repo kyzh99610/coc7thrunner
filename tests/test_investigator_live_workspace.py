@@ -336,6 +336,10 @@ def test_xss_is_escaped_in_live_html_and_page_has_no_external_assets(client: Tes
     assert "<script" not in data["html"] and "<img" not in data["html"]
     page = client.get(_url().removesuffix("/live")).text
     assert 'id="investigator-live-controls"' in page
+    rejoin = re.search(r'<a id="investigator-live-rejoin"[^>]+>', page)
+    assert rejoin is not None
+    assert f'href="/app/sessions/{SOURCE_ID}/join"' in rejoin.group(0)
+    assert 'target="_blank" rel="noopener noreferrer" hidden' in rejoin.group(0)
     assert 'method: "GET"' in page and "checksRemaining = 720" in page
     assert "localStorage" not in page and "sessionStorage" not in page
     assert "<script src=" not in page and "<img" not in page
