@@ -7396,6 +7396,14 @@ def _exception_status_code(exc: BaseException) -> int:
     return status.HTTP_400_BAD_REQUEST
 
 
+def _page_action_toolbar(actions: list[tuple[str, str, str]]) -> str:
+    action_links = "".join(
+        f'<a class="button-link {escape(kind)}" href="{escape(href, quote=True)}">{escape(label)}</a>'
+        for label, href, kind in actions
+    )
+    return f'<div class="toolbar">{action_links}</div>' if action_links else ""
+
+
 def _page_head(
     *,
     eyebrow: str,
@@ -7403,17 +7411,12 @@ def _page_head(
     summary: str,
     actions: list[tuple[str, str, str]] | None = None,
 ) -> str:
-    action_links = "".join(
-        f'<a class="button-link {escape(kind)}" href="{escape(href, quote=True)}">{escape(label)}</a>'
-        for label, href, kind in (actions or [])
-    )
-    toolbar = f'<div class="toolbar">{action_links}</div>' if action_links else ""
     return (
         '<section class="page-head">'
         f'<p class="eyebrow">{escape(eyebrow)}</p>'
         f"<h1>{escape(title)}</h1>"
         f"<p>{escape(summary)}</p>"
-        f"{toolbar}"
+        f"{_page_action_toolbar(actions or [])}"
         "</section>"
     )
 
@@ -12881,12 +12884,6 @@ def _render_sessions_page(
         heading="我主持的团", section_id="my-keeper-campaigns",
         description="先选择未结束的案件继续主持；已结束的案件收在各团的往期记录中。",
     )
-    if not sessions and not investigator_sessions:
-        sections = (
-            '<section class="surface"><h2>Session 列表</h2>'
-            '<p class="empty">当前没有可继续的会话。新建本地团，或使用主持人提供的加入地址与角色码进入已有团。</p>'
-            "</section>"
-        )
     if investigator_sessions:
         sections = render_campaign_directory(
             [investigator_directory_entry(entry) for entry in investigator_sessions],
@@ -12903,19 +12900,16 @@ def _render_sessions_page(
     )
     entries = sessions + (investigator_sessions or [])
     completed_count = sum(entry.get("status") == "completed" for entry in entries)
-    body = (
-        _page_head(
-            eyebrow="Sessions",
-            title="会话工作区",
-            summary="集中查看当前会话与分组，并从这里进入主持人、调查员、回顾和资料工作区。",
-            actions=[
-                ("创建新局", "/app/setup", ""),
-                ("首次可玩路径", "/app/first-playable", "secondary"),
-                ("准备资料", "/app/knowledge", "secondary"),
-                ("旧版 Session 列表", "/playtest/sessions", "ghost"),
-            ] if keeper_actions else [],
-        )
-        + f"""
+    has_authorized_cases = bool(entries or unreadable_session_ids)
+    actions = [
+        ("创建新局", "/app/setup", ""),
+        ("首次可玩路径", "/app/first-playable", "secondary"),
+        ("准备资料", "/app/knowledge", "secondary"),
+        ("旧版 Session 列表", "/playtest/sessions", "ghost"),
+    ] if keeper_actions else []
+    reentry = render_session_reentry()
+    continue_surface = (
+        f"""
         <section class="surface">
           <h2>继续跑团</h2>
           <p>只整理已授权的存档，不会自动开场、恢复暂停或切换角色。</p>
@@ -12938,10 +12932,28 @@ def _render_sessions_page(
           </div>
           <div class="toolbar">{group_links}</div>
         </section>
-        {render_unreadable_sessions(unreadable_session_ids or [])}
-        {sections}
         """
-        + render_session_reentry()
+        if has_authorized_cases else
+        '<section class="surface" id="session-reentry-guidance"><h2>继续跑团</h2>'
+        '<p>此浏览器尚未获准打开任何案件。恢复备份或换浏览器后，可用原角色码继续，'
+        '不需要新建本地团。</p></section>' + reentry
+    )
+    new_game_help = (
+        f'<section class="surface"><h2>新建与帮助</h2>{_page_action_toolbar(actions)}</section>'
+        if not has_authorized_cases and actions else ""
+    )
+    body = (
+        _page_head(
+            eyebrow="Sessions",
+            title="会话工作区",
+            summary="集中查看当前会话与分组，并从这里进入主持人、调查员、回顾和资料工作区。",
+            actions=actions if has_authorized_cases else [],
+        )
+        + continue_surface
+        + render_unreadable_sessions(unreadable_session_ids or [])
+        + sections
+        + (reentry if has_authorized_cases else "")
+        + new_game_help
     )
     return render_web_app_shell(
         title="会话工作区",

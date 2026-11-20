@@ -80,6 +80,33 @@ def test_fresh_browser_offers_reentry_without_disclosing_sessions(workspace, pat
     assert hashlib.sha256(db.read_bytes()).hexdigest() == before
 
 
+def test_empty_directory_explains_reentry_without_disclosing_any_unbound_cases(tmp_path: Path) -> None:
+    path = tmp_path / "campaign.sqlite"
+    app = create_app(Settings(db_url=f"sqlite:///{path.as_posix()}", local_llm_enabled=False))
+    with _network_client(app) as client:
+        empty = client.get("/app/sessions")
+        _seed(app)
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        unbound = client.get("/app/sessions")
+        for response in (empty, unbound):
+            assert response.status_code == 200
+            assert "此浏览器尚未获准打开任何案件" in response.text
+            assert "恢复备份或换浏览器后，可用原角色码继续" in response.text
+            assert 'id="session-reentry"' in response.text
+            assert "会话总数" not in response.text
+            assert TITLE not in response.text
+            assert all(sid not in response.text for sid in SIDS)
+        assert empty.text.index('id="session-reentry"') < empty.text.index("<h2>新建与帮助</h2>")
+        assert "<h2>新建与帮助</h2>" not in unbound.text
+        code = app.state.session_role_access.code_for(SIDS[0], "investigator-1")
+        assert _submit(client, code, prepare=False).status_code == 303
+        joined = client.get("/app/sessions")
+        assert "会话总数" in joined.text
+        assert f"/app/sessions/{SIDS[0]}/investigator/investigator-1" in joined.text
+        assert SIDS[1] not in joined.text
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
 @pytest.mark.parametrize("sid", SIDS)
 @pytest.mark.parametrize("role", ROLES)
 def test_reentry_grants_only_existing_role_and_does_not_write_db(workspace, sid: str, role: str) -> None:
