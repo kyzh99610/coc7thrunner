@@ -5,6 +5,7 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
@@ -86,6 +87,9 @@ def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any],
     stop = next_timed_plot_stop(clock, entries)
     if stop is None:
         return ""
+    if inspect_player_turn(SessionState.model_validate(snapshot)).source_actions:
+        return ('<p class="helper">还有<a href="#keeper-first-turn-surface">调查员声明等待裁定</a>，'
+                '暂不可快捷跳时。若已确认当下经过的时间，仍可手动推进。</p>')
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/advance-to-next-event'
     label = format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day)
     return f"""

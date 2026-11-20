@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ActorType, AuditActionType, EventType, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
@@ -43,6 +45,8 @@ def advance_to_next_timed_plot(
     stop = next_timed_plot_stop(clock, session.timed_plot)
     if stop is None:
         raise ValueError("没有可以在本次时间范围内抵达的固定事件时点。")
+    if inspect_player_turn(session).source_actions:
+        raise ConflictError("还有调查员声明等待裁定，不能快捷跳时。请先处理声明，或手动推进确实已过的时间。")
     # Reuse the guarded write and its version check; the public receipt must not reveal event labels.
     return service.advance_keeper_world_time(session_id, KeeperWorldTimeAdvanceRequest(
         operator_id=request.operator_id, language_preference=language, expected_state_version=expected,

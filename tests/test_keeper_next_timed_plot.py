@@ -142,6 +142,56 @@ def test_role_does_not_see_or_submit_shortcut_even_with_correct_operator_field(c
     assert state(client, sid) == before
 
 
+def test_pending_private_declaration_blocks_clock_shortcut_until_resolved(client: TestClient) -> None:
+    sid = prepare(client)
+    actor = "investigator-2"
+    declaration = "我需要先私下核对证词，再决定是否等到天亮。"
+    keeper_href = f"/app/sessions/{sid}/keeper"
+    stale_fields = fields(client, sid)
+    assert url(sid) in client.get(keeper_href).text
+    with _network_client(client.app) as player, _network_client(client.app) as peer:
+        _join(player, actor, sid)
+        _join(peer, "investigator-3", sid)
+        submitted = player.post(f"/app/sessions/{sid}/investigator/{actor}/action", data={
+            "expected_state_version": state(client, sid).state_version,
+            "action_text": declaration, "private_action": "true",
+        }, headers={"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
+        assert submitted.status_code == 201
+        pending = state(client, sid)
+        page = client.get(keeper_href).text
+        assert 'href="#keeper-first-turn-surface">调查员声明等待裁定' in page
+        assert 'id="keeper-first-turn-surface"' in page and url(sid) not in page
+        assert client.post(url(sid), data=stale_fields, follow_redirects=False).status_code == 409
+        rejected = jump(client, sid)
+        assert rejected.status_code == 409 and "不能快捷跳时" in rejected.text
+        assert state(client, sid) == pending
+
+        manual = client.post(f"/sessions/{sid}/keeper/world-time/advance", json={
+            "operator_id": pending.keeper_id, "expected_state_version": pending.state_version,
+            "elapsed_minutes": 5, "elapsed_interval_confirmed": True, "reason": "桌上已经过五分钟。",
+        })
+        assert manual.status_code == 201
+        still_pending = state(client, sid)
+        assert still_pending.canonical_state.world_time_state.elapsed_minutes_total == 5
+        assert still_pending.authoritative_actions == pending.authoritative_actions
+        assert jump(client, sid).status_code == 409 and state(client, sid) == still_pending
+
+        adjudicated = client.post(f"/sessions/{sid}/keeper/narration", json={
+            "operator_id": still_pending.keeper_id, "expected_state_version": still_pending.state_version,
+            "narration_text": "证词已核对，你可以决定接下来如何调查。",
+            "source_player_action_ids": [submitted.json()["receipt_action_id"]],
+            "narration_confirmed": True, "visibility_scope": "investigator_private", "recipient_actor_id": actor,
+        })
+        assert adjudicated.status_code == 201
+        assert url(sid) in client.get(keeper_href).text
+        assert jump(client, sid).status_code == 303
+        stopped = state(client, sid)
+        assert stopped.canonical_state.world_time_state.elapsed_minutes_total == 510
+        assert stopped.timed_plot == pending.timed_plot
+        assert declaration not in stopped.timeline[-1].model_dump_json()
+        assert declaration not in peer.get(f"/app/sessions/{sid}/investigator/investigator-3/recap").text
+
+
 def test_two_confirmations_can_only_advance_once(client: TestClient) -> None:
     sid = prepare(client)
     version = state(client, sid).state_version
