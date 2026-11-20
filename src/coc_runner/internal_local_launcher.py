@@ -423,6 +423,18 @@ def default_launcher_pythonw(project_root: Path) -> Path:
     return project_root / ".venv" / "Scripts" / "pythonw.exe"
 
 
+def _campaign_restore_dialog_options(backup_dir: Path) -> dict[str, object]:
+    return {
+        "title": "选择本地团备份或单文件备份包",
+        "initialdir": str(backup_dir if backup_dir.is_dir() else Path.home()),
+        "filetypes": (
+            ("本地团备份", ("*.sqlite", "*.cocsave")),
+            ("本机 SQLite 备份", "*.sqlite"),
+            ("CoC 单文件备份包", "*.cocsave"),
+        ),
+    }
+
+
 def bundled_python(project_root: Path) -> Path:
     return project_root / ".tools" / "python312" / "python.exe"
 
@@ -2116,13 +2128,7 @@ def run_launcher_window(
             return
         backup_dir = manager.project_root / "local-data" / "backups"
         selected = filedialog.askopenfilename(
-            parent=root,
-            title="选择本地团备份或单文件备份包",
-            initialdir=str(backup_dir if backup_dir.is_dir() else Path.home()),
-            filetypes=(
-                ("CoC 单文件备份包", "*.cocsave"),
-                ("本机 SQLite 备份", "*.sqlite"),
-            ),
+            parent=root, **_campaign_restore_dialog_options(backup_dir),
         )
         if not selected:
             return

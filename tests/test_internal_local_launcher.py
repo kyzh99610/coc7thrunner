@@ -53,11 +53,25 @@ from coc_runner.internal_local_launcher import (
     render_internal_launcher_ux_audit_smoke_markdown,
     render_internal_launcher_human_layout_smoke_markdown,
     select_launcher_demo_port,
+    _campaign_restore_dialog_options,
     _should_surface_windowed_fatal_error,
 )
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_campaign_restore_picker_initial_filter_includes_both_backup_formats(tmp_path: Path) -> None:
+    backup_dir = tmp_path / "local-data" / "backups"
+    backup_dir.mkdir(parents=True)
+    options = _campaign_restore_dialog_options(backup_dir)
+    assert options["initialdir"] == str(backup_dir)
+    assert options["filetypes"] == (
+        ("本地团备份", ("*.sqlite", "*.cocsave")),
+        ("本机 SQLite 备份", "*.sqlite"),
+        ("CoC 单文件备份包", "*.cocsave"),
+    )
+    assert _campaign_restore_dialog_options(tmp_path / "missing")["initialdir"] == str(Path.home())
 
 
 def _find_free_port() -> int:
