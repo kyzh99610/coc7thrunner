@@ -11,6 +11,7 @@ from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.investigator_location import plan_investigator_locations
 from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
+from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.domain.scenario_runtime import scene_entry_source
 from coc_runner.main import create_app
@@ -234,6 +235,109 @@ def _state(client: TestClient, sid: str) -> SessionState:
     return client.app.state.session_service.repository.get(sid)
 
 
+def _discovery_receipt(client: TestClient, sid: str, event_id: str) -> str:
+    page = client.get(f'/app/sessions/{sid}/keeper', params={
+        'demo_result': 'keeper-clue-discovery-recorded', 'receipt_event_id': event_id,
+    })
+    assert page.status_code == 200
+    return page.text
+
+
+@pytest.mark.parametrize('public', [False, True])
+def test_clue_receipt_introduction_rechecks_audience_without_moving_anyone(client: TestClient, public: bool) -> None:
+    scenario = authored().compile('f' * 32)
+    target = scenario.scenes[2]
+    target.summary = '入口标有 <旧路>；不要打开 <script>。'
+    target.keeper_notes = ['此地真正用途不得从介绍中公开。']
+    sid = _start_session(client, participant_count=4, scenario=scenario.model_dump(mode='json'))
+    source, receipt = _declare_and_check(client, sid)
+    result = _resolve(client, sid, source_action_id=source['action_id'], receipt_action_id=receipt['action_id'],
+                      clue_id=scenario.clues[0].clue_id,
+                      outcome='shared_with_party' if public else 'private_to_investigator')
+    assert result.status_code == 201, result.text
+    event_id = result.json()['authoritative_event']['event_id']
+    saved = _state(client, sid)
+    panel = _discovery_receipt(client, sid, event_id).split('id="keeper-discovery-route-introductions"', 1)[1].split('</article>', 1)[0]
+    assert f'name="source_discovery_event_id" value="{event_id}"' in panel
+    assert f'/keeper/scenes/{target.scene_id}/introduction' in panel
+    assert '入口标有 &lt;旧路&gt;；不要打开 &lt;script&gt;。' in panel
+    assert '此地真正用途不得从介绍中公开。' not in panel
+    assert 'name="introduce_actor__investigator-1"' in panel
+    for seat in (2, 3, 4):
+        assert (f'name="introduce_actor__investigator-{seat}"' in panel) is public
+    assert 'checked' not in panel
+    assert _state(client, sid) == saved
+
+    url = f'/app/sessions/{sid}/keeper/scenes/{target.scene_id}/introduction'
+    form = {'operator_id': saved.keeper_id, 'expected_state_version': str(saved.state_version),
+            'source_discovery_event_id': event_id, 'introduce_actor__investigator-1': 'true',
+            'introduction_confirmed': 'true'}
+    invalid = [({'source_discovery_event_id': saved.timeline[0].event_id}, 400),
+               ({'source_discovery_event_id': 'event-from-another-session'}, 400),
+               ({'introduction_confirmed': 'false'}, 400),
+               ({'expected_state_version': str(saved.state_version - 1)}, 409)]
+    if not public:
+        invalid.append(({'introduce_actor__investigator-2': 'true'}, 400))
+    for altered, status_code in invalid:
+        rejection = client.post(url, data=form | altered, follow_redirects=False)
+        assert rejection.status_code == status_code
+        assert _state(client, sid) == saved
+    wrong_scene = client.post(url.replace(target.scene_id, scenario.scenes[1].scene_id), data=form,
+                              follow_redirects=False)
+    assert wrong_scene.status_code == 400
+    assert _state(client, sid) == saved
+
+    assert client.post(url, data=form, follow_redirects=False).status_code == 303
+    after = _state(client, sid)
+    assert after.timeline[-1].structured_payload == {'type': 'keeper_scene_introduction', 'scene_id': target.scene_id}
+    assert after.timeline[-1].visible_to == ['investigator-1']
+    assert after.scenario.scenes[2].known_to_actor_ids == ['investigator-1']
+    assert after.scenario.clues == saved.scenario.clues
+    assert after.canonical_state == saved.canonical_state
+    assert after.current_scene == saved.current_scene and after.investigator_scenes == saved.investigator_scenes
+    assert after.state_version == saved.state_version + 1
+    duplicate = client.post(url, data=form | {'expected_state_version': str(after.state_version)}, follow_redirects=False)
+    assert duplicate.status_code == 400
+    assert _state(client, sid) == after
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
+        assert _state(restarted, sid) == after
+        service = restarted.app.state.session_service
+        for seat in (1, 2, 3, 4):
+            view = service.get_session_view(sid, viewer_id=f'investigator-{seat}', viewer_role=ViewerRole.INVESTIGATOR)
+            assert (target.title in view.model_dump_json()) is (seat == 1)
+
+
+def test_clue_receipt_requires_recipient_to_know_every_prerequisite(client: TestClient) -> None:
+    payload = authored().model_dump()
+    payload['clues'].append(dict(payload['clues'][0], key=2, title='第二张凭条'))
+    payload['scenes'][2]['required_clues'] = [1, 2]
+    scenario = ScenarioAuthoringDraft.model_validate(payload).compile('c' * 32)
+    target = scenario.scenes[2]
+    sid = _start_session(client, participant_count=4, scenario=scenario.model_dump(mode='json'))
+    event_ids: list[str] = []
+    for seat, clue in zip((1, 2), scenario.clues, strict=True):
+        source, receipt = _declare_and_check(client, sid, actor_id=f'investigator-{seat}')
+        result = _resolve(client, sid, source_action_id=source['action_id'], receipt_action_id=receipt['action_id'],
+                          clue_id=clue.clue_id, outcome='private_to_investigator')
+        assert result.status_code == 201, result.text
+        event_ids.append(result.json()['authoritative_event']['event_id'])
+    saved = _state(client, sid)
+    assert saved.canonical_state.scene_gate_runtime[target.scene_id].status == CanonicalSceneGateStatus.AVAILABLE
+    for event_id in event_ids:
+        assert 'id="keeper-discovery-route-introductions"' not in _discovery_receipt(client, sid, event_id)
+
+    first, second = saved.scenario.clues
+    first.visible_to.append('investigator-2')
+    second.visible_to.append('investigator-1')
+    assert discovery_route_recipients(saved, event_ids[1]) == {target.scene_id: ('investigator-2',)}
+    gate = saved.canonical_state.scene_gate_runtime[target.scene_id]
+    gate.status = CanonicalSceneGateStatus.LOCKED
+    assert not discovery_route_recipients(saved, event_ids[1])
+    gate.status = CanonicalSceneGateStatus.AVAILABLE
+    first.status = ClueProgressState.PARTIALLY_UNDERSTOOD
+    assert not discovery_route_recipients(saved, event_ids[1])
+
+
 @pytest.mark.parametrize('private', [False, True])
 def test_only_confirmed_discovery_opens_gate_without_revealing_or_moving_and_survives_restart(client: TestClient, private: bool) -> None:
     scenario = authored().compile('f' * 32)
@@ -289,6 +393,9 @@ def test_partial_fail_forward_does_not_unlock_but_alternate_place_remains_open(c
     assert after.scenario.clues[0].status == ClueProgressState.PARTIALLY_UNDERSTOOD
     assert after.canonical_state.scene_gate_runtime[scenario.scenes[2].scene_id].status == CanonicalSceneGateStatus.LOCKED
     assert after.canonical_state.scene_gate_runtime[scenario.scenes[1].scene_id].status == CanonicalSceneGateStatus.AVAILABLE
+    assert 'id="keeper-discovery-route-introductions"' not in _discovery_receipt(
+        client, sid, result.json()['authoritative_event']['event_id'],
+    )
     blocked = _transition(client, sid, expected_state_version=after.state_version, target_scene_id=scenario.scenes[2].scene_id, operator_id=after.keeper_id)
     assert blocked.status_code == 400
     assert _state(client, sid) == after

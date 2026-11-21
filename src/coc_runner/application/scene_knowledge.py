@@ -7,6 +7,7 @@ from coc_runner.domain.models import (
     ActorType, AuditActionType, EventType, LanguagePreference, ScenarioScene,
     SessionEvent, SessionState, VisibilityScope,
 )
+from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
 from coc_runner.domain.scene_knowledge import (
     KeeperSceneIntroductionRequest, extended_scene_knowledge, is_scene_known_to_investigator,
 )
@@ -31,6 +32,10 @@ def introduce_keeper_scene(
         raise LookupError("地点不存在。")
     if scene.visibility_scope != VisibilityScope.PUBLIC:
         raise ValueError("此地点原始资料有额外保密限制，不能通过此入口介绍。请使用另行审阅的安全叙事。")
+    if request.source_discovery_event_id is not None:
+        eligible = discovery_route_recipients(session, request.source_discovery_event_id)
+        if not set(request.actor_ids) <= set(eligible.get(scene_id, ())):
+            raise ValueError("此回执不能向所选调查员介绍该地点。请核对仍可用的地点和收件人。")
     new_recipients = [actor for actor in request.actor_ids if not is_scene_known_to_investigator(scene, actor)]
     if not new_recipients:
         raise ValueError("所选调查员已经知道这份地点介绍，没有新内容需要发送。")

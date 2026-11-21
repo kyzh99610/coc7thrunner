@@ -228,7 +228,7 @@ from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
 from coc_runner.api.web_session_reentry import render_session_reentry
-from coc_runner.api.web_scene_knowledge import render_keeper_scene_introductions
+from coc_runner.api.web_scene_knowledge import render_discovery_route_introductions, render_keeper_scene_introductions
 from coc_runner.api.web_clue_share_scene import render_clue_share_scene_choices, scene_introduction_form_values
 from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.api.web_investigator_navigation import (
@@ -16851,11 +16851,12 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 ])
                 + '<a class="button-link ghost" href="#keeper-tools-wounds">返回伤势与恢复</a></section>')
     if kind == "saved_keeper_control":
-        return _render_feedback_panel(
+        panel = _render_feedback_panel(
             title=str(payload.get("title") or "Keeper 裁定已保存"),
             lines=["已保存的裁定回执：以下是当时记录；当前状态以下方工作区为准，刷新不会再次执行。",
                    *payload.get("lines", [])],
         )
+        return panel + payload.get("discovery_route_introductions_html", "")
     if kind == "keeper_clue_discovery":
         clue_state = payload.get("clue_state") or {}
         return _render_feedback_panel(
@@ -28088,6 +28089,10 @@ def _render_app_keeper_from_service(
             action_result = _saved_keeper_control_receipt(
                 events, event_id=receipt_event_id, result=receipt_event_kind,
             )
+            if action_result is not None and receipt_event_kind == "keeper-clue-discovery-recorded":
+                action_result["payload"]["discovery_route_introductions_html"] = (
+                    render_discovery_route_introductions(session, receipt_event_id)
+                )
         else:
             receipt_builder = (_saved_wound_treatment_receipt if receipt_event_kind == "wound_treatment" else _saved_conflict_control_receipt
                                if receipt_event_kind == "conflict_control" else _saved_scene_transition_receipt)
@@ -35646,6 +35651,7 @@ async def web_app_keeper_scene_introduction(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
     form = await _read_form_payload(request)
+    source_discovery_event_id = _normalize_form_text(form.get("source_discovery_event_id")) or None
     try:
         service.introduce_keeper_scene(session_id, scene_id, KeeperSceneIntroductionRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
@@ -35653,6 +35659,7 @@ async def web_app_keeper_scene_introduction(
             actor_ids=[key.removeprefix("introduce_actor__") for key, value in form.items()
                        if key.startswith("introduce_actor__") and value == "true"],
             introduction_confirmed=form.get("introduction_confirmed") == "true",
+            source_discovery_event_id=source_discovery_event_id,
         ))
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-scene-introduced",
@@ -35662,6 +35669,7 @@ async def web_app_keeper_scene_introduction(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            receipt_event_id=source_discovery_event_id, receipt_event_kind="keeper-clue-discovery-recorded",
         )
 
 

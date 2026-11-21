@@ -13,6 +13,7 @@ class KeeperSceneIntroductionRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     actor_ids: list[str] = Field(min_length=1, max_length=8)
     introduction_confirmed: bool = Field(default=False, strict=True)
+    source_discovery_event_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 def is_scene_known_to_investigator(scene: ScenarioScene, actor_id: str | None) -> bool:
