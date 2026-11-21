@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from coc_runner.domain.scenario_investigator_tracks import investigator_track_views
+
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, present_investigators_at_scene,
 )
@@ -905,6 +907,11 @@ def filter_session_for_viewer(
         ),
         own_private_state=own_private_state,
         own_character_state=own_character_state,
+        own_investigator_tracks=investigator_track_views(
+            session.scenario.authoring_source.investigator_tracks,
+            session.investigator_track_values.get(viewer_id, {}),
+        ) if (viewer_role == ViewerRole.INVESTIGATOR and viewer_id in human_actor_ids
+              and session.scenario.authoring_source is not None) else [],
         own_san_int_opportunities=(
             san_int_opportunities(session, viewer_id)
             if viewer_role == ViewerRole.INVESTIGATOR and viewer_id is not None else []

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Literal, Self
 
@@ -33,6 +32,7 @@ ROW_FIELDS = {
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "requires_player_declaration"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
+    "track": ("title", "maximum", "initial", "keeper_note"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -51,7 +51,8 @@ def workcopy_field_limits() -> dict[str, int]:
                     "npc": 2, "reporter_npc": 2, "requires_player_declaration": 5,
                     "expected_origin_scene": 2, "target_scene": 2, "game_day": 4,
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
-                    "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4}
+                    "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4,
+                    "maximum": 3, "initial": 3}
     field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = max(64, len(",".join(map(str, range(1, ROW_LIMITS[kind] + 1)))))
@@ -77,7 +78,7 @@ class ScenarioWorkCopy(BaseModel):
             raise ValueError("草稿含不支持的字段或过长内容；只允许保存剧本写作内容。")
         if (era := self.fields.get("suggested_campaign_era")) and era not in CampaignEra:
             raise ValueError("剧本建议时代无效；请选择受支持的时代或留空。")
-        if len(json.dumps(self.fields, ensure_ascii=False).encode("utf-8")) > MAX_WORKCOPY_BYTES:
+        if len(self.model_dump_json().encode("utf-8")) > MAX_WORKCOPY_BYTES:
             raise ValueError("剧本草稿过大，请缩短内容后重试。")
         for kind, maximum in ROW_LIMITS.items():
             try:

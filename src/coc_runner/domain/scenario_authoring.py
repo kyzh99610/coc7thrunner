@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from coc_runner.domain.campaign_settings import CampaignEra
+from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS,
@@ -198,6 +199,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
     hook: str = Field(min_length=1, max_length=1200)
     keeper_truth: str = Field(min_length=1, max_length=4000)
     suggested_campaign_era: CampaignEra | None = Field(default=None, exclude_if=lambda value: value is None)
+    investigator_tracks: list[ScenarioInvestigatorTrack] = Field(
+        default_factory=list, max_length=MAX_INVESTIGATOR_TRACKS, exclude_if=lambda value: not value,
+    )
     scenes: list[AuthoredScene] = Field(min_length=2, max_length=ROW_LIMITS["scene"])
     clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
@@ -212,7 +216,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
     @model_validator(mode="after")
     def validate_references(self) -> Self:
         for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot,
-                        self.npc_investigation_plans, self.keeper_outcomes):
+                        self.npc_investigation_plans, self.keeper_outcomes, self.investigator_tracks):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
                 raise ValueError("同类条目的序号不能重复。")

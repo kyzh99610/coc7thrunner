@@ -42,6 +42,7 @@ from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
+from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 
 
 router = APIRouter()
@@ -70,10 +71,11 @@ LABELS = {
     "core_clue_flag": "线索类型",
     "npc": "涉及的 NPC", "expected_origin_scene": "届时应在的出发地", "target_scene": "目的地",
     "game_day": "本案第几日", "hour": "小时", "minute": "分钟", "keeper_note": "仅 Keeper：日程原因",
+    "maximum": "上限", "initial": "每人初始值",
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
                   "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans",
-                  "result": "keeper_outcomes"}
+                  "result": "keeper_outcomes", "track": "investigator_tracks"}
 
 
 async def read_authoring_form(
@@ -128,7 +130,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
     present = [key for key in range(1, ROW_LIMITS[kind] + 1)
                if any(f"{kind}_{key}_{field}" in values for field in ROW_FIELDS[kind])]
     numbers = [*order, *(key for key in present if key not in order)]
-    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result"} else 1
+    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result", "track"} else 1
     for key in range(1, minimum + 1):
         if len(numbers) < minimum and key not in numbers:
             numbers.append(key)
@@ -138,7 +140,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
     if kind not in ROW_FIELDS:
-        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件或查访方案。")
+        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果或个人计量。")
     numbers = editor_row_keys(kind, values)
     number = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
     if number is None:
@@ -163,6 +165,12 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 defaults |= {"difficulty", "dice_modifier", "duration_minutes"}
             if not profile and not any(value for field, value in row.items() if field not in defaults):
                 continue
+            if kind == "track":
+                try:
+                    row["maximum"] = int(row["maximum"])
+                    row["initial"] = int(row["initial"] or 0)
+                except ValueError as exc:
+                    raise ValueError(f"个人计量 {number} 请填写整数上限与初值。") from exc
             if kind == "schedule":
                 try:
                     for field in ("npc", "target_scene", "game_day", "hour", "minute"):
@@ -320,6 +328,12 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
               '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
               '取得私有线索不会把隐藏地点交给其他玩家。临时绕路可使用明确的未开放场景确认。</p></section>']
+    if scenario.authoring_source is not None and scenario.authoring_source.investigator_tracks:
+        rows = ''.join(f'<li><strong>{escape(track.title)}</strong> · 每位调查员从 {track.initial} / {track.maximum} 开始'
+                       + (f'<p>仅 Keeper：{escape(track.keeper_note)}</p>' if track.keeper_note else '')
+                       + '</li>' for track in scenario.authoring_source.investigator_tracks)
+        pieces.append('<section class="surface"><h3>个人计量</h3><p>逐人记录，只向本人显示数值，不自动执行规则。</p>'
+                      f'<ul>{rows}</ul></section>')
     for scene in scenario.scenes:
         clues = [clue for clue in scenario.clues if clue.clue_id in scene.linked_clue_ids]
         resident_npcs = [npc for npc in scenario.npcs if npc.initial_scene_id == scene.scene_id]
@@ -403,7 +417,7 @@ def render_editor(
 
     for kind, fields in ROW_FIELDS.items():
         label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程",
-                 "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果"}[kind]
+                 "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果", "track": "个人计量"}[kind]
         rows = []
         numbers = safe_row_keys(kind)
         order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
@@ -419,7 +433,16 @@ def render_editor(
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
-                if kind == "result" and item == "scene":
+                if kind == "track":
+                    if item in {"maximum", "initial"}:
+                        controls.append(f'<label>{LABELS[item]}<input type="number" name="{name}" '
+                                        f'min="{int(item == "maximum")}" max="{MAX_INVESTIGATOR_TRACK_VALUE}" '
+                                        f'value="{escape(values.get(name, ""), quote=True)}" /></label>')
+                    else:
+                        notes = item == "keeper_note"
+                        controls.append(field(name, "仅 Keeper：计量提示" if notes else "调查员可见名称",
+                                              large=notes, limit=600 if notes else 60))
+                elif kind == "result" and item == "scene":
                     options = {"": "选择已填写的场景", **{
                         str(key): values[f"scene_{key}_title"] for key in safe_row_keys("scene")
                         if values.get(f"scene_{key}_title", "").strip()
@@ -577,7 +600,8 @@ def render_editor(
             + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"),
-                       ("search", "NPC 查访方案"), ("result", "重大结果"), ("ending", "结局"), ("party", "队伍与开团")))
+                       ("search", "NPC 查访方案"), ("result", "重大结果"), ("track", "个人计量"),
+                       ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
@@ -602,6 +626,7 @@ def render_editor(
             + '<p>NPC 日程可选。第 1 日以本案首次确认或继承的游戏日为起点；同一人物须从初始驻留地点依次前往下一站，不能同一时刻分身。设置时钟只载入计划，到点仍需 Keeper 单独执行，不会自动移动或介绍人物。</p>'
             + '<p>固定事件可选，使用相同的本案起始日。到点只提醒；场景事件只发给在场调查员，全桌消息需在此明确选定。若条件改变，Keeper 可提前跳过；不要把核心线索唯一的获取方式放在限时事件上。</p>'
             + '<p>NPC 查访方案可选。每条只预备一次可选查访，不能代替核心线索的备用路径。开团后仍需实际到场和 Keeper 确认登记。</p>'
+            + '<p>个人计量可选，例如「潮引」。每位调查员独立计数，只能看见自己的数值；由 Keeper 核对后调整，不自动掷骰、扣除资源或决定结局。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + party_html
@@ -618,6 +643,7 @@ def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
                  "suggested_campaign_era": "剧本建议时代",
+                 "investigator_tracks": "个人计量",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:

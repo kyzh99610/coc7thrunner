@@ -222,6 +222,7 @@ existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
 剧本可选填建议时代（JSON 字段 `suggested_campaign_era`：`1980s`、`1920s` 或 `modern`）。导入或重新打开可预填新团时代，但 Keeper 仍须确认实际时代和财务参考表；续场保持前案设置。
+也可定义最多 8 项个人计量（如「潮引」）。开始后在主持台“队伍、物品与共享”逐人核对并登记；每位调查员只看到自己的数值。计量不替代规则检定，下一案按该剧本的初值开始。
 场景、线索、NPC 和结局可按需增加，并通过条目目录定位；编号与交叉引用保持不变。
 每份剧本最多 32 个场景、64 条线索、32 位 NPC、16 个结局，内容与草稿备份各限 256 KiB；更长的故事可拆为连续团案件。增加空位不会自动保存、创建游戏或调用 AI。
 NPC 可选填 Keeper 私有的战斗资料与枪械／初始弹药，主持手册会列出初始 HP 与装备。

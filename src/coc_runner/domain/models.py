@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
+from coc_runner.domain.scenario_investigator_tracks import (
+    MAX_INVESTIGATOR_TRACKS, InvestigatorTrackView, TrackKey, TrackValue,
+)
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
@@ -4293,6 +4296,9 @@ class SessionState(BaseModel):
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
+    investigator_track_values: dict[str, dict[int, TrackValue]] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value,
+    )
     notebook_share_requests: list[NotebookShareRecord] = Field(
         default_factory=list, max_length=128, exclude_if=lambda value: not value
     )
@@ -4365,6 +4371,18 @@ class SessionState(BaseModel):
                     raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
             earlier[record.record_id] = record
         return records
+
+    @model_validator(mode="after")
+    def validate_investigator_track_values(self) -> Self:
+        if self.investigator_track_values:
+            source = self.scenario.authoring_source
+            allowed = {spec.key: spec.maximum for spec in source.investigator_tracks} if source else {}
+            actors = {actor.actor_id for actor in self.participants if actor.kind == ParticipantKind.HUMAN}
+            if any(actor not in actors or not values or len(values) > MAX_INVESTIGATOR_TRACKS
+                   or any(key not in allowed or value > allowed[key] for key, value in values.items())
+                   for actor, values in self.investigator_track_values.items()):
+                raise ValueError("个人计量包含不存在的调查员、条目或越界数值。")
+        return self
 
     @field_validator("npc_schedule")
     @classmethod
@@ -4591,6 +4609,9 @@ class InvestigatorView(BaseModel):
     )
     own_private_state: CharacterSecrets | None = None
     own_character_state: SessionCharacterState | None = None
+    own_investigator_tracks: list[InvestigatorTrackView] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     own_san_int_opportunities: list[SanIntOpportunity] = Field(
         default_factory=list, exclude_if=lambda value: not value,
     )
@@ -7754,6 +7775,17 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperInvestigatorTrackRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1)
+    actor_id: str = Field(min_length=1, max_length=80)
+    track_key: TrackKey
+    value: TrackValue
+    reason: str = Field(min_length=1, max_length=300)
+    confirmed: Literal[True]
 
 
 class KeeperObjectiveControlRequest(KeeperLiveControlRequest):

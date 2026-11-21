@@ -96,6 +96,9 @@ def long_payload(*, at_limit: bool = False) -> dict:
             "key": key, "scene": last, "title": f"现场结果{key}",
             "keeper_note": "仅在确实看见结果后确认。",
         } for key in range(1, ROW_LIMITS["result"] + 1)]
+        payload["investigator_tracks"] = [{
+            "key": key, "title": f"个人计量{key}", "maximum": 12, "initial": 2,
+        } for key in range(1, ROW_LIMITS["track"] + 1)]
     for ending in payload["endings"]:
         ending["required_clues"] = list(range(1, counts["clue"] + 1))
         if at_limit:
@@ -131,7 +134,7 @@ def test_empty_editor_is_small_and_addition_retains_incomplete_text_without_writ
         for key, value in values.items():
             if key != f"{kind}_order":
                 assert after[key] == value, key
-        new_key = 3 if kind == "scene" else 1 if kind in {"search", "result"} else 2
+        new_key = 3 if kind == "scene" else 1 if kind in {"search", "result", "track"} else 2
         assert f'id="authoring-{kind}-{new_key}" open' in response.text
         assert "<script>不执行</script>" not in response.text
         assert response.headers["cache-control"] == "no-store"
@@ -157,7 +160,7 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
     assert preview.status_code == 200, preview.text
     assert "长案scene第32项" in preview.text and "长案ending第16项" in preview.text
     saved = client.post("/app/scenarios/workcopies/save", data=values)
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 200, re.findall(r'<section class="detail-error".*?</section>', saved.text)
     values = EditorForm(saved.text).values
     owner = client.cookies.get(WRITER_COOKIE)
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:

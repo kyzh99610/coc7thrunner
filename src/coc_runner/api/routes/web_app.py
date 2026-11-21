@@ -72,6 +72,7 @@ from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, is_keeper_declaration_author,
 )
 from coc_runner.api.web_player_declaration import render_declaration_withdrawal, render_pending_declaration_conflict
+from coc_runner.api.web_investigator_tracks import render_keeper_investigator_tracks, render_own_investigator_tracks
 from coc_runner.api.web_investigator_live import (
     investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
@@ -572,6 +573,7 @@ from coc_runner.domain.models import (
     KeeperCampaignThreadContinuationRequest,
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
+    KeeperInvestigatorTrackRequest,
     KeeperInventoryAdjustmentRequest,
     KeeperFollowUpSessionRequest,
     KeeperScenarioResolutionRequest,
@@ -738,6 +740,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-location-state-recorded": "地点状况已保存；没有移动调查员或自动公开幕后信息。",
     "keeper-investigators-moved": "所选调查员的位置已保存；留守调查员与主持人全桌场景没有移动。",
     "keeper-scene-focused": "已切换主持分组；调查员的位置和待裁定声明保持不变。",
+    "keeper-investigator-track-recorded": "已登记个人计量，只有该调查员看到新数值；未自动执行规则。",
     "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
 }
 
@@ -22133,6 +22136,7 @@ def _render_keeper_workspace_page(
                      or bool(npc_investigation_values) or npc_investigation_count > 0),
         render_keeper_tool_group("party", "队伍、物品与共享", "出席、角色调整、物品交接、采购与线索共享。", "".join((
             _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
+            render_keeper_investigator_tracks(session_id, snapshot, operator_id=_keeper_operator_id(snapshot)),
             _render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
             _render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id),
             render_keeper_weapon_transfers(session_id, snapshot),
@@ -26550,7 +26554,7 @@ def _render_investigator_workspace_page(
                   <p>HP / SAN / MP / 伤势状态必须常驻，而不是埋在长表单后面。</p>
                 </div>
               </div>
-              <div id="investigator-live-character">{_character_snapshot(participant, own_character_state)}</div>
+              <div id="investigator-live-character">{_character_snapshot(participant, own_character_state)}{render_own_investigator_tracks(view)}</div>
               {_render_investigator_check_reference(attributes=attribute_options, skills=skill_options)}
               <ul class="meta-list">
                 <li>当前场景：{escape(str(current_scene.get('title') or '未知场景'))}</li>
@@ -36048,6 +36052,34 @@ async def web_app_keeper_resolve_clue_discovery(
                     )
                 },
             },
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/investigator-track", response_class=HTMLResponse)
+async def web_app_keeper_set_investigator_track(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        service.set_keeper_investigator_track(session_id, KeeperInvestigatorTrackRequest(
+            operator_id=form.get("operator_id", ""), actor_id=form.get("actor_id", ""),
+            expected_state_version=int(form.get("expected_state_version") or "0"),
+            track_key=int(form.get("track_key") or "0"), value=int(form.get("value") or "-1"),
+            reason=form.get("reason", ""), confirmed=form.get("confirmed") == "true",
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-investigator-track-recorded",
+            fragment="keeper-investigator-tracks",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        detail = ("请核对调查员、计量数值、登记原因和确认勾选。"
+                  if isinstance(exc, ValidationError) else extract_error_detail(exc))
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=detail, status_code=_exception_status_code(exc),
         )
 
 

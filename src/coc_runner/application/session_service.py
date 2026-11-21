@@ -485,6 +485,7 @@ from coc_runner.domain.models import (
     KeeperFollowUpSessionRequest,
     KeeperFollowUpSessionResponse,
     KeeperCharacterStateAdjustmentRequest,
+    KeeperInvestigatorTrackRequest,
     KeeperCharacterStateAdjustmentResponse,
     KeeperCharacterStateSnapshot,
     KeeperInventoryAdjustmentRequest,
@@ -25985,6 +25986,42 @@ class SessionService:
             session, expected_version=expected_version,
             reason="keeper_sanity_period_started", language=language,
         )
+
+    def set_keeper_investigator_track(
+        self, session_id: str, request: KeeperInvestigatorTrackRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        expected_version = self._resolve_mutation_expected_version(
+            session, request.expected_state_version, language=language,
+        )
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("本局尚未开始，不能调整个人计量。")
+        if not any(actor.actor_id == request.actor_id and actor.kind == ParticipantKind.HUMAN
+                   for actor in session.participants):
+            raise ValueError("请选择本局中的一名真人调查员。")
+        source = session.scenario.authoring_source
+        spec = next((item for item in source.investigator_tracks if item.key == request.track_key), None) if source else None
+        if spec is None or request.value > spec.maximum:
+            raise ValueError("剧本没有该个人计量，或数值超出此项上限。")
+        previous = session.investigator_track_values.get(request.actor_id, {}).get(spec.key, spec.initial)
+        if previous == request.value:
+            raise ValueError("数值没有变化，未记录。")
+        session.investigator_track_values.setdefault(request.actor_id, {})[spec.key] = request.value
+        now = datetime.now(timezone.utc)
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
+            text=f"Keeper 调整了你的「{spec.title}」：{previous} → {request.value} / {spec.maximum}。",
+            created_at=now, language_preference=language,
+        ))
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id, subject_id=request.actor_id,
+            current_time=now, details={"control_type": "investigator_track", "track_key": spec.key,
+                                       "before": previous, "after": request.value, "keeper_reason": request.reason},
+        )
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected_version, reason="keeper_investigator_track", language=language)
 
     def adjust_keeper_character_state(
         self,
