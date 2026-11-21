@@ -13,6 +13,7 @@ from coc_runner.domain.models import (
     KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE, KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
 )
 from coc_runner.domain.npc_conversation import STATUS_LABELS as NPC_STATUS_LABELS
+from coc_runner.domain.scene_knowledge import requested_scene_introduction_ids
 
 
 COLLABORATION_LABELS = {"clue_share": "线索分享", "npc_share": "NPC 证言转述", "notebook_share": "笔记摘要交流"}
@@ -54,6 +55,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
             outcome.get("decision") or "pending", action.get("created_at", ""),
             clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
             source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
+            requested_scene_ids=requested_scene_introduction_ids(request),
             introduced_scene_ids=list(outcome.get("introduced_scene_ids") or []),
             search_notes=[outcome.get("keeper_note") or ""], updated_at=decision_action.get("created_at", ""))
     for record in snapshot.get("npc_conversations") or []:
@@ -121,7 +123,8 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
                   f'<label>最终交流文本<textarea name="text" aria-label="最终交流文本" maxlength="600" rows="4" required>{escape(item["source_text"])}</textarea></label>')
     consent = '<label><input type="checkbox" name="decision_confirmed" value="true" required />我已核对接收人和最终交付内容，确认本次决定</label>'
     scenes = (render_clue_share_scene_choices(snapshot, source_actor_id=str(item.get("source_actor_id") or ""),
-              target_actor_ids=list(item.get("target_actor_ids") or [])) if kind == "clue_share" else '')
+              target_actor_ids=list(item.get("target_actor_ids") or []),
+              requested_scene_ids=item.get("requested_scene_ids")) if kind == "clue_share" else '')
     approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">批准本次交流</button></form>'
     reason = '<label>不批准原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
     reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不批准本次交流</button></form></details>'

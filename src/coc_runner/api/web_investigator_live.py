@@ -132,18 +132,19 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   function changes() {
     return editable().filter(node => valueOf(node) !== baseline.get(node) || node.dataset.liveRetain === "true");
   }
+  function scopedDeclaration(root) {
+    const form = root.querySelector("form[data-preserve-action-submit]");
+    if (!(form instanceof HTMLFormElement) || (form.getAttribute("method") || "get").toLowerCase() !== "post") return null;
+    try {
+      const target = new URL(form.getAttribute("action") || "", location.href);
+      return target.origin === location.origin && target.pathname === scopedPath.slice(0, -5) + "/action" &&
+        !target.search && !target.hash ? form : null;
+    } catch (_) { return null; }
+  }
   function declarationStillOpen(form, root) {
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-preserve-action-submit")) return false;
-    const current = root.querySelector("form[data-preserve-action-submit]");
+    if (scopedDeclaration(workspace) !== form || !form) return false;
+    const current = scopedDeclaration(root);
     if (!current) return false;
-    const actionPath = scopedPath.slice(0, -5) + "/action";
-    for (const candidate of [form, current]) {
-      let target;
-      // Detached template forms have no usable document base for the action property.
-      try { target = new URL(candidate.getAttribute("action") || "", location.href); } catch (_) { return false; }
-      if ((candidate.getAttribute("method") || "get").toLowerCase() !== "post" ||
-          target.origin !== location.origin || target.pathname !== actionPath || target.search || target.hash) return false;
-    }
     let matched = false;
     for (const name of ["expected_player_turn_token", "expected_demo_round_token"]) {
       const previous = form.querySelector('input[name="' + name + '"]')?.value || "";
@@ -195,6 +196,39 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         oldNode.replaceWith(newNode.cloneNode(true));
       }
     }
+    for (const button of workspace.querySelectorAll("[data-adopt-travel-destination]")) {
+      if (travelReviewPlan(button, root)) {
+        button.dataset.liveTravelReview = "true";
+        button.textContent = "保留行动文字，核对并填入前往请求（不提交）";
+      }
+    }
+  }
+  function travelReviewPlan(button, root) {
+    const destination = button.dataset.adoptTravelDestination;
+    if (!destination || button.dataset.adoptTarget !== "investigator-action-text") return null;
+    const oldForm = scopedDeclaration(workspace), newForm = scopedDeclaration(root);
+    if (!oldForm || !newForm) return null;
+    const field = (form, name) => form.elements.namedItem(name);
+    const oldText = field(oldForm, "action_text"), newText = field(newForm, "action_text");
+    const oldPrivacy = field(oldForm, "private_action"), newPrivacy = field(newForm, "private_action");
+    const oldTravel = field(oldForm, "travel_destination_scene_id"), newTravel = field(newForm, "travel_destination_scene_id");
+    if (!(oldText instanceof HTMLTextAreaElement) || !(newText instanceof HTMLTextAreaElement) ||
+        oldText.disabled || oldText.readOnly || newText.disabled || newText.readOnly || newText.value ||
+        !oldPrivacy || oldPrivacy.disabled || !newPrivacy || newPrivacy.disabled || oldTravel?.value ||
+        newTravel?.value || !newTravel || newTravel.disabled ||
+        Array.from(oldTravel?.options || []).some(option => option.value === destination && !option.disabled) ||
+        !Array.from(newTravel.options || []).some(option => option.value === destination && !option.disabled)) return null;
+    if (changes().some(node => node !== oldText && node !== oldPrivacy) ||
+        [oldForm, newForm].some(form => ["clue_id", "archived_clue_key", "npc_conversation_record_id"]
+          .some(name => Boolean(field(form, name)?.value)))) return null;
+    const fresh = Array.from(root.querySelectorAll("[data-adopt-travel-destination]")).find(candidate =>
+      !candidate.disabled && candidate.dataset.adoptTravelDestination === destination &&
+      candidate.dataset.adoptTarget === "investigator-action-text" && candidate.dataset.adoptMode === "append");
+    const source = fresh?.closest("details")?.querySelector("textarea");
+    if (!(source instanceof HTMLTextAreaElement) || source.id !== fresh.dataset.adoptSource || !source.value) return null;
+    const length = oldText.value.includes(source.value) ? oldText.value.length
+      : oldText.value.length + (oldText.value ? 1 : 0) + source.value.length;
+    return newText.maxLength >= 0 && length > newText.maxLength ? null : { fresh, oldText, newText };
   }
   function showRetained() {
     drafts.replaceChildren();
@@ -340,6 +374,20 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   document.addEventListener("click", event => {
     const button = event.target?.closest?.("[data-adopt-source][data-adopt-target]");
     if (!button) return;
+    if (button.dataset.liveTravelReview === "true") {
+      event.preventDefault(); event.stopImmediatePropagation();
+      const plan = !closed && pending && workspace.contains(button) && travelReviewPlan(button, pending);
+      if (!plan) {
+        status.textContent = "没有改动原输入；请先核对新情况和其他已选内容，再填写前往请求。";
+        return;
+      }
+      const originalText = plan.oldText.value;
+      replaceWorkspace(pending, true);
+      plan.newText.value = originalText;
+      keepActionPrivate(plan.newText, true);
+      plan.fresh.click();
+      return;
+    }
     const source = document.getElementById(button.dataset.adoptSource);
     const target = document.getElementById(button.dataset.adoptTarget);
     if (source instanceof HTMLTextAreaElement && target instanceof HTMLTextAreaElement && workspace.contains(target)) {

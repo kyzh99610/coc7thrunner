@@ -27,6 +27,8 @@ class Node {
     if (selector === "[data-live-draft-action]") return flat.filter(node => node.dataset.liveDraftAction);
     if (selector === "details[open][id]") return [];
     if (selector === "form") return flat.filter(node => node instanceof Form);
+    if (selector === "textarea") return flat.filter(node => node instanceof Textarea);
+    if (selector === "[data-adopt-travel-destination]") return flat.filter(node => node.dataset.adoptTravelDestination);
     if (selector === "form[data-preserve-action-submit]") return flat.filter(node => node instanceof Form && node.hasAttribute("data-preserve-action-submit"));
     const input = /^input\[name="([a-z_]+)"\]$/.exec(selector);
     if (input) return flat.filter(node => node.name === input[1]);
@@ -37,12 +39,24 @@ class Node {
     return this.querySelectorAll(selector)[0] || null;
   }
   contains(node) { return this.querySelectorAll("*").includes(node); }
-  cloneNode() { const node = new Node(this.id); node.textContent = this.textContent; return node; }
+  cloneNode(deep = false) {
+    const node = new this.constructor(this.id);
+    Object.assign(node, { dataset: {...this.dataset}, textContent: this.textContent, value: this.value });
+    if (deep) node.append(...this.children.map(child => child.cloneNode(true)));
+    return node;
+  }
+  closest(selector) {
+    if (selector === "details") return this.parent instanceof Details ? this.parent : null;
+    if (selector === "[data-adopt-source][data-adopt-target]" && this.dataset.adoptSource && this.dataset.adoptTarget) return this;
+    return null;
+  }
   replaceWith(node) { this.parent.children[this.parent.children.indexOf(this)] = node; node.parent = this.parent; }
   scrollIntoView() {}
   dispatchEvent() {}
 }
-class Form extends Node {}
+class Form extends Node {
+  get elements() { return { namedItem: name => this.children.find(child => child.name === name) || null }; }
+}
 class Textarea extends Node {}
 class Details extends Node {}
 const origin = "http://127.0.0.1:8876";
@@ -126,7 +140,65 @@ function setup({ actionUrl = false, recovered = false, query = "", revision = ""
   };
 }
 
+function travelWorkspace(version, controls = {}) {
+  const root = build(version, {turnToken: "b".repeat(24)});
+  const form = root.querySelector("form");
+  const select = new Node();
+  Object.assign(select, {name:"travel_destination_scene_id", type:"select-one", form, value:"",
+    options:[{value:"new-route", disabled:Boolean(controls.disabled)}]});
+  form.append(select);
+  const box = new Details();
+  const preview = new Textarea("place-draft"); preview.value = "我想前往沿海值班点，先核对路径。";
+  const button = new Node();
+  Object.assign(button.dataset, {adoptTravelDestination:"new-route", adoptSource: preview.id,
+    adoptTarget:"investigator-action-text", adoptMode:"append"});
+  button.click = () => { button.wasClicked = true; };
+  box.append(preview, button); root.querySelector("#investigator-live-reading").append(box);
+  return {root, button};
+}
+
+async function clickPreview(env) {
+  const display = env.workspace.querySelectorAll("[data-adopt-travel-destination]")[0];
+  const event = {target:display, prevented:false, preventDefault() {this.prevented=true;}, stopImmediatePropagation() {}};
+  await env.document.fire("click", event);
+  return event;
+}
+
 const cases = {
+  async new_travel_destination_review() {
+    const env = setup({turnToken: "a".repeat(24)});
+    const text = env.text(); text.value = "不要删除已经写好的私密调查方向。";
+    const latest = travelWorkspace(2); env.setRoot(latest.root);
+    await env.tick(5000);
+    assert.equal(env.text(), text);
+    assert.equal(env.workspace.querySelectorAll("[data-adopt-travel-destination]")[0].dataset.liveTravelReview, "true");
+    assert.equal((await clickPreview(env)).prevented, true);
+    assert.notEqual(env.text(), text);
+    assert.equal(env.text().value, text.value);
+    assert.equal(env.text().form.elements.namedItem("private_action").checked, true);
+    assert.equal(env.workspace.dataset.version, "2");
+    assert.equal(latest.button.wasClicked, true);
+    assert.equal(env.text().form.elements.namedItem("confirmed").checked, false);
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
+  async new_travel_destination_conflicts() {
+    for (const conflict of ["already-chosen", "edited-check", "disabled-place"]) {
+      const env = setup({turnToken: "a".repeat(24)});
+      const oldText = env.text(); oldText.value = "保留旧选择，不先更换地点。";
+      const latest = travelWorkspace(2, {disabled: conflict === "disabled-place"}); env.setRoot(latest.root);
+      await env.tick(5000);
+      if (conflict === "already-chosen") {
+        const other = new Node(); Object.assign(other, {name:"clue_id", value:"my-evidence", form:oldText.form});
+        oldText.form.append(other);
+      } else if (conflict === "edited-check") oldText.form.elements.namedItem("confirmed").checked = true;
+      const event = await clickPreview(env);
+      assert.equal(event.prevented, conflict !== "disabled-place");
+      assert.equal(env.text(), oldText);
+      assert.equal(env.workspace.dataset.version, "1");
+      assert.equal(latest.button.wasClicked, undefined);
+      assert.ok(env.requests.every(request => request.options.method === "GET"));
+    }
+  },
   async preselected_archive_reference() {
     const token = "a".repeat(24), key = "b".repeat(64);
     const env = setup({ turnToken: token, archiveKey: key });

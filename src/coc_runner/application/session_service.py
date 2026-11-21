@@ -52,6 +52,7 @@ from coc_runner.domain.investigator_location import (
 from coc_runner.domain.scene_knowledge import (
     KeeperSceneIntroductionRequest, extended_scene_knowledge, remember_scene_arrival,
     scene_disclosure_recipients, plan_shared_scene_introductions,
+    known_scene_introductions, requested_scene_introduction_ids,
 )
 from coc_runner.domain.investigator_travel_request import (
     TRAVEL_REQUEST_KEY, KeeperGroupTravelConfirmationRequest, KeeperTravelConfirmationRequest,
@@ -6599,6 +6600,9 @@ class SessionService:
             ]
             if already_visible:
                 raise ValueError("clue_share_target_already_visible")
+            scene_requests = request.requested_scene_introduction_ids
+            if scene_requests and not set(scene_requests) <= known_scene_introductions(session, request.actor_id).keys():
+                raise ValueError("clue_share_scene_introduction_request_not_known")
             if matching_pending_clue_share_request(
                 session.authoritative_actions,
                 actor_id=request.actor_id,
@@ -6642,6 +6646,7 @@ class SessionService:
                     "clue_title": clue.title,
                     "target_actor_ids": target_actor_ids,
                     "share_note": request.share_note,
+                    **({"requested_scene_introduction_ids": scene_requests} if scene_requests is not None else {}),
                     "keeper_decision_required": True,
                     "visibility_changed": False,
                     "requested_at_state_version": session.state_version + 1,
@@ -6714,6 +6719,7 @@ class SessionService:
                 "clue_share_session_not_active",
                 "clue_share_self_target",
                 "clue_share_target_already_visible",
+                "clue_share_scene_introduction_request_not_known",
             } else "clue_share_invalid"
             raise ValueError(
                 build_session_action_error_detail(
@@ -6802,6 +6808,9 @@ class SessionService:
                 for actor_id in target_actor_ids
             ]
             approved = request.decision == KeeperClueShareDecision.APPROVE
+            scene_requests = requested_scene_introduction_ids(request_payload)
+            if scene_requests is not None and not set(request.scene_introduction_ids) <= set(scene_requests):
+                raise ValueError("clue_share_scene_introduction_not_requested")
             scene_introductions = plan_shared_scene_introductions(
                 session, source_actor_id=source_actor_id, target_actor_ids=target_actor_ids,
                 scene_ids=request.scene_introduction_ids,
@@ -6982,6 +6991,7 @@ class SessionService:
                 "clue_share_request_not_found",
                 "clue_share_session_completed",
                 "clue_share_session_not_active",
+                "clue_share_scene_introduction_not_requested",
             } else "clue_share_invalid"
             raise ValueError(
                 build_session_action_error_detail(
@@ -35785,6 +35795,8 @@ class SessionService:
             "clue_share_request_not_found": "未找到对应的线索分享请求。",
             "clue_share_request_already_decided": "这条线索分享请求已经由 Keeper 决定。",
             "clue_share_target_already_visible": "至少一名分享目标已经能看到该线索，请刷新后重新选择。",
+            "clue_share_scene_introduction_request_not_known": "只能提请介绍你已知且可转述的地点；线索与地点均未改变。",
+            "clue_share_scene_introduction_not_requested": "只能一并介绍本次申请中选定的地点；线索与地点均未改变。",
             "clue_share_self_target": "不能把自己列为线索分享目标。",
             "clue_share_state_conflict": "线索分享页面已过期，请刷新后重试。",
             "clue_share_session_completed": "本局已结束，当前页面不再接受线索分享请求。",
@@ -36363,6 +36375,8 @@ class SessionService:
             "clue_share_request_not_found": "The clue-share request was not found.",
             "clue_share_request_already_decided": "The Keeper already decided this clue-share request.",
             "clue_share_target_already_visible": "At least one target can already see this clue; reload and select again.",
+            "clue_share_scene_introduction_request_not_known": "Only locations you already know and can describe may be requested; nothing was shared.",
+            "clue_share_scene_introduction_not_requested": "A combined approval may only include requested locations; nothing was shared.",
             "clue_share_self_target": "The requesting investigator cannot be a clue-share target.",
             "clue_share_state_conflict": "The clue-share page is stale; reload and try again.",
             "clue_share_session_completed": "This session is completed and no longer accepts clue-share requests.",

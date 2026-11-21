@@ -55,6 +55,22 @@ def remember_scene_arrival(session: SessionState, actor_ids: list[str], scene_id
         scene.known_to_actor_ids = extended_scene_knowledge(scene, disclosed)
 
 
+def known_scene_introductions(session: SessionState, actor_id: str) -> dict[str, ScenarioScene]:
+    """Only registry descriptions already known to the investigator can be offered."""
+    return {scene.scene_id: scene for scene in session.scenario.scenes
+            if scene.visibility_scope == VisibilityScope.PUBLIC and is_scene_known_to_investigator(scene, actor_id)}
+
+
+def requested_scene_introduction_ids(payload: dict[str, object]) -> list[str] | None:
+    key = "requested_scene_introduction_ids"
+    if key not in payload:
+        return None  # Older requests left a separately reviewed introduction to the Keeper.
+    ids = payload[key]
+    if not isinstance(ids, list) or any(not isinstance(value, str) for value in ids):
+        return []
+    return ids
+
+
 def plan_shared_scene_introductions(
     session: SessionState, *, source_actor_id: str, target_actor_ids: list[str], scene_ids: list[str],
 ) -> dict[str, tuple[str, ...]]:
@@ -66,12 +82,11 @@ def plan_shared_scene_introductions(
                       or not set(target_actor_ids) <= participants
                       or len(target_actor_ids) != len(set(target_actor_ids))):
         raise ValueError("clue_share_scene_introduction_invalid")
-    scenes = {scene.scene_id: scene for scene in session.scenario.scenes}
+    scenes = known_scene_introductions(session, source_actor_id)
     plan: dict[str, tuple[str, ...]] = {}
     for scene_id in scene_ids:
         scene = scenes.get(scene_id)
-        if (scene is None or scene.visibility_scope != VisibilityScope.PUBLIC
-                or not is_scene_known_to_investigator(scene, source_actor_id)):
+        if scene is None:
             raise ValueError("clue_share_scene_introduction_not_known")
         recipients = tuple(actor for actor in target_actor_ids if not is_scene_known_to_investigator(scene, actor))
         if not recipients:

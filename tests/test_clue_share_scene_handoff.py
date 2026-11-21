@@ -36,11 +36,16 @@ class Handoff:
     request_id: str
 
 
-def _pending(client: TestClient, targets: tuple[int, ...] = (2,)) -> Handoff:
+def _shareable(client: TestClient) -> Handoff:
     case = _investigation(client)
     _submit(client, case.sid, case.actors[1], "核对柜员允许查看的账册与压痕。")
     assert _resolve(client, case.sid, case.keeper, _source(client, case.sid, case.actors[1]), LEDGER,
                     outcome="shared_with_original_group").status_code == 303
+    return Handoff(case.sid, case.keeper, case.actors, "")
+
+
+def _pending(client: TestClient, targets: tuple[int, ...] = (2,)) -> Handoff:
+    case = _shareable(client)
     service = client.app.state.session_service
     state = service.repository.get(case.sid)
     request = service.request_investigator_clue_share(case.sid, InvestigatorClueShareRequest(
@@ -65,6 +70,101 @@ def _payload(client: TestClient, case: Handoff, **changes: object) -> dict[str, 
 def _decide(client: TestClient, case: Handoff, **changes: object) -> Response:
     return client.post(f"/sessions/{case.sid}/keeper/clue-share-requests/{case.request_id}/decision",
                        json=_payload(client, case, **changes))
+
+
+@pytest.mark.parametrize('queue', [False, True])
+def test_player_names_a_known_place_and_keeper_can_only_deliver_requested_places(client: TestClient, queue: bool) -> None:
+    case = _shareable(client)
+    source, _, recipient, peer = case.actors
+    service = client.app.state.session_service
+    state = _state(client, case)
+    service.introduce_keeper_scene(case.sid, CAVE, KeeperSceneIntroductionRequest(
+        operator_id=case.keeper, expected_state_version=state.state_version,
+        actor_ids=[source], introduction_confirmed=True,
+    ))
+    root = f'/app/sessions/{case.sid}/investigator'
+    current = _state(client, case)
+    heading = next(scene.title for scene in current.scenario.scenes if scene.scene_id == MECHANISM)
+    page = client.get(f'{root}/{source}').text
+    form = next(value for value in re.findall(r'<form\b.*?</form>', page, re.S)
+                if '/clue-share-requests"' in value and f'name="clue_id" value="{LEDGER}"' in value)
+    assert '可选：请一并介绍你已知的地点' in form and 'name="scene_requests_explicit"' in form
+    assert f'name="request_scene__{MECHANISM}"' in form and f'name="request_scene__{CAVE}"' in form
+    assert not re.search(r'<input[^>]*\bchecked\b', form)
+    submission = {'clue_id': LEDGER, 'expected_state_version': str(current.state_version),
+                  f'share_target__{recipient}': 'true', 'scene_requests_explicit': 'true',
+                  f'request_scene__{MECHANISM}': 'true'}
+    posted = client.post(f'{root}/{source}/clue-share-requests', data=submission, follow_redirects=False)
+    assert posted.status_code == 303 and 'demo_result=clue-share-requested' in posted.headers['location']
+    pending = _state(client, case)
+    (request,) = pending_clue_share_requests(pending.authoritative_actions)
+    case.request_id = request.action_id
+    assert request.structured_action['requested_scene_introduction_ids'] == [MECHANISM]
+    assert request.visible_to == [source] and pending.scenario == current.scenario
+    assert f'同时提请介绍：{heading}' in client.get(posted.headers['location']).text
+    for actor in (recipient, peer):
+        other = client.get(f'{root}/{actor}').text
+        assert heading not in other and request.action_id not in other
+
+    keeper = f'/app/sessions/{case.sid}/keeper'
+    query = urlencode({'source': 'collaboration', 'prompt': f'clue_share:{case.request_id}'})
+    options = client.get(f'{keeper}/prompts?{query}' if queue else keeper).text
+    review = next(value for value in re.findall(r'<form\b.*?</form>', options, re.S)
+                  if f'clue-share-requests/{case.request_id}/decision' in value and 'value="approve"' in value)
+    assert '核对调查员请求一并介绍的地点' in review
+    assert f'name="introduce_scene__{MECHANISM}"' in review and f'name="introduce_scene__{CAVE}"' not in review
+    assert not re.search(r'<input[^>]*\bchecked\b', review)
+    rejected = _decide(client, case, scene_introduction_ids=[MECHANISM, CAVE])
+    assert rejected.status_code == 400 and 'clue_share_scene_introduction_not_requested' in rejected.text
+    assert _state(client, case) == pending
+    target = f'{keeper}/clue-share-requests/{case.request_id}/decision'
+    if queue:
+        target += f'?{query}&return_to_queue=true'
+    approved = client.post(target, data={'operator_id': case.keeper, 'expected_state_version': str(pending.state_version),
+                                         'decision': 'approve', 'decision_confirmed': 'true',
+                                         f'introduce_scene__{MECHANISM}': 'true', 'scene_introductions_confirmed': 'true'},
+                           follow_redirects=False)
+    assert approved.status_code == 303 and 'demo_error' not in approved.headers['location']
+    after = _state(client, case)
+    assert after.state_version == pending.state_version + 1
+    assert after.timeline[-1].visible_to == [recipient]
+    assert after.current_scene == pending.current_scene and after.investigator_scenes == pending.investigator_scenes
+    assert after.canonical_state.scene_gate_runtime == pending.canonical_state.scene_gate_runtime
+    assert heading in client.get(f'{root}/{recipient}').text and heading not in client.get(f'{root}/{peer}').text
+
+
+def test_new_clue_only_request_does_not_offer_places_at_either_review_surface(client: TestClient) -> None:
+    case = _shareable(client)
+    current = _state(client, case)
+    source, _, recipient, _ = case.actors
+    posted = client.post(f'/app/sessions/{case.sid}/investigator/{source}/clue-share-requests', data={
+        'clue_id': LEDGER, 'expected_state_version': str(current.state_version),
+        f'share_target__{recipient}': 'true', 'scene_requests_explicit': 'true',
+    }, follow_redirects=False)
+    assert posted.status_code == 303
+    saved = _state(client, case)
+    (request,) = pending_clue_share_requests(saved.authoritative_actions)
+    case.request_id = request.action_id
+    assert request.structured_action['requested_scene_introduction_ids'] == []
+    assert _decide(client, case).status_code == 400
+    assert _state(client, case) == saved
+    base = f'/app/sessions/{case.sid}/keeper'
+    for path in (base, f'{base}/prompts?' + urlencode({'source': 'collaboration', 'prompt': f'clue_share:{case.request_id}'})):
+        assert '本次只请求分享线索，未请求介绍地点。' in client.get(path).text
+    assert _decide(client, case, scene_introduction_ids=[], scene_introductions_confirmed=False).status_code == 201
+    assert _state(client, case).scenario.scenes == saved.scenario.scenes
+
+
+@pytest.mark.parametrize('scene_id', [CAVE, 'scene.unknown'])
+def test_cannot_request_unseen_place_using_a_valid_clue(client: TestClient, scene_id: str) -> None:
+    case = _shareable(client)
+    before = _state(client, case)
+    response = client.post(f'/sessions/{case.sid}/investigator/clue-share-requests', json={
+        'actor_id': case.actors[0], 'clue_id': LEDGER, 'target_actor_ids': [case.actors[2]],
+        'expected_state_version': before.state_version, 'requested_scene_introduction_ids': [scene_id],
+    })
+    assert response.status_code == 400 and 'clue_share_scene_introduction_request_not_known' in response.text
+    assert _state(client, case) == before
 
 
 def test_approved_handoff_is_targeted_atomic_and_does_not_move_or_unlock_anything(client: TestClient) -> None:

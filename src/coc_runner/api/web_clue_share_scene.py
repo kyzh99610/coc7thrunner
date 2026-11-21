@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -9,15 +9,48 @@ from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
 
 SCENE_FIELD_PREFIX = "introduce_scene__"
+_REQUEST_SCENE_PREFIX = "request_scene__"
+_REQUEST_SCENES_PRESENT = "scene_requests_explicit"
+
+
+def investigator_clue_share_scene_options(known_scenes: Sequence[dict[str, Any]]) -> dict[str, str]:
+    return {scene["scene_id"]: scene["title"] for scene in known_scenes
+            if scene.get("visibility_scope") == VisibilityScope.PUBLIC
+            and scene.get("scene_id") and scene.get("title")}
+
+
+def render_investigator_clue_share_scene_options(options: Mapping[str, str]) -> str:
+    marker = f'<input type="hidden" name="{_REQUEST_SCENES_PRESENT}" value="true" />'
+    if not options:
+        return marker
+    choices = "".join(
+        f'<label class="checkbox-row"><input type="checkbox" name="{_REQUEST_SCENE_PREFIX}{escape(scene_id, quote=True)}"'
+        f' value="true" />{escape(title)}</label>' for scene_id, title in options.items()
+    )
+    return (marker + '<details><summary>可选：请一并介绍你已知的地点</summary>'
+            '<p>只勾选本次要告诉上述队友的地点，最多 12 处。提交不公开内容、不开路也不移动；'
+            'Keeper 会另行核对最终交付的名称与描述。</p><fieldset><legend>请介绍的地点</legend>'
+            + choices + '</fieldset></details>')
+
+
+def investigator_clue_share_scene_form_values(form: Mapping[str, str]) -> list[str] | None:
+    selected = [key[len(_REQUEST_SCENE_PREFIX):] for key, value in form.items()
+                if key.startswith(_REQUEST_SCENE_PREFIX) and value == "true"]
+    return selected if selected or _REQUEST_SCENES_PRESENT in form else None
 
 
 def render_clue_share_scene_choices(
     snapshot: Mapping[str, Any], *, source_actor_id: str, target_actor_ids: list[str],
+    requested_scene_ids: list[str] | None = None,
 ) -> str:
+    requested = set(requested_scene_ids) if requested_scene_ids is not None else None
+    if requested_scene_ids == []:
+        return '<p class="helper">本次只请求分享线索，未请求介绍地点。</p>'
     choices: list[str] = []
     for payload in (snapshot.get("scenario") or {}).get("scenes") or []:
         scene = ScenarioScene.model_validate(payload)
         if (scene.visibility_scope != VisibilityScope.PUBLIC
+                or requested is not None and scene.scene_id not in requested
                 or not is_scene_known_to_investigator(scene, source_actor_id)
                 or all(is_scene_known_to_investigator(scene, actor) for actor in target_actor_ids)):
             continue
@@ -28,9 +61,12 @@ def render_clue_share_scene_choices(
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(scene.summary)}</p></article>'
         )
     if not choices:
-        return ""
+        return ('<p class="helper">申请附带的地点已不需要或不能介绍；可只批准线索。</p>'
+                if requested else "")
+    heading = ("核对调查员请求一并介绍的地点" if requested is not None
+               else "可选：同时介绍本次交流的已知地点")
     return (
-        '<details class="clue-share-scene-choices"><summary>可选：同时介绍本次交流的已知地点</summary>'
+        f'<details class="clue-share-scene-choices"><summary>{heading}</summary>'
         '<p>这里只列分享者已经知道、接收者尚未全员获知的地点资料。仅勾选桌上实际谈到的内容，'
         '最多 12 处；不默认选择。介绍不等于移动、入口解锁、现场安全或额外线索。</p>'
         + ''.join(choices)

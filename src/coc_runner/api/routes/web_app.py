@@ -229,7 +229,11 @@ from coc_runner.api.web_session_directory import (
 )
 from coc_runner.api.web_session_reentry import render_session_reentry
 from coc_runner.api.web_scene_knowledge import render_discovery_route_introductions, render_keeper_scene_introductions
-from coc_runner.api.web_clue_share_scene import render_clue_share_scene_choices, scene_introduction_form_values
+from coc_runner.api.web_clue_share_scene import (
+    investigator_clue_share_scene_form_values, investigator_clue_share_scene_options,
+    render_clue_share_scene_choices, render_investigator_clue_share_scene_options, scene_introduction_form_values,
+)
+from coc_runner.domain.scene_knowledge import requested_scene_introduction_ids
 from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.api.web_investigator_navigation import (
     investigator_href, render_investigator_sidebar,
@@ -18380,7 +18384,7 @@ def _render_keeper_clue_share_controls(
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
               <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
-              {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []))}
+              {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []), requested_scene_ids=item.get('requested_scene_ids'))}
               <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
             </form>
             <details><summary>拒绝这次分享</summary>
@@ -23044,6 +23048,7 @@ def _clue_share_workflow_payloads(
                 if str(actor_id).strip()
             ],
             "share_note": str(structured.get("share_note") or ""),
+            "requested_scene_ids": requested_scene_introduction_ids(structured),
         }
 
     pending_requests: list[dict[str, Any]] = []
@@ -24332,12 +24337,15 @@ def _render_investigator_clue_share_controls(
     state_version: int,
     participants: list[dict[str, Any]],
     visible_clues: list[dict[str, Any]],
+    known_scenes: list[dict[str, Any]],
     workflow: dict[str, list[dict[str, Any]]],
 ) -> str:
     participant_by_id = _participant_map(participants)
     viewer = participant_by_id.get(viewer_id) or {}
     human_requester = str(viewer.get("kind") or "") == "human"
     active = session_status == SessionStatus.ACTIVE.value
+    scene_options = investigator_clue_share_scene_options(known_scenes)
+    scene_selector = render_investigator_clue_share_scene_options(scene_options)
     forms: list[str] = []
     if human_requester and active:
         for clue in visible_clues:
@@ -24382,11 +24390,19 @@ def _render_investigator_clue_share_controls(
                     <legend>希望分享给谁？</legend>
                     {target_controls}
                   </fieldset>
+                  {scene_selector}
                   <label>给 Keeper 的说明（可选）<textarea name="share_note" maxlength="300" placeholder="例如：我把账页摊在桌上，指出签名和潮痕。"></textarea></label>
                   <button class="button-button secondary" type="submit">请求 Keeper 批准分享</button>
                 </form>
                 """
             )
+
+    def requested_places(item: dict[str, Any]) -> str:
+        ids = item.get("requested_scene_ids")
+        labels = [scene_options[ref] for ref in ids or [] if ref in scene_options]
+        if labels:
+            return '<p>同时提请介绍：' + escape('、'.join(labels)) + '</p>'
+        return '<p>未提请介绍地点。</p>' if ids == [] else ''
 
     pending_cards = "".join(
         f"""
@@ -24396,6 +24412,7 @@ def _render_investigator_clue_share_controls(
             <span class="tag warn">等待 Keeper 决定</span>
           </div>
           <p>目标：{escape('、'.join(str((participant_by_id.get(str(actor_id)) or {}).get('display_name') or actor_id) for actor_id in item.get('target_actor_ids') or []) or '未指定')}</p>
+          {requested_places(item)}
           <p class="helper">批准前目标看不到这条请求或线索；没有发生可见性变更。</p>
         </article>
         """
@@ -26581,6 +26598,7 @@ def _render_investigator_workspace_page(
                 state_version=int(view.get('state_version') or 0),
                 participants=participants,
                 visible_clues=visible_clues,
+                known_scenes=list((view.get('scenario') or {}).get('scenes') or []),
                 workflow=clue_share_workflow,
             )}
             {_render_investigator_chase_controls(
@@ -37656,6 +37674,7 @@ async def web_app_investigator_clue_share_request(
                 actor_id=viewer_id,
                 clue_id=_normalize_form_text(form.get("clue_id")) or "",
                 target_actor_ids=target_actor_ids,
+                requested_scene_introduction_ids=investigator_clue_share_scene_form_values(form),
                 share_note=_normalize_form_text(form.get("share_note")),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")

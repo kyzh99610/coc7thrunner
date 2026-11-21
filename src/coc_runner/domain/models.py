@@ -5129,13 +5129,27 @@ class InvestigatorPushCheckRequestResponse(BaseModel):
     authoritative_action: AuthoritativeAction
 
 
+def _validate_clue_share_scene_ids(value: list[str]) -> list[str]:
+    if any(not item.strip() or item != item.strip() or len(item) > 120 for item in value):
+        raise ValueError("clue_share_scene_introduction_invalid")
+    if len(value) != len(set(value)):
+        raise ValueError("clue_share_scene_introduction_duplicate")
+    return value
+
+
 class InvestigatorClueShareRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     clue_id: str = Field(min_length=1, max_length=120)
     target_actor_ids: list[str] = Field(min_length=1, max_length=3)
+    requested_scene_introduction_ids: list[str] | None = Field(default=None, max_length=12)
     share_note: str | None = Field(default=None, max_length=300)
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+
+    @field_validator("requested_scene_introduction_ids")
+    @classmethod
+    def validate_requested_scene_ids(cls, value: list[str] | None) -> list[str] | None:
+        return _validate_clue_share_scene_ids(value) if value is not None else None
 
     @model_validator(mode="after")
     def normalize_clue_share_request(self) -> "InvestigatorClueShareRequest":
@@ -5152,6 +5166,8 @@ class InvestigatorClueShareRequest(BaseModel):
             raise ValueError("clue share requests require at least one target actor")
         self.target_actor_ids = normalized_targets
         self.share_note = (self.share_note or "").strip() or None
+        if self.requested_scene_introduction_ids and self.expected_state_version is None:
+            raise ValueError("clue_share_scene_introduction_request_requires_current_version")
         return self
 
 
@@ -5185,11 +5201,7 @@ class KeeperClueShareDecisionRequest(BaseModel):
     @field_validator("scene_introduction_ids")
     @classmethod
     def validate_scene_introduction_ids(cls, value: list[str]) -> list[str]:
-        if any(not item.strip() or item != item.strip() or len(item) > 120 for item in value):
-            raise ValueError("clue_share_scene_introduction_invalid")
-        if len(value) != len(set(value)):
-            raise ValueError("clue_share_scene_introduction_duplicate")
-        return value
+        return _validate_clue_share_scene_ids(value)
 
     @model_validator(mode="after")
     def validate_scene_introduction_confirmation(self) -> "KeeperClueShareDecisionRequest":
