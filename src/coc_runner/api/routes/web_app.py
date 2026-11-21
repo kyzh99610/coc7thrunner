@@ -13875,12 +13875,13 @@ def _render_draft_cards(
                 # Display the same context-neutral notebook exception used by the review gate.
                 context_version = provenance_version + draft_context_version_drift(notebook_session, provenance_version)
         ai_provenance_html = render_ai_provenance_compact(provenance, current_state_version=context_version)
+        offline_draft = bool(isinstance(structured_action, dict) and structured_action.get('offline_turn_draft') is True)
         cards.append(
             f"""
             <article class="list-card ai-draft-review-card">
               <div class="list-head">
                 <div>
-                  <p class="eyebrow">AI 生成草稿</p>
+                  <p class="eyebrow">{'离线待审草稿' if offline_draft else 'AI 生成草稿'}</p>
                   <h4>{escape(_excerpt(draft.get('draft_text'), limit=56) or '未命名草稿')}</h4>
                 </div>
                 <span class="tag warn">{escape(str(draft.get('review_status') or 'pending'))} · 需审查</span>
@@ -13890,7 +13891,7 @@ def _render_draft_cards(
               </div>
               {('<aside class="draft-review-guidance"><h5>主持人审阅提示（不交付玩家）</h5><p style="white-space:pre-wrap;overflow-wrap:anywhere">'
                 + escape(str(draft.get('rationale_summary') or '请核对声明、规则回执与批准后的可见范围。')) + '</p></aside>')
-                if isinstance(structured_action, dict) and structured_action.get('type') == DEMO_DRAFT_ACTION_TYPE else ''}
+                if offline_draft or isinstance(structured_action, dict) and structured_action.get('type') == DEMO_DRAFT_ACTION_TYPE else ''}
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
               {investigator_action_notice}
               <p class="draft-result-audience"><strong>批准后的正文可见范围：</strong>{escape(result_audience)}</p>
@@ -20985,8 +20986,9 @@ def _render_keeper_first_turn_human_surface(
             generic_turn_heading = "裁定调查员本轮声明"
             generic_turn_link = "前往人工裁定"
             generic_optional_draft_link = (
+                '<a class="button-link ghost" href="#keeper-offline-turn-draft">准备离线待审草稿</a>'
                 '<a class="button-link ghost" href="#keeper-local-turn-draft">选择当前行动准备本地 AI 草稿</a>'
-                '<p class="helper">可选：需已配置的本地模型，并在表单中明确确认本次请求。也可直接人工裁定。</p>'
+                '<p class="helper">离线稿不需要模型；本地 AI 可选，需已配置模型并明确确认本次请求。</p>'
                 if draftable_actions else ""
             )
         else:

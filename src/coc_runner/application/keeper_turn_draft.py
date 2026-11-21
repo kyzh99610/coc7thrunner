@@ -12,14 +12,15 @@ from coc_runner.application.keeper_turn_memory import (
     build_turn_clue_memory, build_turn_clue_reference_memory, build_turn_conversation_memory,
     build_turn_archived_clue_reference_memory,
 )
-from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
 from coc_runner.application.push_check_workflow import has_open_push_check_workflow
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.source_check_workflow import require_source_checks_finished
+from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_label
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
-    ActionEffects, AuthoritativeActionSource, KPDraftRequest,
+    ActionEffects, AuthoritativeAction, AuthoritativeActionSource, KPDraftRequest,
     PlayerActionResponse, SessionState, SessionStatus, ViewerRole, VisibilityScope,
 )
 from coc_runner.domain.secrets import (
@@ -27,24 +28,29 @@ from coc_runner.domain.secrets import (
 )
 
 
-class KeeperTurnDraftRequest(BaseModel):
+class _SelectedTurnDraftRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     source_player_action_id: str = Field(min_length=1, max_length=120)
     expected_state_version: int = Field(strict=True, ge=1, le=2**53 - 1)
+
+
+class KeeperTurnDraftRequest(_SelectedTurnDraftRequest):
     authorize_local_generation: bool = Field(default=False, strict=True)
+
+
+class KeeperOfflineTurnDraftRequest(_SelectedTurnDraftRequest):
+    prepare_confirmed: bool = Field(default=False, strict=True)
 
 
 class LocalTurnDraftUnavailable(ValueError):
     pass
 
 
-def _prepare_context(
-    session: SessionState, request: KeeperTurnDraftRequest,
-) -> tuple[dict[str, Any], VisibilityScope, list[str]]:
+def _select_turn(
+    session: SessionState, request: _SelectedTurnDraftRequest,
+) -> tuple[AuthoritativeAction, PlayerTurnBatch, VisibilityScope, list[str], list[str]]:
     if request.operator_id != session.keeper_id:
         raise PermissionError("只有本团主持人可以准备行动草稿。")
-    if not request.authorize_local_generation:
-        raise ValueError("请明确确认本次单次本地模型请求。")
     if session.state_version != request.expected_state_version:
         raise ConflictError("桌面已变化；请刷新核对后重新选择声明，没有调用模型。")
     if session.status != SessionStatus.ACTIVE:
@@ -68,6 +74,15 @@ def _prepare_context(
     audience = actors if scope == VisibilityScope.PUBLIC else visible_to
     if scope not in {VisibilityScope.PUBLIC, VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET} or not audience:
         raise ValueError("声明可见范围无法安全确定。")
+    return source, batch, scope, visible_to, audience
+
+
+def _prepare_context(
+    session: SessionState, request: KeeperTurnDraftRequest,
+) -> tuple[dict[str, Any], VisibilityScope, list[str]]:
+    if not request.authorize_local_generation:
+        raise ValueError("请明确确认本次单次本地模型请求。")
+    source, batch, scope, visible_to, audience = _select_turn(session, request)
     location = project_current_scene_for_viewer(
         session, viewer_id=source.actor_id, viewer_role=ViewerRole.INVESTIGATOR,
     )
@@ -98,11 +113,65 @@ def _prepare_context(
     }, scope, visible_to
 
 
+_ROLL_LABELS = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
+                "regular_success": "普通成功", "success": "普通成功", "failure": "失败", "fumble": "大失败"}
+
+
+def _offline_narration(
+    session: SessionState, source: AuthoritativeAction, batch: PlayerTurnBatch, audience: list[str],
+) -> str:
+    name = next(person.display_name for person in session.participants if person.actor_id == source.actor_id)
+    declaration = " ".join(source.text.split())
+    excerpt = declaration if len(declaration) <= 300 else declaration[:300] + "…"
+    lines = [f"{name}的行动声明：{excerpt}"]
+    for receipt in batch.rule_check_receipts:
+        payload = receipt.structured_action
+        if payload.get("source_player_action_id") != source.action_id or not all(
+            is_visible_to_viewer(visibility_scope=receipt.visibility_scope, visible_to=receipt.visible_to,
+                                 viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR) for actor in audience
+        ):
+            continue
+        roll = payload.get("roll") or {}
+        outcome = _ROLL_LABELS.get(str(payload.get("effective_outcome") or roll.get("outcome") or ""))
+        total = payload.get("effective_roll_total") or roll.get("total")
+        target = payload.get("target_value")
+        if outcome and type(total) is int and type(target) is int:
+            label = " ".join(str(payload.get("check_label") or "检定").split())[:80]
+            required = payload.get("required_target")
+            difficulty = payload.get("difficulty")
+            success = payload.get("success")
+            requirement = ""
+            if type(required) is int and difficulty in tuple(CheckDifficulty) and type(success) is bool:
+                result = "达到要求" if success else "未达到要求"
+                requirement = f"；要求{difficulty_label(difficulty)} ≤ {required}，{result}"
+            lines.append(f"{label}：{total}/{target}，{outcome}{requirement}。")
+    return "\n".join(lines)[:1200]
+
+
 class KeeperTurnDraftService:
     def __init__(self, sessions: SessionService) -> None:
         self.sessions = sessions
         self._lock = Lock()
         self._inflight: set[str] = set()
+
+    def prepare_offline(self, session_id: str, request: KeeperOfflineTurnDraftRequest) -> PlayerActionResponse:
+        if not request.prepare_confirmed:
+            raise ValueError("请明确确认整理为离线待审草稿。")
+        session = self.sessions.repository.get(session_id)
+        if session is None:
+            raise LookupError("没有找到该会话。")
+        source, batch, scope, visible_to, audience = _select_turn(session, request)
+        return self.sessions.submit_kp_draft(session_id, KPDraftRequest(
+            expected_state_version=request.expected_state_version,
+            draft_text=_offline_narration(session, source, batch, audience), effects=ActionEffects(),
+            visibility_scope=scope, visible_to=visible_to,
+            structured_action={"type": "keeper_narration", "source_player_action_ids": [source.action_id],
+                               "resolves_player_actions": True, "offline_turn_draft": True,
+                               "keeper_review_required": True, "output_auto_approved": False},
+            rationale_summary="离线稿只整理所选声明和接收人共同可见的检定结果。请补写实际后果，或退回继续处理。"
+                              "不会发放线索、恢复数值、移动人物或改变可见人。",
+            language_preference=session.language_preference,
+        ))
 
     def prepare(
         self, session_id: str, request: KeeperTurnDraftRequest, llm: LocalLLMService,
