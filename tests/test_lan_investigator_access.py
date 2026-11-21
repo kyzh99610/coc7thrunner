@@ -267,6 +267,31 @@ def test_guest_never_enters_keeper_or_another_session_even_with_a_valid_role_coo
     assert guest.get("/app/sessions", follow_redirects=False).headers["location"] == JOIN
 
 
+def test_guest_preserves_same_origin_on_native_form_pages_only(table) -> None:
+    keeper, guest, _ = table
+    join_page = guest.get(JOIN)
+    assert join_page.status_code == 200
+    assert join_page.headers["referrer-policy"] == "same-origin"
+    service = keeper.app.state.session_service
+    before = service.snapshot_session(SESSION_ID)
+    for origin in ("null", LOCAL_ORIGIN):
+        rejected = guest.post(JOIN, data={"code": code(keeper, "investigator-1")},
+                              headers={"origin": origin}, follow_redirects=False)
+        assert rejected.status_code == 403
+        assert rejected.headers["referrer-policy"] == "no-referrer"
+        assert "请求来源不受信任" in rejected.text
+        assert not rejected.headers.get("set-cookie")
+    accepted = sign_in(keeper, guest, "investigator-1")
+    assert accepted.status_code == 303 and accepted.headers["referrer-policy"] == "no-referrer"
+    own = SESSION + "/investigator/investigator-1"
+    workspace = guest.get(own)
+    assert workspace.status_code == 200 and workspace.headers["referrer-policy"] == "same-origin"
+    for download in ("/recap/export?format=json", "/character-card.json"):
+        result = guest.get(own + download)
+        assert result.status_code == 200 and result.headers["referrer-policy"] == "no-referrer"
+    assert service.snapshot_session(SESSION_ID) == before
+
+
 @pytest.mark.parametrize("host,client,headers", [
     ("http://192.168.24.8:8443", "192.168.24.15", {}),
     ("https://192.168.24.7:8443", "192.168.24.15", {}),

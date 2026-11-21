@@ -32070,7 +32070,7 @@ def web_app_investigator_workspace(
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
-    return _render_app_investigator_from_service(
+    response = _render_app_investigator_from_service(
         service=service,
         session_id=session_id,
         viewer_id=viewer_id,
@@ -32083,6 +32083,8 @@ def web_app_investigator_workspace(
         receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
     )
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 @router.get("/sessions/{session_id}/keeper/investigators/{actor_id}/background", response_class=HTMLResponse)
