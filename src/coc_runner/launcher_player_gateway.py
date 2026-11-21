@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_session_id
 from coc_runner.domain.models import SessionState
+from coc_runner.launcher_player_addresses import LocalPlayerAddress, local_player_addresses
+from coc_runner.windows_player_network import require_windows_private_player_network
 
 if TYPE_CHECKING:
     from tkinter import Tk
@@ -84,7 +86,7 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
     box.grab_set()
     frame = ttk.Frame(box, padding=20)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="只开放调查员页面。主持台仍限本机，不开放公网、不添加防火墙规则。",
+    ttk.Label(frame, text="只在确认可信的 Windows 专用网络开放调查员页面；主持台仍限本机。不修改防火墙。",
               wraplength=510).pack(anchor="w", pady=4)
     ttk.Label(frame, text="请选择玩家设备已信任、且包含本机局域网 IP 的 HTTPS 证书；不要忽略证书警告。",
               wraplength=510).pack(anchor="w", pady=4)
@@ -95,9 +97,32 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
     certificate = tk.StringVar()
     key = tk.StringVar()
     confirmed = tk.BooleanVar(value=False)
-    for label, value in (("主持机的局域网 IPv4 地址", host), ("HTTPS 端口", port)):
-        ttk.Label(frame, text=label).pack(anchor="w")
-        ttk.Entry(frame, textvariable=value).pack(fill="x", pady=4)
+    ttk.Label(frame, text="主持机地址 · 可从本机地址中选择，或手工填写 IPv4").pack(anchor="w")
+    addresses = ttk.Combobox(frame, state="disabled", values=())
+    addresses.pack(fill="x", pady=(4, 0))
+    options: tuple[LocalPlayerAddress, ...] = ()
+
+    def show_addresses() -> None:
+        nonlocal options
+        options = local_player_addresses()
+        addresses.configure(values=tuple(option.label for option in options),
+                            state="readonly" if options else "disabled")
+        addresses.set("")
+        if not options:
+            messagebox.showinfo("没有可列出的本机地址",
+                                "可手工填写与玩家处在同一可信局域网的 IPv4；没有地址时仍可在本机主持。",
+                                parent=box)
+
+    def use_address(_event: tk.Event) -> None:
+        index = addresses.current()
+        if 0 <= index < len(options):
+            host.set(options[index].host)
+
+    addresses.bind("<<ComboboxSelected>>", use_address)
+    ttk.Button(frame, text="列出本机地址", command=show_addresses).pack(anchor="w", pady=4)
+    ttk.Entry(frame, textvariable=host).pack(fill="x", pady=(0, 4))
+    ttk.Label(frame, text="HTTPS 端口").pack(anchor="w")
+    ttk.Entry(frame, textvariable=port).pack(fill="x", pady=4)
     for label, value in (("选择 HTTPS 证书（PEM）", certificate), ("选择私钥（PEM，只留在主持机）", key)):
         def choose(field: tk.StringVar = value, title: str = label) -> None:
             selection = filedialog.askopenfilename(parent=box, title=title, filetypes=(("PEM", "*.pem"), ("所有文件", "*.*")))
@@ -119,6 +144,7 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
                 raise ValueError("端口请输入 1024 到 65535 之间的数字。")
             access = LanInvestigatorAccess(choices[selector.current()][0], host.get().strip(), int(raw_port))
             cert_path, key_path = Path(certificate.get()), Path(key.get())
+            require_windows_private_player_network(access.host)
             validate_player_tls(cert_path, key_path, host=access.host)
             validate_player_bind(access)
         except ValueError as exc:

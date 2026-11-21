@@ -5,8 +5,12 @@ import os
 import socket
 import ssl
 
+from starlette.responses import PlainTextResponse
+from starlette.types import Receive, Scope, Send
+
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.packaged_runtime import ensure_runtime_output_streams
+from coc_runner.windows_player_network import require_windows_private_player_network
 
 
 def _verify_player_certificate(server: ssl.SSLContext, certificate: Path, host: str) -> None:
@@ -57,26 +61,50 @@ def validate_player_tls(certificate: Path, key: Path, *, host: str) -> None:
 
 def run_player_runtime(settings: LanInvestigatorAccess, *, certificate: Path, key: Path) -> int:
     ensure_runtime_output_streams()
+    require_windows_private_player_network(settings.host)
+    validate_player_tls(certificate, key, host=settings.host)
+
     import uvicorn
 
     from coc_runner.config import get_settings
     from coc_runner.main import create_app
 
-    validate_player_tls(certificate, key, host=settings.host)
     ready = os.environ.get("COC_RUNNER_PLAYER_READY_FILE")
     target = Path(ready) if ready else None
     if target is not None and target.parent != Path.cwd() / ".tmp":
         raise ValueError("玩家入口准备文件超出本地临时目录。")
 
+    app = create_app(get_settings(), investigator_guest=settings)
+
+    async def trusted_player_app(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            try:
+                require_windows_private_player_network(settings.host)
+            except ValueError:
+                response = PlainTextResponse("玩家入口已关闭：所选网络不再是 Windows 专用网络。",
+                                             status_code=503, headers={"Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
+        await app(scope, receive, send)
+
     class PlayerServer(uvicorn.Server):
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            require_windows_private_player_network(settings.host)
             await super().startup(sockets=sockets)
             if self.started and target is not None:
                 with target.open("x", encoding="ascii") as stream:
                     stream.write(str(os.getpid()))
 
+        async def on_tick(self, counter: int) -> bool:
+            if counter % 10 == 0:
+                try:
+                    require_windows_private_player_network(settings.host)
+                except ValueError:
+                    self.should_exit = True
+            return await super().on_tick(counter)
+
     server = PlayerServer(uvicorn.Config(
-        create_app(get_settings(), investigator_guest=settings), host=settings.host, port=settings.port,
+        trusted_player_app, host=settings.host, port=settings.port,
         loop="asyncio", http="h11", ws="none", proxy_headers=False, access_log=False, log_level="warning",
         ssl_certfile=str(certificate), ssl_keyfile=str(key), ssl_keyfile_password="",
         ssl_version=ssl.PROTOCOL_TLS_SERVER,

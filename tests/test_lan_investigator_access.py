@@ -15,6 +15,7 @@ import pytest
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.config import Settings
+from coc_runner.launcher_player_addresses import LocalPlayerAddress
 from coc_runner.launcher_player_gateway import (
     PlayerGatewaySelection, playable_protected_sessions, select_player_gateway, validate_player_bind,
 )
@@ -116,6 +117,7 @@ def test_wrong_player_certificate_blocks_startup_before_app_exists(
     def unexpected_app(*args: object, **kwargs: object) -> object:
         pytest.fail("An invalid certificate must not start the player app")
 
+    monkeypatch.setattr("coc_runner.lan_player_runtime.require_windows_private_player_network", lambda host: None)
     monkeypatch.setattr("coc_runner.main.create_app", unexpected_app)
     cfg = LanInvestigatorAccess(SESSION_ID, "192.168.24.9", 8443)
     certificate, key = lan_certificate_pair
@@ -152,6 +154,7 @@ def test_player_endpoint_preflight_diagnoses_bind_without_listening(
 
 @pytest.mark.parametrize(("issue", "hint"), [
     ("certificate", "请核对证书的 IP 地址和有效期"),
+    ("public", "Windows 公用网络"),
     ("port", "端口 8443 已被占用"),
     ("none", ""),
 ])
@@ -172,6 +175,8 @@ def test_launcher_player_form_keeps_invalid_configuration_open_for_correction(
     )
     monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
     monkeypatch.setattr("coc_runner.launcher_player_gateway.playable_protected_sessions", lambda _: ((SESSION_ID, "测试团"),))
+    profile = MagicMock(side_effect=ValueError(hint) if issue == "public" else None)
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.require_windows_private_player_network", profile)
     probe = MagicMock(side_effect=ValueError(hint) if issue == "port" else None)
     monkeypatch.setattr("coc_runner.launcher_player_gateway.validate_player_bind", probe)
     root = MagicMock()
@@ -189,7 +194,8 @@ def test_launcher_player_form_keeps_invalid_configuration_open_for_correction(
         messagebox.showwarning.assert_called_once()
         assert messagebox.showwarning.call_args.args[0] == "没有开放玩家入口"
         assert hint in messagebox.showwarning.call_args.args[1]
-    if issue == "certificate":
+    profile.assert_called_once_with(host)
+    if issue in {"certificate", "public"}:
         probe.assert_not_called()
     else:
         probe.assert_called_once_with(LanInvestigatorAccess(SESSION_ID, HOST, 8443))
@@ -201,6 +207,43 @@ def test_default_application_does_not_enable_guest_authority(table) -> None:
     assert keeper.get(f"{LOCAL_ORIGIN}/app/sessions").status_code == 200
 
 
+def test_launcher_lists_only_on_demand_and_selection_only_fills_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = MagicMock()
+    session_combo, address_combo = MagicMock(), MagicMock()
+    ttk = MagicMock()
+    ttk.Combobox.side_effect = [session_combo, address_combo]
+    address_combo.current.return_value = 1
+    dialog = MagicMock()
+    fake_tk = SimpleNamespace(
+        Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=MagicMock(), messagebox=MagicMock(),
+        StringVar=MagicMock(side_effect=[host, MagicMock(), MagicMock(), MagicMock()]), BooleanVar=MagicMock(),
+    )
+    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.playable_protected_sessions", lambda _: ((SESSION_ID, "测试团"),))
+    inventory = MagicMock(return_value=(
+        LocalPlayerAddress("192.168.1.12", "无线网络"), LocalPlayerAddress("10.0.0.9", "以太网"),
+    ))
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.local_player_addresses", inventory)
+    bind = MagicMock()
+    monkeypatch.setattr("coc_runner.launcher_player_gateway.validate_player_bind", bind)
+
+    def ui(_window: object) -> None:
+        inventory.assert_not_called()
+        read = next(call.kwargs["command"] for call in ttk.Button.call_args_list if call.kwargs["text"] == "列出本机地址")
+        read()
+        host.set.assert_not_called()
+        address_combo.configure.assert_called_once_with(values=("无线网络 · 192.168.1.12", "以太网 · 10.0.0.9"), state="readonly")
+        assert address_combo.bind.call_args.args[0] == "<<ComboboxSelected>>"
+        address_combo.bind.call_args.args[1](None)
+        host.set.assert_called_once_with("10.0.0.9")
+        bind.assert_not_called()
+
+    root = MagicMock()
+    root.wait_window.side_effect = ui
+    assert select_player_gateway(root, Path("unused.sqlite")) is None
+    dialog.destroy.assert_not_called()
+
+
 def test_windowed_player_runtime_supplies_streams_before_logging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import uvicorn
 
@@ -210,6 +253,7 @@ def test_windowed_player_runtime_supplies_streams_before_logging(tmp_path: Path,
     monkeypatch.setattr(packaged_runtime, "sys", streams)
     monkeypatch.setattr("coc_runner.main.create_app", lambda *args, **kwargs: object())
     monkeypatch.setattr(lan_player_runtime, "validate_player_tls", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lan_player_runtime, "require_windows_private_player_network", lambda host: None)
     monkeypatch.delenv("COC_RUNNER_PLAYER_READY_FILE", raising=False)
 
     def config(*_: object, **__: object) -> object:
@@ -281,7 +325,13 @@ def test_guest_preserves_same_origin_on_native_form_pages_only(table) -> None:
         assert rejected.headers["referrer-policy"] == "no-referrer"
         assert "请求来源不受信任" in rejected.text
         assert not rejected.headers.get("set-cookie")
-    accepted = sign_in(keeper, guest, "investigator-1")
+    correct_code = code(keeper, "investigator-1")
+    wrong_code = ("1" if correct_code.startswith("0") else "0") + correct_code[1:]
+    refused_code = guest.post(JOIN, data={"code": wrong_code}, headers={"origin": ORIGIN}, follow_redirects=False)
+    assert refused_code.status_code == 403 and "加入码无效" in refused_code.text
+    assert not refused_code.headers.get("set-cookie")
+    assert refused_code.headers["referrer-policy"] == "same-origin"
+    accepted = guest.post(JOIN, data={"code": correct_code}, headers={"origin": ORIGIN}, follow_redirects=False)
     assert accepted.status_code == 303 and accepted.headers["referrer-policy"] == "no-referrer"
     own = SESSION + "/investigator/investigator-1"
     workspace = guest.get(own)

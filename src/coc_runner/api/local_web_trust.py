@@ -338,14 +338,13 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             )
         if guest is not None:
             response.headers["Cache-Control"] = "no-store"
-            # Do not turn Chrome's same-origin native form submissions into Origin: null.
-            # Only preserve an explicit same-origin policy; never send a cross-origin referrer.
-            form_page_policy = (
-                request.method.upper() in _SAFE_METHODS
-                and response.headers.get("content-type", "").split(";", 1)[0] == "text/html"
+            # A same-origin POST can return a fresh form (for example, after a mistyped join code).
+            # Do not turn its next submission into Origin: null; cross-origin referrers stay off.
+            explicit_same_origin_html = (
+                response.headers.get("content-type", "").split(";", 1)[0] == "text/html"
                 and response.headers.get("Referrer-Policy") == "same-origin"
             )
-            if not form_page_policy:
+            if not explicit_same_origin_html:
                 response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["X-Content-Type-Options"] = "nosniff"
