@@ -145,7 +145,9 @@ from coc_runner.api.web_npc_conversation import (
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.domain.clue_action_reference import clue_reference_payload
 from coc_runner.api.web_clue_reference import render_clue_action_selector, render_clue_action_reference
-from coc_runner.api.web_archived_clue_reference import render_archived_clue_selector, render_archived_clue_reference
+from coc_runner.api.web_archived_clue_reference import (
+    ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, render_archived_clue_reference, render_archived_clue_selector,
+)
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 from coc_runner.api.web_npc_conversation_submission import (
     NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
@@ -26821,7 +26823,7 @@ def _render_investigator_workspace_page(
             active_viewer_id=viewer_id,
         ),
         body_html=render_investigator_live_controls(session_id, viewer_id) + body,
-        page_script=INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT,
+        page_script=INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT + ARCHIVED_CLUE_PICKER_SCRIPT,
     )
 
 
@@ -32199,14 +32201,27 @@ def web_app_keeper_history(
 
 @router.get("/sessions/{session_id}/investigator/{viewer_id}/case-history", response_class=HTMLResponse)
 def web_app_investigator_case_history(
-    session_id: str, viewer_id: str,
+    session_id: str, viewer_id: str, request: Request,
     q: str = Query(default="", max_length=120),
     page: int = Query(default=1, ge=1, le=999999),
+    picker: bool = Query(default=False),
+    reference_key: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$"),
     service: SessionService = Depends(get_session_service),
-) -> HTMLResponse:
+) -> Response:
+    headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
+    if picker:
+        access = request.app.state.session_role_access
+        role = session_role_from_request(request, access, session_id)
+        if request.headers.get("sec-fetch-site") == "cross-site" or (
+            access.is_protected(session_id) and role not in {"keeper", viewer_id}
+        ):
+            return JSONResponse({"message": "请使用此调查员的角色加入码访问。"}, status_code=403, headers=headers)
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
     except (LookupError, ValueError, PermissionError) as exc:
+        if picker:
+            return JSONResponse({"message": "此调查员的案件档案不可用。"}, status_code=_exception_status_code(exc),
+                                headers=headers)
         return _history_archive_response(
             title="案件档案不可用", sidebar=render_investigator_directory_sidebar(),
             body=_page_head(eyebrow="往期案件", title="无法打开此角色的案件档案",
@@ -32217,6 +32232,9 @@ def web_app_investigator_case_history(
     workspace = investigator_href(session_id, viewer_id)
     own = next(person for person in view["participants"] if person["actor_id"] == viewer_id)
     history = (view.get("own_character_state") or {}).get("case_memory_history") or []
+    if picker:
+        return JSONResponse({"session_id": session_id, "viewer_id": viewer_id,
+                             **archived_clue_picker_page(history, q, page, reference_key=reference_key)}, headers=headers)
     return _history_archive_response(
         title=f"{own['display_name']} - 往期案件",
         sidebar=render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=view, active_section="case-history"),

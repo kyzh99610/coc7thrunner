@@ -220,6 +220,21 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         });
         card.append(button);
       }
+      if (saved.archivedKey) {
+        const button = document.createElement("button"); button.type = "button";
+        button.className = "button-button secondary"; button.textContent = "重新核对这份旧案线索";
+        button.addEventListener("click", () => {
+          if (closed) return;
+          const form = Array.from(workspace.querySelectorAll("form")).find(node => node.action === saved.action &&
+            node.querySelector("[data-archived-clue-picker]"));
+          const picker = form?.querySelector("[data-archived-clue-picker]");
+          if (!picker) { status.textContent = "当前表单不再提供往期线索引用；行动没有提交。"; return; }
+          picker.dispatchEvent(new CustomEvent("investigator:review-archived-clue", {
+            bubbles: true, detail: { key: saved.archivedKey },
+          }));
+        });
+        card.append(button);
+      }
       const discard = document.createElement("button"); discard.type = "button";
       discard.className = "button-button secondary"; discard.textContent = "不再保留这份副本";
       discard.addEventListener("click", () => {
@@ -243,9 +258,12 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
       }
       for (const node of changes()) {
         const label = node.getAttribute("aria-label") || node.labels?.[0]?.textContent.trim().slice(0, 80) || node.name;
-        const value = ["checkbox", "radio"].includes(node.type) ? (node.checked ? "已勾选" : "未勾选") : node.value;
+        const archivedKey = node.name === "archived_clue_key" && node instanceof HTMLSelectElement &&
+          /^[a-f0-9]{64}$/.test(node.value) ? node.value : null;
+        const value = archivedKey ? (node.selectedOptions[0]?.textContent.trim().slice(0, 300) || "已选往期线索")
+          : ["checkbox", "radio"].includes(node.type) ? (node.checked ? "已勾选" : "未勾选") : node.value;
         retained.set(node.form.action + "\n" + node.name, { action: node.form.action, name: node.name,
-          label, value, privateAction: actionIsPrivate(node),
+          label, value, archivedKey, privateAction: actionIsPrivate(node),
           copyable: node instanceof HTMLTextAreaElement || ["text", "search"].includes(node.type) });
       }
     }

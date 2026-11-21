@@ -352,3 +352,66 @@ def test_network_role_and_origin_guards_protect_archive_citations(client: TestCl
         player.headers["origin"] = "http://evil.invalid"
         assert _submit(player, sid, actors[1], key).status_code == 403
     assert _snapshot(client, sid) == before
+
+
+def test_inline_picker_search_is_role_scoped_and_does_not_write(client: TestClient) -> None:
+    from tests.test_web_session_role_access import _network_client, LOCAL_ORIGIN
+    source, keeper, actors, _ = _setup(client, private=True)
+    sid = _continue(client, source, keeper)
+    paths = [f"/app/sessions/{sid}/investigator/{actor}/case-history" for actor in actors]
+    before = _snapshot(client, sid)
+    parent = _snapshot(client, source)
+    ref = _reference(client, sid, actors[0])
+    options = {"picker": "1", "q": ref.title}
+    with _network_client(client.app) as owner, _network_client(client.app) as peer:
+        for current, actor in ((owner, actors[0]), (peer, actors[1])):
+            join = f"/app/sessions/{sid}/join"
+            current.get(join)
+            code = client.app.state.session_role_access.code_for(sid, actor)
+            assert current.post(join, data={"code": code}, headers={"origin": LOCAL_ORIGIN},
+                                follow_redirects=False).status_code == 303
+        html = owner.get(paths[0].removesuffix("/case-history")).text
+        assert "data-archived-clue-picker" in html and "选材不会提交行动" in html
+        found = owner.get(paths[0], params=options)
+        assert found.status_code == 200 and found.headers["cache-control"] == "no-store"
+        assert found.headers["vary"] == "Cookie" and found.headers["referrer-policy"] == "no-referrer"
+        data = found.json()
+        assert data["session_id"] == sid and data["viewer_id"] == actors[0] and data["total"] == 1
+        row, = data["items"]
+        assert row["key"] == ref.reference_key and row["text"] == ref.text
+        assert set(row) == {"key", "case", "title", "text", "status", "summary_only", "excerpt"}
+        assert "KEEPER_ONLY_ARCHIVE_TRUTH" not in found.text
+        exact = {"picker": "1", "q": "不作为版本检索依据", "reference_key": ref.reference_key}
+        assert owner.get(paths[0], params=exact).json()["items"] == [row]
+        assert owner.get(paths[0], params=exact | {"reference_key": "f" * 64}).json()["items"] == []
+        assert owner.get(paths[0], params=exact | {"reference_key": "无效"}).status_code == 422
+        other = peer.get(paths[1], params=options)
+        assert other.status_code == 200 and other.json()["items"] == []
+        assert ref.text not in other.text and ref.reference_key not in other.text
+        assert peer.get(paths[1], params=exact).json()["items"] == []
+        assert peer.get(paths[0], params=exact).status_code == 403
+        assert peer.get(paths[0], params=options).status_code == 403
+        assert owner.get(paths[0], params=options, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert _snapshot(client, sid) == before and _snapshot(client, source) == parent
+
+
+def test_inline_picker_paginates_and_searches_past_the_recent_options(client: TestClient) -> None:
+    source, keeper, actors, _ = _setup(client)
+    sid = _continue(client, source, keeper)
+    ref = _reference(client, sid, actors[0])
+    service = client.app.state.session_service
+    state = service.repository.get(sid)
+    memory = state.character_states[actors[0]].case_memory_history[-1]
+    old = memory.known_clues[0]
+    memory.known_clues.extend(old.model_copy(update={"title": f"另外一份材料 {i}", "full_text": f"普通抄录 {i}"})
+                              for i in range(30))
+    version = state.state_version
+    state.state_version += 1
+    service.repository.save(state, expected_version=version, reason="synthetic_long_inline_archive")
+    workspace = f"/app/sessions/{sid}/investigator/{actors[0]}"
+    assert ref.reference_key not in client.get(workspace).text
+    endpoint = workspace + "/case-history"
+    last = client.get(endpoint, params={"picker": "1", "page": 1000}).json()
+    assert (last["total"], last["page"], last["pages"], len(last["items"])) == (31, 6, 6, 1)
+    old_result = client.get(endpoint, params={"picker": "1", "q": ref.title}).json()
+    assert old_result["total"] == 1 and old_result["items"][0]["key"] == ref.reference_key
