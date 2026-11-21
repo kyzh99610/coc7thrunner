@@ -107,7 +107,8 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
     if (event.defaultPrevented) return;
     const target = event.target;
     const reviewing = forms.includes(target);
-    if (reviewing) {
+    const refreshing = reviewing && event.submitter?.name === 'decision' && event.submitter.value === 'refresh-copy';
+    if (reviewing && !refreshing) {
       const text = field(target, 'final_text');
       if (event.submitter?.value === 'approve' && text.value.trim() !== text.defaultValue.trim()) {
         block(event);

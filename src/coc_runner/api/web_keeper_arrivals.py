@@ -275,9 +275,17 @@ KEEPER_ARRIVALS_SCRIPT = r"""
     // A treatment field named "method" shadows HTMLFormElement.method.
     if (!(event.target instanceof HTMLFormElement) ||
         (event.target.getAttribute("method") || "get").toLowerCase() !== "post") return;
-    if (stale || closed) {
+    const reviewing = event.target.matches?.(".keeper-review-form");
+    const refreshing = reviewing && event.submitter?.name === "decision" && event.submitter.value === "refresh-copy";
+    if (closed || (stale && !refreshing)) {
       event.preventDefault(); event.stopImmediatePropagation();
       status.textContent = "未提交：本页已过期或角色已失效。请在新页核对最新事项；本页文字没有丢失。";
+      if (reviewing && !closed) {
+        const tip = event.target.querySelector("[data-review-status]");
+        if (tip) tip.textContent = "本页已过期。可选「保留文字并核对新桌面」，不会执行审稿。";
+        event.target.querySelector('button[name="decision"][value="refresh-copy"]')?.focus();
+        return;
+      }
       panel.scrollIntoView({block: "start"}); return;
     }
     leaving = true;

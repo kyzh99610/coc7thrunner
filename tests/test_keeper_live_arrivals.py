@@ -320,7 +320,7 @@ def test_non_active_inbox_does_not_request_new_declarations(status: str, copy: s
     assert ('id="keeper-arrivals-pause" disabled' in html) == (status == 'completed')
 
 
-@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'groups', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation', 'completed', 'completed_transition', 'paused_status', 'treatment_method_field'])
+@pytest.mark.parametrize('scenario', ['updates', 'authority', 'invalid', 'groups', 'lifecycle', 'bounded', 'single_flight', 'dirty_navigation', 'completed', 'completed_transition', 'paused_status', 'treatment_method_field', 'refresh_copy'])
 def test_shipped_keeper_arrival_script(scenario: str) -> None:
     node = shutil.which('node')
     if node is None:

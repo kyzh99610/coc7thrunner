@@ -13949,6 +13949,7 @@ def _render_draft_cards(
                   <button class="button-button" type="submit" name="decision" value="edit">采用修改后文本</button>
                   <button class="button-button secondary" type="submit" name="decision" value="approve">原样批准</button>
                   <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
+                  <button class="button-button ghost" type="submit" name="decision" value="refresh-copy" formnovalidate>保留文字并核对新桌面</button>
                   <button class="button-button ghost" type="button" data-review-reset>放弃本页编辑，回到原草稿</button>
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
                 </div>
@@ -31940,14 +31941,34 @@ async def web_app_keeper_draft_review(
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
         demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        if form.get("decision") == "refresh-copy":
+            if form.get("reviewer_id") != session.keeper_id:
+                review_copy = None
+                raise PermissionError("只有本团主持人可以核对审稿副本。")
+            if review_copy is None:
+                raise ValueError("没有可保留的审稿文字，或文字超出保留上限。")
+            if not any(item.draft_id == draft_id for item in session.draft_actions):
+                review_copy = None
+                raise LookupError("本团没有这条草稿；未保存任何文字。")
+            response = _render_app_keeper_from_service(
+                service=service, session_id=session_id, local_llm_service=local_llm_service,
+                notice="已打开最新桌面。没有执行审稿，也没有发布文字。",
+                review_working_copy=review_copy,
+            )
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "same-origin"
+            return response
         _guard_fog_harbor_demo_write(
             request=request,
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
         if keep_copy:
-            if _parse_optional_state_version(form.get("expected_state_version")) is None:
+            version = _parse_optional_state_version(form.get("expected_state_version"))
+            if version is None:
                 raise ValueError("审稿页面缺少版本，操作未执行。请核对最新工作区后再提交。")
+            if version != session.state_version:
+                raise ConflictError("demo_play_loop_stale_state")
             if form.get("review_context_confirmed") != "true":
                 raise ValueError("请先确认已核对当前桌面、原草稿和批准后的可见范围；审稿未执行。")
             if form.get("decision") == "edit" and final_text is None:

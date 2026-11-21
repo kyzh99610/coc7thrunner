@@ -37,7 +37,7 @@ window.alert = () => { alerts++; };
 const microtasks = [];
 vm.runInNewContext(script, {document, window, queueMicrotask: cb => microtasks.push(cb)}, {timeout: 1000});
 function event(target, decision = 'edit') {
-  return {target, submitter: {value: decision}, defaultPrevented: false,
+  return {target, submitter: {name: 'decision', value: decision}, defaultPrevented: false,
     preventDefault() {this.defaultPrevented = true;},
     stopImmediatePropagation() {this.propagationStopped = true;}};
 }
@@ -118,6 +118,14 @@ if (scenario === 'restore') {
   e.preventDefault(); // a later page handler canceled the accepted submission
   for (const cb of microtasks) cb();
   assert.equal(unload().defaultPrevented, true);
+} else if (scenario === 'refresh_copy') {
+  a.field('final_text').value = '保留这条审稿正文';
+  assert.equal(submit(a, 'edit').defaultPrevented, true);
+  assert.equal(submit(a, 'refresh-copy').defaultPrevented, false);
+  assert.equal(a.field('review_context_confirmed').checked, false);
+  assert.equal(unload().defaultPrevented, false);
+  b.field('editor_notes').value = '其他草稿的编辑';
+  assert.equal(submit(a, 'refresh-copy').defaultPrevented, true);
 } else if (scenario === 'blocked_propagation') {
   a.field('final_text').value = '修改后的正文';
   a.field('review_context_confirmed').checked = true;

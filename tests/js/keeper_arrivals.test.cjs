@@ -140,6 +140,23 @@ if(scenario==='completed') {
   await check();
   const stale=submitEvent();await document.fire('submit',stale);assert(stale.defaultPrevented);
   assert(status().includes('本页已过期'));assert.equal(text.value,'未提交的私密裁定');
+} else if(scenario==='refresh_copy') {
+  const tip=new Element(), button=new Element();
+  button.focus=()=>{document.activeElement=button;};
+  form.matches=selector=>selector==='.keeper-review-form';
+  form.querySelector=selector=>selector==='[data-review-status]'?tip:button;
+  await check();
+  const fire=async(value,name='decision')=>{
+    const event=submitEvent();event.submitter={name,value};await document.fire('submit',event);return event.defaultPrevented;
+  };
+  assert.equal(await fire('edit'),true);
+  assert(tip.textContent.includes('保留文字并核对新桌面'));
+  assert.equal(document.activeElement,button);
+  assert.equal(await fire('refresh-copy','wrong'),true);
+  assert.equal(await fire('refresh-copy'),false);
+  assert.equal(versionInput.value,'1');assert.equal(text.value,'未提交的私密裁定');
+  form.matches=()=>false;assert.equal(await fire('refresh-copy'),true);
+  form.matches=()=>true;code=403;await check();assert.equal(await fire('refresh-copy'),true);
 } else if(scenario==='dirty_navigation') {
   let event=submitEvent();await window.fire('beforeunload',event);assert(event.defaultPrevented);
   const post=submitEvent();post.defaultPrevented=true;await document.fire('submit',post);

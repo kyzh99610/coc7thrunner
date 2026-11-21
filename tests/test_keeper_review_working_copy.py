@@ -122,6 +122,49 @@ def test_closed_target_keeps_copy_without_retargeting_another_draft(client: Test
     assert service.snapshot_session(SOURCE_ID) == before
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_explicit_refresh_carries_review_text_without_making_a_decision(client: TestClient, closed: bool) -> None:
+    draft_id = _draft(client)
+    service = client.app.state.session_service
+    old = service.snapshot_session(SOURCE_ID)["state_version"]
+    service.submit_manual_action(SOURCE_ID, ManualActionRequest(
+        operator_id=KEEPER_ID, action_text="另一处调查员刚提交了新的观察。", expected_state_version=old,
+    ))
+    if closed:
+        service.review_draft_action(SOURCE_ID, draft_id, ReviewDraftRequest(reviewer_id=KEEPER_ID, decision="reject"))
+        service.submit_kp_draft(SOURCE_ID, KPDraftRequest(prompt="test", draft_text="另一份仍待审的草稿"))
+    before = service.snapshot_session(SOURCE_ID)
+    response = _post(client, draft_id, decision="refresh-copy", expected_state_version=str(old),
+                     review_context_confirmed="", audience_expansion_confirmed="true")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store" and response.headers["referrer-policy"] == "same-origin"
+    assert "已打开最新桌面。没有执行审稿，也没有发布文字。" in response.text
+    assert "另一处调查员刚提交了新的观察。" in response.text
+    section = response.text.split('id="keeper-review-working-copy"', 1)[1].split('</section>', 1)[0]
+    assert f'data-draft-id="{draft_id}"' in section
+    assert 'readonly data-review-copy-text>人工改写：证人记不清第二次钟声。' in section
+    assert 'readonly data-review-copy-notes>Keeper 审阅说明，不是玩家证言。' in section
+    assert ('data-review-copy-restore' in section) is not closed
+    assert 'name="review_context_confirmed" value="true" checked' not in response.text
+    assert 'name="audience_expansion_confirmed" value="true" checked' not in response.text
+    assert service.snapshot_session(SOURCE_ID) == before
+
+
+@pytest.mark.parametrize(("case", "status"), [("wrong_keeper", 403), ("unknown_draft", 404), ("oversized", 400)])
+def test_refresh_refuses_invalid_scope_or_unbounded_copy(client: TestClient, case: str, status: int) -> None:
+    draft_id = _draft(client)
+    service = client.app.state.session_service
+    before = service.snapshot_session(SOURCE_ID)
+    changes = {"wrong_keeper": {"reviewer_id": "wrong"}, "unknown_draft": {},
+               "oversized": {"editor_notes": "x" * 4097}}[case]
+    response = _post(client, "missing-draft" if case == "unknown_draft" else draft_id,
+                     decision="refresh-copy", final_text="这段未提交的文字不回显", **changes)
+    assert response.status_code == status
+    assert 'id="keeper-review-working-copy"' not in response.text
+    assert "这段未提交的文字不回显" not in response.text
+    assert service.snapshot_session(SOURCE_ID) == before
+
+
 def test_html_escaping_and_oversize_retention_boundary(client: TestClient) -> None:
     draft_id = _draft(client)
     attack = '</textarea><img src=x onerror="alert(1)"><script>alert(1)</script>'
@@ -172,11 +215,13 @@ def test_real_network_role_and_origin_rejection_never_returns_keeper_copy(client
         player.get(f"/app/sessions/{SOURCE_ID}/join")
         assert player.post(f"/app/sessions/{SOURCE_ID}/join", data={"code": access.code_for(SOURCE_ID, "investigator-1")},
                            headers={"origin": LOCAL_ORIGIN}).status_code == 200
-        for headers in [{"origin": LOCAL_ORIGIN}, {"origin": "https://evil.example"}, {"origin": "null"}]:
-            response = player.post(path, data={"keep_review_draft": "true", "final_text": "不应回显到调查员页面"}, headers=headers)
-            assert response.status_code == 403
-            assert "Keeper-only 草稿哨兵" not in response.text
-            assert "不应回显到调查员页面" not in response.text
+        for decision in ("edit", "refresh-copy"):
+            for headers in [{"origin": LOCAL_ORIGIN}, {"origin": "https://evil.example"}, {"origin": "null"}]:
+                response = player.post(path, data={"decision": decision, "keep_review_draft": "true",
+                                                  "final_text": "不应回显到调查员页面"}, headers=headers)
+                assert response.status_code == 403
+                assert "Keeper-only 草稿哨兵" not in response.text
+                assert "不应回显到调查员页面" not in response.text
     assert client.app.state.session_service.snapshot_session(SOURCE_ID) == before
 
 
@@ -231,7 +276,7 @@ def test_non_demo_ui_also_requires_revision_and_preserves_failed_edit(client: Te
     assert service.snapshot_session(session_id) == before
 
 
-@pytest.mark.parametrize("scenario", ["restore", "audience", "approve", "other_edits", "navigation", "back", "canceled_navigation", "blocked_propagation"])
+@pytest.mark.parametrize("scenario", ["restore", "audience", "approve", "other_edits", "navigation", "back", "canceled_navigation", "blocked_propagation", "refresh_copy"])
 def test_shipped_review_script_behavior(scenario: str) -> None:
     node = shutil.which("node")
     if node is None:
