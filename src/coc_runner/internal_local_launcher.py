@@ -2056,6 +2056,7 @@ def run_launcher_window(
         "unsafe_campaign_path": "本地团存档路径不安全，操作已取消。",
         "unsafe_backup_path": "只能恢复本项目本地团备份目录中的文件。",
         "invalid_database": "数据库完整性检查未通过，操作已取消。",
+        "invalid_session_payload": "备份中的跑团记录或恢复节点无法读取，或与存档版本不一致。操作已取消，当前存档未替换。",
         "invalid_manifest": "备份缺少有效的同名校验文件。",
         "backup_verification_failed": "备份文件与校验信息不一致，操作已取消。",
         "backup_changed_during_copy": "复制期间存档发生变化，请停止服务后重试。",

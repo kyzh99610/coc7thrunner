@@ -123,6 +123,35 @@ def _check_database(path: Path) -> _DatabaseCheck:
         raise CampaignArchiveError("invalid_database") from exc
 
 
+def _validate_saved_sessions(path: Path) -> None:
+    from pydantic import ValidationError
+    from coc_runner.domain.models import SessionState
+
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+            connection.execute("PRAGMA query_only = ON")
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for session_id, version, status, language, payload in connection.execute(
+                "SELECT session_id, current_version, status, language_preference, session_json FROM sessions"
+            ):
+                saved = SessionState.model_validate_json(payload)
+                if (saved.session_id, saved.state_version, saved.status.value, saved.language_preference.value) != (
+                    session_id, version, status, language,
+                ):
+                    raise CampaignArchiveError("invalid_session_payload")
+            history_queries = ["SELECT session_id, version, session_json FROM session_snapshots"]
+            if "session_checkpoints" in tables:
+                history_queries.append("SELECT source_session_id, source_session_version, snapshot_json FROM session_checkpoints")
+            for query in history_queries:
+                for session_id, version, payload in connection.execute(query):
+                    saved = SessionState.model_validate_json(payload)
+                    if (saved.session_id, saved.state_version) != (session_id, version):
+                        raise CampaignArchiveError("invalid_session_payload")
+    except (sqlite3.DatabaseError, ValidationError):
+        # Validation errors may include the original private payload.
+        raise CampaignArchiveError("invalid_session_payload") from None
+
+
 def _archive_name(prefix: str) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"{prefix}-{stamp}-{uuid4().hex[:12]}.sqlite"
@@ -176,6 +205,7 @@ def create_campaign_backup(project_root: Path) -> CampaignBackup:
         copied_check = _check_database(temporary_path)
         if copied_check != source_check:
             raise CampaignArchiveError("backup_changed_during_copy")
+        _validate_saved_sessions(temporary_path)
         os.replace(temporary_path, backup_path)
         return _write_manifest(backup_path, copied_check)
     except (sqlite3.DatabaseError, OSError) as exc:
@@ -232,6 +262,7 @@ def list_campaign_backups(project_root: Path) -> list[CampaignBackup]:
     for path in sorted(backups_dir.glob("campaigns-*.sqlite"), reverse=True):
         try:
             verified_path, check = _verified_backup(project_root, path)
+            _validate_saved_sessions(verified_path)
         except CampaignArchiveError:
             continue
         backups.append(
@@ -252,6 +283,7 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
         if Path(f"{campaign_db}{suffix}").exists():
             raise CampaignArchiveError("pending_sqlite_journal")
     current_check: _DatabaseCheck | None = None
+    current_playable = False
     current_sha: str | None = None
     if campaign_db.exists():
         if campaign_db.is_symlink():
@@ -263,6 +295,12 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
             pass
         if current_check and not _restore_schemas_compatible(current_check, backup_check):
             raise CampaignArchiveError("incompatible_schema")
+        if current_check:
+            try:
+                _validate_saved_sessions(campaign_db)
+                current_playable = True
+            except CampaignArchiveError:
+                pass
     stage_path = campaign_db.with_name(f".campaigns-restore-{uuid4().hex}.sqlite")
     previous_path: Path | None = None
     try:
@@ -271,18 +309,19 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
                 source.backup(destination)
         if _check_database(stage_path) != backup_check:
             raise CampaignArchiveError("backup_changed_during_copy")
+        _validate_saved_sessions(stage_path)
         if current_check:
             _preserve_current_role_revocations(campaign_db, stage_path, current_check, backup_check)
         restored_check = _check_database(stage_path)
         if campaign_db.exists():
             previous_path = backups_dir / _archive_name(
-                "campaigns" if current_check else "quarantine"
+                "campaigns" if current_playable else "quarantine"
             )
             before_sha = current_sha
             shutil.copyfile(campaign_db, previous_path)
             if before_sha != _sha256(campaign_db) or before_sha != _sha256(previous_path):
                 raise CampaignArchiveError("campaign_changed_during_copy")
-            _write_manifest(previous_path, current_check)
+            _write_manifest(previous_path, current_check if current_playable else None)
         os.replace(stage_path, campaign_db)
         if _check_database(campaign_db) != restored_check:
             raise CampaignArchiveError("restored_database_invalid")
@@ -433,6 +472,7 @@ def import_campaign_bundle(project_root: Path, bundle_path: Path) -> CampaignBac
             or manifest.get("session_count") != check.session_count
         ):
             raise CampaignArchiveError("backup_verification_failed")
+        _validate_saved_sessions(temporary_path)
         os.replace(temporary_path, imported_path)
         return _write_manifest(imported_path, check)
     except (OSError, zipfile.BadZipFile, UnicodeError, json.JSONDecodeError) as exc:

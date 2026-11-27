@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import zipfile
@@ -9,6 +10,9 @@ from unittest.mock import patch
 
 import pytest
 
+from coc_runner.application.session_service import SessionService
+from coc_runner.domain.models import CreateCheckpointRequest, SessionStartRequest
+from coc_runner.infrastructure.database import Base, Database
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
     create_campaign_backup,
@@ -17,35 +21,42 @@ from coc_runner.infrastructure.local_campaign_archive import (
     list_campaign_backups,
     restore_campaign_backup,
 )
+from coc_runner.infrastructure.models import (
+    SessionCheckpointRecord, SessionRecord, SessionRoleAccessRecord, SessionSnapshotRecord,
+)
+from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
+from tests.helpers import make_participant, make_scenario
 
 
 def _campaign_db(root: Path, *, secret: str = "keeper-only-truth") -> Path:
     path = root / "local-data" / "campaigns.sqlite"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as connection:
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.executescript(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, keeper_secret TEXT NOT NULL);"
-            "CREATE TABLE session_snapshots ("
-            "id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(id));"
-            "CREATE TABLE session_role_access ("
-            "id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(id));"
-        )
-        connection.execute(
-            "INSERT INTO sessions (id, keeper_secret) VALUES (?, ?)",
-            ("session-1", secret),
-        )
-        connection.execute(
-            "INSERT INTO session_snapshots (id, session_id) VALUES (?, ?)",
-            ("snapshot-1", "session-1"),
-        )
-        connection.commit()
+    database = Database(f"sqlite:///{path.as_posix()}")
+    try:
+        Base.metadata.create_all(database.engine, tables=[SessionRecord.__table__, SessionSnapshotRecord.__table__,
+                                 SessionRoleAccessRecord.__table__, SessionCheckpointRecord.__table__])
+        repository = SqlAlchemySessionRepository(database.session_factory)
+        service = SessionService(repository)
+        service.start_session(SessionStartRequest.model_validate({
+            "session_id": "session-1", "keeper_name": "Keeper",
+            "participants": [make_participant("investigator-1", "Investigator")],
+            "scenario": make_scenario(clues=[{"title": "Keeper finding", "text": secret}]),
+        }))
+        initial = repository.get("session-1")
+        assert initial is not None
+        service.create_checkpoint(initial.session_id, CreateCheckpointRequest(label="Opening", operator_id=initial.keeper_id))
+    finally:
+        database.engine.dispose()
     return path
 
 
 def _secret(path: Path) -> str:
     with closing(sqlite3.connect(path)) as connection:
-        return str(connection.execute("SELECT keeper_secret FROM sessions").fetchone()[0])
+        raw, = connection.execute("SELECT session_json FROM sessions").fetchone()
+        return str(json.loads(raw)["scenario"]["clues"][0]["text"])
+
+
+def _change_secret(connection: sqlite3.Connection, secret: str) -> None:
+    connection.execute("UPDATE sessions SET session_json = json_set(session_json, '$.scenario.clues[0].text', ?)", (secret,))
 
 
 def test_restore_backup_from_before_local_ai_preferences_were_added(tmp_path: Path) -> None:
@@ -56,7 +67,7 @@ def test_restore_backup_from_before_local_ai_preferences_were_added(tmp_path: Pa
     backup = create_campaign_backup(tmp_path)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute(str(CreateTable(LocalAIConfigurationRecord.__table__).compile(dialect=dialect())))
-        db.execute("UPDATE sessions SET keeper_secret='newer' WHERE id='session-1'")
+        _change_secret(db, "newer")
     restored = restore_campaign_backup(tmp_path, backup.path)
     assert _secret(restored.restored_path) == 'keeper-only-truth'
 
@@ -82,10 +93,7 @@ def test_backup_and_restore_preserve_campaign_and_keep_previous_copy(tmp_path: P
     assert "keeper-only-truth" not in json.dumps(manifest)
 
     with closing(sqlite3.connect(database)) as connection:
-        connection.execute(
-            "UPDATE sessions SET keeper_secret = ? WHERE id = ?",
-            ("changed-after-backup", "session-1"),
-        )
+        _change_secret(connection, "changed-after-backup")
         connection.commit()
     assert _secret(database) == "changed-after-backup"
 
@@ -120,6 +128,64 @@ def test_restore_rejects_tampered_backup_and_does_not_change_campaign(tmp_path: 
     with pytest.raises(CampaignArchiveError, match="backup_verification_failed"):
         restore_campaign_backup(tmp_path, backup.path)
     assert database.read_bytes() == before
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE sessions SET session_json = '{'",
+    "UPDATE sessions SET session_json = '{}'",
+    "UPDATE sessions SET status = 'completed'",
+    "UPDATE sessions SET current_version = current_version + 1",
+    "UPDATE session_snapshots SET session_json = '{'",
+    "UPDATE session_snapshots SET session_id = 'wrong-case'",
+    "UPDATE session_checkpoints SET snapshot_json = '{}'",
+    "UPDATE session_checkpoints SET source_session_version = source_session_version + 1",
+])
+def test_unreadable_payload_is_rejected_even_with_valid_sqlite_and_manifest(tmp_path: Path, change: str) -> None:
+    database = _campaign_db(tmp_path)
+    backup = create_campaign_backup(tmp_path)
+    with closing(sqlite3.connect(backup.path)) as db, db:
+        db.execute(change)
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    manifest_path = backup.path.with_suffix('.json')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    content = backup.path.read_bytes()
+    manifest.update(size_bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    before = database.read_bytes()
+    old_files = set(backup.path.parent.iterdir())
+    assert list_campaign_backups(tmp_path) == []
+    with pytest.raises(CampaignArchiveError, match='^invalid_session_payload$'):
+        restore_campaign_backup(tmp_path, backup.path)
+    assert database.read_bytes() == before and set(backup.path.parent.iterdir()) == old_files
+    assert not list(database.parent.glob('.campaigns-restore-*'))
+
+    archive = tmp_path/'unreadable.cocsave'
+    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_STORED) as bundle:
+        bundle.writestr('campaigns.sqlite', content)
+        bundle.writestr('manifest.json', json.dumps(manifest))
+    with pytest.raises(CampaignArchiveError, match='^invalid_session_payload$'):
+        import_campaign_bundle(tmp_path, archive)
+    assert database.read_bytes() == before and set(backup.path.parent.iterdir()) == old_files
+
+
+def test_unreadable_live_campaign_cannot_be_exported_and_can_be_quarantined(tmp_path: Path) -> None:
+    database = _campaign_db(tmp_path)
+    good = create_campaign_backup(tmp_path)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE sessions SET session_json = '{'")
+    unusable = database.read_bytes()
+    archive = tmp_path/'not-playable.cocsave'
+    with pytest.raises(CampaignArchiveError, match='^invalid_session_payload$'):
+        export_campaign_bundle(tmp_path, archive)
+    assert not archive.exists() and database.read_bytes() == unusable
+    assert [item.path for item in list_campaign_backups(tmp_path)] == [good.path]
+
+    restored = restore_campaign_backup(tmp_path, good.path)
+    assert restored.previous_path is not None and restored.previous_path.name.startswith('quarantine-')
+    assert restored.previous_path.read_bytes() == unusable
+    assert restored.previous_path not in {item.path for item in list_campaign_backups(tmp_path)}
+    assert _secret(database) == 'keeper-only-truth'
 
 
 def test_restore_rejects_outside_path_and_symlink(tmp_path: Path) -> None:
