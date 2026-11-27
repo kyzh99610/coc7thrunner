@@ -3,6 +3,7 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import quote
 
+from coc_runner.api.web_timed_plot import event_recorded_time_label
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 from coc_runner.domain.session_record import RecordEntry, SessionRecord
 
@@ -55,7 +56,8 @@ def render_record_text(record: SessionRecord) -> str:
         lines.append(f"调查员：{record.viewer_name}")
     lines.extend(["", "时间线"])
     for item in record.entries:
-        lines.extend([f"[{item.created_at.isoformat()}] {item.category} · {item.author}", item.text])
+        time_label = event_recorded_time_label(item.recorded_world_time, item.created_at.isoformat())
+        lines.extend([f"[{time_label}] {item.category} · {item.author}", item.text])
         for title, content in _entry_references(item):
             lines.extend([title, *content])
         lines.append("")
@@ -92,7 +94,8 @@ def render_record_html(record: SessionRecord) -> str:
         return f'<p class="prose">{escape(text)}</p>'
 
     entries = "".join(
-        f'<article><p class="meta">{escape(item.created_at.isoformat())} · {escape(item.category)} · {escape(item.author)}</p>'
+        f'<article><p class="meta">{escape(event_recorded_time_label(item.recorded_world_time, item.created_at.isoformat()))} · '
+        f'{escape(item.category)} · {escape(item.author)}</p>'
         + paragraph(item.text) + ''.join(
             f'<aside class="reference"><h4>{escape(title)}</h4>' + ''.join(paragraph(line) for line in content) + '</aside>'
             for title, content in _entry_references(item)

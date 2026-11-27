@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
+from coc_runner.api.web_timed_plot import event_recorded_time_label
 from coc_runner.config import Settings
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -124,6 +125,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     assert client.post(event_path(before, 0), json=request_data(before)).status_code == 400
     assert state(client, sid) == before
     assert client.post(event_path(before, 2), json=request_data(before, decision="skip", text=SKIP)).status_code == 201
+    assert "recorded_world_time" not in state(client, sid).timeline[-1].model_dump(mode="json")
 
     _advance(client, sid, minutes=570)
     due = state(client, sid)
@@ -149,6 +151,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     assert published.state_version == fresh.state_version + 1
     assert published.timed_plot[0].resolution_event_id == published.timeline[-1].event_id
     assert published.timeline[-1].visible_to == ["investigator-1"]
+    assert published.timeline[-1].model_dump(mode="json")["recorded_world_time"] == {"game_day": 6, "minute_of_day": 540}
     assert published.canonical_state == fresh.canonical_state
     assert published.character_states == fresh.character_states
     assert published.progress_state == fresh.progress_state
@@ -159,18 +162,42 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     assert client.post(event_path(published, 1), json=request_data(published, text=TABLE_TEXT)).status_code == 201
     final = state(client, sid)
     assert final.timeline[-1].visibility_scope.value == "public"
+    assert final.timeline[-1].recorded_world_time == published.timeline[-1].recorded_world_time
+    label = "发布时游戏内时间：第 6 日 09:00"
+    history = client.get(f"/app/sessions/{sid}/keeper/history", params={"q": SCENE_TEXT}).text
+    assert SCENE_TEXT in history and history.count(label) == 1
     service = client.app.state.session_service
     for index in range(1, count + 1):
         actor = f"investigator-{index}"
         view = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
-        for output in (view, client.get(f"/app/sessions/{sid}/investigator/{actor}/recap").text):
+        recap = f"/app/sessions/{sid}/investigator/{actor}/recap"
+        page = client.get(recap).text
+        assert page.count(label) == (2 if index == 1 else 1)
+        assert "发布时游戏内时间：第 6 日 08:00" not in page
+        for output in (view, page):
             assert (SCENE_TEXT in output) is (index == 1)
             assert TABLE_TEXT in output
             assert all(secret not in output for secret in (PRIVATE, SKIP, "计划中的引诱", final.timed_plot[0].plan_id))
+        entries = client.get(recap + "/export?format=json").json()["entries"]
+        timed = {entry["text"]: entry["recorded_world_time"] for entry in entries if "recorded_world_time" in entry}
+        assert set(timed) == ({TABLE_TEXT, SCENE_TEXT} if index == 1 else {TABLE_TEXT})
+        assert list(timed.values()) == [{"game_day": 6, "minute_of_day": 540}] * len(timed)
+        for file_format in ("txt", "html"):
+            own = client.get(recap + "/export", params={"format": file_format}).text
+            public = client.get(recap + "/export", params={"format": file_format, "scope": "public"}).text
+            assert own.count(label) == len(timed)
+            assert public.count(label) == 1 and TABLE_TEXT in public and SCENE_TEXT not in public
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert state(resumed, sid) == final
         assert "已跳过" in resumed.get(f"/app/sessions/{sid}/keeper").text
         assert resumed.get(f"/app/sessions/{sid}/keeper/module/export").json() == draft().model_dump(mode="json")
+
+
+@pytest.mark.parametrize("value", [None, {"game_day": 0, "minute_of_day": 540},
+                                   {"game_day": 6, "minute_of_day": True},
+                                   {"game_day": 6, "minute_of_day": 540, "keeper_note": PRIVATE}])
+def test_recorded_time_does_not_invent_a_clock_for_legacy_or_invalid_data(value: object) -> None:
+    assert event_recorded_time_label(value, "2026-01-02T10:18:20+00:00") == "2026-01-02T10:18:20+00:00"
 
 
 def test_concurrent_requests_share_a_single_resolution_and_follow_up_starts_fresh(client: TestClient) -> None:

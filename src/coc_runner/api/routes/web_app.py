@@ -509,7 +509,7 @@ from coc_runner.domain.world_time import (
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
-    missing_timed_plot_reason, render_keeper_timed_plot, render_next_timed_plot_advance,
+    event_recorded_time_label, missing_timed_plot_reason, render_keeper_timed_plot, render_next_timed_plot_advance,
     render_timed_plot_notice, timed_plot_due_count,
 )
 from coc_runner.api.web_npc_investigation import (
@@ -13027,7 +13027,7 @@ def _render_event_cards(
         <article class="list-card">
           <div class="list-head">
             <h3>{escape(str(item.get('text') or item.get('event_type') or '事件'))}</h3>
-            <span class="list-meta">{escape(str(item.get('created_at') or ''))}</span>
+            <span class="list-meta">{escape(event_recorded_time_label(item.get('recorded_world_time'), str(item.get('created_at') or '')))}</span>
           </div>
           <p class="meta-line">event_type：{escape(str(item.get('event_type') or 'unknown'))}</p>
         </article>
@@ -13092,7 +13092,7 @@ def _render_public_event_cards(
             <h3>{escape(str(item.get('text') or '公开事件'))}</h3>
             <span class="tag success">玩家可见</span>
           </div>
-          <p class="list-meta">{escape(str(item.get('created_at') or ''))}</p>
+          <p class="list-meta">{escape(event_recorded_time_label(item.get('recorded_world_time'), str(item.get('created_at') or '')))}</p>
         </article>
         """
         for item in items

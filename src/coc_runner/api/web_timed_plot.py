@@ -5,12 +5,24 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
+from pydantic import ValidationError
+
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, next_timed_plot_stop, timed_plot_is_due
-from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
+from coc_runner.domain.world_time import RecordedWorldTime, format_elapsed_minutes, format_world_time
+
+
+def event_recorded_time_label(value: object, fallback: str) -> str:
+    if value is None:
+        return fallback
+    try:
+        position = RecordedWorldTime.model_validate(value)
+    except ValidationError:
+        return fallback
+    return "发布时游戏内时间：" + format_world_time(game_day=position.game_day, minute_of_day=position.minute_of_day)
 
 
 def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_keys: list[int]) -> str:

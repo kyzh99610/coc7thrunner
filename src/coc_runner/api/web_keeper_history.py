@@ -8,6 +8,7 @@ from coc_runner.domain.models import SessionEvent, SessionState, ViewerRole, Vis
 from coc_runner.domain.secrets import is_visible_to_viewer
 from coc_runner.domain.session_record import session_history_category
 from coc_runner.api.web_recovery_receipts import recovery_receipt_href
+from coc_runner.api.web_timed_plot import event_recorded_time_label
 
 
 HistoryKind = Literal["all", "opening", "declaration", "operation", "rule", "result"]
@@ -79,12 +80,13 @@ def render_keeper_history(
         receipt = recovery_receipt_href(session.session_id, event)
         receipt_html = (f'<a class="button-link ghost" href="{escape(receipt, quote=True)}">查看恢复回执</a>'
                         if receipt else '')
+        time_label = event_recorded_time_label(event.recorded_world_time, event.created_at.isoformat())
         cards.append(
             '<article class="list-card">'
             f'<div class="list-head"><h3>{escape(category)} · {escape(author)}</h3>'
             f'<span class="tag">{escape(_audience(event, names))}</span></div>'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(event.text)}</p>'
-            f'<p class="list-meta">{escape(event.created_at.isoformat())}</p>{receipt_html}</article>'
+            f'<p class="list-meta">{escape(time_label)}</p>{receipt_html}</article>'
         )
     filtered = bool(query or actor_id or kind != "all" or scope != "all")
     empty = "没有匹配的正式记录；可调整关键词或清除筛选。" if filtered else "本局还没有可查阅的正式记录。"

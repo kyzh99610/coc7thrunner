@@ -116,7 +116,7 @@ from coc_runner.domain.npc_conversation import (
     VisibleNpcConversation,
     conversation_text,
 )
-from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
+from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, RecordedWorldTime
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
@@ -3947,6 +3947,7 @@ class SessionEvent(BaseModel):
     hallucination_flag: bool = False
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     created_at: datetime = Field(default_factory=utc_now)
+    recorded_world_time: RecordedWorldTime | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RuleGroundingSummary(BaseModel):

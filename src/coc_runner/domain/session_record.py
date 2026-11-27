@@ -20,6 +20,7 @@ from coc_runner.domain.npc_conversation import (
     npc_conversation_reference_payload, project_npc_conversations,
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator, is_visible_to_viewer
+from coc_runner.domain.world_time import RecordedWorldTime
 
 
 class RecordFields(BaseModel):
@@ -73,6 +74,7 @@ class RecordConversationReference(RecordConversation):
 
 class RecordEntry(RecordFields):
     created_at: datetime
+    recorded_world_time: RecordedWorldTime | None = Field(default=None, exclude_if=lambda value: value is None)
     category: RecordCategory
     author: str
     text: str
@@ -129,7 +131,8 @@ def _entry(event: SessionEvent, category: RecordCategory, author: str) -> Record
             created_at=projected.created_at,
         )
     return RecordEntry(
-        created_at=event.created_at, category=category, author=author, text=event.text,
+        created_at=event.created_at, recorded_world_time=event.recorded_world_time,
+        category=category, author=author, text=event.text,
         clue_reference=clue, archived_clue_reference=archived, npc_conversation_reference=npc_reference,
         reference_unavailable=any(
             key in event.structured_payload and value is None for key, value in (

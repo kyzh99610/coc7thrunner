@@ -13,6 +13,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.timed_plot import (
     TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, next_timed_plot_stop, timed_plot_is_due,
 )
+from coc_runner.domain.world_time import RecordedWorldTime
 
 if TYPE_CHECKING:
     from coc_runner.application.session_service import SessionService
@@ -70,10 +71,12 @@ def resolve_timed_plot(
     narrated = request.decision == "narrate"
     visible_to: list[str] = []
     scope = VisibilityScope.KP_ONLY
+    recorded_time = None
     if narrated:
         clock = session.canonical_state.world_time_state if session.canonical_state else None
-        if not timed_plot_is_due(clock, entry):
+        if clock is None or not timed_plot_is_due(clock, entry):
             raise ValueError("此事件尚未到点；如已不适用，可以提前跳过。")
+        recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day)
         scope = VisibilityScope.PUBLIC
         if entry.scene_id is not None:
             visible_to = present_investigators_at_scene(session, entry.scene_id)
@@ -87,7 +90,7 @@ def resolve_timed_plot(
         visibility_scope=scope, visible_to=visible_to,
         text=request.text if narrated else f"已跳过固定事件「{entry.title}」：{request.text}",
         structured_payload={"type": TIMED_PLOT_NARRATION if narrated else "keeper_timed_plot_skip"},
-        is_authoritative=True, language_preference=language, created_at=now,
+        is_authoritative=True, language_preference=language, created_at=now, recorded_world_time=recorded_time,
     )
     resolved = TimedPlotEntry.model_validate({
         **entry.model_dump(), "status": "narrated" if narrated else "skipped", "resolution_event_id": event.event_id,

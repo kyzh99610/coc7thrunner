@@ -3,12 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from coc_runner.domain.canonical_state import WorldTimeState
 
 
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 MAX_KEEPER_TIME_ADVANCE_MINUTES = 7 * MINUTES_PER_DAY
+
+
+class RecordedWorldTime(BaseModel):
+    """The confirmed clock position when a record entered play."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    game_day: int = Field(ge=1, strict=True)
+    minute_of_day: int = Field(ge=0, lt=MINUTES_PER_DAY, strict=True)
 
 
 def continue_confirmed_campaign_time(
