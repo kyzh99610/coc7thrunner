@@ -21,6 +21,7 @@ class ArchivedClueActionReference(BaseModel):
     summary_only: bool = Field(strict=True)
     text_is_excerpt: bool = Field(strict=True)
     document_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    archive_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def require_known_status(self) -> ArchivedClueActionReference:
@@ -45,6 +46,7 @@ def archived_clue_source(memory: Mapping[str, Any], clue: Mapping[str, Any]) -> 
             title=clue.get("title"), text=text[:8192], status=clue.get("status"),
             archived_at=memory.get("resolved_at"), summary_only=summary_only, text_is_excerpt=len(text) > 8192,
             document_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            archive_ref=clue.get("archive_ref"),
         )
     except ValidationError:
         return None

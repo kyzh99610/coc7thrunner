@@ -114,6 +114,9 @@ Keeper 待办按页面版本提交；另一页已更新时，旧页不能覆盖�
 搜索只读，不检索其他角色的私密信息或未审草稿；可清空搜索返回完整历史。
 同页的「已知线索」可另按标题或正文搜索，只有一条命中时自动展开。线索和历史各自筛选；
 别人的私密材料与尚未发现的线索不计入结果。
+续案按原线索身份保留各调查员已知的归档材料；同名或摘要相同的线索仍可分别引用。
+已获知的临场线索也保留，不受剧本编写条目上限影响。既有归档和引用继续有效。
+连续团超过 100 份前案归档仍可接续。往期案件和 Keeper 的世界交接按原权限分页查看，不会清掉最早的记录。
 
 启动器默认只在本机提供工作台。若玩家设备与主持机在可信局域网内，可先「创建 / 继续本地团」，
 再选「开放局域网玩家入口」，指定一个已创建的团、主持机的私有 IPv4 地址及 HTTPS 证书与私钥。
@@ -291,6 +294,8 @@ For moving to another installation, **导出单文件备份** creates one local
 .cocsave file. **从备份恢复** can select that file from any local folder;
 the launcher verifies and imports it into its own backup directory before
 offering the same guarded restore. It never overwrites an existing export file.
+大型存档会自动导出为无损压缩的 `.cocsave`；请用支持压缩备份的新版本恢复。
+导入会先核对文件大小、磁盘空间和完整性，再允许替换原存档。超出便携包上限的存档仍可用“备份本地团”备份。
 
 ## Run The Dev Cyber-cricket GUI
 

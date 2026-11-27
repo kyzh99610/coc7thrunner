@@ -117,7 +117,9 @@ def test_archive_action_link_selects_exact_old_material_without_executing(client
     session = service.repository.get(sid)
     memory = session.character_states[actors[0]].case_memory_history[-1]
     old = memory.known_clues[0]
-    memory.known_clues.extend(old.model_copy(update={"title": f"额外材料{i}", "full_text": f"普通抄录{i}"}) for i in range(30))
+    memory.known_clues.extend(old.model_copy(update={
+        "title": f"额外材料{i}", "full_text": f"普通抄录{i}", "archive_ref": f"{i:032x}",
+    }) for i in range(30))
     version = session.state_version
     session.state_version += 1
     service.repository.save(session, expected_version=version, reason="synthetic_large_case_archive")
@@ -145,6 +147,7 @@ def test_legacy_summary_is_citable_without_source_db_lookup_or_invented_status(c
     clue = state.character_states[actors[0]].case_memory_history[-1].known_clues[0]
     clue.status = None
     clue.full_text = None
+    clue.archive_ref = None
     version = state.state_version
     state.state_version += 1
     service.repository.save(state, expected_version=version, reason="synthetic_legacy_archive")
@@ -403,7 +406,9 @@ def test_inline_picker_paginates_and_searches_past_the_recent_options(client: Te
     state = service.repository.get(sid)
     memory = state.character_states[actors[0]].case_memory_history[-1]
     old = memory.known_clues[0]
-    memory.known_clues.extend(old.model_copy(update={"title": f"另外一份材料 {i}", "full_text": f"普通抄录 {i}"})
+    memory.known_clues.extend(old.model_copy(update={
+        "title": f"另外一份材料 {i}", "full_text": f"普通抄录 {i}", "archive_ref": f"{i:032x}",
+    })
                               for i in range(30))
     version = state.state_version
     state.state_version += 1

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from collections.abc import Mapping
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from coc_runner.application.san_aftermath_workflow import (
     active_san_aftermath_resolutions,
@@ -216,6 +216,7 @@ def build_investigator_case_memory(
     source_session: SessionState,
     *,
     actor_id: str,
+    archive_refs: Mapping[str, str] | None = None,
 ) -> InvestigatorCaseMemory:
     resolution = source_session.scenario_resolution
     if resolution is None:
@@ -238,6 +239,7 @@ def build_investigator_case_memory(
                 title=clue.title,
                 summary=summary,
                 full_text=clue.text,
+                archive_ref=archive_refs[clue.clue_id] if archive_refs is not None else uuid4().hex,
                 status=clue.status,
                 shared_with_party=(
                     clue.visibility_scope
@@ -612,6 +614,8 @@ def build_follow_up_character_states(
     carried_actor_ids: set[str] | None = None,
 ) -> dict[str, SessionCharacterState]:
     carried: dict[str, SessionCharacterState] = {}
+    # Only recipients of the original clue receive the same opaque archive identity.
+    archive_refs = {clue.clue_id: uuid4().hex for clue in source_session.scenario.clues}
     for participant in source_session.participants:
         if participant.kind != ParticipantKind.HUMAN:
             continue
@@ -623,6 +627,7 @@ def build_follow_up_character_states(
         case_memory = build_investigator_case_memory(
             source_session,
             actor_id=participant.actor_id,
+            archive_refs=archive_refs,
         )
         weapon_states = {
             weapon_id: weapon_state.model_copy(

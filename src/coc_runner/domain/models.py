@@ -1539,6 +1539,7 @@ class ArchivedClueMemory(BaseModel):
     full_text: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     shared_with_party: bool = False
     status: ClueProgressState | None = Field(default=None, exclude_if=lambda value: value is None)
+    archive_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
 
     @field_validator("title", "summary")
     @classmethod
@@ -1598,7 +1599,7 @@ class InvestigatorCaseMemory(BaseModel):
         min_length=1,
         max_length=600,
     )
-    known_clues: list[ArchivedClueMemory] = Field(default_factory=list, max_length=64)
+    known_clues: list[ArchivedClueMemory] = Field(default_factory=list)
     investigation_findings: list[ArchivedInvestigationFinding] = Field(
         default_factory=list, exclude_if=lambda value: not value,
     )
@@ -1606,7 +1607,11 @@ class InvestigatorCaseMemory(BaseModel):
 
     @model_validator(mode="after")
     def validate_known_clue_uniqueness(self) -> "InvestigatorCaseMemory":
-        clue_keys = [(clue.title, clue.summary) for clue in self.known_clues]
+        # Older archives had no opaque reference; retain their original identity rule.
+        clue_keys = [
+            ("ref", clue.archive_ref) if clue.archive_ref is not None else ("legacy", clue.title, clue.summary)
+            for clue in self.known_clues
+        ]
         if len(clue_keys) != len(set(clue_keys)):
             raise ValueError("case memory known clues must be unique")
         event_ids = [finding.source_event_id for finding in self.investigation_findings]
@@ -1966,10 +1971,8 @@ class SessionCharacterState(BaseModel):
     skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
     skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
     luck_recovery_history: list[LuckRecoveryRecord] = Field(default_factory=list, max_length=50)
-    case_memory_history: list[InvestigatorCaseMemory] = Field(
-        default_factory=list,
-        max_length=100,
-    )
+    # The archive view paginates; continuing a campaign must not discard older cases.
+    case_memory_history: list[InvestigatorCaseMemory] = Field(default_factory=list)
     last_updated_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("weapon_states")
@@ -4334,10 +4337,7 @@ class SessionState(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
-    campaign_world_memory_history: list[CampaignWorldMemory] = Field(
-        default_factory=list,
-        max_length=100,
-    )
+    campaign_world_memory_history: list[CampaignWorldMemory] = Field(default_factory=list)
     campaign_thread_continuations: list[CampaignThreadContinuationRecord] = Field(
         default_factory=list,
         max_length=128,

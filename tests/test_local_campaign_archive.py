@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
 import zipfile
 from contextlib import closing
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from coc_runner.infrastructure import local_campaign_archive as archive_module
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.models import CreateCheckpointRequest, SessionStartRequest
 from coc_runner.infrastructure.database import Base, Database
@@ -307,6 +309,7 @@ def test_portable_bundle_import_restores_on_new_installation(tmp_path: Path) -> 
     assert export_campaign_bundle(source_root, bundle_path) == bundle_path
     with zipfile.ZipFile(bundle_path) as bundle:
         assert set(bundle.namelist()) == {"campaigns.sqlite", "manifest.json"}
+        assert bundle.getinfo("campaigns.sqlite").compress_type == zipfile.ZIP_STORED
         assert "keeper-only-truth" not in bundle.read("manifest.json").decode("utf-8")
 
     new_root = tmp_path / "new-installation"
@@ -394,6 +397,121 @@ def test_import_rejects_oversized_bundle_without_extracting(tmp_path: Path) -> N
         with pytest.raises(CampaignArchiveError, match="bundle_too_large"):
             import_campaign_bundle(tmp_path / "other", bundle_path)
     assert not (tmp_path / "other" / "local-data" / "campaigns.sqlite").exists()
+
+
+def _compact_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    database = _campaign_db(tmp_path / "source")
+    monkeypatch.setattr(archive_module, "MAX_BUNDLE_DATABASE_BYTES", database.stat().st_size // 2)
+    path = tmp_path / "long-campaign.cocsave"
+    assert export_campaign_bundle(database.parents[1], path) == path
+    return database, path
+
+
+def test_compact_bundle_restores_identical_database_and_privacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    database, path = _compact_fixture(tmp_path, monkeypatch)
+    before = database.read_bytes()
+    with zipfile.ZipFile(path) as bundle:
+        compressed = bundle.getinfo("campaigns.sqlite")
+        assert compressed.compress_type == zipfile.ZIP_DEFLATED
+        assert compressed.compress_size < archive_module.MAX_BUNDLE_DATABASE_BYTES < compressed.file_size
+        manifest = json.loads(bundle.read("manifest.json"))
+        assert manifest["bundle_format"] == archive_module.COMPACT_BUNDLE_FORMAT
+        assert manifest["size_bytes"] == len(before)
+        assert bundle.getinfo("manifest.json").compress_type == zipfile.ZIP_STORED
+        assert "keeper-only-truth" not in json.dumps(manifest)
+
+    target = tmp_path / "target"
+    imported = import_campaign_bundle(target, path)
+    assert json.loads(imported.path.with_suffix(".json").read_text(encoding="utf-8"))["format"] == archive_module.ARCHIVE_FORMAT
+    restored = restore_campaign_backup(target, imported.path)
+    assert database.read_bytes() == before
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source, closing(
+        sqlite3.connect(restored.restored_path.as_uri() + "?mode=ro", uri=True)
+    ) as copy:
+        assert list(copy.iterdump()) == list(source.iterdump())
+        assert copy.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("expanded", "bundle_too_large"),
+    ("packed", "bundle_too_large"),
+    ("container", "bundle_too_large"),
+    ("directory", "invalid_bundle"),
+    ("space", "insufficient_archive_space"),
+    ("unversioned", "invalid_bundle"),
+    ("wrong_size", "backup_verification_failed"),
+    ("wrong_hash", "backup_verification_failed"),
+    ("compressed_manifest", "invalid_bundle"),
+    ("unsupported_codec", "invalid_bundle"),
+    ("oversize_integer", "invalid_bundle"),
+])
+def test_compact_bundle_rejection_never_replaces_current_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, reason: str,
+) -> None:
+    original, path = _compact_fixture(tmp_path, monkeypatch)
+    target = tmp_path / "target"
+    local = _campaign_db(target, secret="current-keeper-only-record")
+    before = local.read_bytes()
+    with zipfile.ZipFile(path) as bundle:
+        db_entry = bundle.getinfo("campaigns.sqlite")
+        saved_manifest = json.loads(bundle.read("manifest.json"))
+        saved_database = bundle.read(db_entry)
+    if case == "expanded":
+        monkeypatch.setattr(archive_module, "MAX_EXPANDED_BUNDLE_DATABASE_BYTES", db_entry.file_size - 1)
+    elif case == "packed":
+        monkeypatch.setattr(archive_module, "MAX_BUNDLE_DATABASE_BYTES", db_entry.compress_size - 1)
+    elif case == "container":
+        monkeypatch.setattr(archive_module, "MAX_BUNDLE_CONTAINER_BYTES", path.stat().st_size - 1)
+    elif case == "directory":
+        monkeypatch.setattr(archive_module, "MAX_BUNDLE_DIRECTORY_BYTES", 1)
+    elif case == "space":
+        usage = type(shutil.disk_usage(tmp_path))(total=1, used=0, free=1)
+        monkeypatch.setattr(archive_module.shutil, "disk_usage", lambda _: usage)
+    else:
+        if case == "unversioned":
+            saved_manifest.pop("bundle_format")
+        elif case == "wrong_size":
+            saved_manifest["size_bytes"] = db_entry.file_size + 1
+        elif case == "wrong_hash":
+            saved_manifest["sha256"] = "0" * 64
+        manifest_text = json.dumps(saved_manifest) if case != "oversize_integer" else '{"size_bytes":' + '9' * 5000 + '}'
+        with zipfile.ZipFile(path, mode="w") as bundle:
+            codec = zipfile.ZIP_BZIP2 if case == "unsupported_codec" else zipfile.ZIP_DEFLATED
+            bundle.writestr("campaigns.sqlite", saved_database, compress_type=codec, compresslevel=3)
+            codec = zipfile.ZIP_DEFLATED if case == "compressed_manifest" else zipfile.ZIP_STORED
+            bundle.writestr("manifest.json", manifest_text, compress_type=codec)
+    with pytest.raises(CampaignArchiveError, match=f"^{reason}$"):
+        import_campaign_bundle(target, path)
+    assert local.read_bytes() == before
+    assert _secret(original) == "keeper-only-truth"
+    assert not list((target / "local-data" / "backups").glob("*"))
+
+
+def test_compact_restore_checks_space_for_stage_and_replaced_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, path = _compact_fixture(tmp_path, monkeypatch)
+    target = tmp_path / "target"
+    local = _campaign_db(target, secret="current-keeper-only-record")
+    before = local.read_bytes()
+    imported = import_campaign_bundle(target, path)
+    usage = type(shutil.disk_usage(tmp_path))(total=imported.size_bytes, used=0, free=imported.size_bytes)
+    monkeypatch.setattr(archive_module.shutil, "disk_usage", lambda _: usage)
+    with pytest.raises(CampaignArchiveError, match="insufficient_archive_space"):
+        restore_campaign_backup(target, imported.path)
+    assert local.read_bytes() == before
+    assert list(local.parent.glob(".campaigns-restore-*")) == []
+
+
+def test_oversize_export_leaves_source_and_backup_directory_intact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _campaign_db(tmp_path)
+    before = source.read_bytes()
+    path = tmp_path / "oversize.cocsave"
+    monkeypatch.setattr(archive_module, "MAX_EXPANDED_BUNDLE_DATABASE_BYTES", len(before) - 1)
+    with pytest.raises(CampaignArchiveError, match="bundle_too_large"):
+        export_campaign_bundle(tmp_path, path)
+    assert source.read_bytes() == before
+    assert not path.exists()
+    assert not (tmp_path / "local-data" / "backups").exists()
 
 
 def test_campaign_path_symlink_is_rejected(tmp_path: Path) -> None:

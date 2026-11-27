@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from html import escape
 from typing import Any
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,8 +76,10 @@ def test_approved_recipient_keeps_clue_without_becoming_discoverer(
     child = _follow_up(client, sid, completed)
     assert _follow_up(client, sid, completed) == child
     snapshot = clues._snapshot(client, child)
+    archive_ref = _memory(snapshot, "investigator-1")[0]["archive_ref"]
+    assert UUID(hex=archive_ref).version == 4
     expected = [{"title": shared_clue["title"], "summary": shared_clue["text"], "full_text": shared_clue["text"],
-                 "shared_with_party": False, "status": "private_to_actor"}]
+                 "shared_with_party": False, "status": "private_to_actor", "archive_ref": archive_ref}]
     for index in range(1, players + 1):
         actor = f"investigator-{index}"
         assert _memory(snapshot, actor) == (expected if index <= 2 else [])
