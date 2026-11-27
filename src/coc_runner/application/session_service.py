@@ -29570,6 +29570,34 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def request_investigator_return(
+        self, session_id: str, actor_id: str, *, absence_updated_at: datetime,
+    ) -> None:
+        session = self._load_session(session_id, language=self.default_language)
+        language = session.language_preference
+        participant = self._get_participant(session, actor_id, language=language)
+        attendance = session.participant_attendance.get(actor_id)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError("只有进行中或暂停的团可以报到。")
+        if (participant.kind != ParticipantKind.HUMAN or attendance is None
+                or attendance.status != ParticipantAttendanceStatus.ABSENT):
+            raise ValueError("你的角色当前没有需要恢复的缺席状态。")
+        if attendance.updated_at != absence_updated_at:
+            raise ConflictError("出席状态已经变化；请返回并核对最新状态后再报到。")
+        if attendance.return_requested_at is not None:
+            return
+        expected_version = session.state_version
+        now = datetime.now(timezone.utc)
+        session.participant_attendance[actor_id] = attendance.model_copy(update={"return_requested_at": now})
+        self._append_audit_log(
+            session, action=AuditActionType.INVESTIGATOR_RETURN_REQUESTED, actor_id=actor_id,
+            subject_id=actor_id, current_time=now, details={},
+        )
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected_version,
+                           reason="investigator_return_requested", language=language)
+
     def update_keeper_participant_attendance(
         self,
         session_id: str,
@@ -29602,6 +29630,7 @@ class SessionService:
             raise ValueError("出席与临时代管设置只适用于真人调查员。")
 
         current_time = datetime.now(timezone.utc)
+        previous = session.participant_attendance.get(participant.actor_id)
         attendance = ParticipantAttendanceState(
             actor_id=participant.actor_id,
             status=request.status,
@@ -29611,6 +29640,8 @@ class SessionService:
             absence_reason=request.absence_reason,
             updated_by_operator_id=request.operator_id,
             updated_at=current_time,
+            return_requested_at=(previous.return_requested_at if previous is not None and
+                                 request.status == ParticipantAttendanceStatus.ABSENT else None),
         )
         session.participant_attendance[participant.actor_id] = attendance
         proxy_label = (

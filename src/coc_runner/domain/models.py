@@ -296,6 +296,7 @@ class AuditActionType(StrEnum):
     KEEPER_LIVE_CONTROL = "keeper_live_control"
     NPC_CONVERSATION_SHARE_REQUEST = "npc_conversation_share_request"
     INVESTIGATOR_NOTE_SAVED = "investigator_note_saved"
+    INVESTIGATOR_RETURN_REQUESTED = "investigator_return_requested"
     NOTEBOOK_COMMUNICATION = "notebook_communication"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
@@ -4170,6 +4171,7 @@ class ParticipantAttendanceState(BaseModel):
     absence_reason: str | None = Field(default=None, min_length=1, max_length=240)
     updated_by_operator_id: str = Field(min_length=1, max_length=80)
     updated_at: datetime = Field(default_factory=utc_now)
+    return_requested_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("absence_reason", mode="before")
     @classmethod
@@ -4189,6 +4191,8 @@ class ParticipantAttendanceState(BaseModel):
             raise ValueError("只有明确缺席的调查员可以开启 NPC 扫射防御代管。")
         if self.absence_reason is not None:
             raise ValueError("在场状态不能保留缺席原因。")
+        if self.return_requested_at is not None:
+            raise ValueError("在场状态不能保留报到申请。")
         return self
 
 
@@ -4198,6 +4202,7 @@ class ParticipantAttendanceView(BaseModel):
     keeper_npc_sweep_defense_proxy_enabled: bool = False
     absence_reason: str | None = Field(default=None, min_length=1, max_length=240)
     updated_at: datetime
+    return_requested_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SessionContinuityRecord(BaseModel):

@@ -690,6 +690,8 @@ def filter_session_for_viewer(
                 else None
             ),
             updated_at=attendance.updated_at,
+            return_requested_at=(attendance.return_requested_at if viewer_role == ViewerRole.KEEPER
+                                 or participant.actor_id == viewer_id else None),
         )
 
     own_private_state = None

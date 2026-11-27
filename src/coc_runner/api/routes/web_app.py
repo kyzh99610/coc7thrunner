@@ -188,6 +188,7 @@ import re
 from secrets import randbelow
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, TypedDict
@@ -17614,6 +17615,8 @@ def _render_keeper_participant_attendance_controls(
         )
         absence_reason = str(attendance.get("absence_reason") or "")
         status_copy = "暂时缺席" if absent else "在场"
+        return_notice = ('<p class="callout">本人已报到，待 Keeper 确认恢复在场；原待办仍需裁定。</p>'
+                         if absent and attendance.get("return_requested_at") else "")
         proxy_copy = (
             "NPC 多目标扫射防御代管已开启"
             if proxy_enabled
@@ -17639,6 +17642,7 @@ def _render_keeper_participant_attendance_controls(
                 <span class="tag {'warn' if absent else ''}">{escape(status_copy)}</span>
               </div>
               <p>{escape(proxy_copy)}</p>
+              {return_notice}
               <p class="helper">缺席原因仅对 Keeper 和该调查员本人可见。代管权限只覆盖等待中的 NPC 多目标扫射“卧倒 / 不卧倒”防御回应。</p>
               {mark_present_form}
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/participants/{escape(actor_id)}/attendance" class="form-stack">
@@ -26309,6 +26313,7 @@ def _render_investigator_first_turn_human_surface(
 
 def _render_investigator_attendance_status(
     *,
+    session_id: str,
     viewer_id: str,
     view: dict[str, Any],
 ) -> str:
@@ -26323,7 +26328,7 @@ def _render_investigator_attendance_status(
             <p>当前没有启用 Keeper 缺席防御代管。</p>
           </section>
         """
-    absence_reason = str(attendance.get("absence_reason") or "未填写公开原因")
+    absence_reason = str(attendance.get("absence_reason") or "未填写原因")
     proxy_enabled = bool(
         attendance.get("keeper_npc_sweep_defense_proxy_enabled")
     )
@@ -26332,11 +26337,21 @@ def _render_investigator_attendance_status(
         if proxy_enabled
         else "Keeper 未获得任何玩家行动代管权限。"
     )
+    if view.get("session_status") not in {"active", "paused"}:
+        return_status = ""
+    elif attendance.get("return_requested_at"):
+        return_status = '<p class="callout" role="status">你已向 Keeper 报到。目前仍标记为缺席，等 Keeper 确认恢复。</p>'
+    elif view.get("attendance_reporting_allowed"):
+        href = investigator_href(session_id, viewer_id) + "/attendance-return"
+        return_status = f'<a class="button-link secondary" href="{escape(href, quote=True)}">我回来了</a>'
+    else:
+        return_status = ""
     return f"""
-      <section class="feedback-panel">
+      <section id="investigator-attendance" class="feedback-panel">
         <h2>你的出席状态：暂时缺席</h2>
         <p>Keeper 记录的原因：{escape(absence_reason)}</p>
         <p>{escape(proxy_copy)}</p>
+        {return_status}
         <p class="helper">代管不能提交调查行动、检定、线索分享、AI 草稿或其他玩家决定。返回后请让 Keeper 先恢复你的在场状态。</p>
       </section>
     """
@@ -26541,7 +26556,7 @@ def _render_investigator_workspace_page(
         + '<div id="investigator-live-reading">'
         + render_campaign_settings(view.get("campaign_settings"))
         + completed_notice
-        + _render_investigator_attendance_status(viewer_id=viewer_id, view=view)
+        + _render_investigator_attendance_status(session_id=session_id, viewer_id=viewer_id, view=view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
         + _notice_block(notice)
         + _detail_block(detail)
@@ -28959,6 +28974,7 @@ def _render_app_investigator_from_service(
     receipt_kind: str = "player_action",
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "attack-declared",
+    attendance_reporting_allowed: bool = False,
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -28975,6 +28991,8 @@ def _render_app_investigator_from_service(
             body_html=body,
             status_code=_exception_status_code(exc),
         )
+    if attendance_reporting_allowed:
+        view["attendance_reporting_allowed"] = True
     if receipt_action_id is not None:
         action_result = _saved_gameplay_receipt(
             view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
@@ -30158,6 +30176,8 @@ def web_app_investigator_live(
         view = _load_investigator_web_view(service, session_id, viewer_id)
     except (LookupError, ValueError, PermissionError):
         return JSONResponse({"message": "此调查员会话不可用，请重新加入正确角色。"}, status_code=404, headers=headers)
+    if role == viewer_id:
+        view["attendance_reporting_allowed"] = True
     payload: dict[str, Any] = {
         "session_id": session_id, "viewer_id": viewer_id,
         "state_version": view["state_version"], "changed": since != view["state_version"], "read_only": True,
@@ -32061,6 +32081,7 @@ async def web_app_keeper_draft_review(
 def web_app_investigator_workspace(
     session_id: str,
     viewer_id: str,
+    request: Request,
     notebook_edit_id: str | None = Query(default=None, max_length=80),
     archived_clue_key: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
     demo_result: str | None = None,
@@ -32082,6 +32103,8 @@ def web_app_investigator_workspace(
         receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(demo_result or "", "player_action"),
         receipt_event_id=receipt_event_id if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
+        attendance_reporting_allowed=(session_role_from_request(request, request.app.state.session_role_access, session_id)
+                                      == viewer_id),
     )
     response.headers["Referrer-Policy"] = "same-origin"
     return response
@@ -32157,6 +32180,63 @@ def _history_archive_response(
     response = render_web_app_shell(title=title, sidebar_html=sidebar, body_html=body, status_code=status_code)
     response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
     return response
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/attendance-return", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/attendance-return", response_class=HTMLResponse)
+async def web_app_investigator_attendance_return(
+    request: Request, session_id: str, viewer_id: str,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("报到仅供已登录的缺席调查员本人使用。", status_code=403, headers={"Cache-Control": "no-store"})
+    workspace = investigator_href(session_id, viewer_id)
+    endpoint = workspace + "/attendance-return"
+    detail = ""
+    response_status = 200
+    try:
+        if request.method == "POST":
+            form = await _read_form_payload(request)
+            if set(form) != {"absence_updated_at"} or len(form["absence_updated_at"]) > 64:
+                raise ValueError("请从当前报到页重新提交。")
+            try:
+                absence_updated_at = datetime.fromisoformat(form["absence_updated_at"])
+            except ValueError as exc:
+                raise ValueError("报到页的出席时间无效，请重新打开。") from exc
+            if absence_updated_at.utcoffset() is None:
+                raise ValueError("报到页的出席时间无效，请重新打开。")
+            service.request_investigator_return(session_id, viewer_id, absence_updated_at=absence_updated_at)
+            return RedirectResponse(workspace + "#investigator-attendance", status_code=303, headers={"Cache-Control": "no-store"})
+    except (ValueError, PermissionError, LookupError, ConflictError) as exc:
+        detail = _detail_block(extract_error_detail(exc))
+        response_status = _exception_status_code(exc)
+
+    try:
+        view = service.get_session_view(session_id, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR)
+    except (LookupError, ValueError, PermissionError) as exc:
+        return HTMLResponse("找不到此角色的出席状态，请返回会话后重新加入。",
+                            status_code=_exception_status_code(exc), headers={"Cache-Control": "no-store"})
+    attendance = view.participant_attendance.get(viewer_id)
+    if view.session_status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+        content = '<p>此团目前不接收报到。</p>'
+    elif attendance is None or attendance.status != ParticipantAttendanceStatus.ABSENT:
+        content = '<p>你目前不需要恢复缺席状态。</p>'
+    elif attendance.return_requested_at is not None:
+        content = '<p>你已向 Keeper 报到，目前仍缺席，等待恢复。</p>'
+    else:
+        content = (
+            f'<form method="post" action="{escape(endpoint, quote=True)}" class="form-stack">'
+            f'<input type="hidden" name="absence_updated_at" value="{escape(attendance.updated_at.isoformat(), quote=True)}">'
+            '<button type="submit" class="button-button">向 Keeper 报到</button></form>'
+        )
+    return _history_archive_response(
+        title="调查员报到", sidebar=render_investigator_directory_sidebar(), status_code=response_status,
+        body=_page_head(eyebrow="调查员出席", title="我回来了",
+                        summary="报到只通知 Keeper。不会恢复席位、提交行动或改变待裁定记录。",
+                        actions=[("返回我的调查员", workspace + "#investigator-attendance", "ghost")])
+             + detail + '<section class="surface">' + content + '</section>',
+    )
 
 
 @router.get("/sessions/{session_id}/keeper/investigation-map", response_class=HTMLResponse)

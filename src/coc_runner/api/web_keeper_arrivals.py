@@ -36,8 +36,11 @@ def _arrival_groups(snapshot: Mapping[str, Any], actions: list[dict[str, Any]]) 
         })
         name = participants.get(actor, {}).get("display_name") or actor
         group["member_names"].append(name)
-        if (attendance.get(actor) or {}).get("status") == "absent":
+        actor_attendance = attendance.get(actor) or {}
+        if actor_attendance.get("status") == "absent":
             group["absent_names"].append(name)
+            if actor_attendance.get("return_requested_at") and snapshot["status"] in {"active", "paused"}:
+                group.setdefault("return_request_names", []).append(name)
         elif actor in waiting:
             group["waiting_names"].append(name)
         if actor in combatants:
@@ -110,12 +113,18 @@ def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
         f'<p>本组：{escape("、".join(group["member_names"]))}</p>'
         + ''.join(f'<p class="helper">{label}：{escape("、".join(group[key]))}</p>'
                   for key, label in (("waiting_names", "尚无普通声明"), ("absent_names", "暂时缺席"),
-                                     ("combat_names", "战斗参与"), ("chase_names", "追逐参与")) if group[key])
+                                     ("return_request_names", "已报到，待恢复"), ("combat_names", "战斗参与"),
+                                     ("chase_names", "追逐参与")) if group.get(key))
         + ''.join(cards[action_id] for action_id in group["action_ids"])
         + ('<p class="empty">本组当前没有待裁定声明。</p>' if not group["pending_count"] else '')
         + '</section>'
         for group in data["groups"]
     ) or '<p class="empty">当前没有待裁定声明。</p>'
+    attendance_link = (
+        f'<a class="button-link secondary" href="{root}#keeper-participant-attendance" '
+        'target="_blank" rel="noopener noreferrer">在新页核对出席</a>'
+        if data["status"] in {"active", "paused"} else ""
+    )
     return f'''<section id="keeper-arrivals" class="surface" data-session="{escape(data['session_id'], quote=True)}"
         data-keeper="{escape(data['keeper_id'], quote=True)}" data-version="{data['state_version']}" data-status="{escape(data['status'], quote=True)}">
       <h2>新行动接收区</h2>
@@ -126,7 +135,7 @@ def render_keeper_arrivals(snapshot: Mapping[str, Any]) -> str:
       <div class="toolbar"><button type="button" class="button-button secondary" id="keeper-arrivals-check"{disabled}>检查新行动</button>
         <button type="button" class="button-button secondary" id="keeper-arrivals-pause"{disabled}>暂停接收</button>
         <a class="button-link secondary" id="keeper-arrivals-open" href="{root}#keeper-manual-narration"
-          target="_blank" rel="noopener noreferrer">在新页核对并处理（保留本页输入）</a></div>
+          target="_blank" rel="noopener noreferrer">在新页核对并处理（保留本页输入）</a>{attendance_link}</div>
       <p class="helper">这里只接收消息，不更新本页表单版本、来源选择或确认勾选。桌面变化后，请在新页核对最新操作；原文字仍留在本页，可自行复制，不会自动填入或提交。</p>
       <div id="keeper-arrivals-items" class="card-list" style="max-height:26rem;overflow:auto">{groups}</div>
       <noscript>未启用脚本；刷新前请先保留未提交文字，或在新页打开最新主持台。</noscript>
@@ -193,21 +202,24 @@ KEEPER_ARRIVALS_SCRIPT = r"""
     const seen = new Set(); let pendingCount = 0;
     if (cards.size !== data.actions.length || !Array.isArray(data.groups) || data.groups.length > 20) throw new Error("invalid groups");
     const groups = data.groups.map(group => {
+      const returnNames = group.return_request_names ?? [];
       if (typeof group.location !== "string" || group.location.length > 4000 ||
           !Number.isSafeInteger(group.pending_count) || group.pending_count < 0 ||
           ["member_names", "waiting_names", "absent_names", "combat_names", "chase_names"].some(key =>
             !Array.isArray(group[key]) || group[key].length > 20 ||
             group[key].some(name => typeof name !== "string" || name.length > 120)) ||
+          !Array.isArray(returnNames) || returnNames.length > 4 ||
+          returnNames.some(name => typeof name !== "string" || name.length > 120 || !group.absent_names.includes(name)) ||
           !Array.isArray(group.action_ids) || group.action_ids.length > 20 ||
           group.pending_count < group.action_ids.length) throw new Error("invalid group");
       const section = document.createElement("section"); section.className = "list-card";
       const heading = document.createElement("h3"); heading.textContent = group.location + " · 待裁定 " + group.pending_count + " 条";
       const members = document.createElement("p"); members.textContent = "本组：" + group.member_names.join("、");
       section.append(heading, members);
-      for (const [key, label] of [["waiting_names", "尚无普通声明"], ["absent_names", "暂时缺席"],
-          ["combat_names", "战斗参与"], ["chase_names", "追逐参与"]]) {
-        if (group[key].length) { const text = document.createElement("p"); text.className = "helper";
-          text.textContent = label + "：" + group[key].join("、"); section.append(text); }
+      for (const [names, label] of [[group.waiting_names, "尚无普通声明"], [group.absent_names, "暂时缺席"],
+          [returnNames, "已报到，待恢复"], [group.combat_names, "战斗参与"], [group.chase_names, "追逐参与"]]) {
+        if (names.length) { const text = document.createElement("p"); text.className = "helper";
+          text.textContent = label + "：" + names.join("、"); section.append(text); }
       }
       for (const id of group.action_ids) {
         if (!cards.has(id) || seen.has(id)) throw new Error("invalid action group");
