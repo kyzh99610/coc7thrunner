@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, quote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
@@ -629,6 +629,8 @@ def render_editor(
             + '<p>个人计量可选，例如「潮引」。每位调查员独立计数，只能看见自己的数值；由 Keeper 核对后调整，不自动掷骰、扣除资源或决定结局。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
+            + f'<button class="button-button secondary" type="submit" formaction="{prefix}/export" formnovalidate>下载可开团剧本</button>'
+            + '<p class="helper">下载会核对当前剧本，不必先创建会话。文件含 Keeper 隐藏真相，只可私下交给主持人；不包含队伍、角色码或团务进度。未写完请保存私有草稿。</p>'
             + party_html
             + '<label class="checkbox-line"><input type="checkbox" name="authoring_confirmed" value="true" />'
             + confirmation + '</label>'
@@ -769,6 +771,25 @@ async def import_scenario(request: Request, knowledge: KnowledgeService = Depend
         return render_editor(values, [], error=error_copy(exc), status=400)
 
 
+def download_authored_scenario(draft: ScenarioAuthoringDraft) -> Response:
+    # Validate the same scaffold the destination editor will preview, without allocating a session.
+    draft.compile("0" * 32)
+    return Response(content=draft.portable_json(), media_type="application/json", headers={
+        **NO_STORE, "Content-Disposition": 'attachment; filename="original-scenario.json"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.post("/app/scenarios/export")
+async def export_scenario_editor(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    values = {"start_request_id": uuid4().hex}
+    try:
+        values.update(await read_authoring_form(request))
+        return download_authored_scenario(parse_draft(values))
+    except (ValidationError, ValueError) as exc:
+        return render_editor(values, _list_playtest_imported_character_options(knowledge), error=error_copy(exc), status=400)
+
+
 def load_scenario(service: SessionService, session_id: str) -> ScenarioScaffold:
     session = service.repository.get(session_id)
     if session is None:
@@ -793,9 +814,11 @@ def module_run_sheet(session_id: str, service: SessionService = Depends(get_sess
 def export_scenario(session_id: str, service: SessionService = Depends(get_session_service)) -> Response:
     try:
         draft = export_authored_draft(load_scenario(service, session_id))
-        return JSONResponse(draft.model_dump(mode="json"), headers={**NO_STORE, "Content-Disposition": 'attachment; filename="original-scenario.json"'})
-    except (LookupError, ValueError) as exc:
-        return shell(f'<p>{escape(str(exc))}</p>', status=404 if isinstance(exc, LookupError) else 400)
+        return download_authored_scenario(draft)
+    except LookupError as exc:
+        return shell(f'<p>{escape(str(exc))}</p>', status=404)
+    except (ValidationError, ValueError) as exc:
+        return shell(f'<p>{escape(error_copy(exc))}</p><p>如需完整保留本局，请在启动器中使用团备份。</p>', status=400)
 
 
 @router.get("/app/sessions/{session_id}/keeper/module/copy", response_class=HTMLResponse)

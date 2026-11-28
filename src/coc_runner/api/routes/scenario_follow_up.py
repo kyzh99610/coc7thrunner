@@ -13,7 +13,7 @@ from coc_runner.api.scenario_writer_access import ensure_writer_cookie
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.api.routes.playtest_setup import _list_playtest_imported_character_options
 from coc_runner.api.routes.scenario_authoring import (
-    NO_STORE, append_editor_row, draft_form_values, error_copy, parse_draft, read_authoring_form,
+    NO_STORE, append_editor_row, download_authored_scenario, draft_form_values, error_copy, parse_draft, read_authoring_form,
     read_imported_scenario, render_editor, shell,
 )
 from coc_runner.api.web_campaign_roster import parse_follow_up_roster
@@ -122,6 +122,24 @@ async def expand_follow_up(
                              notice="已增加空白条目，尚未保存或创建下一场；原团和人物状态保持不变。")
     except ValueError as exc:
         return render_editor(values, cards, error=error_copy(exc), status=400, follow_up_source=source)
+
+
+@router.post(PREFIX + "/export")
+async def export_follow_up(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    knowledge: KnowledgeService = Depends(get_knowledge_service),
+) -> Response:
+    try:
+        source = _source(service, session_id)
+    except (LookupError, ConflictError) as exc:
+        return _missing_source(exc)
+    values = {"expected_state_version": str(source.state_version)}
+    try:
+        values.update(await read_authoring_form(request, follow_up_source=source))
+        return download_authored_scenario(parse_draft(values))
+    except (ValidationError, ValueError) as exc:
+        return render_editor(values, _list_playtest_imported_character_options(knowledge),
+                             error=error_copy(exc), status=400, follow_up_source=source)
 
 
 @router.post(PREFIX + "/create")

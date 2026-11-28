@@ -310,10 +310,15 @@ class ScenarioAuthoringDraft(AuthoringFields):
                     raise ValueError(f"结局 {ending.key} 的替代结果路径不能完全包含另一条路径。")
         return self
 
-    def compile(self, namespace: str) -> ScenarioScaffold:
+    def portable_json(self) -> str:
         # Bound new modules without making older embedded authoring sources unreadable.
-        if len(self.model_dump_json(exclude_computed_fields=True).encode("utf-8")) > MAX_CONTENT_BYTES:
+        payload = self.model_dump_json(exclude_computed_fields=True)
+        if len(payload.encode("utf-8")) > MAX_CONTENT_BYTES:
             raise ValueError("剧本内容超过 256 KiB，请缩短内容或按连续团分成多个案件。")
+        return payload
+
+    def compile(self, namespace: str) -> ScenarioScaffold:
+        self.portable_json()
         from coc_runner.domain.models import (
             ScenarioScaffold, ScenarioScene, ScenarioClue, ScenarioNPC, ScenarioBeat,
             ScenarioConclusion, SceneObjective, BeatCondition, KeeperOutcomeSpec, VisibilityScope,
