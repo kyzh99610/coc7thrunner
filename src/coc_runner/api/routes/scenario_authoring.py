@@ -555,7 +555,7 @@ def render_editor(
     era_hint = (f'<p class="helper">剧本建议时代：{escape(suggested_label)}。'
                 '请核对下方实际开团时代；剧本没有替你选择财务参考表，也没有替你确认。</p>'
                 if suggested_label else '')
-    party_html = ('<h2 id="authoring-party">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
+    party_html = ('<h2 id="authoring-party" tabindex="-1">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
                   + field("playtest_group", "团名 / 分组（可空）", limit=80)
                   + era_hint + render_campaign_settings_form(campaign_values) + ''.join(party)
                   + _render_starting_inventory_confirmation(setup_values))
@@ -574,7 +574,7 @@ def render_editor(
                if settings is None or settings.era != suggested_era else '续场不会改变前案的时代或财务。')
             + '</p>' if suggested_label else ''
         )
-        party_html = ('<h2 id="authoring-party">沿用队伍与人物卡</h2>'
+        party_html = ('<h2 id="authoring-party" tabindex="-1">沿用队伍与人物卡</h2>'
                       '<p>人物当前资源、成长后技能、物品与各自私密案件记忆沿用原团；不会重建人物卡或替玩家行动。</p>'
                       + era_hint
                       + render_follow_up_roster(follow_up_source, imported_cards=cards, form_values=values)
@@ -591,13 +591,30 @@ def render_editor(
     party_instruction = ('先预览主持手册，再核对沿用人物与队伍并确认下一场；无需写代码或调用本地模型。'
                          if follow_up_source is not None else
                          '先预览主持手册，再填写 1–4 名调查员并确认开团；无需写代码或调用本地模型。')
+    preview_intro = ''
+    if preview is not None:
+        next_step = '核对沿用队伍与下一场' if follow_up_source is not None else '前往填写主持人与队伍'
+        preview_intro = ('<section class="surface" aria-labelledby="authoring-preview-title">'
+                         '<h2 id="authoring-preview-title">主持手册预览已生成</h2>'
+                         '<p>尚未创建场次。请先核对下方手册；如需修改，返回剧本内容。核对完毕后，再补齐队伍资料并确认开团。</p>'
+                         '<nav class="pill-row" aria-label="预览后的操作">'
+                         '<a class="button-link secondary" href="#authoring-details">返回剧本内容</a>'
+                         f'<a class="button-link secondary" href="#authoring-party">{next_step}</a></nav></section>')
     body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心与普通线索、NPC 与结局。'
             + party_instruction + '</p></header>'
             + context
             + (f'<section class="surface" role="status"><p>{escape(notice)}</p></section>' if notice else '')
             + (f'<section class="detail-error" role="alert"><h2>尚未创建游戏</h2><p>{escape(error)}</p></section>' if error else '')
+            + '<section class="surface" aria-labelledby="authoring-import-title">'
+            + '<h2 id="authoring-import-title">从本地文件导入剧本</h2>'
+            + '<p>选择已导出的剧本（.json）或私有剧本草稿（.cocdraft）。只载入剧本内容，不会导入队伍、角色秘密或旧团进度；导入后仍需审阅并确认开团。</p>'
+            + f'<form class="form-stack" method="post" action="{prefix}/import" enctype="multipart/form-data">'
+            + '<label>本地剧本文件<input type="file" name="scenario_file" accept=".json,.cocdraft,application/json" required /></label>'
+            + '<p class="helper">正在编辑其他剧本？请先保存草稿。成功导入后，表单会显示新导入的内容。</p>'
+            + '<button class="button-button secondary" type="submit">导入并预览</button></form></section>'
+            + preview_intro
             + (render_run_sheet(preview) if preview else '')
-            + '<section class="surface"><h2>剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
+            + '<section class="surface"><h2 id="authoring-details" tabindex="-1">剧本内容</h2><nav class="pill-row" aria-label="编写分区">'
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"),
                        ("search", "NPC 查访方案"), ("result", "重大结果"), ("track", "个人计量"),
@@ -634,10 +651,7 @@ def render_editor(
             + party_html
             + '<label class="checkbox-line"><input type="checkbox" name="authoring_confirmed" value="true" />'
             + confirmation + '</label>'
-            + f'<button class="button-button" type="submit" formaction="{prefix}/create">{submit_label}</button></form></section>'
-            + '<section class="surface"><h2>导入此前导出的原创剧本</h2><p>只导入剧本内容，不导入角色、秘密笔记或旧团状态。导入后仍需审阅并确认开团。</p>'
-            f'<form method="post" action="{prefix}/import" enctype="multipart/form-data"><label>本地剧本文件'
-            '<input type="file" name="scenario_file" accept=".json,.cocdraft,application/json" required /></label><button class="button-button secondary">导入并预览</button></form></section>')
+            + f'<button class="button-button" type="submit" formaction="{prefix}/create">{submit_label}</button></form></section>')
     return shell(body, status=status)
 
 
