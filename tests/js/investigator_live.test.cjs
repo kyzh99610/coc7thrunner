@@ -514,6 +514,21 @@ const cases = {
     assert.equal(invalid.jobs.size, 0); assert.equal(invalid.node("pause").textContent, "继续同步");
     assert.equal(invalid.node("rejoin").hidden, true);
   },
+  async stored_save_unreadable() {
+    const env = setup(); env.text().value = "尚未交给 Keeper 的行动";
+    const privacy = env.workspace.querySelector('input[name="private_action"]'); privacy.checked = true;
+    env.setResponse({ status: 409, ok: false, headers: { get: () => "application/json" },
+      json: async () => ({ detail: { code: "stored_session_unreadable", message: "not displayed" } }) });
+    await env.tick(5000);
+    assert.match(env.node("status").textContent, /请联系主持人检查存档/);
+    assert.equal(env.node("rejoin").hidden, true);
+    assert.equal(env.text().value, "尚未交给 Keeper 的行动");
+    assert.equal(privacy.checked, true);
+    assert.equal((await env.submit()).prevented, true);
+    assert.match(env.node("status").textContent, /请联系主持人检查存档/);
+    await env.node("check").fire("click");
+    assert.equal(env.calls(), 1); assert.equal(env.jobs.size, 0);
+  },
   async foreground_single_flight() {
     const env = setup(); env.setDeferred(true);
     const flight = env.node("check").fire("click");

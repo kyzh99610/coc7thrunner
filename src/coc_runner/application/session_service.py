@@ -3734,6 +3734,7 @@ class SessionService:
             checkpoint.snapshot_payload,
             language_preference=request.language_preference,
             new_session_id=new_session_id,
+            independent_copy=True,
         )
         return RestoreCheckpointResponse(
             checkpoint_id=checkpoint.checkpoint_id,
@@ -3922,6 +3923,7 @@ class SessionService:
         language_preference: LanguagePreference | None = None,
         new_session_id: str | None = None,
         restore_copy_receipt: RestoreCopyReceipt | None = None,
+        independent_copy: bool = False,
     ) -> SessionImportResponse:
         requested_language = self._resolve_language(language_preference)
         original_session_id_hint = (
@@ -3955,6 +3957,9 @@ class SessionService:
 
         restored_session = imported_session.model_copy(deep=True)
         restored_session.session_id = new_session_id or f"session-{uuid4().hex}"
+        if independent_copy or restore_copy_receipt is not None:
+            # A recovery copy keeps historical evidence but is not another live child of the old case.
+            restored_session.continuity = None
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
             raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")

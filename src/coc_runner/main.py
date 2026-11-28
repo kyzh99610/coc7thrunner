@@ -7,7 +7,8 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.engine import make_url
 
-from coc_runner.api.exception_handlers import request_validation_exception_handler
+from coc_runner.api.exception_handlers import request_validation_exception_handler, stored_session_unreadable_handler
+from coc_runner.domain.errors import StoredSessionUnreadable
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import (
     LocalWebTrustBoundaryMiddleware,
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         RequestValidationError,
         request_validation_exception_handler,
     )
+    app.add_exception_handler(StoredSessionUnreadable, stored_session_unreadable_handler)
     if investigator_guest:
         app.include_router(web_app_router)
         app.include_router(session_records_router)

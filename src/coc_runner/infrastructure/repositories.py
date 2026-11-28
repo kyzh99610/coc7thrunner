@@ -5,12 +5,11 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
 from coc_runner.domain.models import (
     ActorType,
     AuditActionType,
@@ -34,6 +33,7 @@ from coc_runner.infrastructure.models import (
     SessionSnapshotRecord,
 )
 from coc_runner.infrastructure.session_lineage import follow_up_evidence
+from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
 
 class SessionRepository(Protocol):
@@ -152,7 +152,13 @@ class SqlAlchemySessionRepository:
             record = db.get(SessionRecord, session_id)
             if record is None:
                 return None
-            return SessionState.model_validate_json(record.session_json)
+            return self._read_current(record)
+
+    @staticmethod
+    def _read_current(record: SessionRecord) -> SessionState:
+        return read_stored_session(record.session_json, session_id=record.session_id,
+                                   state_version=record.current_version,
+                                   header=(record.status, record.language_preference))
 
     def list_sessions(self) -> list[SessionState]:
         with self.session_factory() as db:
@@ -161,7 +167,7 @@ class SqlAlchemySessionRepository:
                 .order_by(SessionRecord.updated_at.desc(), SessionRecord.session_id.desc())
             )
             records = db.execute(statement).scalars().all()
-            return [SessionState.model_validate_json(record.session_json) for record in records]
+            return [self._read_current(record) for record in records]
 
     def list_session_ids(self) -> list[str]:
         with self.session_factory() as db:
@@ -222,19 +228,18 @@ class SqlAlchemySessionRepository:
                 raise ConflictError("follow_up_lineage_unavailable")
             if not evidence.readable_ids:
                 return []
-            statement = select(SessionRecord.session_id, SessionRecord.session_json).where(
+            statement = select(SessionRecord).where(
                 SessionRecord.session_id.in_(evidence.readable_ids),
             ).order_by(
                 SessionRecord.updated_at.desc(), SessionRecord.session_id.desc(),
             )
             sessions: list[SessionState] = []
-            for session_id, payload in db.execute(statement):
+            for record in db.execute(statement).scalars():
                 try:
-                    child = SessionState.model_validate_json(payload)
-                except ValidationError:
-                    child = None
-                if (child is not None and child.session_id == session_id and child.continuity is not None
-                        and child.continuity.previous_session_id == source_session_id):
+                    child = self._read_current(record)
+                except StoredSessionUnreadable:
+                    continue
+                if child.continuity is not None and child.continuity.previous_session_id == source_session_id:
                     sessions.append(child)
             if require_readable and len(sessions) != len(evidence.readable_ids):
                 raise ConflictError("follow_up_lineage_unavailable")
@@ -316,7 +321,7 @@ class SqlAlchemySessionRepository:
             if record is None:
                 raise LookupError(f"session {session_id} was not found")
             self._require_no_follow_up(db, session_id)
-            current_session = SessionState.model_validate_json(record.session_json)
+            current_session = self._read_current(record)
 
             snapshot_statement = (
                 select(SessionSnapshotRecord)
@@ -332,7 +337,8 @@ class SqlAlchemySessionRepository:
                     f"session {session_id} does not have snapshot version {target_version}"
                 )
 
-            restored = SessionState.model_validate_json(snapshot_record.session_json)
+            restored = read_stored_session(snapshot_record.session_json, session_id=session_id,
+                                           state_version=target_version)
             restored.audit_log = list(current_session.audit_log)
             new_version = record.current_version + 1
             now = datetime.now(timezone.utc)

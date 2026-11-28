@@ -106,6 +106,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   let timer = null;
   let request = null;
   let closed = false;
+  let closedMessage = "";
   let paused = false;
   let failures = 0;
   let checksRemaining = 720;
@@ -166,11 +167,11 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     }
     timer = setTimeout(poll, failures ? 15000 : 5000);
   }
-  function lock(message) {
+  function lock(message, showRejoin = true) {
     closed = true; stopTimer(); request?.abort(); pending = null; apply.hidden = true;
     check.disabled = true; pause.disabled = true;
-    if (rejoin) rejoin.hidden = false;
-    status.textContent = message;
+    if (rejoin) rejoin.hidden = !showRejoin;
+    closedMessage = status.textContent = message;
   }
   function parseWorkspace(data) {
     if (data.session_id !== identity.session || data.viewer_id !== identity.viewer ||
@@ -325,6 +326,12 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
       if ([401, 403, 404].includes(response.status)) {
         lock("角色访问或会话已失效，已停止同步和提交。未提交内容仍在此页；请重新加入正确角色。"); return;
       }
+      if (response.status === 409 && response.headers.get("content-type")?.includes("application/json")) {
+        const failure = await response.json();
+        if (!closed && !controller.signal.aborted && failure?.detail?.code === "stored_session_unreadable") {
+          lock("本局存档暂时无法读取，已停止同步和提交。未提交内容仍在此页；请联系主持人检查存档。", false); return;
+        }
+      }
       if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("unavailable");
       const data = await response.json();
       if (closed || controller.signal.aborted) return;
@@ -398,7 +405,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     if (!(event.target instanceof HTMLFormElement) || !workspace.contains(event.target)) return;
     if (closed || (pending && !declarationStillOpen(event.target, pending))) {
       event.preventDefault(); event.stopImmediatePropagation();
-      status.textContent = closed ? "访问已失效，不能提交；请重新加入正确角色。" : "请先核对新情况并更新操作区；原输入不会自动提交。";
+      status.textContent = closed ? (closedMessage || "访问已失效，不能提交；请重新加入正确角色。") : "请先核对新情况并更新操作区；原输入不会自动提交。";
       controls.scrollIntoView({ block: "start" }); return;
     }
     closed = true; stopTimer(); request?.abort();
@@ -409,7 +416,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
   window.addEventListener("pagehide", () => { closed = true; stopTimer(); request?.abort(); });
   window.addEventListener("pageshow", event => {
     if (event.persisted) {
-      closed = false; paused = false; checksRemaining = 720; check.disabled = false; pause.disabled = false;
+      closed = false; closedMessage = ""; paused = false; checksRemaining = 720; check.disabled = false; pause.disabled = false;
       if (rejoin) rejoin.hidden = true;
       poll();
     }

@@ -79,4 +79,5 @@ class SessionAutosaveService:
             raise ValueError("只能恢复为独立新会话，不能覆盖原会话。")
         return self.sessions.import_session(
             preview.session.model_dump(mode="json"), new_session_id=new_session_id,
+            independent_copy=True,
         )

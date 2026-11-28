@@ -138,8 +138,8 @@ def _check_database(path: Path) -> _DatabaseCheck:
 
 
 def _validate_saved_sessions(path: Path) -> None:
-    from pydantic import ValidationError
-    from coc_runner.domain.models import SessionState
+    from coc_runner.domain.errors import StoredSessionUnreadable
+    from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -148,21 +148,15 @@ def _validate_saved_sessions(path: Path) -> None:
             for session_id, version, status, language, payload in connection.execute(
                 "SELECT session_id, current_version, status, language_preference, session_json FROM sessions"
             ):
-                saved = SessionState.model_validate_json(payload)
-                if (saved.session_id, saved.state_version, saved.status.value, saved.language_preference.value) != (
-                    session_id, version, status, language,
-                ):
-                    raise CampaignArchiveError("invalid_session_payload")
+                read_stored_session(payload, session_id=session_id, state_version=version,
+                                    header=(status, language))
             history_queries = ["SELECT session_id, version, session_json FROM session_snapshots"]
             if "session_checkpoints" in tables:
                 history_queries.append("SELECT source_session_id, source_session_version, snapshot_json FROM session_checkpoints")
             for query in history_queries:
                 for session_id, version, payload in connection.execute(query):
-                    saved = SessionState.model_validate_json(payload)
-                    if (saved.session_id, saved.state_version) != (session_id, version):
-                        raise CampaignArchiveError("invalid_session_payload")
-    except (sqlite3.DatabaseError, ValidationError):
-        # Validation errors may include the original private payload.
+                    read_stored_session(payload, session_id=session_id, state_version=version)
+    except (sqlite3.DatabaseError, StoredSessionUnreadable):
         raise CampaignArchiveError("invalid_session_payload") from None
 
 

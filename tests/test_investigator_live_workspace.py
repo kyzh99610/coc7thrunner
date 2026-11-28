@@ -23,7 +23,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 @pytest.mark.parametrize("scenario", [
     "dirty", "focus_and_clean", "recovered_post", "parameters_and_pause",
-    "authorization_and_invalid_scope", "foreground_single_flight", "bounded",
+    "authorization_and_invalid_scope", "stored_save_unreadable", "foreground_single_flight", "bounded",
     "saved_receipt_selector",
     "invisible_prompt", "visible_revision_validation", "scoped_receipt_selector",
     "private_action_retention",

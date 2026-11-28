@@ -459,7 +459,7 @@ from coc_runner.domain.chase import (
     ChaseRulesProfile,
     ChaseStatus,
 )
-from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
 from coc_runner.domain.firearm_profiles import (
     FirearmDamageBand,
     format_firearm_damage_profile,
@@ -7401,7 +7401,7 @@ def _exception_status_code(exc: BaseException) -> int:
         return status.HTTP_404_NOT_FOUND
     if isinstance(exc, PermissionError):
         return status.HTTP_403_FORBIDDEN
-    if isinstance(exc, ConflictError):
+    if isinstance(exc, (ConflictError, StoredSessionUnreadable)):
         return status.HTTP_409_CONFLICT
     return status.HTTP_400_BAD_REQUEST
 
@@ -28999,6 +28999,8 @@ def _render_app_investigator_from_service(
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
+    except StoredSessionUnreadable:
+        raise
     except (LookupError, ValueError, PermissionError) as exc:
         body = _detail_block(extract_error_detail(exc)) + _page_head(
             eyebrow="Investigator Workspace",
@@ -30178,6 +30180,8 @@ def web_app_investigator_live(
         return JSONResponse({"message": "请使用此调查员的角色加入码访问。"}, status_code=403, headers=headers)
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
+    except StoredSessionUnreadable:
+        raise
     except (LookupError, ValueError, PermissionError):
         return JSONResponse({"message": "此调查员会话不可用，请重新加入正确角色。"}, status_code=404, headers=headers)
     if role == viewer_id:
@@ -32453,6 +32457,8 @@ def web_app_investigator_recap(
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
+    except StoredSessionUnreadable:
+        raise
     except (LookupError, ValueError, PermissionError) as exc:
         return render_web_app_shell(
             title="调查回顾不可用",
