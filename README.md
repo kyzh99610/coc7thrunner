@@ -291,6 +291,8 @@ Keeper-only and investigator-private material. Stop the local service before
 restoring; the old campaign file is preserved as another local backup, and
 invalid or incompatible backups are refused instead of being applied.
 除了文件校验和，启动器也会确认跑团记录、历史快照与恢复节点能被游戏读取；无法读取的备份不会覆盖当前存档。
+如果坏档的开场快照仍可核对，其他健康案件可以继续。若坏档是已交接的续案，旧案仍可查看回顾，但保持只读，
+不会另开重复续案；请先从启动器核对或恢复团备份。如果无法确认坏档归属，系统不保存可能造成分支的操作。
 For moving to another installation, **导出单文件备份** creates one local
 .cocsave file. **从备份恢复** can select that file from any local folder;
 the launcher verifies and imports it into its own backup directory before

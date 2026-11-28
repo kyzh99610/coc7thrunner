@@ -17219,7 +17219,7 @@ def _render_keeper_scenario_resolution_controls(
         exception_reason = str(existing_resolution.get("override_reason") or "").strip()
         closure_guidance = (
             "下一场已创建，本局人物卡与正式历史保持只读；后续成长请在下一场处理。"
-            if snapshot.get("follow_up_sessions") else
+            if snapshot.get("follow_up_sessions") or snapshot.get("follow_up_unavailable") else
             "本局 authoritative history 已收束。接下来由 Keeper 决定是否开启幕间成长；系统不会自动修改人物卡。"
         )
         return f"""
@@ -17431,6 +17431,14 @@ def _render_keeper_follow_up_session_controls(
     if not isinstance(resolution, dict):
         return ""
     follow_ups = snapshot.get("follow_up_sessions") or []
+    if snapshot.get("follow_up_unavailable"):
+        return """
+          <article id="keeper-follow-up-session" class="list-card">
+            <div class="list-head"><h3>下一场存档无法读取</h3><span class="tag warn">旧场只读</span></div>
+            <p>交接记录仍在。为避免重复创建下一场或追改已交接的人物卡，本局保持只读。</p>
+            <p>仍可查看旧案回顾。请从启动器核对或恢复团备份，再继续下一场。</p>
+          </article>
+        """
     if follow_ups:
         links = "".join(
             f'<a class="button-link secondary" href="/app/sessions/{quote(str(item["session_id"]), safe="")}/keeper">继续下一场：{escape(str(item["title"]))}</a>'
@@ -17751,7 +17759,7 @@ def _render_keeper_purchase_controls(
 
 def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     history_html = render_keeper_development_history(snapshot)
-    if snapshot.get("follow_up_sessions"):
+    if snapshot.get("follow_up_sessions") or snapshot.get("follow_up_unavailable"):
         return f"""
           <article id="keeper-development-phase" class="list-card">
             <div class="list-head"><h3>幕间成长</h3><span class="tag">本场只读</span></div>
@@ -20842,7 +20850,12 @@ def _render_keeper_first_turn_human_surface(
             "当前不能推进回合", "请先在会话控制中核对本局状态。",
             "#keeper-live-controls", "查看会话控制",
         ))
-        if snapshot.get("follow_up_sessions"):
+        if snapshot.get("follow_up_unavailable"):
+            heading, guidance, target, label = (
+                "下一场存档无法读取", "旧案回顾仍可查看；请先核对团备份，不要创建另一条续案。",
+                "#keeper-follow-up-session", "查看恢复提示",
+            )
+        elif snapshot.get("follow_up_sessions"):
             heading, guidance, target, label = (
                 "下一场已建立，旧场只读",
                 "本局结局与人物卡已冻结。前往下一场继续；这里仍可查看历史和保存独立恢复节点。",
@@ -28105,6 +28118,7 @@ def _render_app_keeper_from_service(
             {"session_id": child.session_id, "title": child.scenario.title}
             for child in service.list_follow_up_sessions(session_id)
         ]
+        snapshot["follow_up_unavailable"] = not snapshot["follow_up_sessions"] and service.has_follow_up_session(session_id)
     snapshot["combat_rescue_actor_ids"] = list(combat_rescue_candidates(
         session, session.combat_context.current_actor_id or "",
     )) if session.combat_context is not None else []
@@ -31842,7 +31856,7 @@ def _render_prompt_queue_from_service(
     prompts = [*prompts, *collaboration_queue_items(snapshot)]
     if query.prompt and sum(p['prompt_id'] == query.prompt and queue_source_matches(p, query) for p in prompts) != 1:
         detail, status_code = '此待办不在当前会话中；请返回列表重新选择。', 404
-    read_only = session.status == SessionStatus.COMPLETED and bool(service.list_follow_up_sessions(session_id))
+    read_only = session.status == SessionStatus.COMPLETED and service.has_follow_up_session(session_id)
     body = render_keeper_prompt_queue(session_id=session_id, snapshot=snapshot, keeper_view=payload,
         query=query, read_only=read_only, error_html=_detail_block(detail, heading='待办尚未保存' if status_code != 404 else '待办不可用'))
     return render_web_app_shell(title='完整待办 - Keeper',

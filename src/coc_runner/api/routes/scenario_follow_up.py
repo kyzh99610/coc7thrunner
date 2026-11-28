@@ -22,6 +22,7 @@ from coc_runner.application.session_continuity import deterministic_follow_up_se
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import KeeperFollowUpSessionRequest, SessionState, SessionStatus
+from coc_runner.error_details import extract_error_detail
 
 
 router = APIRouter()
@@ -161,9 +162,12 @@ async def create_follow_up(
         )
     except (ValidationError, ValueError, LookupError, PermissionError, ConflictError) as exc:
         code = 409 if isinstance(exc, ConflictError) else 403 if isinstance(exc, PermissionError) else 400
+        detail = extract_error_detail(exc)
         message = (
             "原场次状态已变化、仍有未处理待办，或已创建下一场。请返回原场主持台核对后重试。"
             if isinstance(exc, ConflictError) else error_copy(exc)
         )
+        if isinstance(detail, dict) and detail.get("code") == "follow_up_lineage_unavailable":
+            message = detail["message"]
         return render_editor(values, _list_playtest_imported_character_options(knowledge),
                              error=message, status=code, follow_up_source=source)

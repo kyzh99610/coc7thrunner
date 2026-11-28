@@ -1445,12 +1445,7 @@ class SessionService:
                     )
                 },
             )
-            direct_follow_ups = [
-                candidate
-                for candidate in self.repository.list_sessions()
-                if candidate.continuity is not None
-                and candidate.continuity.previous_session_id == source.session_id
-            ]
+            direct_follow_ups = self.repository.list_follow_up_sessions(source.session_id, require_readable=True)
             if len(direct_follow_ups) > 1:
                 raise ConflictError("follow_up_session_relation_is_ambiguous")
             if direct_follow_ups:
@@ -1707,10 +1702,12 @@ class SessionService:
                 )
             ) from exc
         except ConflictError as exc:
+            lineage_unavailable = str(exc) == "follow_up_lineage_unavailable"
             raise ConflictError(
                 build_session_action_error_detail(
-                    code="follow_up_session_conflict",
-                    message=str(exc),
+                    code="follow_up_lineage_unavailable" if lineage_unavailable else "follow_up_session_conflict",
+                    message=(self._message("follow_up_lineage_unavailable", effective_language)
+                             if lineage_unavailable else str(exc)),
                     scope="follow_up_session_state",
                     **error_context,
                 )
@@ -2039,6 +2036,9 @@ class SessionService:
 
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         return self.repository.list_follow_up_sessions(source_session_id)
+
+    def has_follow_up_session(self, source_session_id: str) -> bool:
+        return self.repository.has_follow_up_session(source_session_id)
 
     def get_keeper_workspace(
         self,
@@ -30264,8 +30264,8 @@ class SessionService:
                 "state_conflict",
                 effective_language,
             )
-            if message == "follow_up_source_read_only":
-                message = self._message("follow_up_source_read_only", effective_language)
+            if message in {"follow_up_source_read_only", "follow_up_lineage_unavailable"}:
+                message = self._message(message, effective_language)
             raise ConflictError(
                 build_session_action_error_detail(
                     code="rollback_state_conflict",
@@ -35630,7 +35630,7 @@ class SessionService:
         except ConflictError as exc:
             message_key = (
                 str(exc)
-                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only"}
+                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only", "follow_up_lineage_unavailable"}
                 else "state_conflict"
             )
             raise ConflictError(self._message(message_key, language)) from exc
@@ -35646,7 +35646,7 @@ class SessionService:
         if (
             not allow_follow_up_source
             and session.status == SessionStatus.COMPLETED
-            and self.list_follow_up_sessions(session.session_id)
+            and self.has_follow_up_session(session.session_id)
         ):
             raise ConflictError(self._message("follow_up_source_read_only", language))
         if requested_version is None:
@@ -36286,6 +36286,7 @@ class SessionService:
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
             "follow_up_source_read_only": "下一场已创建，旧场次保持只读，不能再修改人物状态或回滚。请进入下一场继续；如需重开旧案，请从命名存档恢复独立副本。",
+            "follow_up_lineage_unavailable": "有存档损坏，无法安全核对连续团归属；本次操作没有保存。请从启动器核对或恢复团备份。",
             "draft_stale": "草稿 {draft_id} 已过期，当前版本 {current_version} 与草稿版本 {created_at_version} 差距过大",
             "draft_superseded": "草稿 {draft_id} 已被后续草稿取代，不能再生成权威结果",
             "execution_handoff_mismatch": "执行要求的确定性交接主题 {expected_topic} 与当前规则主题 {actual_topic} 不一致",
@@ -36866,6 +36867,7 @@ class SessionService:
             "state_conflict": "Session state version conflict, reload and try again",
             "database_temporarily_busy": "The local database is busy; reload and try again",
             "follow_up_source_read_only": "A follow-up session already exists. This session is read-only and cannot change character state or roll back. Continue in the next session, or restore a named checkpoint as an independent copy.",
+            "follow_up_lineage_unavailable": "A damaged save prevents verifying campaign continuity. Nothing was saved. Check or restore a campaign backup from the launcher.",
             "draft_stale": "Draft {draft_id} is stale because current version {current_version} is too far from draft version {created_at_version}",
             "draft_superseded": "Draft {draft_id} was superseded and cannot create another canonical outcome",
             "execution_handoff_mismatch": "Execution required deterministic handoff topic {expected_topic}, but current rules topic is {actual_topic}",

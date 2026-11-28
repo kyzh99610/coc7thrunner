@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -32,6 +33,7 @@ from coc_runner.infrastructure.models import (
     SessionRecord,
     SessionSnapshotRecord,
 )
+from coc_runner.infrastructure.session_lineage import follow_up_evidence
 
 
 class SessionRepository(Protocol):
@@ -44,7 +46,12 @@ class SessionRepository(Protocol):
     def list_session_ids(self) -> list[str]:
         ...
 
-    def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
+    def list_follow_up_sessions(
+        self, source_session_id: str, *, require_readable: bool = False,
+    ) -> list[SessionState]:
+        ...
+
+    def has_follow_up_session(self, source_session_id: str) -> bool:
         ...
 
     def get(self, session_id: str) -> SessionState | None:
@@ -134,11 +141,11 @@ class SqlAlchemySessionRepository:
         if (parent is None or parent.current_version != continuity.previous_session_version
                 or parent.status != "completed"):
             raise ConflictError("来源场次已变化或缺失；请刷新并重新核对人物状态与队伍，没有创建下一场。")
-        rows = db.execute(select(SessionRecord.session_json)).scalars()
-        for serialized in rows:
-            previous = (json.loads(serialized).get("continuity") or {}).get("previous_session_id")
-            if previous == continuity.previous_session_id:
-                raise ConflictError("follow_up_session_already_exists")
+        evidence = follow_up_evidence(db, continuity.previous_session_id)
+        if evidence.linked_ids:
+            raise ConflictError("follow_up_session_already_exists")
+        if evidence.unresolved:
+            raise ConflictError("follow_up_lineage_unavailable")
 
     def get(self, session_id: str) -> SessionState | None:
         with self.session_factory() as db:
@@ -206,30 +213,44 @@ class SqlAlchemySessionRepository:
                 snapshot_payload=json.loads(record.session_json),
             )
 
-    def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
+    def list_follow_up_sessions(
+        self, source_session_id: str, *, require_readable: bool = False,
+    ) -> list[SessionState]:
         with self.session_factory() as db:
-            statement = select(SessionRecord.session_json).order_by(
+            evidence = follow_up_evidence(db, source_session_id)
+            if require_readable and (evidence.unresolved or evidence.linked_ids != evidence.readable_ids):
+                raise ConflictError("follow_up_lineage_unavailable")
+            if not evidence.readable_ids:
+                return []
+            statement = select(SessionRecord.session_id, SessionRecord.session_json).where(
+                SessionRecord.session_id.in_(evidence.readable_ids),
+            ).order_by(
                 SessionRecord.updated_at.desc(), SessionRecord.session_id.desc(),
             )
-            if db.get_bind().dialect.name == "sqlite":
-                statement = statement.where(
-                    func.json_extract(SessionRecord.session_json, "$.continuity.previous_session_id")
-                    == source_session_id
-                )
-                serialized = db.execute(statement).scalars().all()
-            else:
-                serialized = [
-                    payload for payload in db.execute(statement).scalars()
-                    if (json.loads(payload).get("continuity") or {}).get("previous_session_id") == source_session_id
-                ]
-            return [SessionState.model_validate_json(payload) for payload in serialized]
+            sessions: list[SessionState] = []
+            for session_id, payload in db.execute(statement):
+                try:
+                    child = SessionState.model_validate_json(payload)
+                except ValidationError:
+                    child = None
+                if (child is not None and child.session_id == session_id and child.continuity is not None
+                        and child.continuity.previous_session_id == source_session_id):
+                    sessions.append(child)
+            if require_readable and len(sessions) != len(evidence.readable_ids):
+                raise ConflictError("follow_up_lineage_unavailable")
+            return sessions
+
+    def has_follow_up_session(self, source_session_id: str) -> bool:
+        with self.session_factory() as db:
+            return bool(follow_up_evidence(db, source_session_id).linked_ids)
 
     @staticmethod
     def _require_no_follow_up(db: Session, session_id: str) -> None:
-        for serialized in db.execute(select(SessionRecord.session_json)).scalars():
-            continuity = json.loads(serialized).get("continuity") or {}
-            if continuity.get("previous_session_id") == session_id:
-                raise ConflictError("follow_up_source_read_only")
+        evidence = follow_up_evidence(db, session_id)
+        if evidence.linked_ids:
+            raise ConflictError("follow_up_source_read_only")
+        if evidence.unresolved:
+            raise ConflictError("follow_up_lineage_unavailable")
 
     def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
         if session.state_version != expected_version + 1:
