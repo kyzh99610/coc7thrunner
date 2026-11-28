@@ -4,11 +4,19 @@ import hashlib
 import hmac
 import logging
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ReentryCredential:
+    session_id: str
+    role: str
+    secret: bytes = field(repr=False)
 
 
 class SessionRoleAccessRepository(Protocol):
@@ -17,6 +25,8 @@ class SessionRoleAccessRepository(Protocol):
     def secret_for(self, session_id: str) -> bytes | None: ...
 
     def protected_session_ids(self) -> list[str]: ...
+
+    def list_reentry_credentials(self) -> list[ReentryCredential]: ...
 
     def credential_secret_for(self, session_id: str, role: str) -> bytes | None: ...
 
@@ -92,16 +102,15 @@ class SessionRoleAccessService:
     def find_join_session(
         self,
         code: str,
-        investigator_ids_for: Callable[[str], Iterable[str]],
     ) -> str | None:
         """Locate an existing credential without granting or changing any role."""
         if len(code) != 64 or any(char not in "0123456789abcdef" for char in code):
             return None
-        matches: list[str] = []
-        for session_id in self.protected_session_ids():
-            for role in ("keeper", *investigator_ids_for(session_id)):
-                if self.verify_code(session_id, role, code):
-                    matches.append(session_id)
-                    if len(matches) > 1:
-                        return None
-        return matches[0] if matches else None
+        matched_session = None
+        for candidate in self._repository.list_reentry_credentials():
+            expected = self._code(candidate.secret, candidate.session_id, candidate.role)
+            if hmac.compare_digest(expected, code):
+                if matched_session is not None:
+                    return None
+                matched_session = candidate.session_id
+        return matched_session

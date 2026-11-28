@@ -29702,20 +29702,7 @@ async def web_app_session_reentry_submit(
     form = await _read_form_payload(request)
     code = str(form.get("code") or "").strip()
     access = request.app.state.session_role_access
-
-    def investigator_ids_for(session_id: str) -> list[str]:
-        try:
-            snapshot = service.snapshot_session(session_id)
-        except (LookupError, ValueError):
-            # A valid keeper code may still enter the existing autosave recovery flow.
-            return []
-        return [
-            str(participant["actor_id"])
-            for participant in snapshot.get("participants") or []
-            if participant.get("kind") == "human"
-        ]
-
-    session_id = await run_in_threadpool(access.find_join_session, code, investigator_ids_for)
+    session_id = await run_in_threadpool(access.find_join_session, code)
     if session_id is None:
         return _render_session_reentry_page(invalid_code=True)
     response = await run_in_threadpool(_join_session_with_code, session_id, request, service, code)

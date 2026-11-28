@@ -138,6 +138,7 @@ def test_malformed_code_is_rejected_before_loading_any_session(workspace, monkey
     def forbidden_lookup(*_args):
         raise AssertionError("Malformed credentials must not enumerate snapshots")
     monkeypatch.setattr(app.state.session_service, "snapshot_session", forbidden_lookup)
+    monkeypatch.setattr(app.state.session_role_access._repository, "list_reentry_credentials", forbidden_lookup)
     _assert_generic_failure(_submit(client, code), app, client)
 
 
@@ -224,7 +225,12 @@ def test_rotation_invalidates_saved_code_without_resetting_permissions(workspace
 def test_ambiguous_match_fails_closed(workspace, monkeypatch, same_session: bool) -> None:
     app, client, _, _ = workspace
     access = app.state.session_role_access
-    monkeypatch.setattr(access, "verify_code", lambda sid, role, code: role in ("keeper", "investigator-1") if same_session else role == "keeper")
+
+    def simulated_code(_secret: bytes, sid: str, role: str) -> str:
+        collision = sid == SIDS[0] and role in ("keeper", "investigator-1") if same_session else role == "keeper"
+        return ("a" if collision else "b") * 64
+
+    monkeypatch.setattr(access, "_code", simulated_code)
     _assert_generic_failure(_submit(client, "a" * 64), app, client)
 
 
@@ -233,8 +239,8 @@ def test_code_revoked_between_location_and_cookie_issue_is_not_renewed_or_disclo
     access = app.state.session_role_access
     code = access.code_for(SIDS[0], "keeper")
     original = access.find_join_session
-    def revoke_after_find(value, investigator_ids_for):
-        sid = original(value, investigator_ids_for)
+    def revoke_after_find(value):
+        sid = original(value)
         access.rotate_code(SIDS[0], "keeper", code)
         return sid
     monkeypatch.setattr(access, "find_join_session", revoke_after_find)
@@ -242,11 +248,15 @@ def test_code_revoked_between_location_and_cookie_issue_is_not_renewed_or_disclo
 
 
 @pytest.mark.parametrize("role", ["keeper", "investigator-1"])
-def test_unreadable_target_allows_only_keeper_existing_autosave_recovery(workspace, role: str) -> None:
+@pytest.mark.parametrize("save", [
+    '{"invalid":true}', '{invalid json', '{"participants":["not an actor",{}]}',
+    '{"participants":[{"kind":"human","actor_id":"investigator-1"}]}',
+])
+def test_unreadable_target_allows_only_keeper_existing_autosave_recovery(workspace, role: str, save: str) -> None:
     app, client, path, _ = workspace
     code = app.state.session_role_access.code_for(SIDS[0], role)
     with sqlite3.connect(path) as db:
-        db.execute("UPDATE sessions SET session_json=? WHERE session_id=?", ('{"invalid":true}', SIDS[0]))
+        db.execute("UPDATE sessions SET session_json=? WHERE session_id=?", (save, SIDS[0]))
     before = hashlib.sha256(path.read_bytes()).hexdigest()
     response = _submit(client, code)
     if role == "keeper":
@@ -257,6 +267,28 @@ def test_unreadable_target_allows_only_keeper_existing_autosave_recovery(workspa
         _assert_generic_failure(response, app, client)
     other = app.state.session_role_access.code_for(SIDS[1], "investigator-1")
     assert _submit(client, other).status_code == 303
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize("role", ["keeper", "investigator-4", "invalid"])
+def test_global_reentry_loads_only_a_matching_session_payload(workspace, monkeypatch, role: str) -> None:
+    app, client, path, _ = workspace
+    service = app.state.session_service
+    read = service.repository.get
+    calls = []
+
+    def tracked(session_id: str):
+        calls.append(session_id)
+        return read(session_id)
+
+    monkeypatch.setattr(service.repository, "get", tracked)
+    access = app.state.session_role_access
+    code = "b" * 64 if role == "invalid" else access.code_for(SIDS[1], role)
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    response = _submit(client, code)
+    assert response.status_code == (403 if role == "invalid" else 303)
+    assert calls == ([] if role == "invalid" else [SIDS[1]])
+    assert TITLE not in response.text
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
 
 
