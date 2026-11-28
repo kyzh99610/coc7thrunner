@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
-from typing import Any
+from urllib.parse import quote, urlencode
+
+from coc_runner.domain.models import SessionState
+
+
+CAMPAIGN_HISTORY_PAGE_SIZE = 12
 
 
 @dataclass(frozen=True)
@@ -29,15 +34,15 @@ class CampaignGroup:
         return tuple(entry for entry in reversed(self.entries) if entry.status == "completed")
 
 
-def keeper_directory_entry(session: Mapping[str, Any]) -> DirectoryEntry:
-    continuity = session.get("continuity") or {}
+def keeper_directory_entry(session: SessionState) -> DirectoryEntry:
+    continuity = session.continuity
     return DirectoryEntry(
-        session_id=session["session_id"],
-        title=session["scenario"]["title"],
-        status=session["status"],
-        updated_at=session["updated_at"],
-        previous_session_id=continuity.get("previous_session_id", ""),
-        sequence_number=continuity.get("sequence_number", 1),
+        session_id=session.session_id,
+        title=session.scenario.title,
+        status=session.status.value,
+        updated_at=session.updated_at.isoformat(),
+        previous_session_id=continuity.previous_session_id if continuity else "",
+        sequence_number=continuity.sequence_number if continuity else 1,
     )
 
 
@@ -81,13 +86,56 @@ def group_visible_campaigns(entries: Sequence[DirectoryEntry]) -> tuple[Campaign
     return tuple(groups)
 
 
+def _render_campaign_history(
+    completed: tuple[DirectoryEntry, ...], card_for: Callable[[str], str], *,
+    group_id: str, section_id: str, selected: bool, requested_page: int,
+) -> str:
+    if not completed:
+        return ""
+    anchor = f"{section_id}-history-{group_id}"
+    size = CAMPAIGN_HISTORY_PAGE_SIZE
+    pages = (len(completed) + size - 1) // size
+    page = min(max(requested_page, 1), pages) if selected else 1
+    start = (page - 1) * size
+    displayed = completed[start:start + size]
+    cards = "".join(
+        f'<div class="campaign-case"><p class="helper">第 {entry.sequence_number} 案 · 已结束</p>'
+        f'{card_for(entry.session_id)}</div>' for entry in displayed
+    )
+
+    def nav_link(target: int, label: str) -> str:
+        query = urlencode({"history_section": section_id, "history_group": group_id, "history_page": target})
+        url = f"/app/sessions?{query}#{quote(anchor, safe='')}"
+        return f'<a class="button-link ghost" href="{escape(url, quote=True)}">{label}</a>'
+
+    pager = ""
+    if pages > 1:
+        links = ((nav_link(1, "最新一页") if page > 2 else "")
+                 + (nav_link(page - 1, "较新一页") if page > 1 else "")
+                 + (nav_link(page + 1, "较早一页") if page < pages else "")
+                 + (nav_link(pages, "最早一页") if page < pages - 1 else ""))
+        pager = (
+            f'<nav aria-label="往期案件分页"><p class="helper">第 {page} / {pages} 页 · '
+            f'显示第 {start + 1}–{start + len(displayed)} 条，共 {len(completed)} 条</p>'
+            f'<div class="toolbar">{links}</div></nav>'
+        )
+    details_id = f' id="{escape(anchor, quote=True)}"' if pages > 1 else ""
+    return (
+        f'<details class="campaign-history"{details_id}{" open" if selected else ""}>'
+        f'<summary>往期案件（{len(completed)}）</summary>{pager}'
+        f'<div class="card-list">{cards}</div></details>'
+    )
+
+
 def render_campaign_directory(
-    entries: Sequence[DirectoryEntry], cards: Mapping[str, str], *,
+    entries: Sequence[DirectoryEntry], cards: Mapping[str, str] | Callable[[str], str], *,
     heading: str, description: str, section_id: str,
+    history_section: str = "", history_group: str = "", history_page: int = 1,
 ) -> str:
     if not entries:
         return ""
     groups = group_visible_campaigns(entries)
+    card_for = cards if callable(cards) else cards.__getitem__
     rendered: list[str] = []
     for group in groups:
         ongoing = sorted(group.ongoing, key=lambda item: (
@@ -96,24 +144,21 @@ def render_campaign_directory(
         ))
         current = "".join(
             f'<div class="campaign-case"><p class="helper">第 {entry.sequence_number} 案</p>'
-            f'{cards[entry.session_id]}</div>' for entry in ongoing
+            f'{card_for(entry.session_id)}</div>' for entry in ongoing
         )
         if len(ongoing) > 1:
             current = '<p class="helper">本团有多个未结束案件，请选择要继续的一案。</p>' + current
         if not current:
             current = '<p class="helper">当前可见案件均已结束，可展开往期记录回顾。</p>'
-        history = "".join(
-            f'<div class="campaign-case"><p class="helper">第 {entry.sequence_number} 案 · 已结束</p>'
-            f'{cards[entry.session_id]}</div>' for entry in group.completed
-        )
-        history_html = (
-            '<details class="campaign-history">'
-            f'<summary>往期案件（{len(group.completed)}）</summary>'
-            f'<div class="card-list">{history}</div></details>' if history else ""
+        first = group.entries[0]
+        history_html = _render_campaign_history(
+            group.completed, card_for, group_id=first.session_id, section_id=section_id,
+            selected=history_section == section_id and history_group == first.session_id,
+            requested_page=history_page,
         )
         rendered.append(
             '<article class="list-card campaign-directory-group">'
-            f'<h3>{escape(group.entries[0].title)} · 团档案</h3>'
+            f'<h3>{escape(first.title)} · 团档案</h3>'
             f'<div class="card-list">{current}</div>{history_html}</article>'
         )
     return (

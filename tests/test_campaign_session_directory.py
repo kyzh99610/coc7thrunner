@@ -3,15 +3,16 @@ from __future__ import annotations
 from dataclasses import replace
 from html.parser import HTMLParser
 from itertools import permutations
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.api.web_session_directory import (
-    DirectoryEntry, group_visible_campaigns, render_campaign_directory,
+    CAMPAIGN_HISTORY_PAGE_SIZE, DirectoryEntry, group_visible_campaigns, render_campaign_directory,
 )
 from coc_runner.api.routes.web_app import _render_session_card
-from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest
+from coc_runner.domain.models import ScenarioScene, SceneState, SessionStatus, UpdateSessionLifecycleRequest, VisibilityScope
 from coc_runner.main import create_app
 from tests.test_investigator_navigation_and_recap import _join, _links
 from tests.test_keeper_supervised_follow_up_session import (
@@ -98,6 +99,64 @@ def test_directory_title_is_escaped_without_remote_assets_or_forms() -> None:
     assert "<script" not in html and "<form" not in html
 
 
+def _past_cases(prefix: str, count: int) -> list[DirectoryEntry]:
+    return [
+        DirectoryEntry(f"{prefix}-{n}", f"{prefix} 调查 {n}", "completed", "2026-10-19T10:00:00+00:00",
+                       f"{prefix}-{n - 1}" if n > 1 else "", n)
+        for n in range(1, count + 1)
+    ]
+
+
+def test_long_history_paginates_without_rendering_hidden_cards_or_hiding_current_case() -> None:
+    history = _past_cases("session-paged-keeper", 138)
+    current = replace(history[-1], session_id="session-resume-current", previous_session_id=history[-1].session_id,
+                      status="paused", sequence_number=139)
+    visited: list[str] = []
+
+    def render_card(sid: str) -> str:
+        visited.append(sid)
+        return f'<p class="rendered">{sid}</p>'
+
+    options = dict(heading="团档案", description="长团", section_id="my-keeper-campaigns")
+    first = render_campaign_directory([*history, current], render_card, **options)
+    assert visited == [current.session_id, *(entry.session_id for entry in reversed(history[-CAMPAIGN_HISTORY_PAGE_SIZE:]))]
+    assert "第 1 / 12 页" in first and "往期案件（138）" in first
+    assert f'<p class="rendered">{history[0].session_id}</p>' not in first
+    assert "最早一页" in first and "较早一页" in first
+    earliest = next(href for href in _links(first) if parse_qs(urlsplit(href).query).get("history_page") == ["12"])
+    query = parse_qs(urlsplit(earliest).query)
+    assert query["history_section"] == ["my-keeper-campaigns"]
+    assert query["history_group"] == [history[0].session_id]
+    assert urlsplit(earliest).fragment.endswith(history[0].session_id)
+
+    visited.clear()
+    oldest = render_campaign_directory([*history, current], render_card, **options,
+                                       history_section=query["history_section"][0], history_group=query["history_group"][0],
+                                       history_page=500)
+    assert visited == [current.session_id, *(entry.session_id for entry in reversed(history[:6]))]
+    assert "第 12 / 12 页" in oldest and "较早一页" not in oldest and "最新一页" in oldest
+    parser = DirectoryMarkup()
+    parser.feed(oldest)
+    assert len(parser.history_attrs) == 1 and "open" in parser.history_attrs[0]
+
+
+def test_history_navigation_affects_only_the_selected_visible_group_and_section() -> None:
+    owning = _past_cases("session-own", 17)
+    other = _past_cases("session-other", 14)
+    cases = owning + other
+    cards = {entry.session_id: f'<p class="rendered">{entry.session_id}</p>' for entry in cases}
+    options = dict(heading="我的团", description="长团", section_id="my-investigator-sessions")
+    target = dict(history_section="my-investigator-sessions", history_group=owning[0].session_id, history_page=2)
+    selected = render_campaign_directory(cases, cards, **options, **target)
+    assert cards[owning[0].session_id] in selected and cards[owning[-1].session_id] not in selected
+    assert cards[other[0].session_id] not in selected and cards[other[-1].session_id] in selected
+    assert selected.count("第 2 / 2 页") == 1 and selected.count("第 1 / 2 页") == 1
+    for unauthorized in (target | {"history_section": "my-keeper-campaigns"}, target | {"history_group": "unknown-marker"}):
+        page = render_campaign_directory(cases, cards, **options, **unauthorized)
+        assert cards[owning[0].session_id] not in page and "unknown-marker" not in page
+        assert page.count("第 1 / 2 页") == 2
+
+
 @pytest.fixture
 def continued_campaign(client: TestClient) -> tuple[str, str]:
     source_id = _create_source(client, include_ai=False)
@@ -182,6 +241,11 @@ def test_child_only_access_does_not_reveal_predecessor_title_or_links(
         assert "雾港钟声" not in page.text and source_id not in page.text
         assert source_id not in stranger.get("/app/sessions").text
         assert child_id not in stranger.get("/app/sessions").text
+        forged = player.get("/app/sessions", params={
+            "history_group": source_id, "history_section": "my-keeper-campaigns", "history_page": 9,
+        })
+        assert forged.status_code == 200
+        assert source_id not in forged.text and "雾港钟声" not in forged.text
 
 
 def test_mixed_roles_in_same_campaign_never_grant_parent_keeper_access(
@@ -197,6 +261,64 @@ def test_mixed_roles_in_same_campaign_never_grant_parent_keeper_access(
         assert f"/app/sessions/{source_id}/investigator/investigator-1" in hrefs
         assert f"/app/sessions/{source_id}/keeper" not in hrefs
         assert returning.get(f"/app/sessions/{source_id}/keeper").status_code == 403
+
+
+def test_session_absent_in_protected_listing_is_still_checked_at_read_time(
+    client: TestClient, continued_campaign: tuple[str, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    access = client.app.state.session_role_access
+    assert set(continued_campaign).issubset(access.protected_session_ids())
+    monkeypatch.setattr(access, "protected_session_ids", lambda: [])
+    with _network_client(client.app) as stranger:
+        response = stranger.get("/app/sessions")
+        assert response.status_code == 200
+        assert all(session_id not in response.text for session_id in continued_campaign)
+        assert "/app/setup" not in _links(response.text)
+
+
+def test_completed_investigator_directory_does_not_build_workspace_or_lookup_followups(
+    client: TestClient, continued_campaign: tuple[str, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_id, child_id = continued_campaign
+    service = client.app.state.session_service
+    with _network_client(client.app) as player:
+        _join(player, "investigator-1", source_id)
+        _join(player, "investigator-1", child_id)
+
+        def not_a_directory_read(*_args, **_kwargs):
+            raise AssertionError("A directory card needs only that role's current location and case summary")
+
+        monkeypatch.setattr(service, "_build_session_view", not_a_directory_read)
+        monkeypatch.setattr(service, "list_follow_up_sessions", not_a_directory_read)
+        response = player.get("/app/sessions")
+        assert response.status_code == 200
+        assert "往期案件（1）" in response.text and "查看开场准备" in response.text
+        assert f"/app/sessions/{child_id}/investigator/investigator-1" in _links(response.text)
+
+
+def test_investigator_directory_reuses_scoped_scene_title_projection(
+    client: TestClient, continued_campaign: tuple[str, str],
+) -> None:
+    _, child_id = continued_campaign
+    service = client.app.state.session_service
+    child = service.repository.get(child_id)
+    hidden = ScenarioScene(title="巡查队未公开的灯房", summary="只有主持人知道这间灯房的用途。",
+                           visibility_scope=VisibilityScope.KP_ONLY)
+    child.scenario.scenes.append(hidden)
+    child.current_scene = SceneState(scene_id=hidden.scene_id, title=hidden.title, summary=hidden.summary)
+    child.investigator_scenes = {}
+    before = child.state_version
+    child.state_version += 1
+    service.repository.save(child, expected_version=before, reason="synthetic_hidden_scene")
+    with _network_client(client.app) as player, _network_client(client.app) as keeper:
+        _join(player, "investigator-1", child_id)
+        _join(keeper, "keeper", child_id)
+        view = service.get_investigator_workspace(child_id, viewer_id="investigator-1")[1]
+        assert view.current_scene.title == "当前地点"
+        page = player.get("/app/sessions")
+        assert "当前场景：当前地点" in page.text
+        assert hidden.title not in page.text and hidden.summary not in page.text and hidden.scene_id not in page.text
+        assert hidden.title in keeper.get("/app/sessions").text
 
 
 def test_returning_players_keep_same_directory_after_server_restart(

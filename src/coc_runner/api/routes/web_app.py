@@ -224,7 +224,7 @@ from coc_runner.api.session_role_start import (
     prepare_session_role_start,
     reserve_restored_session_role,
 )
-from coc_runner.api.session_role_visibility import keeper_session_directory, visible_keeper_sessions, visible_investigator_sessions
+from coc_runner.api.session_role_visibility import session_directories, visible_keeper_sessions
 from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
@@ -12883,34 +12883,41 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
 
 
 def _render_sessions_page(
-    *, sessions: list[dict[str, Any]],
+    *, sessions: list[SessionState],
     investigator_sessions: list[dict[str, str]] | None = None,
     keeper_actions: bool = True,
     unreadable_session_ids: list[str] | None = None,
+    history_section: str = "", history_group: str = "", history_page: int = 1,
 ) -> HTMLResponse:
+    keeper_by_id = {session.session_id: session for session in sessions}
     sections = render_campaign_directory(
         [keeper_directory_entry(session) for session in sessions],
-        {session["session_id"]: _render_session_card(session) for session in sessions},
+        lambda session_id: _render_session_card(keeper_by_id[session_id].model_dump(mode="json")),
         heading="我主持的团", section_id="my-keeper-campaigns",
         description="先选择未结束的案件继续主持；已结束的案件收在各团的往期记录中。",
+        history_section=history_section, history_group=history_group, history_page=history_page,
     )
     if investigator_sessions:
+        investigator_by_id = {entry["session_id"]: entry for entry in investigator_sessions}
         sections = render_campaign_directory(
             [investigator_directory_entry(entry) for entry in investigator_sessions],
-            {entry["session_id"]: render_investigator_session_card(entry) for entry in investigator_sessions},
+            lambda session_id: render_investigator_session_card(investigator_by_id[session_id]),
             heading="我加入的会话", section_id="my-investigator-sessions",
             description="只列出此浏览器已加入的角色。续案需单独加入，不因参与过上一案而自动授权。",
+            history_section=history_section, history_group=history_group, history_page=history_page,
         ) + sections
     groups = sorted({
-        str(session["playtest_group"]) for session in sessions if session.get("playtest_group")
+        session.playtest_group for session in sessions if session.playtest_group
     })
     group_links = "".join(
         f'<a class="button-link ghost" href="/app/groups/{quote(group_name)}">分组：{escape(group_name)}</a>'
         for group_name in groups
     )
-    entries = sessions + (investigator_sessions or [])
-    completed_count = sum(entry.get("status") == "completed" for entry in entries)
-    has_authorized_cases = bool(entries or unreadable_session_ids)
+    entry_count = len(sessions) + len(investigator_sessions or [])
+    completed_count = sum(session.status == SessionStatus.COMPLETED for session in sessions) + sum(
+        entry.get("status") == "completed" for entry in investigator_sessions or []
+    )
+    has_authorized_cases = bool(entry_count or unreadable_session_ids)
     actions = [
         ("创建新局", "/app/setup", ""),
         ("首次可玩路径", "/app/first-playable", "secondary"),
@@ -12926,7 +12933,7 @@ def _render_sessions_page(
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">可继续的案件</p>
-              <strong>{len(entries) - completed_count}</strong>
+              <strong>{entry_count - completed_count}</strong>
               <span>进行中、休息中或等待开场</span>
             </article>
             <article class="metric">
@@ -12936,7 +12943,7 @@ def _render_sessions_page(
             </article>
             <article class="metric">
               <p class="metric-label">会话总数</p>
-              <strong>{len(entries) + len(unreadable_session_ids or [])}</strong>
+              <strong>{entry_count + len(unreadable_session_ids or [])}</strong>
               <span>当前浏览器可访问的案件</span>
             </article>
           </div>
@@ -29363,19 +29370,15 @@ async def web_app_create_session(
 def web_app_sessions(
     request: Request,
     service: SessionService = Depends(get_session_service),
+    history_section: str = "",
+    history_group: str = "",
+    history_page: int = 1,
 ) -> HTMLResponse:
-    keeper_sessions, unreadable_ids = keeper_session_directory(request, service)
+    directories = session_directories(request, service)
     return _render_sessions_page(
-        sessions=[
-            session.model_dump(mode="json")
-            for session in keeper_sessions
-        ],
-        unreadable_session_ids=unreadable_ids,
-        investigator_sessions=visible_investigator_sessions(request, service),
-        keeper_actions=(
-            not request.app.state.session_role_access.protected_session_ids()
-            or has_local_keeper_access(request, request.app.state.session_role_access)
-        ),
+        sessions=directories.keeper, unreadable_session_ids=directories.unreadable_keeper_ids,
+        investigator_sessions=directories.investigator, keeper_actions=directories.keeper_actions,
+        history_section=history_section, history_group=history_group, history_page=history_page,
     )
 
 

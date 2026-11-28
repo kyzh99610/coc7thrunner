@@ -878,7 +878,8 @@ from coc_runner.error_details import (
     shape_validation_error_items,
 )
 from coc_runner.domain.secrets import (
-    filter_session_for_viewer, normalize_keeper_prompt_for_keeper, project_investigator_follow_up,
+    filter_session_for_viewer, normalize_keeper_prompt_for_keeper, project_current_scene_for_viewer,
+    project_investigator_follow_up,
 )
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
 from coc_runner.infrastructure.repositories import SessionRepository
@@ -1945,13 +1946,34 @@ class SessionService:
         self, session_id: str, *, viewer_id: str,
     ) -> tuple[SessionState, InvestigatorView]:
         """Read workflow and visible content from the same immutable repository load."""
+        session = self._load_investigator_session(session_id, viewer_id=viewer_id)
+        return session, self._build_session_view(
+            session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR,
+        )
+
+    def _load_investigator_session(self, session_id: str, *, viewer_id: str) -> SessionState:
         session = self._load_session(session_id, language=self.default_language)
         self._validate_viewer(
             session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR,
             language=session.language_preference,
         )
-        return session, self._build_session_view(
-            session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR,
+        return session
+
+    def get_investigator_directory_entry(self, session_id: str, *, viewer_id: str) -> dict[str, str]:
+        session = self._load_investigator_session(session_id, viewer_id=viewer_id)
+        if session.session_id != session_id:
+            raise ValueError("会话存档标识不匹配。")
+        participant = self._get_participant(session, viewer_id, language=session.language_preference)
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("此角色不是可加入的人类调查员。")
+        self._ensure_session_canonical_state(session)
+        scene = project_current_scene_for_viewer(session, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR)
+        continuity = session.continuity
+        return dict(
+            session_id=session_id, viewer_id=viewer_id, title=session.scenario.title,
+            display_name=participant.display_name, status=session.status.value, scene_title=scene.title,
+            updated_at=session.updated_at.isoformat(), sequence_number=str(continuity.sequence_number if continuity else 1),
+            previous_session_id=continuity.previous_session_id if continuity else "",
         )
 
     def export_session(
