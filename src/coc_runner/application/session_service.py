@@ -857,8 +857,9 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
     PLAYER_DECLARATION_ROLE_PROOF,
-    is_authenticated_player_declaration,
+    has_archived_personal_endings,
     has_personal_ending_history,
+    is_authenticated_player_declaration,
     investigator_personal_ending_choices,
     action_confirms_beat,
     keeper_confirmed_beat_ids,
@@ -1492,6 +1493,11 @@ class SessionService:
                 current_time=current_time,
                 carried_actor_ids=retained_ids,
             )
+            if has_archived_personal_endings(character_states) and not (
+                self.can_deliver_personal_epilogues(source.session_id)
+                and self.can_deliver_personal_epilogues(follow_up_session_id)
+            ):
+                raise ValueError("交接个人结局需要前案和下一场都启用角色隔离。")
             character_states.update(self._build_initial_character_states(request.new_participants, current_time=current_time))
             continuity = build_continuity_record(
                 source,
@@ -3967,7 +3973,9 @@ class SessionService:
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
             raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")
-        if has_personal_ending_history(restored_session) and not self.can_deliver_personal_epilogues(restored_session.session_id):
+        if (
+            has_personal_ending_history(restored_session) or has_archived_personal_endings(restored_session.character_states)
+        ) and not self.can_deliver_personal_epilogues(restored_session.session_id):
             raise ValueError("备份包含个人结局，只能恢复到已启用角色隔离的副本。")
         restored_session.state_version = 1
         restored_session.created_at = current_time

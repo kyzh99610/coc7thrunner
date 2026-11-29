@@ -12,6 +12,7 @@ from coc_runner.api.routes.playtest_setup import (
     _render_starting_weapon_input,
 )
 from coc_runner.domain.models import InvestigatorRetirementDecision, ParticipantKind, SessionParticipant, SessionState
+from coc_runner.domain.scenario_beat_outcome import personal_endings_by_investigator
 from coc_runner.domain.world_time import format_world_time
 
 
@@ -45,6 +46,7 @@ def render_follow_up_roster(
     form_values: dict[str, str] | None = None,
 ) -> str:
     values = form_values or {}
+    personal_endings = personal_endings_by_investigator(session)
     gear_values = {"replacement_inventory": [values.get(f"replacement_{slot}_inventory", "") for slot in range(1, 5)],
                    "replacement_weapon_profiles": [values.get(f"replacement_{slot}_weapon_profile", "") for slot in range(1, 5)],
                    "replacement_inventory_confirmed": values.get("replacement_inventory_confirmed", "")}
@@ -54,8 +56,18 @@ def render_follow_up_roster(
             continue
         actor = escape(participant.actor_id, quote=True)
         state = session.character_states[participant.actor_id]
+        endings = "".join(
+            f'<li style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</li>'
+            for text in personal_endings.get(participant.actor_id, ())
+        )
+        ending_reference = (
+            '<details><summary>个人结局仅供决定下场安排</summary>'
+            '<p class="helper">仅 Keeper 可见，不会自动安排退场或公开内容。</p>'
+            f'<ul class="meta-list">{endings}</ul></details>' if endings else ""
+        )
         existing.append(f'''<article class="list-card">
           <h4>{escape(participant.display_name)} · HP {state.current_hit_points} · SAN {state.current_sanity}</h4>
+          {ending_reference}
           <label>下一场安排<select name="roster_{actor}"><option value="continue">继续携带人物状态</option>
           <option value="retire" {"selected" if values.get(f"roster_{participant.actor_id}") == "retire" else ""}>确认退场，旧档案保留</option></select></label>
           <label>退场依据（仅 Keeper 可见，选择退场时必填）<input name="retirement_reason_{actor}" maxlength="300" value="{escape(values.get(f'retirement_reason_{participant.actor_id}', ''), quote=True)}" /></label>

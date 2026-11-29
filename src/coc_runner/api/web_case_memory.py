@@ -87,6 +87,15 @@ def render_case_memory_cards(
             '<p class="helper">保留你当时可见的 Keeper 裁定；部分发现仍待核实，不等于完整线索。</p>'
             f'<ul class="meta-list case-memory-findings">{findings}</ul>' if findings else ""
         )
+        ending_rows = "".join(
+            f'<li style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</li>'
+            for text in memory.get("personal_endings") or [] if isinstance(text, str)
+        )
+        personal_section = (
+            '<h5>当时的个人结局</h5>'
+            '<p class="helper">仅这位调查员与 Keeper 可见，不是当前案件的公开事实。</p>'
+            f'<ul class="meta-list case-memory-personal-endings">{ending_rows}</ul>' if ending_rows else ""
+        )
         follow_up = str(memory.get("public_follow_up_hook") or "").strip()
         source_id = str(memory.get("source_session_id") or "")
         source_link = (
@@ -105,7 +114,7 @@ def render_case_memory_cards(
             {f'<p class="meta-line"><strong>公开后续：</strong>{escape(follow_up)}</p>' if follow_up else ''}
             <h5>该调查员在本场已知的线索</h5>
             <ul class="meta-list case-memory-clues">{clue_rows or '<li>该场没有归档到此调查员名下的已知线索。</li>'}</ul>
-            {findings_section}{source_link}
+            {personal_section}{findings_section}{source_link}
           </article>
         """)
     return "".join(cards)
@@ -124,6 +133,7 @@ def _searchable_case_text(memory: dict[str, Any]) -> str:
     for finding in memory.get("investigation_findings") or []:
         if isinstance(finding, dict):
             values.extend((finding.get("summary"), finding.get("correction_summary")))
+    values.extend(text for text in memory.get("personal_endings") or [] if isinstance(text, str))
     return "\n".join(" ".join(str(value or "").split()) for value in values).casefold()
 
 

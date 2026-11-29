@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from coc_runner.domain.combat import NpcCombatStatus
@@ -10,6 +11,7 @@ from coc_runner.domain.models import (
     KeeperOutcomeSpec,
     ParticipantKind,
     ScenarioBeat,
+    SessionCharacterState,
     SessionState,
     VisibilityScope,
 )
@@ -128,6 +130,18 @@ def investigator_personal_ending_choices(session: SessionState) -> dict[tuple[st
         if actor is not None and action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE and action.visible_to == [actor]:
             choices.setdefault((actor, groups[beat_id]), PersonalEndingReceipt(beat_id, action.text))
     return choices
+
+
+def personal_endings_by_investigator(session: SessionState) -> dict[str, list[str]]:
+    """Collect confirmed choices. Separately written epilogues stay in the original case."""
+    endings: dict[str, list[str]] = {}
+    for (actor, _), receipt in investigator_personal_ending_choices(session).items():
+        endings.setdefault(actor, []).append(receipt.narration)
+    return endings
+
+
+def has_archived_personal_endings(character_states: Mapping[str, SessionCharacterState]) -> bool:
+    return any(memory.personal_endings for state in character_states.values() for memory in state.case_memory_history)
 
 
 def keeper_confirmed_beat_ids(session: SessionState) -> set[str]:

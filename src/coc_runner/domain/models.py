@@ -1615,6 +1615,9 @@ class InvestigatorCaseMemory(BaseModel):
     investigation_findings: list[ArchivedInvestigationFinding] = Field(
         default_factory=list, exclude_if=lambda value: not value,
     )
+    personal_endings: list[Annotated[str, Field(min_length=1, max_length=2000, pattern=r"\S")]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
     resolved_at: datetime
 
     @model_validator(mode="after")
@@ -3591,6 +3594,8 @@ class ScenarioScaffold(BaseModel):
             beat.beat_id for beat in self.beats
             if beat.keeper_outcome is not None and beat.keeper_outcome.personal_ending_group
         }
+        if len(personal_ending_ids) > ROW_LIMITS["result"]:
+            raise ValueError("个人结局条目数量超过模组上限。")
         clue_id_set = set(clue_ids)
         objective_ids: set[str] = set()
         completed_status_consumers: dict[str, set[str]] = {beat_id: set() for beat_id in beat_id_set}

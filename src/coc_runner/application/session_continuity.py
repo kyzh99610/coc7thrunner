@@ -38,6 +38,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
+from coc_runner.domain.scenario_beat_outcome import personal_endings_by_investigator
 from coc_runner.domain.scenario_runtime import campaign_npc_archive_audience
 
 
@@ -217,6 +218,7 @@ def build_investigator_case_memory(
     *,
     actor_id: str,
     archive_refs: Mapping[str, str] | None = None,
+    personal_endings: list[str] | None = None,
 ) -> InvestigatorCaseMemory:
     resolution = source_session.scenario_resolution
     if resolution is None:
@@ -263,6 +265,7 @@ def build_investigator_case_memory(
         public_follow_up_hook=resolution.public_follow_up_hook,
         known_clues=known_clues,
         investigation_findings=archive_investigation_findings(source_session, actor_id=actor_id),
+        personal_endings=personal_endings or [],
         resolved_at=resolution.resolved_at,
     )
 
@@ -614,6 +617,7 @@ def build_follow_up_character_states(
     carried_actor_ids: set[str] | None = None,
 ) -> dict[str, SessionCharacterState]:
     carried: dict[str, SessionCharacterState] = {}
+    personal_endings = personal_endings_by_investigator(source_session)
     # Only recipients of the original clue receive the same opaque archive identity.
     archive_refs = {clue.clue_id: uuid4().hex for clue in source_session.scenario.clues}
     for participant in source_session.participants:
@@ -628,6 +632,7 @@ def build_follow_up_character_states(
             source_session,
             actor_id=participant.actor_id,
             archive_refs=archive_refs,
+            personal_endings=personal_endings.get(participant.actor_id),
         )
         weapon_states = {
             weapon_id: weapon_state.model_copy(
