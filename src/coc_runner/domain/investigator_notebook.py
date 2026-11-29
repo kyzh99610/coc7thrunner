@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, TYPE_CHECKING
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -11,10 +11,6 @@ from coc_runner.domain.notebook_evidence import (
     MAX_NOTEBOOK_EVIDENCE, NotebookEvidenceLink, NotebookEvidenceSelection,
     NotebookEvidenceSource, resolve_notebook_evidence,
 )
-
-if TYPE_CHECKING:
-    from coc_runner.domain.models import SessionState
-
 
 class NotebookStatus(StrEnum):
     QUESTION = "question"
@@ -128,16 +124,3 @@ def revise_notebook(
         **original.model_dump(), "revisions": [*original.revisions, revision],
     })
     return [entry if item.note_id == note_id else item.model_copy(deep=True) for item in entries], entry
-
-
-def draft_context_version_drift(session: SessionState, created_at_version: int) -> int:
-    """Only proven notebook saves are context-neutral; unknown legacy versions remain conservative."""
-    note_versions = {
-        revision.saved_at_version
-        for entries in session.investigator_notebooks.values()
-        for entry in entries
-        for revision in entry.revisions
-        if revision.session_id == session.session_id and revision.saved_at_version is not None
-        and created_at_version < revision.saved_at_version <= session.state_version
-    }
-    return session.state_version - created_at_version - len(note_versions)

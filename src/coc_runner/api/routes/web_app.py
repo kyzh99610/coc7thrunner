@@ -154,7 +154,8 @@ from coc_runner.api.web_npc_conversation_submission import (
 )
 from coc_runner.api.web_development_history import render_keeper_development_history
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
-from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest, draft_context_version_drift
+from coc_runner.domain.draft_review_context import draft_context_version_drift
+from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest
 from coc_runner.api.web_investigator_notebook import (
     read_notebook_evidence_form, render_investigator_notebook, render_keeper_notebooks,
 )
@@ -13840,7 +13841,12 @@ def _render_draft_cards(
             "</div>"
         )
     cards: list[str] = []
-    notebook_session = SessionState.model_validate(snapshot) if snapshot.get("investigator_notebooks") else None
+    context_session: SessionState | None = None
+    has_context_neutral_records = bool(snapshot.get("investigator_notebooks")) or any(
+        (item.get("details") or {}).get("control_type") == "session_lifecycle"
+        and "saved_at_version" in item["details"]
+        for item in snapshot.get("audit_log") or [] if isinstance(item, dict)
+    )
     for draft in drafts[:4]:
         draft_id = str(draft.get("draft_id") or "draft")
         note_target_id = f"draft-review-note-{draft_id}"
@@ -13881,11 +13887,12 @@ def _render_draft_cards(
         has_restricted_source = any(action.visibility_scope != VisibilityScope.PUBLIC for action in audience_sources)
         provenance = structured_action.get("ai_provenance") if isinstance(structured_action, dict) else None
         context_version = current_state_version
-        if notebook_session is not None and isinstance(provenance, dict):
+        if has_context_neutral_records and isinstance(provenance, dict):
             provenance_version = provenance.get("state_version_after")
             if isinstance(provenance_version, int) and not isinstance(provenance_version, bool):
-                # Display the same context-neutral notebook exception used by the review gate.
-                context_version = provenance_version + draft_context_version_drift(notebook_session, provenance_version)
+                if context_session is None:
+                    context_session = SessionState.model_validate(snapshot)
+                context_version = provenance_version + draft_context_version_drift(context_session, provenance_version)
         ai_provenance_html = render_ai_provenance_compact(provenance, current_state_version=context_version)
         offline_draft = bool(isinstance(structured_action, dict) and structured_action.get('offline_turn_draft') is True)
         cards.append(
@@ -20861,10 +20868,22 @@ def _render_keeper_first_turn_human_surface(
                 "本局结局与人物卡已冻结。前往下一场继续；这里仍可查看历史和保存独立恢复节点。",
                 "#keeper-follow-up-session", "继续下一场",
             )
+        paused_work = ''
+        if session_status == SessionStatus.PAUSED.value and target == "#keeper-live-controls":
+            counts = [
+                f"{len(items)} {name}" for items, name in (
+                    (current_round_actions, "条声明待裁定"),
+                    (visible_drafts, "条草稿待审"),
+                    (waiting_check_actions, "项指定检定待掷"),
+                ) if items
+            ]
+            if counts:
+                paused_work = f'<p class="helper"><strong>已保存的本轮待办：</strong>{escape("；".join(counts))}。</p>'
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
             <div><p class="eyebrow">下一步建议</p>
               <h3>{escape(heading)}</h3><p>{escape(guidance)}</p>
+              {paused_work}
             </div>
             <a class="button-link secondary" href="{escape(target)}">{escape(label)}</a>
             <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>

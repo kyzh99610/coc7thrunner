@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from coc_runner.domain.investigator_notebook import draft_context_version_drift
+from coc_runner.domain.draft_review_context import draft_context_version_drift
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
 from coc_runner.domain.canonical_state import (

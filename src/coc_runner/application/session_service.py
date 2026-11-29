@@ -100,8 +100,9 @@ from coc_runner.domain.npc_dialogue import (
     KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, npc_dialogue_witnesses,
 )
 from coc_runner.domain.investigator_notebook import (
-    InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook, draft_context_version_drift,
+    InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook,
 )
+from coc_runner.domain.draft_review_context import draft_context_version_drift
 from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.notebook_communication import (
     MAX_COMMUNICATIONS, MAX_SHARE_REQUESTS, NotebookShareDecision, NotebookShareRecord,
@@ -29802,6 +29803,7 @@ class SessionService:
                     "from_status": current_status.value,
                     "to_status": request.target_status.value,
                     "result": "updated",
+                    "saved_at_version": expected_version + 1,
                 },
             )
             receipt_event_id = session.timeline[-1].event_id

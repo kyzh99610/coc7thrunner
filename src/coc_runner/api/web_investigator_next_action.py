@@ -6,6 +6,31 @@ from typing import Any
 from urllib.parse import quote
 
 
+def _render_paused_own_work(view: dict[str, Any], viewer_id: str) -> str:
+    turn = view.get('player_turn_status') or {}
+    actions = [action for action in turn.get('pending_actions') or []
+               if isinstance(action, dict) and action.get('actor_id') == viewer_id and action.get('action_id')]
+    if not actions:
+        return ''
+
+    sources = {action['action_id'] for action in actions}
+    markers: list[str] = []
+    if sources.intersection(turn.get('pending_draft_source_ids') or []):
+        markers.append('关联草稿待 Keeper 审查')
+    if any(isinstance(receipt, dict) and receipt.get('actor_id') == viewer_id
+           and (receipt.get('structured_action') or {}).get('source_player_action_id') in sources
+           for receipt in turn.get('rule_check_receipts') or []):
+        markers.append('检定结果已保存，不必重掷')
+    if any(isinstance(prompt, dict) and (payload := prompt.get('structured_action') or {}).get('target_actor_id') == viewer_id
+           and payload.get('source_player_action_id') in sources for prompt in turn.get('ordinary_check_prompts') or []):
+        markers.append('指定检定尚未掷骰，恢复后核对')
+    text = str(actions[-1].get('text') or '')
+    excerpt = text if len(text) <= 220 else text[:219] + '…'
+    details = f'<p class="helper">{escape("；".join(markers))}。</p>' if markers else ''
+    return (f'<p><strong>自己的声明已保存：</strong>{len(actions)} 条待裁定，不必重复提交。</p>'
+            f'<blockquote>{escape(excerpt)}</blockquote>{details}')
+
+
 def render_investigator_lifecycle_next_action(
     *, viewer_id: str, view: dict[str, Any], card_id: str = "investigator-next-action",
 ) -> str:
@@ -53,8 +78,11 @@ def render_investigator_lifecycle_next_action(
         title = "等待 Keeper 开始本局"
         description = "可以先阅读角色和公开场景；开局后再声明调查行动。"
     is_status = card_id == "investigator-turn-status"
+    paused_work = _render_paused_own_work(view, viewer_id) if status == 'paused' else ''
     if is_status:
         links = [("查看本局回顾", recap)]
+    elif paused_work:
+        links.append(('查看保存的声明', '#investigator-turn-status'))
     card_class = "investigator-first-turn-card" + ("" if is_status else " investigator-next-action-card")
     eyebrow = "本局状态" if is_status else "当前可以做什么"
     navigation = "".join(
@@ -65,6 +93,7 @@ def render_investigator_lifecycle_next_action(
       <article id="{escape(card_id, quote=True)}" class="{card_class}">
         <p class="eyebrow">{eyebrow}</p>
         <h3>{escape(title)}</h3><p>{escape(description)}</p>
+        {paused_work if is_status else ''}
         <div class="toolbar">{navigation}</div>
       </article>
     """

@@ -13,10 +13,11 @@ from coc_runner.application.ai_provider_contracts import AiTableRole
 from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.api.local_web_trust import session_role_cookie_name
+from coc_runner.domain.draft_review_context import draft_context_version_drift
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, NotebookRevision,
-    draft_context_version_drift, revise_notebook,
+    revise_notebook,
 )
 from coc_runner.domain.models import PlayerActionRequest, SessionStartRequest, SessionState
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
