@@ -858,6 +858,8 @@ from coc_runner.domain.scenario_beat_outcome import (
     PRIVATE_BEAT_OUTCOME_KEYS,
     PLAYER_DECLARATION_ROLE_PROOF,
     is_authenticated_player_declaration,
+    has_personal_ending_history,
+    investigator_personal_ending_choices,
     action_confirms_beat,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
@@ -3965,6 +3967,8 @@ class SessionService:
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
             raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")
+        if has_personal_ending_history(restored_session) and not self.can_deliver_personal_epilogues(restored_session.session_id):
+            raise ValueError("备份包含个人结局，只能恢复到已启用角色隔离的副本。")
         restored_session.state_version = 1
         restored_session.created_at = current_time
         restored_session.updated_at = current_time
@@ -21478,6 +21482,7 @@ class SessionService:
         source_ids = set(request.source_player_action_ids)
         details: dict[str, Any] = {}
         local_actions = pending_actions
+        selected_declaration_only = False
         outcome = beat.keeper_outcome
         report = request.beat_outcome_report
         if report is not None and (outcome is None or outcome.reporter_npc_id is None):
@@ -21513,11 +21518,21 @@ class SessionService:
                 chosen = [action for action in pending_actions if action.action_id in source_ids]
                 if len(chosen) != 1 or not is_authenticated_player_declaration(session, chosen[0]):
                     raise ValueError("此结果须关联一条在场真人调查员亲自提交、尚待裁定的自由行动声明。")
+                if outcome.personal_ending_group:
+                    actor = chosen[0].actor_id
+                    if request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or request.recipient_actor_id != actor:
+                        raise ValueError("个人结局只向作出决定的调查员私下发送，不能随叙事扩大范围。")
+                    if request.npc_outcome is not None:
+                        raise ValueError("个人结局不能同时记录 NPC 状态变化，请另行裁定。")
+                    if (actor, outcome.personal_ending_group) in investigator_personal_ending_choices(session):
+                        raise ConflictError("该调查员已确认本组个人结局；其他调查员仍可作自己的决定。")
+                # The witnessed choice has exactly one source; it is not a ruling on the rest of the scene.
+                selected_declaration_only = report is None and request.npc_outcome is None
             # Movement cannot carry an unresolved declaration to a different scene.
             local_actors = set(investigators_at_scene(session, scene_id))
             local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)
 
-        if all(action.action_id in source_ids for action in local_actions):
+        if selected_declaration_only or all(action.action_id in source_ids for action in local_actions):
             blockers.discard("unresolved_player_turn")
         if outcome is not None and blockers == {"unresolved_player_turn"}:
             raise ConflictError("本场景还有未裁定的调查员声明。请先处理，或勾选要随本次叙事一并裁定的声明。")
@@ -32977,6 +32992,13 @@ class SessionService:
         scene_reveal_audience: SceneEventAudience | None = None,
     ) -> list[ScenarioBeatTransitionRecord]:
         beats = session.scenario.beats
+        confirmed = authoritative_action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
+        if confirmed and any(
+            beat.beat_id == confirmed and beat.keeper_outcome is not None and beat.keeper_outcome.personal_ending_group
+            for beat in beats
+        ):
+            # A private ending only closes its player's declaration, not the shared beat flow.
+            return []
         progress_state = session.progress_state
         fail_forward_count_before = len(
             progress_state.activated_fail_forward_clues

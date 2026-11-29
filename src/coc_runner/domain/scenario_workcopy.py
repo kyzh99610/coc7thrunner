@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
 from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
+    MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
 )
 
 
@@ -30,7 +31,7 @@ ROW_FIELDS = {
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note"),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes"),
-    "result": ("title", "scene", "keeper_note", "reporter_npc", "requires_player_declaration"),
+    "result": ("title", "scene", "keeper_note", "reporter_npc", "requires_player_declaration", "personal_ending_group"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
     "track": ("title", "maximum", "initial", "keeper_note"),
 }
@@ -49,6 +50,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "excluded_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
                     "alternative_outcome_routes": MAX_ENDING_OUTCOME_ROUTES_TEXT,
                     "npc": 2, "reporter_npc": 2, "requires_player_declaration": 5,
+                    "personal_ending_group": MAX_PERSONAL_ENDING_GROUP,
                     "expected_origin_scene": 2, "target_scene": 2, "game_day": 4,
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4,

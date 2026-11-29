@@ -124,7 +124,9 @@ from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry,
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
 )
-from coc_runner.domain.scenario_authoring_limits import MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS
+from coc_runner.domain.scenario_authoring_limits import (
+    MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+)
 from coc_runner.domain.scenario_epilogue import PersonalEpilogues, PersonalEpilogueText, validate_personal_epilogue_recipients
 
 
@@ -1057,9 +1059,19 @@ class KeeperOutcomeSpec(BaseModel):
     keeper_note: str = Field(min_length=1, max_length=600)
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    personal_ending_group: str = Field(
+        default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda value: not value,
+    )
+
+    @field_validator("personal_ending_group", mode="before")
+    @classmethod
+    def trim_personal_ending_group(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def player_choice_cannot_be_reported(self) -> "KeeperOutcomeSpec":
+        if self.personal_ending_group and not self.requires_player_declaration:
+            raise ValueError("个人结局必须由该调查员亲自声明。")
         if self.requires_player_declaration and self.reporter_npc_id is not None:
             raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
         return self
@@ -3575,6 +3587,10 @@ class ScenarioScaffold(BaseModel):
             if clue_ref
         }
         beat_id_set = set(beat_ids)
+        personal_ending_ids = {
+            beat.beat_id for beat in self.beats
+            if beat.keeper_outcome is not None and beat.keeper_outcome.personal_ending_group
+        }
         clue_id_set = set(clue_ids)
         objective_ids: set[str] = set()
         completed_status_consumers: dict[str, set[str]] = {beat_id: set() for beat_id in beat_id_set}
@@ -3650,6 +3666,8 @@ class ScenarioScaffold(BaseModel):
                 raise ValueError(
                     f"scenario beat {beat_id} condition references unknown beat {condition.beat_status_is.beat_id}"
                 )
+            if condition.beat_status_is is not None and condition.beat_status_is.beat_id in personal_ending_ids:
+                raise ValueError("不能用个人结局的状态触发全桌剧情节点。")
             if condition.clue_visible_to_actor is not None:
                 validate_condition_clue_ref(
                     condition.clue_visible_to_actor.clue_id,
@@ -3787,9 +3805,15 @@ class ScenarioScaffold(BaseModel):
             clock_beat = next((beat for beat in self.beats if beat.beat_id == self.pressure_clock.resolution_beat_id), None)
             if clock_beat is None or not clock_beat.keeper_confirmation_required:
                 raise ValueError("scenario pressure clock requires a Keeper-confirmed resolution beat")
+            if clock_beat.beat_id in personal_ending_ids:
+                raise ValueError("不能用个人结局结束全桌倒计时。")
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
         for conclusion in self.conclusions:
+            referenced_outcomes = set(conclusion.required_completed_beat_ids) | set(conclusion.excluded_keeper_outcome_ids)
+            referenced_outcomes.update(beat_id for route in conclusion.alternative_keeper_outcome_routes for beat_id in route)
+            if referenced_outcomes & personal_ending_ids:
+                raise ValueError("全队结局不能以个人结局为条件。")
             if conclusion.required_clock_outcome is not None and self.pressure_clock is None:
                 raise ValueError("scenario conclusion clock outcome requires a pressure clock")
             for beat_id in conclusion.required_completed_beat_ids:

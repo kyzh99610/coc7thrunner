@@ -8,7 +8,7 @@ from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, ROW_LIMITS,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
 )
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
@@ -127,9 +127,14 @@ class AuthoredKeeperOutcome(AuthoringFields):
         default=None, ge=1, le=ROW_LIMITS["npc"], strict=True, exclude_if=lambda value: value is None,
     )
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    personal_ending_group: str = Field(
+        default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda value: not value,
+    )
 
     @model_validator(mode="after")
     def player_choice_cannot_be_reported(self) -> Self:
+        if self.personal_ending_group and not self.requires_player_declaration:
+            raise ValueError("个人结局必须由该调查员亲自声明。")
         if self.requires_player_declaration and self.reporter_npc is not None:
             raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
         return self
@@ -275,6 +280,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                                  "请让两处取证地点在尚未取得这条线索时也能抵达。")
         timed_events = {plan.key for plan in self.timed_plot}
         outcomes = {outcome.key for outcome in self.keeper_outcomes}
+        personal_endings = {outcome.key for outcome in self.keeper_outcomes if outcome.personal_ending_group}
         npc_keys = {npc.key for npc in self.npcs}
         for outcome in self.keeper_outcomes:
             if outcome.scene not in scenes:
@@ -297,6 +303,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"结局 {ending.key} 的排除结果序号无效或重复。")
             if excluded_outcomes & required_outcomes:
                 raise ValueError(f"结局 {ending.key} 的排除结果不能同时是必要结果。")
+            references = required_outcomes | excluded_outcomes | {key for route in ending.alternative_outcome_routes for key in route}
+            if references & personal_endings:
+                raise ValueError(f"全队结局 {ending.key} 不能以个人结局为条件。")
             if ending.alternative_outcome_routes:
                 routes = [frozenset(route) for route in ending.alternative_outcome_routes]
                 if len(routes) < 2 or len(set(routes)) != len(routes):
@@ -363,6 +372,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note,
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
                 requires_player_declaration=outcome.requires_player_declaration,
+                personal_ending_group=outcome.personal_ending_group,
             ),
         ) for outcome in self.keeper_outcomes)
         return ScenarioScaffold(

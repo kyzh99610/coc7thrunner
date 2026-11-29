@@ -669,7 +669,9 @@ from coc_runner.domain.models import (
     VisibilityScope,
     ViewerRole,
 )
-from coc_runner.domain.scenario_beat_outcome import BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_CONFIRMED_BEAT_KEY
+from coc_runner.domain.scenario_beat_outcome import (
+    BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_CONFIRMED_BEAT_KEY, investigator_personal_ending_choices,
+)
 from coc_runner.domain.scenario_resolution import (
     EXCLUDED_OUTCOME_BLOCKER_PREFIX,
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
@@ -13108,6 +13110,17 @@ def _render_public_event_cards(
         </article>
         """
         for item in items
+    )
+
+
+def _render_own_personal_endings(narrations: list[str]) -> str:
+    if not narrations:
+        return ""
+    return (
+        '<section class="surface" id="investigator-personal-endings"><h2>我的个人结局</h2>'
+        '<p class="helper">仅你和 Keeper 可见，不改变全队结局。</p>'
+        + "".join(f'<p class="personal-epilogue-prose">{escape(text)}</p>' for text in narrations)
+        + '</section>'
     )
 
 
@@ -26623,6 +26636,7 @@ def _render_investigator_workspace_page(
         + completed_notice
         + _render_investigator_attendance_status(session_id=session_id, viewer_id=viewer_id, view=view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
+        + _render_own_personal_endings(view.get("own_personal_endings") or [])
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
@@ -28995,6 +29009,11 @@ def _render_experimental_ai_demo_live_playthrough_from_service(
 def _load_investigator_web_view(service: SessionService, session_id: str, viewer_id: str) -> dict[str, Any]:
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
+    if service.can_deliver_personal_epilogues(session_id):
+        view["own_personal_endings"] = [
+            receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
+            if actor == viewer_id
+        ]
     view["active_check_block_reason"] = active_check_block_reason(session, viewer_id)
     view['active_action_block_reason'] = active_action_block_reason(session, viewer_id)
     view['active_defense_block_reason'] = active_defense_block_reason(session, viewer_id)
@@ -32600,6 +32619,7 @@ def web_app_investigator_recap(
                      ("我的私人笔记", workspace + "#investigator-notebook", "ghost")],
         )
         + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
+        + _render_own_personal_endings(view.get("own_personal_endings") or [])
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,

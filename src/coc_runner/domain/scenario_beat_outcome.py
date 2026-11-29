@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import (
     ActorType,
@@ -9,6 +11,7 @@ from coc_runner.domain.models import (
     ParticipantKind,
     ScenarioBeat,
     SessionState,
+    VisibilityScope,
 )
 
 
@@ -50,10 +53,10 @@ def requires_keeper_outcome(session: SessionState, beat: ScenarioBeat) -> bool:
     return beat.keeper_confirmation_required or legacy_rescue
 
 
-def action_confirms_beat(
+def _keeper_record_confirms_beat(
     session: SessionState, action: AuthoritativeAction, beat_id: str
 ) -> bool:
-    confirmed = (
+    return (
         action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
         and action.actor_type == ActorType.KEEPER
         and action.actor_id == session.keeper_id
@@ -62,22 +65,69 @@ def action_confirms_beat(
         and action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY) == beat_id
         and action.structured_action.get(BEAT_OUTCOME_CONFIRMED_KEY) is True
     )
-    if not confirmed:
-        return False
-    beat = next((item for item in session.scenario.beats if item.beat_id == beat_id), None)
-    if beat is None:
-        return False
-    if beat.keeper_outcome is None or not beat.keeper_outcome.requires_player_declaration:
-        return True
+
+
+def _confirmed_declaration_actor(session: SessionState, action: AuthoritativeAction) -> str | None:
     links = action.structured_action.get("source_player_action_ids")
     if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], str):
-        return False
+        return None
     for previous in session.authoritative_actions:
         if previous.action_id == action.action_id:
             break
         if previous.action_id == links[0]:
-            return is_authenticated_player_declaration(session, previous)
-    return False
+            return previous.actor_id if is_authenticated_player_declaration(session, previous) else None
+    return None
+
+
+def action_confirms_beat(session: SessionState, action: AuthoritativeAction, beat_id: str) -> bool:
+    if not _keeper_record_confirms_beat(session, action, beat_id):
+        return False
+    beat = next((item for item in session.scenario.beats if item.beat_id == beat_id), None)
+    if beat is None:
+        return False
+    outcome = beat.keeper_outcome
+    if outcome is None or not outcome.requires_player_declaration:
+        return True
+    # Personal endings do not complete global beats; their authority is checked separately.
+    return not outcome.personal_ending_group and _confirmed_declaration_actor(session, action) is not None
+
+
+@dataclass(frozen=True)
+class PersonalEndingReceipt:
+    beat_id: str
+    narration: str
+
+
+def _personal_ending_groups(session: SessionState) -> dict[str, str]:
+    return {
+        beat.beat_id: beat.keeper_outcome.personal_ending_group for beat in session.scenario.beats
+        if beat.keeper_outcome is not None and beat.keeper_outcome.personal_ending_group
+    }
+
+
+def has_personal_ending_history(session: SessionState) -> bool:
+    groups = _personal_ending_groups(session)
+    # A backup may retain private narration invalidated by rollback.
+    return bool(groups) and any(
+        isinstance(beat_id := action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY), str) and beat_id in groups
+        for action in session.authoritative_actions
+    )
+
+
+def investigator_personal_ending_choices(session: SessionState) -> dict[tuple[str, str], PersonalEndingReceipt]:
+    """Return (investigator, personal ending group) to the confirmed branch."""
+    groups = _personal_ending_groups(session)
+    if not groups:
+        return {}
+    choices: dict[tuple[str, str], PersonalEndingReceipt] = {}
+    for action in session.authoritative_actions:
+        beat_id = action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
+        if not isinstance(beat_id, str) or beat_id not in groups or not _keeper_record_confirms_beat(session, action, beat_id):
+            continue
+        actor = _confirmed_declaration_actor(session, action)
+        if actor is not None and action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE and action.visible_to == [actor]:
+            choices.setdefault((actor, groups[beat_id]), PersonalEndingReceipt(beat_id, action.text))
+    return choices
 
 
 def keeper_confirmed_beat_ids(session: SessionState) -> set[str]:

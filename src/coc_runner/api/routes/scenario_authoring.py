@@ -39,7 +39,8 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
+    MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
@@ -369,6 +370,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
             f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
             + ('<p>须关联一条在场真人调查员亲自提交的声明。</p>' if outcome.requires_player_declaration else '')
+            + (f'<p>个人结局组：{escape(outcome.personal_ending_group)}。每位调查员独立确认，不改变全队结局。</p>'
+               if outcome.personal_ending_group else '')
             + (f'<p>可核实的异地回报人：{escape(npc_names[outcome.reporter_npc_id])}</p>'
                if outcome.reporter_npc_id is not None else '')
             + '</article>'
@@ -478,6 +481,10 @@ def render_editor(
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
                                     '这个结果须由真人玩家亲自声明</label>'
                                     '<p class="helper">用于告别、离队等个人决定。确认时须关联一条在场玩家的待裁定声明；不能用 NPC 回报替代。</p>')
+                elif kind == "result" and item == "personal_ending_group":
+                    controls.append(field(name, "个人结局组（可选）", limit=MAX_PERSONAL_ENDING_GROUP)
+                                    + '<p class="helper">例如把「告别」和「同行」都填为「潮边抉择」，并勾选玩家亲自声明。'
+                                    '每位调查员在同组选一个分支，叙事只发给本人。留空则仍是全桌结果。</p>')
                 elif item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
                     options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}

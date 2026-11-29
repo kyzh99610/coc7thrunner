@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_beat_outcome import KEEPER_CONFIRMED_BEAT_KEY, PLAYER_DECLARATION_ROLE_PROOF
@@ -276,11 +277,14 @@ def test_split_party_resolves_different_choices_without_sharing_private_declarat
     pending = state(client, sid)
     stay, follow = pending.scenario.conclusions
     choice, = stay.excluded_keeper_outcome_ids
-    assert narrate("investigator-3", follow_source, choice) == 409
-    assert state(client, sid) == pending
-    assert narrate("investigator-4", stay_source) == 201
     assert narrate("investigator-3", follow_source, choice) == 201
+    first = state(client, sid)
+    assert inspect_player_turn(first).source_action_ids == (stay_source, dock_source)
+    assert conclude(client, first, 1).status_code == 409
+    assert state(client, sid) == first
+    assert narrate("investigator-4", stay_source) == 201
     decided = state(client, sid)
+    assert inspect_player_turn(decided).source_action_ids == (dock_source,)
     assert assess_scenario_conclusion(decided, stay).confirmed_excluded_outcome_ids == (choice,)
     assert assess_scenario_conclusion(decided, follow).eligible
     assert conclude(client, decided, 1).status_code == 409

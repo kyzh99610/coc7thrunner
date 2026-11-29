@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from html import escape
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
@@ -9,6 +9,7 @@ from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     action_confirms_beat,
+    investigator_personal_ending_choices,
     is_authenticated_player_declaration,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
@@ -27,11 +28,12 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
         investigator_scene(session, action.actor_id).scene_id
         for action in pending_actions
     )
-    authenticated_by_scene = Counter(
-        investigator_scene(session, action.actor_id).scene_id
-        for action in pending_actions if is_authenticated_player_declaration(session, action)
-    )
     confirmed = keeper_confirmed_beat_ids(session)
+    personal_choices = investigator_personal_ending_choices(session)
+    personal_pending: dict[str, set[str]] = defaultdict(set)
+    for action in pending_actions:
+        if is_authenticated_player_declaration(session, action):
+            personal_pending[investigator_scene(session, action.actor_id).scene_id].add(action.actor_id)
     available = {
         *session.progress_state.unlocked_beats,
         *session.progress_state.completed_beats,
@@ -76,20 +78,39 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     status = "该场景没有在场调查员"
                     disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
+            personal_note = ""
             if outcome.requires_player_declaration and not disabled:
-                if not authenticated_by_scene[outcome.scene_id]:
+                group = outcome.personal_ending_group
+                if group:
+                    available_actors = {
+                        actor for actor in personal_pending[outcome.scene_id] if (actor, group) not in personal_choices
+                    }
+                    status = "个人结局：只勾选本人声明、私下发送" if available_actors else "没有待确认个人结局的声明"
+                    disabled = "" if available_actors else " disabled"
+                elif not personal_pending[outcome.scene_id]:
                     status = "等待在场玩家本人提交声明"
                     disabled = " disabled"
                 else:
                     status = "须关联一条在场玩家声明"
+            if outcome.personal_ending_group:
+                actors = "、".join(
+                    actor_names[person.actor_id] for person in session.participants
+                    if (receipt := personal_choices.get((person.actor_id, outcome.personal_ending_group))) is not None
+                    and receipt.beat_id == beat.beat_id
+                )
+                personal_note = f"<p>个人结局组：{escape(outcome.personal_ending_group)}（不影响全队结局）。"
+                personal_note += f"本分支已确认：{escape(actors)}。</p>" if actors else "</p>"
             pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
+            if outcome.requires_player_declaration and not disabled:
+                pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
             reporter_note = (
                 f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"
                 f" · {'在结果发生地' if reporter_available else '不在结果发生地或无法回报'}</p>"
                 if outcome.reporter_npc_id is not None else ""
             )
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
-                           f"{pending_note}{reporter_note}<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
+                           f"{pending_note}{personal_note}{reporter_note}"
+                           f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'
             f"{title} · {status}</option>"
