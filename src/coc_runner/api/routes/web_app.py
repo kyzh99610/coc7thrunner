@@ -81,8 +81,11 @@ from coc_runner.api.web_investigator_action_submit import (
     INVESTIGATOR_ACTION_SUBMIT_SCRIPT, render_action_submit_feedback,
 )
 from coc_runner.api.web_keeper_review_copy import (
-    KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy,
+    KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy, render_saved_review_workcopy,
 )
+from coc_runner.application.keeper_review_workcopy_service import KeeperReviewWorkCopyService
+from coc_runner.domain.keeper_review_workcopy import KeeperReviewText, SavedKeeperReviewWorkCopy
+from coc_runner.infrastructure.database import sqlite_database_file
 from coc_runner.api.web_keeper_narration_copy import (
     KEEPER_NARRATION_COPY_SCRIPT, KeeperNarrationWorkingCopy,
     keeper_narration_validation_message, read_keeper_narration_form, render_keeper_narration_working_copy,
@@ -13828,6 +13831,7 @@ def _render_draft_cards(
     completion_notices: dict[str, str] | None = None,
     assistant_scope: dict[str, str] | None = None,
     assistant_adoption: dict[str, str] | None = None,
+    saved_workcopies: dict[str, SavedKeeperReviewWorkCopy] | None = None,
 ) -> str:
     drafts = [
         draft for draft in drafts if str(draft.get("review_status") or "") == "pending"
@@ -13966,24 +13970,29 @@ def _render_draft_cards(
                     )
                     else ""
                 }
+                {render_saved_review_workcopy(saved_workcopies.get(draft_id)) if saved_workcopies is not None else ''}
                 {('<aside class="feedback-panel"><p>'
                   + ('这份草稿的结果或效果会传给原声明接收范围以外的人。' if requires_audience_confirmation else '原声明有限定接收人，默认应保留这个范围；模组触发的实际效果也会在批准时检查。')
                   + '请逐项核对，不要把私话或未审阅的检定上下文混入交付正文。</p>'
                   '<label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" />'
                   '我明确确认将审阅后的结果传给原接收范围以外的调查员；不自动转发原声明或检定摘录。</label></aside>') if requires_audience_confirmation or has_restricted_source else ''}
-                <label class="helper"><input type="checkbox" name="review_context_confirmed" value="true" required />
+                <label class="{'checkbox-row helper' if saved_workcopies is not None else 'helper'}"><input type="checkbox" name="review_context_confirmed" value="true" required />
                   我已核对当前桌面、原草稿和批准后的可见范围。
                 </label>
                 <p class="helper" data-review-status role="status" aria-live="polite"></p>
                 <div class="review-decision-grid">
-                  <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有仅保存待确认文本的独立状态。">采纳为待确认文本 · 稍后实现</button>
+                  {('<button class="button-button ghost" type="button" disabled aria-disabled="true" '
+                    'title="稍后实现：当前后端没有仅保存待确认文本的独立状态。">采纳为待确认文本 · 稍后实现</button>')
+                    if saved_workcopies is None else ''}
                   <button class="button-button" type="submit" name="decision" value="edit">采用修改后文本</button>
                   <button class="button-button secondary" type="submit" name="decision" value="approve">原样批准</button>
                   <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
                   <button class="button-button ghost" type="submit" name="decision" value="refresh-copy" formnovalidate>保留文字并核对新桌面</button>
                   {offline_refresh}
                   <button class="button-button ghost" type="button" data-review-reset>放弃本页编辑，回到原草稿</button>
-                  <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
+                  {('<button class="button-button ghost" type="button" disabled aria-disabled="true" '
+                    'title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>')
+                    if saved_workcopies is None else ''}
                 </div>
               </form>
               {
@@ -22036,6 +22045,7 @@ def _render_keeper_workspace_page(
     assistant_scope: dict[str, str] | None = None,
     selected_assistant_task: str | None = None,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
+    saved_review_workcopies: dict[str, SavedKeeperReviewWorkCopy] | None = None,
     review_submission_failed: bool = False,
     narration_working_copy: KeeperNarrationWorkingCopy | None = None,
     narration_submission_failed: bool = False,
@@ -22423,6 +22433,7 @@ def _render_keeper_workspace_page(
                         completion_notices=draft_completion_notices,
                         assistant_scope=assistant_scope,
                       assistant_adoption=assistant_adoption,
+                        saved_workcopies=saved_review_workcopies,
                     )}
                   </div>
                   <details class="web-shell-advanced">
@@ -28081,6 +28092,7 @@ def _render_app_keeper_from_service(
     selected_assistant_task: str | None = None,
     status_code: int = status.HTTP_200_OK,
     review_working_copy: KeeperReviewWorkingCopy | None = None,
+    review_workcopy_store: KeeperReviewWorkCopyService | None = None,
     review_submission_failed: bool = False,
     narration_working_copy: KeeperNarrationWorkingCopy | None = None,
     narration_submission_failed: bool = False,
@@ -28219,6 +28231,7 @@ def _render_app_keeper_from_service(
         assistant_scope=assistant_scope,
         selected_assistant_task=selected_assistant_task,
         review_working_copy=review_working_copy,
+        saved_review_workcopies=(review_workcopy_store.visible(session) if review_workcopy_store is not None else None),
         review_submission_failed=review_submission_failed,
         narration_working_copy=narration_working_copy,
         narration_submission_failed=narration_submission_failed,
@@ -28233,6 +28246,10 @@ def _render_app_keeper_from_service(
     if npc_conversation_working_copy is not None or npc_schedule_values or timed_plot_values or npc_investigation_values:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "same-origin"
+    if review_workcopy_store is not None:
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Referrer-Policy'] = 'same-origin'
+        response.headers['Vary'] = 'Cookie'
     response.status_code = status_code
     return response
 
@@ -30129,9 +30146,32 @@ async def web_app_legacy_session_protected_copy(
     )
 
 
+def _authorized_review_copy_store(request: Request, session_id: str) -> KeeperReviewWorkCopyService | None:
+    access = request.app.state.session_role_access
+    if (getattr(request.state, 'investigator_guest', False) or request.headers.get('sec-fetch-site') == 'cross-site'
+            or session_role_from_request(request, access, session_id) != 'keeper'):
+        return None
+    try:
+        db_url = request.app.state.settings.db_url
+        actual = sqlite_database_file(db_url)
+        allowed = require_isolated_demo_database(db_url, project_root=runtime_project_root())
+        if actual is None or actual.resolve() != allowed:
+            return None
+    except (OSError, ValueError):
+        return None
+    return request.app.state.keeper_review_workcopy_service
+
+
+def _review_copy_revision(value: str) -> int:
+    if not value.isascii() or not value.isdecimal() or len(value) > 15:
+        raise ValueError('缺少私人审稿副本版本，请打开最新主持工作区。')
+    return int(value)
+
+
 @router.get("/sessions/{session_id}/keeper", response_class=HTMLResponse)
 def web_app_keeper_workspace(
     session_id: str,
+    request: Request,
     demo_result: str | None = None,
     demo_error: str | None = None,
     save_result: str | None = None,
@@ -30162,6 +30202,7 @@ def web_app_keeper_workspace(
         local_llm_service=local_llm_service,
         notice=notice,
         detail=detail,
+        review_workcopy_store=_authorized_review_copy_store(request, session_id),
         receipt_review_audit_id=(receipt_review_audit_id
                                 if demo_result in set(REVIEW_RECEIPT_RESULTS.values()) else None),
         receipt_action_id=receipt_action_id if demo_result == "keeper-narration-recorded" else None,
@@ -32011,6 +32052,10 @@ async def web_app_keeper_draft_review(
     role = session_role_from_request(request, access, session_id)
     if access.is_protected(session_id) and role is not None and role != "keeper":
         return HTMLResponse("只能由主持人审查草稿。", status_code=403, headers={"Cache-Control": "no-store"})
+    review_store = _authorized_review_copy_store(request, session_id)
+    private_operation = form.get('decision') in {'save-copy', 'discard-copy'}
+    if private_operation and review_store is None:
+        return HTMLResponse('请以本团主持人身份使用本地存档。', status_code=403, headers={'Cache-Control': 'no-store'})
     keep_copy = form.get("keep_review_draft") == "true"
     # Echo bounded plain text only; never retain submitted decisions or authority tokens.
     review_copy = None
@@ -32026,6 +32071,14 @@ async def web_app_keeper_draft_review(
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
         demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        if private_operation and review_store is not None:
+            revision = _review_copy_revision(form.get('review_workcopy_revision') or '')
+            copy_text = (KeeperReviewText(final_text=form.get('final_text') or '', editor_notes=form.get('editor_notes') or '')
+                         if form.get('decision') == 'save-copy' else None)
+            review_store.save(session_id, draft_id, keeper_id=form.get('reviewer_id') or '',
+                              expected_revision=revision, text=copy_text)
+            return RedirectResponse(f'/app/sessions/{session_id}/keeper#keeper-draft-review', status_code=303,
+                                    headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin'})
         if form.get("decision") == "refresh-copy":
             if form.get("reviewer_id") != session.keeper_id:
                 review_copy = None
@@ -32039,6 +32092,7 @@ async def web_app_keeper_draft_review(
                 service=service, session_id=session_id, local_llm_service=local_llm_service,
                 notice="已打开最新桌面。没有执行审稿，也没有发布文字。",
                 review_working_copy=review_copy,
+                review_workcopy_store=review_store,
             )
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "same-origin"
@@ -32077,10 +32131,16 @@ async def web_app_keeper_draft_review(
             result = _render_app_keeper_from_service(
                 service=service, session_id=session_id, local_llm_service=local_llm_service,
                 notice='已重建待审离线草稿，未执行裁定或发布正文。', review_working_copy=refreshed_copy,
+                review_workcopy_store=review_store,
             )
             result.headers['Cache-Control'] = 'no-store'
             result.headers['Referrer-Policy'] = 'same-origin'
             return result
+        expectation = None
+        if review_store is not None and form.get('decision') in {'approve', 'edit', 'reject', 'manual_override'}:
+            # Forms rendered before private copies existed can only match revision zero.
+            expected_copy = _review_copy_revision(form.get('review_workcopy_revision', '0'))
+            expectation = review_store.expectation(session, draft_id, expected_copy)
         response = service.review_draft_action(
             session_id,
             draft_id,
@@ -32094,6 +32154,7 @@ async def web_app_keeper_draft_review(
                 editor_notes=editor_notes,
                 audience_expansion_confirmed=form.get("audience_expansion_confirmed") == "true",
             ),
+            **({'review_copy': expectation} if expectation is not None else {}),
         )
         decision = str(form.get("decision") or "")
         saved_session = service.repository.get(session_id)
@@ -32131,6 +32192,7 @@ async def web_app_keeper_draft_review(
             detail=detail,
             status_code=_exception_status_code(exc),
             review_working_copy=review_copy,
+            review_workcopy_store=review_store,
             review_submission_failed=keep_copy,
         )
         response.headers["Cache-Control"] = "no-store"

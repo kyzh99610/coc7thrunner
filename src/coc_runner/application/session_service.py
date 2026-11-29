@@ -103,6 +103,7 @@ from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook,
 )
 from coc_runner.domain.draft_review_context import draft_context_version_drift
+from coc_runner.domain.keeper_review_workcopy import KeeperReviewCopyExpectation
 from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.notebook_communication import (
     MAX_COMMUNICATIONS, MAX_SHARE_REQUESTS, NotebookShareDecision, NotebookShareRecord,
@@ -29862,6 +29863,7 @@ class SessionService:
         session_id: str,
         draft_id: str,
         request: ReviewDraftRequest,
+        *, review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> ReviewDraftResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -29987,6 +29989,7 @@ class SessionService:
                     expected_version=expected_version,
                     reason=f"draft_review_{reviewed_action.review_status.value}",
                     language=effective_language,
+                    review_copy=review_copy,
                     observe_npcs=bool(
                         authoritative_action.effects.npc_state_effects
                         or authoritative_action.effects.scene_transitions
@@ -30032,6 +30035,7 @@ class SessionService:
                     expected_version=expected_version,
                     reason="draft_review_rejected",
                     language=effective_language,
+                    review_copy=review_copy,
                 )
                 return ReviewDraftResponse(
                     message=self._message("draft_rejected", effective_language),
@@ -35625,6 +35629,7 @@ class SessionService:
         reason: str,
         language: LanguagePreference,
         observe_npcs: bool = False,
+        review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> None:
         if observe_npcs and session.canonical_state is not None:
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
@@ -35633,11 +35638,13 @@ class SessionService:
                 session,
                 reason=reason,
                 expected_version=expected_version,
+                **({'review_copy': review_copy} if review_copy is not None else {}),
             )
         except ConflictError as exc:
             message_key = (
                 str(exc)
-                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only", "follow_up_lineage_unavailable"}
+                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only", "follow_up_lineage_unavailable",
+                                "keeper_review_copy_changed"}
                 else "state_conflict"
             )
             raise ConflictError(self._message(message_key, language)) from exc
@@ -36291,6 +36298,7 @@ class SessionService:
             "keeper_npc_social_invalid": "NPC 互动裁定无效。",
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
+            "keeper_review_copy_changed": "私人审稿副本已更新，未执行审稿；请核对下方最新副本后再提交。",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
             "follow_up_source_read_only": "下一场已创建，旧场次保持只读，不能再修改人物状态或回滚。请进入下一场继续；如需重开旧案，请从命名存档恢复独立副本。",
             "follow_up_lineage_unavailable": "有存档损坏，无法安全核对连续团归属；本次操作没有保存。请从启动器核对或恢复团备份。",
@@ -36872,6 +36880,7 @@ class SessionService:
             "keeper_npc_social_invalid": "The NPC interaction ruling is invalid.",
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
+            "keeper_review_copy_changed": "The private review copy changed. No review was applied; check the latest copy before submitting again.",
             "database_temporarily_busy": "The local database is busy; reload and try again",
             "follow_up_source_read_only": "A follow-up session already exists. This session is read-only and cannot change character state or roll back. Continue in the next session, or restore a named checkpoint as an independent copy.",
             "follow_up_lineage_unavailable": "A damaged save prevents verifying campaign continuity. Nothing was saved. Check or restore a campaign backup from the launcher.",

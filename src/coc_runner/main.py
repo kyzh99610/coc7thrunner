@@ -49,6 +49,7 @@ from coc_runner.application.local_llm_service import (
     build_local_llm_service_from_settings,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.keeper_review_workcopy_service import KeeperReviewWorkCopyService
 from coc_runner.application.keeper_turn_draft import KeeperTurnDraftService
 from coc_runner.application.local_ai_configuration import LocalAIConfigurationService
 from coc_runner.infrastructure.local_ai_configuration_repository import SqlAlchemyLocalAIConfigurationRepository
@@ -58,6 +59,7 @@ from coc_runner.infrastructure.scenario_workcopy_repository import SqlAlchemySce
 from coc_runner.config import Settings, get_settings
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
+from coc_runner.infrastructure.keeper_review_workcopy_repository import SqlAlchemyKeeperReviewWorkCopyRepository
 from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
 from coc_runner.infrastructure.session_role_access_repository import (
     SqlAlchemySessionRoleAccessRepository,
@@ -127,6 +129,9 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         if not investigator_guest:
             app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
+        app.state.keeper_review_workcopy_service = KeeperReviewWorkCopyService(
+            app.state.session_service, SqlAlchemyKeeperReviewWorkCopyRepository(database.session_factory),
+        )
         app.state.experimental_autonomous_session_loop_store = {}
         app.state.investigator_rolls = InvestigatorRollService(
             secret=investigator_roll_secret(database.session_factory),

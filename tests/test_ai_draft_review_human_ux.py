@@ -86,9 +86,10 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert 'name="decision" value="edit">采用修改后文本</button>' in html
     assert 'name="decision" value="approve">原样批准</button>' in html
     assert 'name="decision" value="reject">退回草稿</button>' in html
-    assert "采纳为待确认文本 · 稍后实现" in html
-    assert "只保存为审查备注 · 稍后实现" in html
-    assert html.count('disabled aria-disabled="true"') >= 2
+    assert 'name="decision" value="save-copy" formnovalidate>保存私人审稿副本</button>' in html
+    assert "采纳为待确认文本 · 稍后实现" not in html
+    assert "只保存为审查备注 · 稍后实现" not in html
+    assert "载入已保存的私人审稿" not in html
     assert "审查后下一步" in html
     assert "确认文本后，再决定是否公开线索、推进场景或记录为回顾。" in html
     assert "高级 / Debug / Provenance" in html

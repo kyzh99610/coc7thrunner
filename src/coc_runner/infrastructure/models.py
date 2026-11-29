@@ -47,6 +47,15 @@ class ScenarioWorkCopyRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class KeeperReviewWorkCopyRecord(Base):
+    __tablename__ = 'keeper_review_workcopies'
+
+    session_id: Mapped[str] = mapped_column(String(80), ForeignKey('sessions.session_id', ondelete='CASCADE'), primary_key=True)
+    draft_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class InvestigatorRollKeyRecord(Base):
     __tablename__ = "investigator_roll_keys"
 

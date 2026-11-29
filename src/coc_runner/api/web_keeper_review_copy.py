@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 
+from coc_runner.domain.keeper_review_workcopy import SavedKeeperReviewWorkCopy
+
 
 @dataclass(frozen=True, slots=True)
 class KeeperReviewWorkingCopy:
@@ -12,6 +14,28 @@ class KeeperReviewWorkingCopy:
     final_text: str
     editor_notes: str
     offline_refresh: bool = False
+
+
+def render_saved_review_workcopy(copy: SavedKeeperReviewWorkCopy | None) -> str:
+    stored = ''
+    if copy is not None and copy.text is not None:
+        stored = f'''
+          <p class="helper">有已保存的私人审稿副本。载入后请重新核对规则回执与接收者。</p>
+          <textarea hidden data-saved-review-text>{escape(copy.text.final_text)}</textarea>
+          <textarea hidden data-saved-review-notes>{escape(copy.text.editor_notes)}</textarea>
+          <button class="button-button secondary" type="button" data-saved-review-load>载入已保存的私人审稿</button>
+          <button class="button-button ghost" type="submit" name="decision" value="discard-copy" formnovalidate>清除已保存副本</button>
+        '''
+    revision = copy.revision if copy is not None else 0
+    return f'''
+        <aside class="list-card">
+          <strong>私人审稿副本</strong>
+          <p class="helper">只在本团内保存主持文字，可以重开后继续；不裁定、不发布，也不保留审核勾选。</p>
+          <input type="hidden" name="review_workcopy_revision" value="{revision}" />
+          <button class="button-button secondary" type="submit" name="decision" value="save-copy" formnovalidate>保存私人审稿副本</button>
+          {stored}
+        </aside>
+    '''
 
 
 def render_keeper_review_working_copy(
@@ -82,6 +106,17 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
       }
     });
     const reset = form.querySelector('[data-review-reset]');
+    form.querySelector('[data-saved-review-load]')?.addEventListener('click', () => {
+      if (dirty(form)) {
+        status(form, '本页已有未提交的改动。请先保存或明确放弃本页改动，再载入。');
+        return;
+      }
+      field(form, 'final_text').value = form.querySelector('[data-saved-review-text]').value;
+      field(form, 'editor_notes').value = form.querySelector('[data-saved-review-notes]').value;
+      clearConfirmation(form);
+      status(form, '已载入私人副本。未批准任何文字；请重新核对。');
+      field(form, 'final_text').focus();
+    });
     reset?.addEventListener('click', () => {
       for (const name of ['final_text', 'editor_notes']) {
         const input = field(form, name);
@@ -113,8 +148,13 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
     if (event.defaultPrevented) return;
     const target = event.target;
     const reviewing = forms.includes(target);
-    const refreshing = reviewing && event.submitter?.name === 'decision' && event.submitter.value === 'refresh-copy';
-    if (reviewing && !refreshing) {
+    const decision = reviewing && event.submitter?.name === 'decision' ? event.submitter.value : '';
+    if (decision === 'discard-copy' && dirty(target)) {
+      block(event);
+      status(target, '请先放弃本页编辑，再清除已保存副本。');
+      return;
+    }
+    if (reviewing && !['refresh-copy', 'save-copy', 'discard-copy'].includes(decision)) {
       const text = field(target, 'final_text');
       if (event.submitter?.value === 'approve' && text.value.trim() !== text.defaultValue.trim()) {
         block(event);

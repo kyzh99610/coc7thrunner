@@ -92,6 +92,7 @@ class Database:
             LocalAIConfigurationRecord,
             InvestigatorRollKeyRecord,
             InvestigatorWorkCopyRecord,
+            KeeperReviewWorkCopyRecord,
         )
 
         Base.metadata.create_all(
@@ -108,6 +109,7 @@ class Database:
                 LocalAIConfigurationRecord.__table__,
                 InvestigatorRollKeyRecord.__table__,
                 InvestigatorWorkCopyRecord.__table__,
+                KeeperReviewWorkCopyRecord.__table__,
             ],
         )
 

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
+from coc_runner.domain.keeper_review_workcopy import KeeperReviewCopyExpectation
 from coc_runner.domain.models import (
     ActorType,
     AuditActionType,
@@ -28,6 +29,7 @@ from coc_runner.domain.rollback import (
 )
 from coc_runner.domain.session_autosave import AutosaveSummary, StoredAutosave
 from coc_runner.infrastructure.models import (
+    KeeperReviewWorkCopyRecord,
     SessionCheckpointRecord,
     SessionRecord,
     SessionSnapshotRecord,
@@ -65,7 +67,10 @@ class SessionRepository(Protocol):
     def get_autosave(self, session_id: str, snapshot_id: str) -> StoredAutosave | None:
         ...
 
-    def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
+    def save(
+        self, session: SessionState, *, reason: str, expected_version: int,
+        review_copy: KeeperReviewCopyExpectation | None = None,
+    ) -> None:
         ...
 
     def rollback(self, session_id: str, *, target_version: int, event_text: str) -> SessionState:
@@ -257,7 +262,10 @@ class SqlAlchemySessionRepository:
         if evidence.unresolved:
             raise ConflictError("follow_up_lineage_unavailable")
 
-    def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
+    def save(
+        self, session: SessionState, *, reason: str, expected_version: int,
+        review_copy: KeeperReviewCopyExpectation | None = None,
+    ) -> None:
         if session.state_version != expected_version + 1:
             raise ValueError(
                 "session state_version must advance exactly once before repository save"
@@ -266,7 +274,7 @@ class SqlAlchemySessionRepository:
             with self.session_factory.begin() as db:
                 serialized = self._serialize_session(session)
                 now = datetime.now(timezone.utc)
-                result = db.execute(
+                statement = (
                     update(SessionRecord)
                     .where(
                         SessionRecord.session_id == session.session_id,
@@ -280,6 +288,14 @@ class SqlAlchemySessionRepository:
                         updated_at=now,
                     )
                 )
+                if review_copy is not None:
+                    # Check the independent editor revision in the same write that publishes the review.
+                    copy_revision = select(KeeperReviewWorkCopyRecord.revision).where(
+                        KeeperReviewWorkCopyRecord.session_id == session.session_id,
+                        KeeperReviewWorkCopyRecord.draft_id == review_copy.draft_id,
+                    ).scalar_subquery()
+                    statement = statement.where(func.coalesce(copy_revision, 0) == review_copy.revision)
+                result = db.execute(statement)
                 if result.rowcount != 1:
                     current_version = db.execute(
                         select(SessionRecord.current_version).where(
@@ -288,6 +304,8 @@ class SqlAlchemySessionRepository:
                     ).scalar_one_or_none()
                     if current_version is None:
                         raise LookupError(f"session {session.session_id} was not found")
+                    if review_copy is not None and current_version == expected_version:
+                        raise ConflictError('keeper_review_copy_changed')
                     raise ConflictError(
                         f"expected session version {expected_version}, found {current_version}"
                     )
