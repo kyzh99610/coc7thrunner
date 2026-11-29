@@ -11,6 +11,7 @@ class KeeperReviewWorkingCopy:
     draft_id: str
     final_text: str
     editor_notes: str
+    offline_refresh: bool = False
 
 
 def render_keeper_review_working_copy(
@@ -24,13 +25,16 @@ def render_keeper_review_working_copy(
         if available else
         "这条草稿已结束、失效或不在当前审稿区。文字仍可复制，但不能填回其他草稿或再次批准。"
     )
+    if available and copy.offline_refresh:
+        status = "已按当前桌面重建原声明的离线草稿。下方仍是你未提交的旧文字；请重新核对回执与接收人，再决定是否填回。"
+    restore_label = "填回原声明的新草稿" if copy.offline_refresh else "填回同一草稿的文字"
     restore = (
-        '<button type="button" class="button-button secondary" data-review-copy-restore>填回同一草稿的文字</button>'
+        f'<button type="button" class="button-button secondary" data-review-copy-restore>{restore_label}</button>'
         if available else ""
     )
     return f"""
     <section id="keeper-review-working-copy" class="surface" data-review-copy
-        data-draft-id="{escape(copy.draft_id, quote=True)}">
+        data-draft-id="{escape(copy.draft_id, quote=True)}" data-offline-refresh="{'true' if copy.offline_refresh else 'false'}">
       <h2>未提交的审稿文字已保留</h2>
       <p>{status}</p>
       <p class="helper">仅在本页保留，未写入历史或行为记忆；关闭或刷新页面会丢失这份副本。</p>
@@ -95,7 +99,9 @@ KEEPER_REVIEW_COPY_SCRIPT = r"""
     field(form, 'editor_notes').value = copy.querySelector('[data-review-copy-notes]').value;
     clearConfirmation(form);
     copy.dataset.restored = 'true';
-    copy.querySelector('[data-review-copy-status]').textContent = '已填回同一草稿；请核对最新桌面与正文，再选择采用修改后文本。没有提交。';
+    copy.querySelector('[data-review-copy-status]').textContent = copy.dataset.offlineRefresh === 'true'
+      ? '已填回原声明的新草稿；请重新核对回执、正文和接收人。没有提交。'
+      : '已填回同一草稿；请核对最新桌面与正文，再选择采用修改后文本。没有提交。';
     form.scrollIntoView({ block: 'center', behavior: 'smooth' });
     field(form, 'final_text').focus();
   });

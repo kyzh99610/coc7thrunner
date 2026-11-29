@@ -13895,6 +13895,18 @@ def _render_draft_cards(
                 context_version = provenance_version + draft_context_version_drift(context_session, provenance_version)
         ai_provenance_html = render_ai_provenance_compact(provenance, current_state_version=context_version)
         offline_draft = bool(isinstance(structured_action, dict) and structured_action.get('offline_turn_draft') is True)
+        offline_refresh = ''
+        draft_version = draft.get('created_at_version')
+        if (offline_draft and snapshot.get('status') == SessionStatus.ACTIVE.value
+                and type(draft_version) is int and current_state_version is not None
+                and current_state_version - draft_version > SessionService.MAX_REVIEW_VERSION_DRIFT):
+            context_session = context_session or SessionState.model_validate(snapshot)
+            if draft_context_version_drift(context_session, draft_version) > SessionService.MAX_REVIEW_VERSION_DRIFT:
+                offline_refresh = (
+                    '<p class="helper">旧离线草稿已过期。可以重建同一条声明的待审稿；不会发布正文或更改接收人。</p>'
+                    '<button class="button-button secondary" type="submit" name="decision" value="refresh-offline">'
+                    '保留文字，重建离线草稿</button>'
+                )
         cards.append(
             f"""
             <article class="list-card ai-draft-review-card">
@@ -13969,6 +13981,7 @@ def _render_draft_cards(
                   <button class="button-button secondary" type="submit" name="decision" value="approve">原样批准</button>
                   <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
                   <button class="button-button ghost" type="submit" name="decision" value="refresh-copy" formnovalidate>保留文字并核对新桌面</button>
+                  {offline_refresh}
                   <button class="button-button ghost" type="button" data-review-reset>放弃本页编辑，回到原草稿</button>
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
                 </div>
@@ -22062,6 +22075,8 @@ def _render_keeper_workspace_page(
         for draft in keeper_view.get("visible_draft_actions") or []
         if isinstance(draft, dict) and draft.get("review_status") == "pending"
     ]
+    if review_working_copy is not None and review_working_copy.offline_refresh:
+        pending_drafts.sort(key=lambda draft: draft.get('draft_id') != review_working_copy.draft_id)
     rollback_invalidation_history = [
         record
         for record in keeper_view.get("keeper_rollback_invalidation_history") or []
@@ -32046,6 +32061,26 @@ async def web_app_keeper_draft_review(
             draft = next((item for item in session.draft_actions if item.draft_id == draft_id), None)
             if draft is not None and form.get("decision") == "approve" and (final_text or "") != draft.draft_text.strip():
                 raise ValueError("正文已修改。原样批准不会采用改动；请使用采用修改后文本。审稿未执行。")
+        if form.get('decision') == 'refresh-offline':
+            if review_copy is None or not keep_copy or form.get('review_context_confirmed') != 'true':
+                raise ValueError('请在最新审稿页确认重建；未重建任何离线草稿。')
+            version = _parse_optional_state_version(form.get('expected_state_version'))
+            if version is None:
+                raise ValueError('审稿页面缺少版本，未重建任何离线草稿。')
+            regenerated = request.app.state.keeper_turn_draft_service.refresh_offline(
+                session_id, draft_id, operator_id=form.get('reviewer_id') or '', expected_state_version=version,
+            ).regenerated_draft
+            assert regenerated is not None
+            refreshed_copy = KeeperReviewWorkingCopy(
+                regenerated.draft_id, review_copy.final_text, review_copy.editor_notes, offline_refresh=True,
+            )
+            result = _render_app_keeper_from_service(
+                service=service, session_id=session_id, local_llm_service=local_llm_service,
+                notice='已重建待审离线草稿，未执行裁定或发布正文。', review_working_copy=refreshed_copy,
+            )
+            result.headers['Cache-Control'] = 'no-store'
+            result.headers['Referrer-Policy'] = 'same-origin'
+            return result
         response = service.review_draft_action(
             session_id,
             draft_id,

@@ -12,16 +12,20 @@ from coc_runner.application.keeper_turn_memory import (
     build_turn_clue_memory, build_turn_clue_reference_memory, build_turn_conversation_memory,
     build_turn_archived_clue_reference_memory,
 )
-from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
+from coc_runner.application.player_turn_resolution import (
+    PlayerTurnBatch, extract_source_player_action_ids, inspect_player_turn,
+)
 from coc_runner.application.push_check_workflow import has_open_push_check_workflow
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.source_check_workflow import require_source_checks_finished
 from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_label
+from coc_runner.domain.draft_review_context import draft_context_version_drift
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
-    ActionEffects, AuthoritativeAction, AuthoritativeActionSource, KPDraftRequest,
-    PlayerActionResponse, SessionState, SessionStatus, ViewerRole, VisibilityScope,
+    ActionEffects, ActorType, AuthoritativeAction, AuthoritativeActionSource, KPDraftRequest,
+    PlayerActionResponse, ReviewDecisionType, ReviewDraftRequest, ReviewDraftResponse, ReviewStatus,
+    SessionState, SessionStatus, ViewerRole, VisibilityScope,
 )
 from coc_runner.domain.secrets import (
     is_visible_to_viewer, project_current_scene_for_viewer,
@@ -47,7 +51,7 @@ class LocalTurnDraftUnavailable(ValueError):
 
 
 def _select_turn(
-    session: SessionState, request: _SelectedTurnDraftRequest,
+    session: SessionState, request: _SelectedTurnDraftRequest, *, replacing_draft_id: str | None = None,
 ) -> tuple[AuthoritativeAction, PlayerTurnBatch, VisibilityScope, list[str], list[str]]:
     if request.operator_id != session.keeper_id:
         raise PermissionError("只有本团主持人可以准备行动草稿。")
@@ -63,7 +67,13 @@ def _select_turn(
     source = next((action for action in batch.source_actions if action.action_id == request.source_player_action_id), None)
     if source is None:
         raise ConflictError("所选声明已处理或不属于当前待办。")
-    if source.action_id in batch.pending_draft_source_ids:
+    if source.action_id in batch.pending_draft_source_ids and (
+        replacing_draft_id is None or any(
+            draft.draft_id != replacing_draft_id and draft.review_status == ReviewStatus.PENDING
+            and source.action_id in extract_source_player_action_ids(draft.structured_action)
+            for draft in session.draft_actions
+        )
+    ):
         raise ConflictError("这条声明已有待审草稿，请先审查或退回。")
     require_source_checks_finished(session, [source.action_id])
     if has_open_push_check_workflow(session.authoritative_actions):
@@ -116,6 +126,17 @@ def _prepare_context(
 _ROLL_LABELS = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                 "regular_success": "普通成功", "success": "普通成功", "failure": "失败", "fumble": "大失败"}
 
+_OFFLINE_RATIONALE = (
+    "离线稿只整理所选声明和接收人共同可见的检定结果。请补写实际后果，或退回继续处理。"
+    "不会发放线索、恢复数值、移动人物或改变可见人。"
+)
+
+
+def _offline_payload(source_id: str) -> dict[str, Any]:
+    return {"type": "keeper_narration", "source_player_action_ids": [source_id],
+            "resolves_player_actions": True, "offline_turn_draft": True,
+            "keeper_review_required": True, "output_auto_approved": False}
+
 
 def _offline_narration(
     session: SessionState, source: AuthoritativeAction, batch: PlayerTurnBatch, audience: list[str],
@@ -165,13 +186,49 @@ class KeeperTurnDraftService:
             expected_state_version=request.expected_state_version,
             draft_text=_offline_narration(session, source, batch, audience), effects=ActionEffects(),
             visibility_scope=scope, visible_to=visible_to,
-            structured_action={"type": "keeper_narration", "source_player_action_ids": [source.action_id],
-                               "resolves_player_actions": True, "offline_turn_draft": True,
-                               "keeper_review_required": True, "output_auto_approved": False},
-            rationale_summary="离线稿只整理所选声明和接收人共同可见的检定结果。请补写实际后果，或退回继续处理。"
-                              "不会发放线索、恢复数值、移动人物或改变可见人。",
+            structured_action=_offline_payload(source.action_id), rationale_summary=_OFFLINE_RATIONALE,
             language_preference=session.language_preference,
         ))
+
+    def refresh_offline(
+        self, session_id: str, draft_id: str, *, operator_id: str, expected_state_version: int,
+    ) -> ReviewDraftResponse:
+        session = self.sessions.repository.get(session_id)
+        if session is None:
+            raise LookupError("没有找到该会话。")
+        if session.keeper_id != operator_id:
+            raise PermissionError("只有本团主持人可以重建离线草稿。")
+        if expected_state_version != session.state_version:
+            raise ConflictError("桌面已变化；请刷新核对后再重建。")
+        old = next((draft for draft in session.draft_actions if draft.draft_id == draft_id), None)
+        if (old is None or old.actor_type != ActorType.KEEPER or old.actor_id != session.keeper_id
+                or old.review_status != ReviewStatus.PENDING or old.invalidated_by_rollback_version is not None):
+            raise ConflictError("仅可重建本团仍待审的离线草稿。")
+        ids = extract_source_player_action_ids(old.structured_action)
+        if len(ids) != 1 or old.structured_action != _offline_payload(ids[0]) or old.effects != ActionEffects():
+            raise ConflictError("仅可重建单条声明的离线草稿，不能用此入口重建 AI 草稿或规则效果。")
+        if draft_context_version_drift(session, old.created_at_version) <= self.sessions.MAX_REVIEW_VERSION_DRIFT:
+            raise ConflictError("这份离线草稿仍可直接审查，不需要重建。")
+        source, batch, scope, visible_to, audience = _select_turn(session, _SelectedTurnDraftRequest(
+            operator_id=operator_id, expected_state_version=expected_state_version, source_player_action_id=ids[0],
+        ), replacing_draft_id=draft_id)
+        if old.visibility_scope != scope or set(old.visible_to) != set(visible_to):
+            raise ConflictError("原声明接收范围已变化；未重建草稿，请先核对范围。")
+        # Swap the pending draft in one version-checked write; neither draft is approved here.
+        regeneration = ReviewDraftRequest(
+            reviewer_id=operator_id, expected_state_version=expected_state_version,
+            decision=ReviewDecisionType.REGENERATE, regenerated_draft_text=_offline_narration(session, source, batch, audience),
+            regenerated_structured_action=_offline_payload(source.action_id), regenerated_effects=ActionEffects(),
+            editor_notes=_OFFLINE_RATIONALE,
+        )
+        try:
+            return self.sessions.review_draft_action(session_id, draft_id, regeneration)
+        except ValueError as exc:
+            # Another tab can finish the old draft before the review service rereads it.
+            latest = self.sessions.repository.get(session_id)
+            if latest is not None and latest.state_version != expected_state_version:
+                raise ConflictError('桌面已变化；未重建草稿，请核对最新桌面后再操作。') from exc
+            raise
 
     def prepare(
         self, session_id: str, request: KeeperTurnDraftRequest, llm: LocalLLMService,
