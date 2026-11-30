@@ -103,7 +103,8 @@ async def read_authoring_form(
                         "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"})
         allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile"))
     else:
-        allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed", "replacement_inventory_confirmed"})
+        allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed",
+                        "replacement_inventory_confirmed", "previous_browser_join_allowed"})
         allowed.update(f"{prefix}_{participant.actor_id}" for participant in follow_up_source.participants
                        if participant.kind == ParticipantKind.HUMAN for prefix in ("roster", "retirement_reason"))
         allowed.update(f"replacement_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile"))

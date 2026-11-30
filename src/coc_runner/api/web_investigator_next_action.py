@@ -48,7 +48,10 @@ def render_investigator_lifecycle_next_action(
     targets = [entry for entry in view.get("own_follow_up_sessions") or [] if entry.get("actor_id") == viewer_id]
     if status == "completed" and targets:
         title = "下一场已准备好"
-        description = "你的人物卡已由 Keeper 携带到下一场。向 Keeper 领取该场的角色加入码，再进入加入页；旧场权限不会自动转移。"
+        if any(entry.get("previous_browser_join_allowed") for entry in targets):
+            description = "你的人物卡已带到下一场。Keeper 允许留队角色在原浏览器确认接续；如换过加入码，请向 Keeper 领取新码。"
+        else:
+            description = "你的人物卡已由 Keeper 携带到下一场。向 Keeper 领取该场的角色加入码，再进入加入页；旧场权限不会自动转移。"
         links = [
             (f"前往第 {entry['sequence_number']} 场加入页", f"/app/sessions/{quote(str(entry['session_id']), safe='')}/join")
             for entry in targets

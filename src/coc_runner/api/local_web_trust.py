@@ -191,6 +191,22 @@ def session_role_from_request(
     return role if access.verify_code(session_id, role, code) else None
 
 
+def previous_session_role_for_join(
+    request: Request, access: SessionRoleAccessService, *, session_id: str, previous_session_id: str,
+) -> str | None:
+    if not getattr(request.state, "investigator_guest", False):
+        return session_role_from_request(request, access, previous_session_id)
+    namespace = getattr(request.state, "local_cookie_namespace", None)
+    suffix = f":lan-player:{session_id}"
+    if not isinstance(namespace, str) or not namespace.endswith(suffix):
+        return None
+    previous_namespace = f"{namespace.removesuffix(suffix)}:lan-player:{previous_session_id}"
+    key = session_role_cookie_name(previous_session_id, namespace=previous_namespace)
+    # Accept evidence of the prior role only here; never expand the gateway's route scope.
+    role, separator, code = request.cookies.get(key, "").rpartition(".")
+    return role if separator and role and access.verify_code(previous_session_id, role, code) else None
+
+
 def clear_session_role_cookie(
     response: Response,
     *,

@@ -1434,6 +1434,12 @@ class SessionService:
                         raise ConflictError("历史场次缺失，无法核对旧身份；请先恢复连续团来源存档。")
                     historical_actor_ids.update(p.actor_id for p in ancestor.participants)
             retained_ids = validate_follow_up_roster(source, request, historical_actor_ids=historical_actor_ids)
+            if request.previous_browser_join_allowed and not (
+                retained_ids and self._session_role_protected is not None
+                and self._session_role_protected(source.session_id)
+                and self._session_role_protected(deterministic_follow_up_session_id(source))
+            ):
+                raise ValueError("沿用原浏览器只适用于已启用角色隔离、且至少一位调查员留队的连续团。")
             retired_ids = {item.actor_id for item in request.retirements}
             blockers = collect_follow_up_session_blockers(source, retired_actor_ids=retired_ids)
             if blockers:
@@ -1506,6 +1512,7 @@ class SessionService:
                 current_time=current_time,
                 retired_actor_ids=[item.actor_id for item in request.retirements],
                 new_actor_ids=[item.actor_id for item in request.new_participants],
+                previous_browser_join_allowed=request.previous_browser_join_allowed,
             )
             campaign_world_memory = build_campaign_world_memory(
                 source,
@@ -1774,6 +1781,7 @@ class SessionService:
             and continuity.previous_session_id == source.session_id
             and continuity.previous_session_version == request.expected_state_version
             and continuity.confirmed_by_operator_id == request.operator_id
+            and continuity.previous_browser_join_allowed == request.previous_browser_join_allowed
             and roster_digest == roster_request_digest(request)
             and self._session_start_scenario_fingerprint(existing.scenario)
             == self._session_start_scenario_fingerprint(scenario)

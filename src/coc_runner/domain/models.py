@@ -4272,6 +4272,7 @@ class SessionContinuityRecord(BaseModel):
     carried_actor_ids: list[str] = Field(max_length=4)
     retired_actor_ids: list[str] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
     new_actor_ids: list[str] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
+    previous_browser_join_allowed: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     carryover_policy: str = Field(min_length=1, max_length=120)
     carried_fields: list[str] = Field(min_length=1, max_length=32)
     reset_fields: list[str] = Field(min_length=1, max_length=32)
@@ -4595,6 +4596,7 @@ class InvestigatorFollowUpEntry(BaseModel):
 
     session_id: str = Field(min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$")
     actor_id: str = Field(min_length=1, max_length=80)
+    previous_browser_join_allowed: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     sequence_number: int = Field(ge=2)
 
 
@@ -4740,6 +4742,7 @@ class KeeperFollowUpSessionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
     expected_state_version: int = Field(ge=1)
+    previous_browser_join_allowed: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     scenario: ScenarioScaffold
     carryover_confirmed: bool
     retirements: list[InvestigatorRetirementDecision] = Field(default_factory=list, max_length=4)

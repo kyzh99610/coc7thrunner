@@ -41,6 +41,13 @@ def render_follow_up_time_notice(session: SessionState) -> str:
             '保留未结算的恢复进度，不自动经过时间或恢复资源；场次之间的间隔需由 Keeper 在新场明确推进。</p>')
 
 
+def parse_previous_browser_join(form: dict[str, str]) -> bool:
+    choice = form.get("previous_browser_join_allowed", "")
+    if choice not in {"", "true"}:
+        raise ValueError("原浏览器接续选项无效，请刷新后重新核对。")
+    return choice == "true"
+
+
 def render_follow_up_roster(
     session: SessionState, *, imported_cards: list[dict[str, Any]],
     form_values: dict[str, str] | None = None,
@@ -97,7 +104,12 @@ def render_follow_up_roster(
             + '<p class="helper">这里只登记新角色的入团物品，不改动继续角色的现有物品，也不从退场角色复制装备或秘密。</p>'
             + '<label class="checkbox-row"><input type="checkbox" name="roster_change_confirmed" value="true" '
             + ('checked' if values.get('roster_change_confirmed') == 'true' else '') + ' />'
-            '仅在退场或加入新人时勾选：我已核对名单与人物卡，并明确确认本次队伍变更。</label></section>')
+            '仅在退场或加入新人时勾选：我已核对名单与人物卡，并明确确认本次队伍变更。</label>'
+            '<label class="checkbox-row"><input type="checkbox" name="previous_browser_join_allowed" value="true" '
+            + ('checked' if values.get('previous_browser_join_allowed') == 'true' else '') + ' />'
+            '允许留队调查员在原浏览器确认进入下一场，不必再领一遍加入码。</label>'
+            '<p class="helper">仅限仍已加入上一场的同一位调查员。替补或换浏览器仍用新加入码；'
+            '更换某席下一场的加入码会关闭该席的原浏览器接续。</p></section>')
 
 
 def parse_follow_up_roster(

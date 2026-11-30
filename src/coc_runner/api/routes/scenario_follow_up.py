@@ -16,7 +16,7 @@ from coc_runner.api.routes.scenario_authoring import (
     NO_STORE, append_editor_row, download_authored_scenario, draft_form_values, error_copy, parse_draft, read_authoring_form,
     read_imported_scenario, render_editor, shell,
 )
-from coc_runner.api.web_campaign_roster import parse_follow_up_roster
+from coc_runner.api.web_campaign_roster import parse_follow_up_roster, parse_previous_browser_join
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_continuity import deterministic_follow_up_session_id
 from coc_runner.application.session_service import SessionService
@@ -169,6 +169,7 @@ async def create_follow_up(
             operator_id=source.keeper_id, expected_state_version=int(version), scenario=scenario,
             carryover_confirmed=True, retirements=retirements, new_participants=newcomers,
             roster_change_confirmed=values.get("roster_change_confirmed") == "true",
+            previous_browser_join_allowed=parse_previous_browser_join(values),
         )
         access = request.app.state.session_role_access
         access.reserve(deterministic_follow_up_session_id(source))

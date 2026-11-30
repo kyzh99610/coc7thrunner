@@ -671,6 +671,7 @@ def build_continuity_record(
     current_time: datetime,
     retired_actor_ids: list[str] | None = None,
     new_actor_ids: list[str] | None = None,
+    previous_browser_join_allowed: bool = False,
 ) -> SessionContinuityRecord:
     resolution = source_session.scenario_resolution
     if resolution is None:
@@ -690,6 +691,7 @@ def build_continuity_record(
         carried_actor_ids=carried_actor_ids,
         retired_actor_ids=retired_actor_ids or [],
         new_actor_ids=new_actor_ids or [],
+        previous_browser_join_allowed=previous_browser_join_allowed,
         carryover_policy=FOLLOW_UP_CARRYOVER_POLICY,
         carried_fields=list(FOLLOW_UP_CARRIED_FIELDS),
         reset_fields=list(FOLLOW_UP_RESET_FIELDS),

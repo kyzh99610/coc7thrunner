@@ -90,6 +90,7 @@ def project_investigator_follow_up(
     return InvestigatorFollowUpEntry(
         session_id=child.session_id, actor_id=viewer_id,
         sequence_number=continuity.sequence_number,
+        previous_browser_join_allowed=continuity.previous_browser_join_allowed,
     )
 
 

@@ -99,8 +99,10 @@ from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
 from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
 from coc_runner.api.web_campaign_roster import (
-    parse_follow_up_roster, render_follow_up_roster, render_follow_up_time_notice, roster_validation_copy,
+    parse_follow_up_roster, parse_previous_browser_join, render_follow_up_roster, render_follow_up_time_notice,
+    roster_validation_copy,
 )
+from coc_runner.domain.secrets import project_investigator_follow_up
 from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
@@ -218,6 +220,7 @@ from coc_runner.api.dependencies import (
 )
 from coc_runner.api.json_file_upload import read_json_file_upload
 from coc_runner.api.local_web_trust import (
+    previous_session_role_for_join,
     session_role_from_request,
     has_local_keeper_access,
     set_session_role_cookie,
@@ -29806,6 +29809,7 @@ def _render_session_join_page(
     login_marker: str = "",
     left: bool = False,
     player_only: bool = False,
+    can_continue: bool = False,
 ) -> HTMLResponse:
     join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
     current_access = ""
@@ -29857,6 +29861,16 @@ def _render_session_join_page(
         </section>
         """
     )
+    if can_continue:
+        body += f"""
+          <section class="surface" id="continue-investigator-seat">
+            <h2>继续我原来的调查员</h2>
+            <p>Keeper 已允许接续。只加入这场的同一位调查员，不切换其他角色。</p>
+            <form method="post" action="{escape(join_href, quote=True)}">
+              <button class="button-button" name="intent" value="continue-previous" type="submit">进入我的下一场</button>
+            </form>
+          </section>
+        """
     response = render_web_app_shell(
         title="加入本地跑团",
         sidebar_html=render_investigator_directory_sidebar() if player_only else _render_sidebar(active_section="sessions"),
@@ -29868,11 +29882,38 @@ def _render_session_join_page(
     return response
 
 
+def _continuing_investigator_login(
+    session_id: str, request: Request, service: SessionService,
+) -> tuple[str, str] | None:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id):
+        return None
+    try:
+        child = service.repository.get(session_id)
+        continuity = child.continuity if child is not None else None
+        if child is None or child.session_id != session_id or continuity is None or not continuity.previous_browser_join_allowed:
+            return None
+        previous = continuity.previous_session_id
+        actor = previous_session_role_for_join(request, access, session_id=session_id, previous_session_id=previous)
+        if actor is None or actor == "keeper" or actor not in continuity.carried_actor_ids:
+            return None
+        source = service.repository.get(previous)
+        if (source is None or source.session_id != previous or session_id != deterministic_follow_up_session_id(source)
+                or project_investigator_follow_up(source, child, actor) is None):
+            return None
+        # Rotation must not let an older browser obtain the replacement credential.
+        issued_code = access.initial_code_for(session_id, actor)
+        return (actor, issued_code) if access.verify_code(session_id, actor, issued_code) else None
+    except (LookupError, StoredSessionUnreadable, ValueError):
+        return None
+
+
 @router.get("/sessions/{session_id}/join", response_class=HTMLResponse)
 def web_app_session_join(
     session_id: str,
     request: Request,
     left: str | None = None,
+    service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     access = request.app.state.session_role_access
     if not access.is_protected(session_id):
@@ -29881,7 +29922,8 @@ def web_app_session_join(
     player_only = getattr(request.state, "investigator_guest", False)
     marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
     return _render_session_join_page(session_id, current_role=None if player_only and role == "keeper" else role,
-                                     login_marker=marker, left=left == "1", player_only=player_only)
+                                     login_marker=marker, left=left == "1", player_only=player_only,
+                                     can_continue=_continuing_investigator_login(session_id, request, service) is not None)
 
 
 @router.post("/sessions/{session_id}/join", response_class=HTMLResponse)
@@ -29895,6 +29937,17 @@ async def web_app_session_join_submit(
     if not access.is_protected(session_id):
         return HTMLResponse("会话加入码不可用。", status_code=status.HTTP_404_NOT_FOUND)
     form = await _read_form_payload(request)
+    if form.get("intent") == "continue-previous":
+        login = (await run_in_threadpool(_continuing_investigator_login, session_id, request, service)
+                 if set(form) == {"intent"} else None)
+        if login is None:
+            return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
+        actor, issued_code = login
+        return set_session_role_cookie(
+            RedirectResponse(investigator_href(session_id, actor), status_code=303),
+            access=access, request=request, session_id=session_id, role=actor,
+            secure=request.url.scheme == "https", issued_code=issued_code,
+        )
     if form.get("intent") == "logout":
         role = session_role_from_request(request, access, session_id)
         marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
@@ -33036,6 +33089,7 @@ async def web_app_keeper_follow_up_session(
                 ),
                 retirements=retirements, new_participants=newcomers,
                 roster_change_confirmed=form.get("roster_change_confirmed") == "true",
+                previous_browser_join_allowed=parse_previous_browser_join(form),
             ),
         )
         if not access.is_protected(response.session_id):
