@@ -4,7 +4,9 @@ from collections import Counter, defaultdict
 from html import escape
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
+from coc_runner.domain.investigator_location import (
+    can_confirm_local_outcome_during_conflict, investigator_scene, present_investigators_at_scene,
+)
 from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
@@ -103,6 +105,11 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
             if outcome.requires_player_declaration and not disabled:
                 pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
+            if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):
+                pending_note += (
+                    "<p>另一地点的冲突仍在继续。此处只可向现场调查员确认本地结果，"
+                    "不推进战斗或追逐；跨组传达、同步 NPC 或整局结案需等冲突结束。</p>"
+                )
             reporter_note = (
                 f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"
                 f" · {'在结果发生地' if reporter_available else '不在结果发生地或无法回报'}</p>"

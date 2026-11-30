@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.chase import ChaseStatus
@@ -40,31 +40,43 @@ class SceneEventAudience(TypedDict):
     visible_to: list[str]
 
 
-def investigator_movement_blocker(
-    session: SessionState, *, actor_ids: tuple[str, ...], target_scene_id: str,
-) -> str | None:
-    """Separate groups can travel; entering/leaving an ongoing conflict needs its own workflow."""
-    selected = set(actor_ids)
-    conflict_groups: list[tuple[set[str], str]] = []
+class _SceneConflict(NamedTuple):
+    engaged: set[str]
+    observers: list[str] | None
+    movement_error: str
+
+
+def _active_conflicts(session: SessionState) -> list[_SceneConflict]:
+    groups: list[_SceneConflict] = []
     combat = session.combat_context
     if combat is not None and combat.status == CombatStatus.ACTIVE:
-        conflict_groups.append((
-            {*combat.participant_actor_ids, *(entry.actor_id for entry in combat.turn_order)},
+        groups.append(_SceneConflict(
+            {*combat.participant_actor_ids, *(entry.actor_id for entry in combat.turn_order), *combat.selected_npc_ids},
+            combat.observer_actor_ids,
             "keeper_scene_transition_combat_active",
         ))
     chase = session.chase_context
     if chase is not None and chase.status in {
         ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION,
     }:
-        conflict_groups.append((
+        groups.append(_SceneConflict(
             ({chase.quarry_id, *(pursuer.actor_id for pursuer in chase.pursuers)} - set(chase.withdrawn_actor_ids)),
+            chase.observer_actor_ids,
             "keeper_scene_transition_chase_active",
         ))
+    return groups
+
+
+def investigator_movement_blocker(
+    session: SessionState, *, actor_ids: tuple[str, ...], target_scene_id: str,
+) -> str | None:
+    """Separate groups can travel; entering/leaving an ongoing conflict needs its own workflow."""
+    selected = set(actor_ids)
     # Keeper focus is anchored while a conflict is open. Include roster locations too,
     # so an inconsistent/legacy split save cannot move a conflict participant indirectly.
     participant_ids = {person.actor_id for person in session.participants}
     npc_runtime = session.canonical_state.npc_runtime if session.canonical_state else {}
-    for engaged, code in conflict_groups:
+    for engaged, _, code in _active_conflicts(session):
         conflict_scenes = {session.current_scene.scene_id}
         conflict_scenes.update(investigator_scene(session, actor).scene_id
             for actor in engaged if actor in participant_ids)
@@ -77,6 +89,32 @@ def investigator_movement_blocker(
            for actor, state in session.character_states.items() if actor in selected):
         return "keeper_scene_transition_pending_damage"
     return None
+
+
+def can_confirm_local_outcome_during_conflict(session: SessionState, scene_id: str) -> bool:
+    """Require a recorded split and a consistent, anchored conflict roster."""
+    groups = _active_conflicts(session)
+    if not groups:
+        return False
+    focus_id = session.current_scene.scene_id
+    witnesses = tuple(present_investigators_at_scene(session, scene_id))
+    locations = session.investigator_scenes
+    if not witnesses or scene_id == focus_id or any(actor not in locations for actor in witnesses):
+        return False
+    if investigator_movement_blocker(session, actor_ids=witnesses, target_scene_id=scene_id):
+        return False
+
+    investigators = {participant.actor_id for participant in session.participants}
+    npc_runtime = session.canonical_state.npc_runtime if session.canonical_state else {}
+    for engaged, observers, _ in groups:
+        anchored = engaged & investigators
+        if not anchored or not observers or not anchored.issubset(observers):
+            return False
+        if any(actor not in locations or locations[actor].scene_id != focus_id for actor in anchored):
+            return False
+        if any(npc_runtime[actor].active_scene_id not in {None, focus_id} for actor in engaged & npc_runtime.keys()):
+            return False
+    return True
 
 
 def player_declaration_audience(

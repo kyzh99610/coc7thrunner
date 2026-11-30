@@ -43,6 +43,7 @@ from coc_runner.domain.player_declaration import (
 
 from coc_runner.domain.investigator_location import (
     SceneEventAudience,
+    can_confirm_local_outcome_during_conflict,
     clue_discovery_audience,
     investigator_scene, investigators_at_scene, npc_interaction_audience, plan_investigator_locations,
     present_investigators_at_scene,
@@ -21503,6 +21504,7 @@ class SessionService:
         report = request.beat_outcome_report
         if report is not None and (outcome is None or outcome.reporter_npc_id is None):
             raise ValueError("该结果未授权 NPC 异地回报；请按现场见证确认。")
+        recipients: set[str] = set()
         if outcome is not None:
             scene_id = outcome.scene_id
             if report is not None:
@@ -21525,6 +21527,19 @@ class SessionService:
             witnesses = set(present_investigators_at_scene(session, scene_id))
             if not witnesses:
                 raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
+            if request.visibility_scope == VisibilityScope.PUBLIC:
+                recipients = {participant.actor_id for participant in session.participants}
+            elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
+                recipients = set(request.recipient_actor_ids)
+            elif request.recipient_actor_id is not None:
+                recipients = {request.recipient_actor_id}
+            if (
+                blockers & {"active_combat", "active_chase"}
+                and report is None and request.npc_outcome is None
+                and recipients and recipients <= witnesses
+                and can_confirm_local_outcome_during_conflict(session, scene_id)
+            ):
+                blockers.difference_update({"active_combat", "active_chase"})
             if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
                 raise ValueError(
                     "异地回报只能关联接收地点在场调查员的声明。" if report is not None
@@ -21556,14 +21571,6 @@ class SessionService:
             raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
 
         if outcome is not None:
-            if request.visibility_scope == VisibilityScope.PUBLIC:
-                recipients = {participant.actor_id for participant in session.participants}
-            elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
-                recipients = set(request.recipient_actor_ids)
-            elif request.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
-                recipients = {request.recipient_actor_id}
-            else:
-                recipients = set()
             if report is not None and report.receiver_actor_id not in recipients:
                 raise ValueError("这段叙事必须交付给所选的回报接收者。")
             if recipients - witnesses:
@@ -23598,6 +23605,9 @@ class SessionService:
                 event_type=EventType.MANUAL_ACTION,
                 language=effective_language,
                 current_time=current_time,
+                outcome_only=_validated_beat_outcome and bool(
+                    {"active_combat", "active_chase"} & set(collect_scenario_resolution_runtime_blockers(session))
+                ),
             )
             session.state_version += 1
             session.updated_at = current_time
@@ -32602,6 +32612,7 @@ class SessionService:
         language: LanguagePreference,
         current_time: datetime,
         scene_reveal_audience: SceneEventAudience | None = None,
+        outcome_only: bool = False,
     ) -> SessionEvent:
         require_chase_task_roll_before_closure(session, authoritative_action)
         require_source_checks_finished(session, action_resolved_player_action_ids(authoritative_action))
@@ -32647,6 +32658,8 @@ class SessionService:
             session=session,
             authoritative_action=authoritative_action,
         )
+        if outcome_only and authoritative_action.effects != ActionEffects():
+            raise ConflictError("另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。")
 
         applied_effects: list[AppliedEffectRecord] = []
         for effect in authoritative_action.effects.scene_transitions:
@@ -32742,6 +32755,8 @@ class SessionService:
             language=language,
             scene_reveal_audience=scene_reveal_audience,
         )
+        if outcome_only and applied_effects:
+            raise ConflictError("另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。")
         self.canonical_state_service.apply_authoritative_action(
             session=session,
             authoritative_action=authoritative_action,
