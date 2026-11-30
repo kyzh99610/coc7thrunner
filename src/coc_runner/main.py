@@ -57,6 +57,9 @@ from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.application.scenario_workcopy_service import ScenarioWorkCopyService
 from coc_runner.infrastructure.scenario_workcopy_repository import SqlAlchemyScenarioWorkCopyRepository
 from coc_runner.config import Settings, get_settings
+from coc_runner.infrastructure.campaign_database_use import (
+    CampaignDatabaseUseError, campaign_database_use, managed_campaign_database,
+)
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
 from coc_runner.infrastructure.keeper_review_workcopy_repository import SqlAlchemyKeeperReviewWorkCopyRepository
@@ -149,8 +152,29 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         app.state.settings = runtime_settings
         yield
 
+    @asynccontextmanager
+    async def campaign_lifespan(app: FastAPI):
+        campaign_db = managed_campaign_database(runtime_settings.db_url)
+        if campaign_db is None:
+            async with lifespan(app):
+                yield
+            return
+        try:
+            with campaign_database_use(campaign_db):
+                try:
+                    async with lifespan(app):
+                        yield
+                finally:
+                    database.engine.dispose()
+        except CampaignDatabaseUseError as exc:
+            message = (
+                "本地团正在恢复，请等启动器完成后再试。" if str(exc) == "campaign_in_use"
+                else "无法安全核对本地团存档的占用状态，未启动跑团服务。"
+            )
+            raise ValueError(message) from exc
+
     docs = {"openapi_url": None, "docs_url": None, "redoc_url": None} if investigator_guest else {}
-    app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan, **docs)
+    app = FastAPI(title=runtime_settings.app_name, lifespan=campaign_lifespan, **docs)
     namespace = workspace_cookie_namespace(runtime_settings.db_url)
     app.state.local_cookie_namespace = (
         f"{namespace}:lan-player:{investigator_guest.session_id}" if investigator_guest else namespace

@@ -241,7 +241,8 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     assert 'command=lambda: _backup_campaign()' in source
     assert 'command=lambda: _export_campaign()' in source
     assert 'command=lambda: _restore_campaign()' in source
-    assert 'selected_path = import_campaign_bundle(' in source
+    assert 'with prepare_campaign_restore(manager.project_root, Path(selected)) as preview:' in source
+    assert "default=messagebox.NO" in source.split("def _restore_campaign()", 1)[1].split("def _stop_service()", 1)[0]
     assert 'if manager.poll().status != "not_running":' in source
     assert "manager.start()" not in source.split(
         "def run_launcher_window", maxsplit=1

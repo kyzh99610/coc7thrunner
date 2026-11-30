@@ -24,10 +24,10 @@ from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.infrastructure.database import require_independent_sqlite_file, sqlite_database_file
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError,
+    CampaignRestorePreview,
     create_campaign_backup,
     export_campaign_bundle,
-    import_campaign_bundle,
-    restore_campaign_backup,
+    prepare_campaign_restore,
 )
 
 
@@ -758,6 +758,24 @@ def collect_environment_snapshot(
     snapshot.local_llm_model = str(app_info.get("local_llm_model") or "")
     snapshot.dice_backend_mode = str(app_info.get("dice_backend_mode") or "")
     return snapshot
+
+
+def _campaign_restore_confirmation_text(preview: CampaignRestorePreview) -> str:
+    if not preview.current_exists:
+        current = "这台电脑还没有本地团存档。"
+    elif preview.current_session_count is None:
+        current = "当前存档无法完整读取；恢复前会先原样保留副本。"
+    else:
+        current = f"当前存档有 {preview.current_session_count} 个会话；恢复前会先备份。"
+    file_name = " ".join(preview.source_name.split())[:120]
+    recent = "、".join(preview.recent_scenario_titles) or "无"
+    return (
+        f"已校验：{file_name}\n"
+        f"恢复后将有 {preview.session_count} 个会话。最近记录：{recent}\n"
+        f"{current}\n"
+        "同一团在本机已经换过的角色凭证不会因恢复旧进度而重新启用。\n\n"
+        "确定用这份备份恢复吗？"
+    )
 
 
 def probe_healthz(health_url: str, *, timeout_seconds: float = HEALTHCHECK_TIMEOUT_SECONDS) -> bool:
@@ -2061,6 +2079,11 @@ def run_launcher_window(
         "backup_verification_failed": "备份文件与校验信息不一致，操作已取消。",
         "backup_changed_during_copy": "复制期间存档发生变化，请停止服务后重试。",
         "campaign_changed_during_copy": "保存旧存档期间文件发生变化，恢复已取消。",
+        "campaign_changed_after_preview": "当前存档在核对后发生变化，未替换。请重新核对备份。",
+        "backup_changed_after_preview": "选中的备份在核对后发生变化，未替换当前存档。请重新选择。",
+        "restore_preview_expired": "这次恢复核对已结束。请重新选择备份。",
+        "campaign_in_use": "本地团仍在运行。请先关闭其他启动器的跑团服务和局域网玩家入口，再重新核对备份。",
+        "unsafe_campaign_use_file": "无法安全核对存档是否仍被使用。未替换当前存档。",
         "pending_sqlite_journal": "发现未处理的 SQLite 日志文件，请勿强行恢复。",
         "incompatible_schema": "备份与当前存档结构不兼容，恢复已取消。",
         "backup_failed": "备份未完成，请检查本地磁盘与文件权限。",
@@ -2134,21 +2157,20 @@ def run_launcher_window(
         )
         if not selected:
             return
-        if not messagebox.askyesno(
-            "确认恢复本地团",
-            "恢复会替换当前本地团存档；原存档会先保留在备份目录。\n"
-            "同一团在本机已经换过的角色凭证不会因恢复旧进度而重新启用。\n"
-            f"选择的文件：{Path(selected).name}\n\n确定继续吗？",
-            parent=root,
-        ):
-            return
         try:
-            selected_path = Path(selected)
-            if selected_path.suffix.lower() == ".cocsave":
-                selected_path = import_campaign_bundle(
-                    manager.project_root, selected_path
-                ).path
-            restored = restore_campaign_backup(manager.project_root, selected_path)
+            with prepare_campaign_restore(manager.project_root, Path(selected)) as preview:
+                if not messagebox.askyesno(
+                    "核对并恢复本地团",
+                    _campaign_restore_confirmation_text(preview),
+                    default=messagebox.NO,
+                    parent=root,
+                ):
+                    return
+                if ((player_process is not None and player_process.poll() is None)
+                        or manager.poll().status != "not_running"):
+                    messagebox.showwarning("服务仍在运行", "请停止本地服务和玩家入口后重新核对备份。", parent=root)
+                    return
+                restored = preview.restore()
         except CampaignArchiveError as exc:
             _show_archive_error(exc)
             return

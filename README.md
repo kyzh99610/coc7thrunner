@@ -298,10 +298,12 @@ invalid or incompatible backups are refused instead of being applied.
 主持人从旧链接打开坏档时，也能直接选择「查看历史并安全恢复」；预览不会保存，确认后只创建独立副本。
 从续案恢复的副本会保留当时的已知事实和人物状态，不会成为原前案的第二条续案。调查员需要新的角色加入码；
 若本页正在填写行动，发现坏档后会停止同步和提交，原文字暂留在当前标签页。
-For moving to another installation, **导出单文件备份** creates one local
-.cocsave file. **从备份恢复** can select that file from any local folder;
-the launcher verifies and imports it into its own backup directory before
-offering the same guarded restore. It never overwrites an existing export file.
+换电脑时，可用 **导出单文件备份** 保存一份 `.cocsave`。点击 **从备份恢复** 选择文件后，
+启动器先校验并显示将恢复的会话数和最近的剧本名，再请 Keeper 确认替换。
+取消不会留下解包副本；确认时若原存档或所选备份已经变化，需要重新核对。
+导出不会覆盖已有文件，请继续妥善保存所选备份。
+同一存档仍被新版本主持服务或玩家入口使用时，启动器会拒绝恢复，即使它们运行在另一个端口。
+恢复前也请关闭使用该存档的旧版程序或外部 SQLite 工具。
 大型存档会自动导出为无损压缩的 `.cocsave`；请用支持压缩备份的新版本恢复。
 导入会先核对文件大小、磁盘空间和完整性，再允许替换原存档。超出便携包上限的存档仍可用“备份本地团”备份。
 

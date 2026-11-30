@@ -8,13 +8,17 @@ import sqlite3
 import struct
 import zipfile
 import zlib
-from contextlib import closing
-from dataclasses import dataclass
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO
+from tempfile import TemporaryDirectory
+from typing import BinaryIO, Callable, Iterator
 from uuid import uuid4
 
+from coc_runner.infrastructure.campaign_database_use import (
+    CampaignDatabaseUseError, campaign_database_use,
+)
 from coc_runner.infrastructure.database import require_independent_sqlite_file
 
 
@@ -50,6 +54,16 @@ class CampaignRestore:
 
 
 @dataclass(frozen=True, slots=True)
+class CampaignRestorePreview:
+    source_name: str
+    session_count: int
+    recent_scenario_titles: tuple[str, ...]
+    current_exists: bool
+    current_session_count: int | None
+    restore: Callable[[], CampaignRestore] = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class _DatabaseCheck:
     schema_signature: str
     session_count: int
@@ -59,6 +73,13 @@ class _DatabaseCheck:
     local_ai_table_sql: str | None = None
     character_tables: tuple[tuple[str, str], ...] = ()
     review_workcopy_table_sql: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RestoreTarget:
+    sha256: str | None
+    check: _DatabaseCheck | None
+    playable: bool
 
 
 def _require_independent_archive_file(path: Path, *, error: str) -> None:
@@ -227,7 +248,7 @@ def create_campaign_backup(project_root: Path) -> CampaignBackup:
             backup_path.unlink()
 
 
-def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _DatabaseCheck]:
+def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _DatabaseCheck, str]:
     _, backups_dir = _campaign_paths(project_root)
     backup_path = selected_path.resolve()
     if (
@@ -246,12 +267,13 @@ def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _Da
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict):
             raise CampaignArchiveError("invalid_manifest")
+        actual_sha = _sha256(backup_path)
         if (
             manifest.get("format") != ARCHIVE_FORMAT
             or manifest.get("file_name") != backup_path.name
             or manifest.get("valid_sqlite") is not True
             or manifest.get("size_bytes") != backup_path.stat().st_size
-            or manifest.get("sha256") != _sha256(backup_path)
+            or manifest.get("sha256") != actual_sha
         ):
             raise CampaignArchiveError("backup_verification_failed")
         check = _check_database(backup_path)
@@ -260,7 +282,7 @@ def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _Da
             or manifest.get("session_count") != check.session_count
         ):
             raise CampaignArchiveError("backup_verification_failed")
-        return backup_path, check
+        return backup_path, check, actual_sha
     except (OSError, json.JSONDecodeError) as exc:
         raise CampaignArchiveError("invalid_manifest") from exc
 
@@ -272,14 +294,14 @@ def list_campaign_backups(project_root: Path) -> list[CampaignBackup]:
     backups: list[CampaignBackup] = []
     for path in sorted(backups_dir.glob("campaigns-*.sqlite"), reverse=True):
         try:
-            verified_path, check = _verified_backup(project_root, path)
+            verified_path, check, verified_sha = _verified_backup(project_root, path)
             _validate_saved_sessions(verified_path)
         except CampaignArchiveError:
             continue
         backups.append(
             CampaignBackup(
                 path=verified_path,
-                sha256=_sha256(verified_path),
+                sha256=verified_sha,
                 size_bytes=verified_path.stat().st_size,
                 session_count=check.session_count,
             )
@@ -287,12 +309,23 @@ def list_campaign_backups(project_root: Path) -> list[CampaignBackup]:
     return backups
 
 
-def restore_campaign_backup(project_root: Path, selected_path: Path) -> CampaignRestore:
-    campaign_db, backups_dir = _campaign_paths(project_root)
-    backup_path, backup_check = _verified_backup(project_root, selected_path)
+def _require_settled_campaign_db(campaign_db: Path) -> None:
     for suffix in ("-wal", "-shm", "-journal"):
         if Path(f"{campaign_db}{suffix}").exists():
             raise CampaignArchiveError("pending_sqlite_journal")
+
+
+@contextmanager
+def _exclusive_campaign_restore(campaign_db: Path) -> Iterator[None]:
+    try:
+        with campaign_database_use(campaign_db, exclusive=True):
+            yield
+    except CampaignDatabaseUseError as exc:
+        raise CampaignArchiveError(str(exc)) from exc
+
+
+def _inspect_restore_target(campaign_db: Path, backup_check: _DatabaseCheck) -> _RestoreTarget:
+    _require_settled_campaign_db(campaign_db)
     current_check: _DatabaseCheck | None = None
     current_playable = False
     current_sha: str | None = None
@@ -312,29 +345,67 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
                 current_playable = True
             except CampaignArchiveError:
                 pass
+    return _RestoreTarget(current_sha, current_check, current_playable)
+
+
+def _require_matching_restore_target(campaign_db: Path, target: _RestoreTarget) -> None:
+    _require_independent_archive_file(campaign_db, error="unsafe_campaign_path")
+    _require_settled_campaign_db(campaign_db)
+    sha = _sha256(campaign_db) if campaign_db.exists() else None
+    if sha != target.sha256:
+        raise CampaignArchiveError("campaign_changed_after_preview")
+
+
+def restore_campaign_backup(project_root: Path, selected_path: Path) -> CampaignRestore:
+    campaign_db, backups_dir = _campaign_paths(project_root)
+    backup_path, backup_check, _ = _verified_backup(project_root, selected_path)
+    target = _inspect_restore_target(campaign_db, backup_check)
+    return _restore_verified_database(campaign_db, backups_dir, backup_path, backup_check, target)
+
+
+def _restore_verified_database(
+    campaign_db: Path, backups_dir: Path, backup_path: Path, backup_check: _DatabaseCheck, target: _RestoreTarget,
+    *, expected_backup_sha256: str | None = None,
+) -> CampaignRestore:
+    with _exclusive_campaign_restore(campaign_db):
+        return _replace_verified_database(
+            campaign_db, backups_dir, backup_path, backup_check, target,
+            expected_backup_sha256=expected_backup_sha256,
+        )
+
+
+def _replace_verified_database(
+    campaign_db: Path, backups_dir: Path, backup_path: Path, backup_check: _DatabaseCheck, target: _RestoreTarget,
+    *, expected_backup_sha256: str | None,
+) -> CampaignRestore:
     stage_path = campaign_db.with_name(f".campaigns-restore-{uuid4().hex}.sqlite")
     previous_path: Path | None = None
     try:
+        _require_matching_restore_target(campaign_db, target)
         current_size = campaign_db.stat().st_size if campaign_db.exists() else 0
         _require_archive_space(campaign_db.parent, backup_path.stat().st_size + current_size)
         with closing(sqlite3.connect(f"{backup_path.as_uri()}?mode=ro", uri=True)) as source:
             with closing(sqlite3.connect(stage_path)) as destination:
                 source.backup(destination)
+        if expected_backup_sha256 is not None and _sha256(backup_path) != expected_backup_sha256:
+            raise CampaignArchiveError("backup_changed_after_preview")
         if _check_database(stage_path) != backup_check:
             raise CampaignArchiveError("backup_changed_during_copy")
         _validate_saved_sessions(stage_path)
-        if current_check:
-            _preserve_current_role_revocations(campaign_db, stage_path, current_check, backup_check)
+        if target.check:
+            _preserve_current_role_revocations(campaign_db, stage_path, target.check, backup_check)
         restored_check = _check_database(stage_path)
+        _require_matching_restore_target(campaign_db, target)
         if campaign_db.exists():
+            backups_dir.mkdir(parents=True, exist_ok=True)
             previous_path = backups_dir / _archive_name(
-                "campaigns" if current_playable else "quarantine"
+                "campaigns" if target.playable else "quarantine"
             )
-            before_sha = current_sha
             shutil.copyfile(campaign_db, previous_path)
-            if before_sha != _sha256(campaign_db) or before_sha != _sha256(previous_path):
+            if target.sha256 != _sha256(previous_path):
                 raise CampaignArchiveError("campaign_changed_during_copy")
-            _write_manifest(previous_path, current_check if current_playable else None)
+            _write_manifest(previous_path, target.check if target.playable else None)
+            _require_matching_restore_target(campaign_db, target)
         os.replace(stage_path, campaign_db)
         if _check_database(campaign_db) != restored_check:
             raise CampaignArchiveError("restored_database_invalid")
@@ -343,6 +414,79 @@ def restore_campaign_backup(project_root: Path, selected_path: Path) -> Campaign
         raise CampaignArchiveError("restore_failed") from exc
     finally:
         stage_path.unlink(missing_ok=True)
+
+
+def _recent_scenario_titles(path: Path) -> tuple[str, ...]:
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        titles = db.execute(
+            "SELECT json_extract(session_json, '$.scenario.title') FROM sessions "
+            "ORDER BY json_extract(session_json, '$.updated_at') DESC, session_id DESC LIMIT 3"
+        ).fetchall()
+    return tuple(" ".join(value.split())[:50] for (value,) in titles if isinstance(value, str) and value.strip())
+
+
+@contextmanager
+def prepare_campaign_restore(project_root: Path, selected_path: Path) -> Iterator[CampaignRestorePreview]:
+    """Preview a validated backup and bind its confirmation to the observed bytes."""
+    campaign_db, backups_dir = _campaign_paths(project_root)
+    with _exclusive_campaign_restore(campaign_db):
+        _require_settled_campaign_db(campaign_db)
+    portable = selected_path.suffix.lower() == ".cocsave"
+    with ExitStack() as cleanup:
+        try:
+            if selected_path.is_symlink() or not selected_path.is_file():
+                raise CampaignArchiveError("invalid_bundle" if portable else "unsafe_backup_path")
+            if portable:
+                if selected_path.stat().st_size > MAX_BUNDLE_CONTAINER_BYTES:
+                    raise CampaignArchiveError("bundle_too_large")
+                source_path = selected_path.resolve()
+                source_sha = _sha256(source_path)
+                campaign_db.parent.mkdir(parents=True, exist_ok=True)
+                temp_dir = cleanup.enter_context(TemporaryDirectory(prefix=".restore-preview-", dir=campaign_db.parent))
+                backup_path = Path(temp_dir) / "verified.sqlite"
+                backup_check = _validated_bundle_database(source_path, backup_path)
+            else:
+                backup_path, backup_check, source_sha = _verified_backup(project_root, selected_path)
+                source_path = backup_path
+                _validate_saved_sessions(backup_path)
+            backup_sha = _sha256(backup_path) if portable else source_sha
+            titles = _recent_scenario_titles(backup_path)
+            if _sha256(source_path) != source_sha:
+                raise CampaignArchiveError("backup_changed_after_preview")
+            with _exclusive_campaign_restore(campaign_db):
+                target = _inspect_restore_target(campaign_db, backup_check)
+                _require_matching_restore_target(campaign_db, target)
+        except (OSError, sqlite3.DatabaseError) as exc:
+            raise CampaignArchiveError("restore_failed") from exc
+
+        active = True
+
+        def restore() -> CampaignRestore:
+            nonlocal active
+            if not active:
+                raise CampaignArchiveError("restore_preview_expired")
+            active = False
+            if _campaign_paths(project_root) != (campaign_db, backups_dir):
+                raise CampaignArchiveError("unsafe_campaign_path")
+            try:
+                if (selected_path.is_symlink() or selected_path.resolve() != source_path
+                        or _sha256(source_path) != source_sha or _sha256(backup_path) != backup_sha):
+                    raise CampaignArchiveError("backup_changed_after_preview")
+            except OSError as exc:
+                raise CampaignArchiveError("backup_changed_after_preview") from exc
+            return _restore_verified_database(
+                campaign_db, backups_dir, backup_path, backup_check, target, expected_backup_sha256=backup_sha,
+            )
+
+        try:
+            yield CampaignRestorePreview(
+                source_name=selected_path.name, session_count=backup_check.session_count,
+                recent_scenario_titles=titles, current_exists=target.sha256 is not None,
+                current_session_count=target.check.session_count if target.check and target.playable else None,
+                restore=restore,
+            )
+        finally:
+            active = False
 
 
 def _credential_table_sql() -> str:
@@ -558,16 +702,7 @@ def _read_bundle_db(stream: BinaryIO, path: Path) -> dict[str, object]:
     return manifest
 
 
-def import_campaign_bundle(project_root: Path, bundle_path: Path) -> CampaignBackup:
-    if (
-        bundle_path.suffix.lower() != ".cocsave"
-        or not bundle_path.is_file()
-        or bundle_path.is_symlink()
-    ):
-        raise CampaignArchiveError("invalid_bundle")
-    _, backups_dir = _campaign_paths(project_root)
-    imported_path = backups_dir / _archive_name("campaigns")
-    temporary_path = backups_dir / f".{imported_path.name}.tmp"
+def _validated_bundle_database(bundle_path: Path, temporary_path: Path) -> _DatabaseCheck:
     try:
         with bundle_path.open("rb") as stream:
             manifest = _read_bundle_db(stream, temporary_path)
@@ -578,10 +713,21 @@ def import_campaign_bundle(project_root: Path, bundle_path: Path) -> CampaignBac
         ):
             raise CampaignArchiveError("backup_verification_failed")
         _validate_saved_sessions(temporary_path)
-        os.replace(temporary_path, imported_path)
-        return _write_manifest(imported_path, check)
+        return check
     except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeError, NotImplementedError) as exc:
         raise CampaignArchiveError("invalid_bundle") from exc
+
+
+def import_campaign_bundle(project_root: Path, bundle_path: Path) -> CampaignBackup:
+    if bundle_path.suffix.lower() != ".cocsave" or not bundle_path.is_file() or bundle_path.is_symlink():
+        raise CampaignArchiveError("invalid_bundle")
+    _, backups_dir = _campaign_paths(project_root)
+    imported_path = backups_dir / _archive_name("campaigns")
+    temporary_path = backups_dir / f".{imported_path.name}.tmp"
+    try:
+        check = _validated_bundle_database(bundle_path, temporary_path)
+        os.replace(temporary_path, imported_path)
+        return _write_manifest(imported_path, check)
     except OSError as exc:
         raise CampaignArchiveError("import_failed") from exc
     finally:
