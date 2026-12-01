@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from html import escape
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -66,6 +67,7 @@ def render_case_memory_cards(
     include_source_recap_link: bool, full_text: bool = False,
     query: str = "",
     action_workspace: str | None = None,
+    personal_source_recap: Callable[[str], str | None] | None = None,
 ) -> str:
     cards = []
     for memory in reversed(history[-limit:]):
@@ -102,6 +104,12 @@ def render_case_memory_cards(
             f'<a class="button-link ghost" href="/app/sessions/{quote(source_id, safe="")}/recap">查看该场公开回顾</a>'
             if source_id and include_source_recap_link else ""
         )
+        personal_href = personal_source_recap(source_id) if source_id and personal_source_recap is not None else None
+        if personal_href is not None:
+            source_link += (
+                f'<a class="button-link ghost" href="{escape(personal_href, quote=True)}" '
+                'target="_blank" rel="noopener noreferrer">在新标签页查看该场我的回顾</a>'
+            )
         outcome = OUTCOME_LABELS.get(str(memory.get("outcome")), "Keeper 已收束")
         cards.append(f"""
           <article class="list-card case-memory-card">
@@ -141,6 +149,7 @@ def render_case_history_archive(
     history: list[dict[str, Any]], *, base_href: str, query: str, page: int,
     actor_options: list[tuple[str, str]] | None = None, selected_actor_id: str | None = None,
     action_workspace: str | None = None,
+    personal_source_recap: Callable[[str], str | None] | None = None,
 ) -> str:
     query = " ".join(query.split())
     matches = [memory for memory in history if not query or query.casefold() in _searchable_case_text(memory)]
@@ -152,7 +161,7 @@ def render_case_history_archive(
     # Stored history and the shared card renderer both use chronological input.
     cards = render_case_memory_cards(list(reversed(items)), limit=CASE_HISTORY_PAGE_SIZE,
                                      include_source_recap_link=False, full_text=True, query=query,
-                                     action_workspace=action_workspace)
+                                     action_workspace=action_workspace, personal_source_recap=personal_source_recap)
     params = {"actor_id": selected_actor_id} if selected_actor_id is not None else {}
     clear_href = base_href + ("?" + urlencode(params) if params else "")
     actor_selector = ""

@@ -32623,6 +32623,24 @@ def web_app_investigator_case_history(
     if picker:
         return JSONResponse({"session_id": session_id, "viewer_id": viewer_id,
                              **archived_clue_picker_page(history, q, page, reference_key=reference_key)}, headers=headers)
+
+    access = request.app.state.session_role_access
+
+    def personal_source_recap(source_id: str) -> str | None:
+        if source_id == session_id or re.fullmatch(r"session-[A-Za-z0-9._-]{1,72}", source_id) is None:
+            return None
+        try:
+            # This only shows a link for an existing role. The original recap
+            # independently validates whichever credential the click presents.
+            if session_role_from_request(request, access, source_id, migrate_legacy=False) == viewer_id:
+                return investigator_href(source_id, viewer_id) + "/recap"
+        except ValueError:
+            # An unreadable old credential must not hide the current archive.
+            return None
+        return None
+
+    can_link_original = bool(history and viewer_id != "keeper" and not getattr(request.state, "investigator_guest", False)
+                             and session_role_from_request(request, access, session_id) == viewer_id)
     return _history_archive_response(
         title=f"{own['display_name']} - 往期案件",
         sidebar=render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=view, active_section="case-history"),
@@ -32630,7 +32648,8 @@ def web_app_investigator_case_history(
                         summary="查阅你当时已经获知的线索和 Keeper 已确认的调查记录，不包含其他角色的私密发现。",
                         actions=[("继续我的调查", workspace, ""), ("本局回顾", workspace + "/recap", "ghost")])
              + render_case_history_archive(history, base_href=workspace + "/case-history", query=q, page=page,
-                                           action_workspace=workspace),
+                                           action_workspace=workspace,
+                                           personal_source_recap=personal_source_recap if can_link_original else None),
     )
 
 

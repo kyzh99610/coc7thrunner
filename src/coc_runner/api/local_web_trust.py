@@ -170,11 +170,14 @@ def session_role_from_request(
     request: Request,
     access: SessionRoleAccessService,
     session_id: str,
+    *,
+    migrate_legacy: bool = True,
 ) -> str | None:
     key = session_role_cookie_name_for_request(request, session_id)
     value = request.cookies.get(key)
     if (
-        value is None
+        migrate_legacy
+        and value is None
         and key != session_role_cookie_name(session_id)
         and request.method.upper() in _SAFE_METHODS
     ):
