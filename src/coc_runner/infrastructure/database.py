@@ -93,6 +93,7 @@ class Database:
             InvestigatorRollKeyRecord,
             InvestigatorWorkCopyRecord,
             KeeperReviewWorkCopyRecord,
+            InvestigatorActionWorkCopyRecord,
         )
 
         Base.metadata.create_all(
@@ -110,6 +111,7 @@ class Database:
                 InvestigatorRollKeyRecord.__table__,
                 InvestigatorWorkCopyRecord.__table__,
                 KeeperReviewWorkCopyRecord.__table__,
+                InvestigatorActionWorkCopyRecord.__table__,
             ],
         )
 

@@ -80,6 +80,10 @@ from coc_runner.api.web_investigator_live import (
 from coc_runner.api.web_investigator_action_submit import (
     INVESTIGATOR_ACTION_SUBMIT_SCRIPT, render_action_submit_feedback,
 )
+from coc_runner.api.web_investigator_action_workcopy import (
+    INVESTIGATOR_ACTION_WORKCOPY_SCRIPT, own_action_workcopy, read_action_workcopy_form, render_action_workcopy,
+)
+from coc_runner.domain.investigator_action_workcopy import MAX_ACTION_WORKCOPY_TEXT, InvestigatorActionWorkCopy
 from coc_runner.api.web_keeper_review_copy import (
     KEEPER_REVIEW_COPY_SCRIPT, KeeperReviewWorkingCopy, render_keeper_review_working_copy, render_saved_review_workcopy,
 )
@@ -26486,6 +26490,9 @@ def _render_investigator_workspace_page(
     action_draft_text: str | None = None,
     action_draft_private: bool = False,
     archived_clue_key: str | None = None,
+    private_action_workcopy: InvestigatorActionWorkCopy | None = None,
+    action_workcopy_notice: str | None = None,
+    attempted_action_workcopy: str | None = None,
     fragment_only: bool = False,
 ) -> HTMLResponse:
     participants = [
@@ -26934,6 +26941,11 @@ def _render_investigator_workspace_page(
     )
     if fragment_only:
         return HTMLResponse(body)
+    workcopy = render_action_workcopy(
+        private_action_workcopy, endpoint=investigator_href(session_id, viewer_id) + "/action-workcopy",
+        editable=session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value},
+        notice=action_workcopy_notice, attempted_text=attempted_action_workcopy,
+    ) if private_action_workcopy is not None and participant.get("kind") == ParticipantKind.HUMAN.value else ""
     return render_web_app_shell(
         title=f"{viewer_name} - 调查员工作区",
         sidebar_html=_render_sidebar(
@@ -26941,8 +26953,9 @@ def _render_investigator_workspace_page(
             session_snapshot=sidebar_snapshot,
             active_viewer_id=viewer_id,
         ),
-        body_html=render_investigator_live_controls(session_id, viewer_id) + body,
-        page_script=INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT + ARCHIVED_CLUE_PICKER_SCRIPT,
+        body_html=render_investigator_live_controls(session_id, viewer_id) + workcopy + body,
+        page_script=(INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT + ARCHIVED_CLUE_PICKER_SCRIPT
+                     + (INVESTIGATOR_ACTION_WORKCOPY_SCRIPT if workcopy else "")),
     )
 
 
@@ -29069,6 +29082,9 @@ def _render_app_investigator_from_service(
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "attack-declared",
     attendance_reporting_allowed: bool = False,
+    private_action_workcopy: InvestigatorActionWorkCopy | None = None,
+    action_workcopy_notice: str | None = None,
+    attempted_action_workcopy: str | None = None,
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -29119,6 +29135,9 @@ def _render_app_investigator_from_service(
         action_draft_text=action_draft_text,
         action_draft_private=action_draft_private,
         archived_clue_key=archived_clue_key,
+        private_action_workcopy=private_action_workcopy,
+        action_workcopy_notice=action_workcopy_notice,
+        attempted_action_workcopy=attempted_action_workcopy,
     )
     response.status_code = status_code
     return response
@@ -32284,9 +32303,12 @@ def web_app_investigator_workspace(
     demo_error: str | None = None,
     receipt_action_id: str | None = Query(default=None, max_length=96),
     receipt_event_id: str | None = Query(default=None, max_length=96),
+    action_workcopy: str | None = Query(default=None, max_length=12),
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
+    workcopy_owner = own_action_workcopy(request, session_id, viewer_id)
+    saved_copy = request.app.state.investigator_action_workcopy_service.get(workcopy_owner) if workcopy_owner else None
     response = _render_app_investigator_from_service(
         service=service,
         session_id=session_id,
@@ -32301,9 +32323,51 @@ def web_app_investigator_workspace(
         receipt_event_kind=demo_result if demo_result in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
         attendance_reporting_allowed=(session_role_from_request(request, request.app.state.session_role_access, session_id)
                                       == viewer_id),
+        private_action_workcopy=saved_copy,
+        action_workcopy_notice=(
+            {"saved": "已保存私人草稿，未提交行动。", "cleared": "已清除私人草稿，未修改跑团记录。"}
+            .get(action_workcopy or "")
+        ) if saved_copy is not None else None,
     )
     response.headers["Referrer-Policy"] = "same-origin"
     return response
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/action-workcopy", response_class=HTMLResponse)
+async def web_app_investigator_action_workcopy(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    owner = own_action_workcopy(request, session_id, viewer_id)
+    if owner is None:
+        return HTMLResponse("只有本案调查员本人可以保存私人行动草稿。", status_code=403)
+    copies = request.app.state.investigator_action_workcopy_service
+    text = None
+    try:
+        revision, text = await read_action_workcopy_form(request)
+        # The request body may have taken time to arrive; recheck the role before writing.
+        if own_action_workcopy(request, session_id, viewer_id) != owner:
+            raise PermissionError("角色加入已失效，没有保存私人草稿。")
+        copies.save(owner, expected_revision=revision, text=text)
+    except PermissionError:
+        return HTMLResponse("角色加入已失效，没有保存私人草稿。", status_code=403)
+    except (ConflictError, ValueError) as exc:
+        if own_action_workcopy(request, session_id, viewer_id) != owner:
+            return HTMLResponse("角色加入已失效，没有保存私人草稿。", status_code=403)
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id,
+            status_code=409 if isinstance(exc, ConflictError) else 400,
+            private_action_workcopy=copies.get(owner),
+            action_workcopy_notice=str(exc),
+            attempted_action_workcopy=text[:MAX_ACTION_WORKCOPY_TEXT] if text else None,
+        )
+    result = "cleared" if text is None else "saved"
+    return RedirectResponse(
+        investigator_href(session_id, viewer_id) + f"?action_workcopy={result}#investigator-private-action-workcopy",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
 
 
 @router.get("/sessions/{session_id}/keeper/investigators/{actor_id}/background", response_class=HTMLResponse)

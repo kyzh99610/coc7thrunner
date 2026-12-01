@@ -40,6 +40,7 @@ from coc_runner.application.dice_execution import (
     build_default_dice_style_subprocess_command,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
+from coc_runner.application.investigator_action_workcopy_service import InvestigatorActionWorkCopyService
 from coc_runner.application.investigator_rolls import InvestigatorRollService
 from coc_runner.application.investigator_workcopy_service import InvestigatorWorkCopyService
 from coc_runner.infrastructure.investigator_workcopy_repository import (
@@ -61,6 +62,7 @@ from coc_runner.infrastructure.campaign_database_use import (
     CampaignDatabaseUseError, campaign_database_use, managed_campaign_database,
 )
 from coc_runner.infrastructure.database import Database
+from coc_runner.infrastructure.investigator_action_workcopy_repository import SqlAlchemyInvestigatorActionWorkCopyRepository
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
 from coc_runner.infrastructure.keeper_review_workcopy_repository import SqlAlchemyKeeperReviewWorkCopyRepository
 from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
@@ -134,6 +136,9 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.keeper_review_workcopy_service = KeeperReviewWorkCopyService(
             app.state.session_service, SqlAlchemyKeeperReviewWorkCopyRepository(database.session_factory),
+        )
+        app.state.investigator_action_workcopy_service = InvestigatorActionWorkCopyService(
+            app.state.session_service, SqlAlchemyInvestigatorActionWorkCopyRepository(database.session_factory),
         )
         app.state.experimental_autonomous_session_loop_store = {}
         app.state.investigator_rolls = InvestigatorRollService(

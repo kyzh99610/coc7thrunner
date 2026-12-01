@@ -56,6 +56,16 @@ class KeeperReviewWorkCopyRecord(Base):
     content_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class InvestigatorActionWorkCopyRecord(Base):
+    __tablename__ = "investigator_action_workcopies"
+
+    session_id: Mapped[str] = mapped_column(String(80), ForeignKey("sessions.session_id", ondelete="CASCADE"), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    credential_fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class InvestigatorRollKeyRecord(Base):
     __tablename__ = "investigator_roll_keys"
 
