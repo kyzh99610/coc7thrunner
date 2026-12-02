@@ -36149,6 +36149,44 @@ async def web_app_keeper_confirm_travel_request(
         )
 
 
+def _render_group_travel_recheck(
+    service: SessionService, request: Request, session_id: str, reason: str, conflict: ConflictError,
+) -> HTMLResponse | None:
+    access = request.app.state.session_role_access
+    if session_role_from_request(request, access, session_id) != "keeper":
+        return None
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+    except StoredSessionUnreadable:
+        raise
+    except LookupError:
+        return None
+    if session_role_from_request(request, access, session_id) != "keeper":
+        return None
+    body = _page_head(
+        eyebrow="主持工作区",
+        title="重新核对抵达安排",
+        summary="刚才的确认没有移动任何人。请按最新请求重新勾选调查员和确认范围。",
+        actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper#keeper-split-movement", "ghost")],
+    ) + _detail_block(extract_error_detail(conflict), heading="抵达未确认") + (
+        '<section class="surface" id="keeper-travel-recheck">'
+        '<h2>刚才填写的抵达说明</h2>'
+        '<p>这段文字仅供 Keeper 核对，没有发给任何调查员。'
+        '不会自动填入新的决定；如要沿用，请先核对新的接收人和地点。</p>'
+        f'<label>原说明（只读）<textarea readonly rows="3">{escape(reason)}</textarea></label>'
+        '</section>'
+    ) + (render_keeper_travel_requests(session, _player_turn_status_payload(session))
+         or '<p>目前没有待确认的前往请求。</p>')
+    response = render_web_app_shell(
+        title="重新核对抵达安排",
+        sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=session.model_dump(mode="json")),
+        body_html=body,
+        status_code=status.HTTP_409_CONFLICT,
+    )
+    response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
+    return response
+
+
 @router.post("/sessions/{session_id}/keeper/travel-request/confirm-group", response_class=HTMLResponse)
 async def web_app_keeper_confirm_group_travel_request(
     session_id: str,
@@ -36158,17 +36196,28 @@ async def web_app_keeper_confirm_group_travel_request(
 ) -> Response:
     try:
         form = await read_group_travel_form(request)
-        allowed = {"operator_id", "expected_state_version", "reason", "group_travel_confirmed"}
+        allowed = {"operator_id", "expected_state_version", "reason", "group_travel_confirmed", "arrival_mode"}
         sources = _selected_player_turn_resolution_source_ids(form)
         if set(form) - allowed - {PLAYER_TURN_RESOLUTION_FIELD_PREFIX + item for item in sources}:
             raise ValueError("合并前往请求时不能另外指定调查员、目的地或其他变更。")
-        service.confirm_investigator_group_travel_request(session_id, KeeperGroupTravelConfirmationRequest(
+        arrival_mode = form.get("arrival_mode", "together")
+        if arrival_mode != "together" and arrival_mode != "regroup":
+            raise ValueError("请选择同路抵达或分头会合。")
+        submission = KeeperGroupTravelConfirmationRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_ids=sources,
+            arrival_mode=arrival_mode,
             reason=_normalize_form_text(form.get("reason")) or "",
             confirmed=form.get("group_travel_confirmed") == "true",
-        ))
+        )
+        try:
+            service.confirm_investigator_group_travel_request(session_id, submission)
+        except ConflictError as exc:
+            recheck = _render_group_travel_recheck(service, request, session_id, submission.reason, exc)
+            if recheck is not None:
+                return recheck
+            raise
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-investigators-moved",
             fragment="keeper-split-movement",

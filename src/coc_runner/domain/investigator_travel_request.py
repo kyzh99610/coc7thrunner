@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import ConfigDict, Field, StrictStr, field_validator
 
@@ -16,6 +16,7 @@ from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
 
 TRAVEL_REQUEST_KEY = "travel_request"
+GroupArrivalMode = Literal["together", "regroup"]
 
 
 class KeeperTravelConfirmationRequest(KeeperLiveControlRequest):
@@ -32,6 +33,7 @@ class KeeperGroupTravelConfirmationRequest(KeeperLiveControlRequest):
 
     expected_state_version: int = Field(ge=1, strict=True)
     source_player_action_ids: list[StrictStr] = Field(min_length=2, max_length=4)
+    arrival_mode: GroupArrivalMode = "together"
     reason: str = Field(min_length=1, max_length=200)
     confirmed: bool = Field(strict=True)
 
@@ -89,7 +91,9 @@ def can_use_direct_travel_confirmation(session: SessionState, actor_id: str, sce
             if gate is not None else target.revealed)
 
 
-def group_travel_destination(session: SessionState, sources: tuple[AuthoritativeAction, ...]) -> str | None:
+def group_travel_destination(
+    session: SessionState, sources: tuple[AuthoritativeAction, ...], *, arrival_mode: GroupArrivalMode = "together",
+) -> str | None:
     if not 2 <= len(sources) <= 4 or len({source.actor_id for source in sources}) != len(sources):
         return None
     origins: set[str] = set()
@@ -103,6 +107,8 @@ def group_travel_destination(session: SessionState, sources: tuple[Authoritative
             return None
         origins.add(investigator_scene(session, source.actor_id).scene_id)
         destinations.add(destination)
-    if len(origins) != 1 or len(destinations) != 1:
+    origins_match = (len(origins) == 1 if arrival_mode == "together"
+                     else arrival_mode == "regroup" and len(origins) >= 2)
+    if len(destinations) != 1 or not origins_match:
         return None
     return next(iter(destinations))

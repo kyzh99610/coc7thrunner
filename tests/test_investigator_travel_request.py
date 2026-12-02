@@ -345,6 +345,148 @@ def test_selected_same_route_investigators_travel_together_without_sharing_sourc
             )
 
 
+def test_regroup_resolves_only_selected_requests_and_keeps_private_origins(client: TestClient) -> None:
+    from tests.test_investigator_known_places import INN, START
+
+    pending = group_case(client, split_origin=True)
+    sid = pending.session_id
+    actions = {action.actor_id: action for action in inspect_player_turn(pending).source_actions}
+    first, second, third, fourth = (f"investigator-{seat}" for seat in range(1, 5))
+    sources = [actions[first].action_id, actions[second].action_id]
+    keeper = client.get(f"/app/sessions/{sid}/keeper").text
+    assert "一起前往：雾港码头 → 潮线旅店" in keeper
+    regroup = keeper.split("分头抵达会合：潮线旅店", 1)[1].split("</details>", 1)[0]
+    assert "确认所选调查员分别抵达会合" in regroup
+    assert 'name="arrival_mode" value="regroup"' in regroup and " checked" not in regroup
+    assert all(actions[actor].action_id in regroup for actor in (first, second, third))
+    assert "调查员4" not in regroup and state(client, sid) == pending
+
+    assert group_confirm(client, pending, sources).status_code == 409
+    assert group_confirm(client, pending, sources, arrival_mode="teleport").status_code == 400
+    assert group_confirm(client, pending, sources, arrival_mode="regroup", group_travel_confirmed="false").status_code == 400
+    assert group_confirm(client, pending, sources, arrival_mode="regroup", target_scene_id=PRIVATE_VAULT_ID).status_code == 400
+    assert state(client, sid) == pending
+
+    reason = "你们在旅店门前会合，约好先把各自取得的证据收好。"
+    assert group_confirm(client, pending, sources, arrival_mode="regroup", reason=reason).status_code == 303
+    after = state(client, sid)
+    assert after.state_version == pending.state_version + 1
+    assert after.current_scene == pending.current_scene
+    assert after.scenario.clues == pending.scenario.clues
+    assert after.character_states == pending.character_states
+    assert after.canonical_state.world_time_state == pending.canonical_state.world_time_state
+    assert after.timeline[-1].visible_to == [first, second]
+    assert after.timeline[-1].structured_payload["source_player_action_ids"] == sources
+    assert "尚未发现的塔顶" not in after.timeline[-1].model_dump_json()
+    assert [item.action_id for item in inspect_player_turn(after).source_actions] == [actions[third].action_id]
+    assert group_confirm(client, pending, sources, arrival_mode="regroup").status_code == 409
+    assert group_confirm(client, after, sources, arrival_mode="regroup").status_code == 409
+    assert state(client, sid) == after
+
+    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
+        assert state(resumed, sid) == after
+        for actor in (first, second, third, fourth):
+            selected = actor in (first, second)
+            assert investigator_scene(after, actor).scene_id == (INN if selected else START)
+            projection = view(resumed, sid, actor)
+            assert (reason in projection) is selected
+            assert ("尚未发现的塔顶" in projection) is (actor == second)
+            for requester, action in actions.items():
+                assert (action.action_id in projection) is (actor == requester)
+                assert (f"私密请求正文 {requester}" in projection) is (actor == requester)
+
+
+@pytest.mark.parametrize("case", ["same-origin", "different-destination", "no-role-proof"])
+def test_regroup_requires_actual_distinct_origins_and_current_authenticated_requests(client: TestClient, case: str) -> None:
+    pending = group_case(client, split_origin=case == "no-role-proof", split_destination=case == "different-destination")
+    if case == "no-role-proof":
+        from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROOF
+
+        source = inspect_player_turn(pending).source_actions[1]
+        source.structured_action.pop(PLAYER_DECLARATION_ROLE_PROOF)
+        old_version = pending.state_version
+        pending.state_version += 1
+        client.app.state.session_service.repository.save(pending, expected_version=old_version, reason="legacy_test")
+    before = state(client, pending.session_id)
+    sources = [action.action_id for action in inspect_player_turn(before).source_actions[:2]]
+    assert group_confirm(client, before, sources, arrival_mode="regroup").status_code == 409
+    assert state(client, pending.session_id) == before
+
+
+def test_four_investigators_can_each_request_the_same_meeting_place(client: TestClient) -> None:
+    from tests.test_investigator_known_places import INN
+
+    pending = group_case(client, split_origin=True)
+    assert choose(client, pending, actor="investigator-4", travel_destination_scene_id=INN).status_code == 303
+    current = state(client, pending.session_id)
+    actions = inspect_player_turn(current).source_actions
+    assert len(actions) == 4
+    assert group_confirm(client, current, [action.action_id for action in actions],
+                         arrival_mode="regroup", reason="四名调查员各自到达并会合。").status_code == 303
+    arrived = state(client, current.session_id)
+    assert arrived.state_version == current.state_version + 1
+    assert set(arrived.timeline[-1].visible_to) == {action.actor_id for action in actions}
+    assert all(investigator_scene(arrived, action.actor_id).scene_id == INN for action in actions)
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_stale_regroup_keeps_only_a_keeper_read_only_note_and_current_choices(
+    client: TestClient, withdrawn: bool,
+) -> None:
+    from tests.test_investigator_known_places import INN
+
+    pending = group_case(client, split_origin=True)
+    sid = pending.session_id
+    actions = inspect_player_turn(pending).source_actions
+    sources = [item.action_id for item in actions[:2]]
+    original_reason = "只在两人都到达时说：<原计划>。"
+    escaped_reason = "只在两人都到达时说：&lt;原计划&gt;。"
+    access = client.app.state.session_role_access
+    join_url = f"/app/sessions/{sid}/join"
+    with _network_client(client.app) as keeper, _network_client(client.app) as player:
+        for browser, role in ((keeper, "keeper"), (player, actions[1].actor_id)):
+            assert browser.get(join_url).status_code == 200
+            assert browser.post(join_url, data={"code": access.code_for(sid, role)},
+                                headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
+        if withdrawn:
+            result = player.post(f"/app/sessions/{sid}/investigator/{actions[1].actor_id}/action/withdraw", data={
+                "source_player_action_id": actions[1].action_id, "expected_state_version": pending.state_version,
+                "reason": "我还是先留在原地。", "withdrawal_confirmed": "true",
+            }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+            assert result.status_code == 303
+        else:
+            assert choose(client, pending, actor="investigator-4", travel_destination_scene_id=INN).status_code == 303
+        fresh = state(client, sid)
+        assert fresh.state_version == pending.state_version + 1
+        forbidden = group_confirm(player, pending, sources, arrival_mode="regroup", reason=original_reason)
+        assert forbidden.status_code == 403 and escaped_reason not in forbidden.text
+
+        recheck = group_confirm(keeper, pending, sources, arrival_mode="regroup", reason=original_reason)
+        assert recheck.status_code == 409
+        assert recheck.headers["cache-control"] == "no-store" and recheck.headers["vary"] == "Cookie"
+        assert "重新核对抵达安排" in recheck.text
+        assert f'<textarea readonly rows="3">{escaped_reason}</textarea>' in recheck.text
+        assert original_reason not in recheck.text
+        active_controls = recheck.text.split('id="keeper-travel-requests"', 1)[1].split("</main>", 1)[0]
+        assert f'name="expected_state_version" value="{fresh.state_version}"' in active_controls
+        assert "checked" not in active_controls and "原计划" not in active_controls
+        assert (sources[1] in active_controls) is not withdrawn
+        assert ("确认所选调查员分别抵达会合" in active_controls) is not withdrawn
+        assert state(client, sid) == fresh
+        assert all(original_reason not in view(client, sid, f"investigator-{seat}") for seat in range(1, 5))
+        normal = keeper.get(f"/app/sessions/{sid}/keeper")
+        assert normal.status_code == 200 and escaped_reason not in normal.text
+        if withdrawn:
+            assert group_confirm(keeper, fresh, sources, arrival_mode="regroup").status_code == 409
+            assert state(client, sid) == fresh
+        else:
+            assert group_confirm(keeper, fresh, sources, arrival_mode="regroup", reason=original_reason).status_code == 303
+            moved = state(client, sid)
+            assert moved.state_version == fresh.state_version + 1
+            assert original_reason in moved.timeline[-1].text
+            assert moved.timeline[-1].visible_to == [item.actor_id for item in actions[:2]]
+
+
 @pytest.mark.parametrize("mismatch", ["origin", "destination", "missing-authentication"])
 def test_group_travel_requires_matching_authenticated_intents_and_is_atomic(client: TestClient, mismatch: str) -> None:
     pending = group_case(client, split_origin=mismatch == "origin", split_destination=mismatch == "destination")
@@ -361,8 +503,10 @@ def test_group_travel_requires_matching_authenticated_intents_and_is_atomic(clie
     assert state(client, pending.session_id) == original
 
 
-def test_player_cannot_confirm_group_and_withdrawal_keeps_everyone_in_place(client: TestClient) -> None:
-    pending = group_case(client)
+@pytest.mark.parametrize("regroup", [False, True])
+def test_player_cannot_confirm_group_and_withdrawal_keeps_everyone_in_place(client: TestClient, regroup: bool) -> None:
+    pending = group_case(client, split_origin=regroup)
+    arrival_mode = "regroup" if regroup else "together"
     sid = pending.session_id
     first, second, _ = inspect_player_turn(pending).source_actions
     with _network_client(client.app) as player:
@@ -371,7 +515,7 @@ def test_player_cannot_confirm_group_and_withdrawal_keeps_everyone_in_place(clie
         code = client.app.state.session_role_access.code_for(sid, first.actor_id)
         assert player.post(join, data={"code": code}, headers={"origin": LOCAL_ORIGIN},
                            follow_redirects=False).status_code == 303
-        forbidden = group_confirm(player, pending, [first.action_id, second.action_id])
+        forbidden = group_confirm(player, pending, [first.action_id, second.action_id], arrival_mode=arrival_mode)
         assert forbidden.status_code == 403
         assert "私密请求正文 investigator-2" not in forbidden.text
         assert state(client, sid) == pending
@@ -381,20 +525,24 @@ def test_player_cannot_confirm_group_and_withdrawal_keeps_everyone_in_place(clie
         }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert withdrawal.status_code == 303
     withdrawn = state(client, sid)
-    assert group_confirm(client, withdrawn, [first.action_id, second.action_id]).status_code == 409
+    assert group_confirm(client, withdrawn, [first.action_id, second.action_id], arrival_mode=arrival_mode).status_code == 409
     assert withdrawn.investigator_scenes == pending.investigator_scenes
     assert state(client, sid) == withdrawn
 
 
-def test_concurrent_confirmations_record_one_shared_arrival(client: TestClient) -> None:
-    pending = group_case(client)
+@pytest.mark.parametrize("regroup", [False, True])
+def test_concurrent_confirmations_record_one_shared_arrival(client: TestClient, regroup: bool) -> None:
+    pending = group_case(client, split_origin=regroup)
+    arrival_mode = "regroup" if regroup else "together"
     sources = [action.action_id for action in inspect_player_turn(pending).source_actions[:2]]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        codes = sorted(pool.map(lambda _: group_confirm(client, pending, sources).status_code, range(2)))
+        codes = sorted(pool.map(lambda _: group_confirm(client, pending, sources, arrival_mode=arrival_mode).status_code,
+                                range(2)))
     assert codes == [303, 409]
     done = state(client, pending.session_id)
     assert done.state_version == pending.state_version + 1
-    arrivals = [event for event in done.timeline if event.structured_payload.get("control_type") == "investigator_scene_assignment"]
+    arrivals = [event for event in done.timeline[len(pending.timeline):]
+                if event.structured_payload.get("control_type") == "investigator_scene_assignment"]
     assert len(arrivals) == 1
     assert arrivals[0].structured_payload["source_player_action_ids"] == sources
 
@@ -416,8 +564,11 @@ def test_repeated_fields_do_not_override_group_confirmation(client: TestClient) 
     assert state(client, sid) == pending
 
 
-def test_group_cannot_skip_one_travellers_pending_check(client: TestClient) -> None:
-    pending = group_case(client)
+@pytest.mark.parametrize("regroup", [False, True])
+def test_group_cannot_skip_one_travellers_pending_check(client: TestClient, regroup: bool) -> None:
+    pending = group_case(client, split_origin=regroup)
+    arrival_mode = "regroup" if regroup else "together"
+    original_scene = investigator_scene(pending, "investigator-1").scene_id
     sid = pending.session_id
     first, second, third = inspect_player_turn(pending).source_actions
     requested = client.post(f"/app/sessions/{sid}/keeper/check-prompts", data={
@@ -427,13 +578,13 @@ def test_group_cannot_skip_one_travellers_pending_check(client: TestClient) -> N
     }, follow_redirects=False)
     assert requested.status_code == 303, requested.text[:1200]
     waiting = state(client, sid)
-    rejected = group_confirm(client, waiting, [first.action_id, second.action_id])
+    rejected = group_confirm(client, waiting, [first.action_id, second.action_id], arrival_mode=arrival_mode)
     assert rejected.status_code == 409
     assert "所选行动仍有待执行检定" in rejected.text
     assert state(client, sid) == waiting
-    assert group_confirm(client, waiting, [second.action_id, third.action_id]).status_code == 303
+    assert group_confirm(client, waiting, [second.action_id, third.action_id], arrival_mode=arrival_mode).status_code == 303
     done = state(client, sid)
-    assert investigator_scene(done, first.actor_id).scene_id == PUBLIC_START_ID
+    assert investigator_scene(done, first.actor_id).scene_id == original_scene
     assert [item.action_id for item in inspect_player_turn(done).source_actions] == [first.action_id]
 
 

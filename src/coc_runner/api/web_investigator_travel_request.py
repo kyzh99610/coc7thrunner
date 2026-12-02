@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl
 from fastapi import Request
 
 from coc_runner.domain.investigator_travel_request import (
-    can_use_direct_travel_confirmation, recorded_travel_request,
+    GroupArrivalMode, can_use_direct_travel_confirmation, recorded_travel_request,
 )
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import SessionState, VisibilityScope
@@ -30,7 +30,7 @@ async def read_group_travel_form(request: Request) -> dict[str, str]:
         if re.search(r"%(?![0-9a-fA-F]{2})", encoded):
             raise ValueError("Invalid percent encoding")
         pairs = parse_qsl(encoded, keep_blank_values=True, strict_parsing=True,
-                          errors="strict", max_num_fields=8)
+                          errors="strict", max_num_fields=9)
     except (UnicodeError, ValueError) as exc:
         raise ValueError("同行确认表单无效，未移动任何人。") from exc
     result = dict(pairs)
@@ -67,23 +67,37 @@ def render_pending_travel_reference(pending: dict[str, Any]) -> str:
 
 def _render_group_confirmation(
     session: SessionState, *, destination_title: str, origin_title: str, choices: list[tuple[str, str]],
+    arrival_mode: GroupArrivalMode = "together",
 ) -> str:
     checkboxes = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="resolve_player_action__{escape(source, quote=True)}" '
         f'value="true" />{escape(name)}</label>'
         for source, name in choices
     )
+    is_regroup = arrival_mode == "regroup"
+    destination = escape(destination_title)
+    summary = (f"分头抵达会合：{destination}" if is_regroup
+               else f"一起前往：{escape(origin_title)} → {destination}")
+    legend = ("选择来自至少两处出发地、并各自提出相同目的地的调查员" if is_regroup
+              else "选择已各自提出请求的同行者（至少 2 人）")
+    confirmation = ("我已核对所选调查员都已各自请求前往此处，确认他们分别抵达后会合" if is_regroup
+                    else "我已核对每名选中调查员都同意一起前往")
+    button = "确认所选调查员分别抵达会合" if is_regroup else "确认所选调查员一起抵达"
+    helper = ("这不是一起出发。会合说明只写抵达后共同得知的情况，不写各人的出发地、原请求或私有线索。"
+              if is_regroup else "只写同行者可以共同得知的内容。各自原来的请求仍然私密；留守者不会移动。")
+    audience = "仅会合者可见" if is_regroup else "仅同行者可见"
     return f"""
       <details class="list-card">
-        <summary>一起前往：{escape(origin_title)} → {escape(destination_title)}</summary>
+        <summary>{summary}</summary>
         <form method="post" action="/app/sessions/{escape(session.session_id, quote=True)}/keeper/travel-request/confirm-group" class="form-stack">
           <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{session.state_version}" />
-          <fieldset><legend>选择已各自提出请求的同行者（至少 2 人）</legend>{checkboxes}</fieldset>
-          <label>共同抵达说明（仅同行者可见）<input name="reason" required maxlength="200" /></label>
-          <p class="helper">只写同行者可以共同得知的内容。各自原来的请求仍然私密；留守者不会移动。</p>
-          <label class="checkbox-row"><input type="checkbox" name="group_travel_confirmed" value="true" required />我已核对每名选中调查员都同意一起前往</label>
-          <button type="submit" class="button-button secondary">确认所选调查员一起抵达</button>
+          <input type="hidden" name="arrival_mode" value="{arrival_mode}" />
+          <fieldset><legend>{legend}</legend>{checkboxes}</fieldset>
+          <label>共同抵达说明（{audience}）<input name="reason" required maxlength="200" /></label>
+          <p class="helper">{helper}</p>
+          <label class="checkbox-row"><input type="checkbox" name="group_travel_confirmed" value="true" required />{confirmation}</label>
+          <button type="submit" class="button-button secondary">{button}</button>
         </form>
       </details>
     """
@@ -138,11 +152,20 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
                                    choices=choices)
         for key, choices in groups.items() if 2 <= len(choices) <= 4
     )
+    destinations: dict[str, list[tuple[list[tuple[str, str]], str]]] = defaultdict(list)
+    for key, choices in groups.items():
+        destinations[key[1]].append((choices, group_titles[key][1]))
+    regroup = "".join(
+        _render_group_confirmation(session, destination_title=parts[0][1], origin_title="",
+                                   choices=[item for group, _ in parts for item in group], arrival_mode="regroup")
+        for parts in destinations.values() if len(parts) > 1
+    )
     return f"""
       <div id="keeper-travel-requests">
         <h5>调查员的前往请求</h5>
-        <p class="helper">以下都是私下提交给 Keeper 的声明。可单独确认；同地同路且各自提交时也可勾选同行者一起确认。不替其他调查员或同伴决定。</p>
+        <p class="helper">以下都是私下提交给 Keeper 的声明。可单独确认；同地同路可一起前往，不同出发地可在同一目的地会合。所有选中者须已各自提交请求。</p>
         {together}
+        {regroup}
         {"".join(cards)}
       </div>
     """

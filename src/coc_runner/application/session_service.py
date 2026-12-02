@@ -20426,13 +20426,15 @@ class SessionService:
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if not request.confirmed:
-            raise ValueError("请先确认每名选中的调查员都同意同行。")
+            raise ValueError("请先确认每名选中的调查员都同意本次抵达安排。")
         pending = {action.action_id: action for action in inspect_player_turn(session).source_actions}
         if any(source_id not in pending for source_id in request.source_player_action_ids):
             raise ConflictError("有前往请求已经结清、撤回或不存在；请刷新后重新选择。")
         sources = tuple(pending[source_id] for source_id in request.source_player_action_ids)
-        destination = group_travel_destination(session, sources)
+        destination = group_travel_destination(session, sources, arrival_mode=request.arrival_mode)
         if destination is None:
+            if request.arrival_mode == "regroup":
+                raise ConflictError("会合需要至少两处出发地；每人必须各自请求同一已开放的目的地，且当前都可抵达。")
             raise ConflictError("只能合并同一出发地、同一目的地且当前可裁定的前往请求。")
         return self.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
             operator_id=request.operator_id, expected_state_version=request.expected_state_version,
