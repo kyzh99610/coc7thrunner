@@ -170,7 +170,7 @@ def test_launcher_player_form_keeps_invalid_configuration_open_for_correction(
     dialog = MagicMock()
     fake_tk = SimpleNamespace(
         Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=MagicMock(), messagebox=messagebox,
-        StringVar=MagicMock(side_effect=[SimpleNamespace(get=lambda value=value: value) for value in fields]),
+        StringVar=MagicMock(side_effect=[SimpleNamespace(get=lambda value=value: value, trace_add=MagicMock()) for value in fields]),
         BooleanVar=MagicMock(return_value=SimpleNamespace(get=lambda: True)),
     )
     monkeypatch.setitem(sys.modules, "tkinter", fake_tk)

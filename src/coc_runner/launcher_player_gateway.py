@@ -8,9 +8,10 @@ import socket
 import sqlite3
 from typing import TYPE_CHECKING
 
-from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_session_id
+from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, private_ipv4, valid_session_id
 from coc_runner.domain.models import SessionState
 from coc_runner.launcher_player_addresses import LocalPlayerAddress, local_player_addresses
+from coc_runner.launcher_player_tls import LocalPlayerCertificate, PlayerCertificateRenewalRequired, prepare_local_player_certificate
 from coc_runner.windows_player_network import require_windows_private_player_network
 
 if TYPE_CHECKING:
@@ -88,10 +89,13 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="只在确认可信的 Windows 专用网络开放调查员页面；主持台仍限本机。不修改防火墙。",
               wraplength=510).pack(anchor="w", pady=4)
-    ttk.Label(frame, text="请选择玩家设备已信任、且包含本机局域网 IP 的 HTTPS 证书；不要忽略证书警告。",
+    ttk.Label(frame, text="可准备本机证书，也可选择玩家设备已信任的证书。不要忽略浏览器的证书警告。",
               wraplength=510).pack(anchor="w", pady=4)
+    ttk.Label(frame, text="要开放的本地团").pack(anchor="w")
     selector = ttk.Combobox(frame, state="readonly", values=tuple(f"{i}. {title}" for i, (_, title) in enumerate(choices, 1)))
     selector.pack(fill="x", pady=4)
+    if len(choices) == 1:
+        selector.current(0)
     host = tk.StringVar()
     port = tk.StringVar(value="8443")
     certificate = tk.StringVar()
@@ -123,6 +127,83 @@ def select_player_gateway(root: Tk, database: Path) -> PlayerGatewaySelection | 
     ttk.Entry(frame, textvariable=host).pack(fill="x", pady=(0, 4))
     ttk.Label(frame, text="HTTPS 端口").pack(anchor="w")
     ttk.Entry(frame, textvariable=port).pack(fill="x", pady=4)
+    prepared: tuple[str, LocalPlayerCertificate] | None = None
+    identity_bar = ttk.Frame(frame)
+    identity_bar.pack(fill="x", pady=(5, 2))
+
+    def prepare_identity() -> None:
+        nonlocal prepared
+        try:
+            address = str(private_ipv4(host.get().strip()))
+            require_windows_private_player_network(address)
+            try:
+                identity = prepare_local_player_certificate(database.parent, address)
+            except PlayerCertificateRenewalRequired as exc:
+                if not messagebox.askyesno("替换本机证书？", str(exc), default="no", parent=box):
+                    return
+                identity = prepare_local_player_certificate(database.parent, address, renew=True)
+        except ValueError as exc:
+            messagebox.showwarning("未准备本机证书", str(exc), parent=box)
+            return
+        prepared = address, identity
+        certificate.set(str(identity.certificate))
+        key.set(str(identity.key))
+        messagebox.showinfo(
+            "本机证书已准备 · 尚未开放玩家入口",
+            "仅将导出的公开证书发给玩家。用另一个可信渠道核对 SHA-256 指纹；"
+            "玩家设备必须信任这张证书才能连接。不要发私钥，也不要跳过浏览器警告。\n\n"
+            f"地址：{address}\nSHA-256：{identity.fingerprint}", parent=box,
+        )
+
+    def chosen_identity() -> LocalPlayerCertificate:
+        if (prepared is None or host.get().strip() != prepared[0] or
+                certificate.get() != str(prepared[1].certificate) or key.get() != str(prepared[1].key)):
+            raise ValueError("请先为当前地址准备本机证书；不会导出其他文件。")
+        return prepared[1]
+
+    def export_identity() -> None:
+        try:
+            identity = chosen_identity()
+            destination = filedialog.asksaveasfilename(
+                parent=box, title="导出公开证书（不含私钥）", initialfile="CoC-Runner-LAN.cer",
+                defaultextension=".cer", filetypes=(("公开证书", "*.cer"),),
+            )
+            if destination:
+                identity.export_public(Path(destination))
+        except (OSError, ValueError):
+            messagebox.showwarning("未导出公开证书", "请先为当前地址准备本机证书，并选一个未占用的文件名。", parent=box)
+
+    def copy_fingerprint() -> None:
+        try:
+            identity = chosen_identity()
+        except ValueError as exc:
+            messagebox.showwarning("未复制指纹", str(exc), parent=box)
+            return
+        box.clipboard_clear()
+        box.clipboard_append(identity.fingerprint)
+
+    ttk.Button(identity_bar, text="准备本机证书", command=prepare_identity).pack(side="left")
+    export_button = ttk.Button(identity_bar, text="导出公开证书", command=export_identity)
+    export_button.pack(side="left", padx=5)
+    fingerprint_button = ttk.Button(identity_bar, text="复制证书指纹", command=copy_fingerprint)
+    fingerprint_button.pack(side="left")
+    identity_hint = ttk.Label(frame, wraplength=510)
+    identity_hint.pack(anchor="w", pady=(0, 3))
+
+    def refresh_certificate_controls(*_args: str) -> None:
+        try:
+            chosen_identity()
+        except ValueError:
+            state, hint = "disabled", "公开证书和指纹须在为当前地址准备本机证书后才能导出。"
+        else:
+            state, hint = "normal", "只发公开证书；通过另一可信渠道核对指纹。私钥留在主持机。"
+        for button in (export_button, fingerprint_button):
+            button.configure(state=state)
+        identity_hint.configure(text=hint)
+
+    for field in (host, certificate, key):
+        field.trace_add("write", refresh_certificate_controls)
+    refresh_certificate_controls()
     for label, value in (("选择 HTTPS 证书（PEM）", certificate), ("选择私钥（PEM，只留在主持机）", key)):
         def choose(field: tk.StringVar = value, title: str = label) -> None:
             selection = filedialog.askopenfilename(parent=box, title=title, filetypes=(("PEM", "*.pem"), ("所有文件", "*.*")))
