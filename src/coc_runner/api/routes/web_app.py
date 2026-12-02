@@ -24428,16 +24428,19 @@ def _render_investigator_clue_share_controls(
     visible_clues: list[dict[str, Any]],
     known_scenes: list[dict[str, Any]],
     workflow: dict[str, list[dict[str, Any]]],
+    retry: InvestigatorClueShareRequest | None = None,
 ) -> str:
     participant_by_id = _participant_map(participants)
     viewer = participant_by_id.get(viewer_id) or {}
     human_requester = str(viewer.get("kind") or "") == "human"
     active = session_status == SessionStatus.ACTIVE.value
     scene_options = investigator_clue_share_scene_options(known_scenes)
-    scene_selector = render_investigator_clue_share_scene_options(scene_options)
     forms: list[str] = []
     if human_requester and active:
         for clue in visible_clues:
+            clue_id = str(clue.get("clue_id") or "")
+            if retry is not None and clue_id != retry.clue_id:
+                continue
             if (
                 str(clue.get("visibility_scope") or "")
                 == VisibilityScope.PUBLIC.value
@@ -24456,10 +24459,23 @@ def _render_investigator_clue_share_controls(
             ]
             if not target_participants:
                 continue
+            target_ids = {str(participant.get("actor_id") or "") for participant in target_participants}
+            selected_targets = set(retry.target_actor_ids) if retry is not None else set()
+            selected_scenes = set(retry.requested_scene_introduction_ids or ()) if retry is not None else set()
+            scope_changed = bool(selected_targets - target_ids or selected_scenes - scene_options.keys())
+            if scope_changed:
+                selected_targets.clear()
+                selected_scenes.clear()
+            retry_hint = (
+                '<p class="callout">原收件人或地点有变化，已清除上次勾选。请重新勾选要分享的范围。</p>'
+                if scope_changed else ""
+            )
+            scene_selector = render_investigator_clue_share_scene_options(scene_options, selected=selected_scenes)
+            note = escape((retry.share_note or "") if retry is not None else "")
             target_controls = "".join(
                 f"""
                 <label class="checkbox-row">
-                  <input type="checkbox" name="share_target__{escape(str(participant.get('actor_id') or ''), quote=True)}" value="true" />
+                  <input type="checkbox" name="share_target__{escape(str(participant.get('actor_id') or ''), quote=True)}" value="true"{' checked' if participant.get('actor_id') in selected_targets else ''} />
                   <span>{escape(str(participant.get('display_name') or participant.get('actor_id') or '调查员'))}</span>
                 </label>
                 """
@@ -24468,19 +24484,20 @@ def _render_investigator_clue_share_controls(
             forms.append(
                 f"""
                 <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/clue-share-requests" class="list-card form-stack">
-                  <input type="hidden" name="clue_id" value="{escape(str(clue.get('clue_id') or ''), quote=True)}" />
+                  <input type="hidden" name="clue_id" value="{escape(clue_id, quote=True)}" />
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
                   <div class="list-head">
                     <h4>{escape(str(clue.get('title') or '未命名线索'))}</h4>
                     <span class="tag">当前仅限部分角色</span>
                   </div>
                   <p>{escape(_excerpt(clue.get('text'), limit=180))}</p>
+                  {retry_hint}
                   <fieldset>
                     <legend>希望分享给谁？</legend>
                     {target_controls}
                   </fieldset>
                   {scene_selector}
-                  <label>给 Keeper 的说明（可选）<textarea name="share_note" maxlength="300" placeholder="例如：我把账页摊在桌上，指出签名和潮痕。"></textarea></label>
+                  <label>给 Keeper 的说明（可选）<textarea name="share_note" maxlength="300" placeholder="例如：我把账页摊在桌上，指出签名和潮痕。">{note}</textarea></label>
                   <button class="button-button secondary" type="submit">请求 Keeper 批准分享</button>
                 </form>
                 """
@@ -24544,6 +24561,46 @@ def _render_investigator_clue_share_controls(
         <div class="card-list">{availability}{pending_cards}{decision_cards}</div>
       </section>
     """
+
+
+def _render_clue_share_recheck(
+    service: SessionService, request: Request, session_id: str, viewer_id: str,
+    submission: InvestigatorClueShareRequest,
+) -> HTMLResponse | None:
+    access = request.app.state.session_role_access
+    if session_role_from_request(request, access, session_id) != viewer_id:
+        return None
+    try:
+        view = service.get_session_view(session_id, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR)
+    except StoredSessionUnreadable:
+        raise
+    except (LookupError, PermissionError, ValueError):
+        return None
+    if session_role_from_request(request, access, session_id) != viewer_id:
+        return None
+    payload = view.model_dump(mode="json")
+    scenario = payload.get("scenario") or {}
+    body = _page_head(
+        eyebrow="调查员工作区",
+        title="重新核对线索分享",
+        summary="桌面状态已更新，刚才没有发送。请核对最新范围；不提交就不会创建分享请求。",
+        actions=[("返回我的工作区", investigator_href(session_id, viewer_id), "ghost")],
+    ) + _render_investigator_clue_share_controls(
+        session_id=session_id, viewer_id=viewer_id, session_status=payload["session_status"],
+        state_version=payload["state_version"], participants=payload["participants"],
+        visible_clues=scenario.get("clues") or [], known_scenes=scenario.get("scenes") or [],
+        workflow={}, retry=submission,
+    )
+    response = render_web_app_shell(
+        title="重新核对线索分享",
+        sidebar_html=render_investigator_sidebar(
+            session_id=session_id, viewer_id=viewer_id, view=payload, active_section="investigator",
+        ),
+        body_html=body,
+        status_code=status.HTTP_409_CONFLICT,
+    )
+    response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "same-origin"})
+    return response
 
 
 def _render_investigator_san_form(
@@ -38020,6 +38077,7 @@ async def web_app_investigator_clue_share_request(
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    submission = None
     target_actor_ids = [
         key.removeprefix("share_target__")
         for key, value in form.items()
@@ -38027,34 +38085,35 @@ async def web_app_investigator_clue_share_request(
         and _normalize_form_text(value) in {"true", "on", "1"}
     ]
     try:
+        submission = InvestigatorClueShareRequest(
+            actor_id=viewer_id,
+            clue_id=_normalize_form_text(form.get("clue_id")) or "",
+            target_actor_ids=target_actor_ids,
+            requested_scene_introduction_ids=investigator_clue_share_scene_form_values(form),
+            share_note=_normalize_form_text(form.get("share_note")),
+            expected_state_version=_parse_optional_state_version(form.get("expected_state_version")),
+        )
         session, _, _, _ = service.get_keeper_workspace(session_id)
         _guard_fog_harbor_demo_write(
             request=request,
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        service.request_investigator_clue_share(
-            session_id,
-            InvestigatorClueShareRequest(
-                actor_id=viewer_id,
-                clue_id=_normalize_form_text(form.get("clue_id")) or "",
-                target_actor_ids=target_actor_ids,
-                requested_scene_introduction_ids=investigator_clue_share_scene_form_values(form),
-                share_note=_normalize_form_text(form.get("share_note")),
-                expected_state_version=_parse_optional_state_version(
-                    form.get("expected_state_version")
-                ),
-            ),
-        )
+        service.request_investigator_clue_share(session_id, submission)
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             result="clue-share-requested",
             fragment="investigator-clue-share-control",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        error = _demo_loop_error_code(exc)
+        if error == "stale-state" and submission is not None:
+            recheck = _render_clue_share_recheck(service, request, session_id, viewer_id, submission)
+            if recheck is not None:
+                return recheck
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
-            error=_demo_loop_error_code(exc),
+            error=error,
             fragment="investigator-clue-share-control",
         )
 

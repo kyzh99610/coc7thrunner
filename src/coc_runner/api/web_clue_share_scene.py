@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -19,15 +19,19 @@ def investigator_clue_share_scene_options(known_scenes: Sequence[dict[str, Any]]
             and scene.get("scene_id") and scene.get("title")}
 
 
-def render_investigator_clue_share_scene_options(options: Mapping[str, str]) -> str:
+def render_investigator_clue_share_scene_options(
+    options: Mapping[str, str], *, selected: Collection[str] = (),
+) -> str:
     marker = f'<input type="hidden" name="{_REQUEST_SCENES_PRESENT}" value="true" />'
     if not options:
         return marker
     choices = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="{_REQUEST_SCENE_PREFIX}{escape(scene_id, quote=True)}"'
-        f' value="true" />{escape(title)}</label>' for scene_id, title in options.items()
+        f' value="true"{" checked" if scene_id in selected else ""} />{escape(title)}</label>'
+        for scene_id, title in options.items()
     )
-    return (marker + '<details><summary>可选：请一并介绍你已知的地点</summary>'
+    return (marker + ('<details open>' if selected else '<details>')
+            + '<summary>可选：请一并介绍你已知的地点</summary>'
             '<p>只勾选本次要告诉上述队友的地点，最多 12 处。提交不公开内容、不开路也不移动；'
             'Keeper 会另行核对最终交付的名称与描述。</p><fieldset><legend>请介绍的地点</legend>'
             + choices + '</fieldset></details>')
