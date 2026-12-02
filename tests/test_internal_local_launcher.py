@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,6 +20,7 @@ from coc_runner.infrastructure.local_campaign_archive import (
     create_campaign_backup,
     export_campaign_bundle,
     import_campaign_bundle,
+    prepare_campaign_restore,
     restore_campaign_backup,
 )
 
@@ -53,7 +55,9 @@ from coc_runner.internal_local_launcher import (
     render_internal_launcher_ux_audit_smoke_markdown,
     render_internal_launcher_human_layout_smoke_markdown,
     select_launcher_demo_port,
+    _campaign_open_problem,
     _campaign_restore_dialog_options,
+    _campaign_restore_is_available,
     _should_surface_windowed_fatal_error,
 )
 
@@ -72,6 +76,33 @@ def test_campaign_restore_picker_initial_filter_includes_both_backup_formats(tmp
         ("CoC 单文件备份包", "*.cocsave"),
     )
     assert _campaign_restore_dialog_options(tmp_path / "missing")["initialdir"] == str(Path.home())
+
+
+def test_campaign_restore_can_be_previewed_after_failure_but_never_while_in_use() -> None:
+    stopped = LauncherSnapshot(
+        status="not_running", status_text="", url="", port=0, last_error="", owns_process=False,
+    )
+    assert _campaign_restore_is_available(stopped)
+    assert _campaign_restore_is_available(replace(stopped, status="failed"))
+    assert not _campaign_restore_is_available(replace(stopped, status="failed", owns_process=True))
+    for status in ("running_external", "running", "starting", "stopping"):
+        assert not _campaign_restore_is_available(replace(stopped, status=status))
+
+
+def test_campaign_start_problem_explains_recovery_without_exposing_logs() -> None:
+    failed = LauncherSnapshot(
+        status="failed", status_text="", url="", port=0, owns_process=False,
+        last_error="sqlite3.DatabaseError: file is not a database\nprivate diagnostic",
+    )
+    assert "无法读取本地团存档" in _campaign_open_problem(failed)
+    assert "从备份恢复" in _campaign_open_problem(failed)
+    assert "private diagnostic" not in _campaign_open_problem(failed)
+    assert "检查环境" in _campaign_open_problem(replace(failed, last_error="access denied"))
+    assert "其他本地服务" in _campaign_open_problem(replace(failed, status="running_external"))
+    assert "停止本地服务" in _campaign_open_problem(replace(failed, owns_process=True))
+    assert "默认浏览器" in _campaign_open_problem(
+        replace(failed, owns_process=True, status="running", storage_mode="campaign"),
+    )
 
 
 def _find_free_port() -> int:
@@ -242,8 +273,11 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
     assert 'command=lambda: _export_campaign()' in source
     assert 'command=lambda: _restore_campaign()' in source
     assert 'with prepare_campaign_restore(manager.project_root, Path(selected)) as preview:' in source
-    assert "default=messagebox.NO" in source.split("def _restore_campaign()", 1)[1].split("def _stop_service()", 1)[0]
-    assert 'if manager.poll().status != "not_running":' in source
+    restore_handler = source.split("def _restore_campaign()", 1)[1].split("def _stop_service()", 1)[0]
+    assert "default=messagebox.NO" in restore_handler
+    assert restore_handler.count("not _campaign_restore_is_available(manager.poll())") == 2
+    assert 'campaign_frame, textvariable=campaign_notice_var' in source
+    assert source.index("campaign_notice.grid(") < source.index('text="从备份恢复"')
     assert "manager.start()" not in source.split(
         "def run_launcher_window", maxsplit=1
     )[1].split("def _start_service", maxsplit=1)[0]
@@ -974,6 +1008,28 @@ def test_campaign_survives_restart_and_never_enters_demo_store(tmp_path: Path) -
                 restored = restore_campaign_backup(tmp_path, backup.path)
                 assert restored.session_count == 1
                 assert restored.previous_path is not None
+                assert manager.start(storage_mode="campaign")
+                assert manager.wait_until_running(timeout_seconds=15.0)
+                assert client.get(session_path).status_code == 200
+                assert client.get(second_path).status_code == 404
+                assert manager.stop()
+
+                broken_save = b"disposable-broken-current-campaign"
+                campaign_db.write_bytes(broken_save)
+                assert manager.start(storage_mode="campaign")
+                assert not manager.wait_until_running(timeout_seconds=15.0)
+                failed = manager.poll()
+                assert failed.status == "failed" and not failed.owns_process
+                assert "无法读取本地团存档" in _campaign_open_problem(failed)
+                assert _campaign_restore_is_available(failed)
+                with prepare_campaign_restore(tmp_path, backup.path):
+                    assert campaign_db.read_bytes() == broken_save
+                assert campaign_db.read_bytes() == broken_save
+                with prepare_campaign_restore(tmp_path, backup.path) as recovery:
+                    assert _campaign_restore_is_available(manager.poll())
+                    restored = recovery.restore()
+                assert restored.previous_path is not None
+                assert restored.previous_path.read_bytes() == broken_save
                 assert manager.start(storage_mode="campaign")
                 assert manager.wait_until_running(timeout_seconds=15.0)
                 assert client.get(session_path).status_code == 200

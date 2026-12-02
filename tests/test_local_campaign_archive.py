@@ -7,7 +7,9 @@ import sqlite3
 import zipfile
 from contextlib import closing
 from pathlib import Path
+from typing import IO, Any
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 
@@ -319,6 +321,61 @@ def test_portable_bundle_import_restores_on_new_installation(tmp_path: Path) -> 
     restored = restore_campaign_backup(new_root, imported.path)
     assert restored.previous_path is None
     assert _secret(restored.restored_path) == "keeper-only-truth"
+
+
+def test_deep_installations_can_export_import_and_restore_verified_campaigns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Model Windows installations with legacy path limits, even on hosts that
+    # enable extended paths. Neither the destination nor SQLite needs a long path.
+    test_root = tmp_path.resolve()
+    padding = 173 - len(str(test_root))
+    if padding < 6:
+        pytest.skip("Test base directory already too deep for the constrained fixture")
+    source_root = test_root / ("团务存档-" + "a" * padding)
+    target_root = test_root / ("团务存档-" + "b" * padding)
+    source_db = _campaign_db(source_root, secret="backup-secret")
+    target_db = _campaign_db(target_root, secret="current-secret")
+    originals = [source_db.read_bytes(), target_db.read_bytes()]
+    open_file = Path.open
+
+    def limited_open(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> IO[Any]:
+        if mode == "x" and len(str(path)) >= 260:
+            raise FileNotFoundError(2, "Windows legacy path limit", str(path))
+        return open_file(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", limited_open)
+    bundle = export_campaign_bundle(source_root, test_root / "迁移备份.cocsave")
+    imported = import_campaign_bundle(target_root, bundle)
+    assert [source_db.read_bytes(), target_db.read_bytes()] == originals
+    assert list_campaign_backups(target_root) == [imported]
+    restored = restore_campaign_backup(target_root, imported.path)
+    assert restored.previous_path is not None
+    assert restored.previous_path.read_bytes() == originals[1]
+    assert _secret(restored.restored_path) == "backup-secret"
+    assert source_db.read_bytes() == originals[0]
+    assert not list((source_root / "local-data/backups").glob(".*.tmp"))
+    assert not list((target_root / "local-data/backups").glob(".*.tmp"))
+
+
+def test_manifest_staging_does_not_remove_a_file_it_did_not_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = _campaign_db(tmp_path)
+    folder = tmp_path / "local-data" / "backups"
+    folder.mkdir()
+    fixed = UUID("9daa56da-4686-4bfd-bfb8-f7ed9c9d7335")
+    occupied_staging = folder / f".meta-{fixed.hex}.tmp"
+    occupied_staging.write_bytes(b"unrelated file")
+    before = database.read_bytes()
+    monkeypatch.setattr(archive_module, "uuid4", lambda: fixed)
+
+    with pytest.raises(CampaignArchiveError, match="backup_failed"):
+        create_campaign_backup(tmp_path)
+
+    assert occupied_staging.read_bytes() == b"unrelated file"
+    assert list(folder.iterdir()) == [occupied_staging]
+    assert database.read_bytes() == before
 
 
 def test_export_never_overwrites_existing_bundle(tmp_path: Path) -> None:

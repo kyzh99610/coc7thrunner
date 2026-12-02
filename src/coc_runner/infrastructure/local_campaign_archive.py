@@ -209,15 +209,17 @@ def _write_manifest(path: Path, check: _DatabaseCheck | None) -> CampaignBackup:
         "valid_sqlite": check is not None,
     }
     manifest_path = path.with_suffix(".json")
-    temporary_manifest = manifest_path.with_name(
-        f".{manifest_path.name}.{uuid4().hex}.tmp"
-    )
+    # Stage beside the final file for atomic replacement without doubling its name.
+    temporary_manifest = manifest_path.with_name(f".meta-{uuid4().hex}.tmp")
+    created = False
     try:
         with temporary_manifest.open("x", encoding="utf-8") as stream:
+            created = True
             json.dump(manifest, stream, ensure_ascii=True, indent=2)
         os.replace(temporary_manifest, manifest_path)
     finally:
-        temporary_manifest.unlink(missing_ok=True)
+        if created:
+            temporary_manifest.unlink(missing_ok=True)
     return backup
 
 

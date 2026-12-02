@@ -146,6 +146,24 @@ class LauncherSnapshot:
     storage_mode: LauncherStorageMode | None = None
 
 
+def _campaign_restore_is_available(snapshot: LauncherSnapshot) -> bool:
+    # A failed startup remains visible after its process has exited.
+    return not snapshot.owns_process and snapshot.status in {"not_running", "failed"}
+
+
+def _campaign_open_problem(snapshot: LauncherSnapshot) -> str:
+    if snapshot.owns_process:
+        if snapshot.status == "running" and snapshot.storage_mode == "campaign":
+            return "本地团已启动，但未能打开浏览器。请检查默认浏览器，再点一次本地团按钮。"
+        return "本地团服务尚未就绪。请停止本地服务后再重试。"
+    if snapshot.status == "running_external":
+        return "检测到其他本地服务，本次未复用它。请关闭其他启动器后重试。"
+    diagnostic = snapshot.last_error.casefold()
+    if "file is not a database" in diagnostic or "database disk image is malformed" in diagnostic:
+        return "无法读取本地团存档。请点下方「从备份恢复」核对可用备份；确认前不会替换原存档。"
+    return "未能打开本地团。请先「检查环境」；如需找回已有存档，可点下方「从备份恢复」。"
+
+
 @dataclass(frozen=True, slots=True)
 class LauncherPrimaryActionUX:
     action_id: str
@@ -1669,6 +1687,12 @@ def run_launcher_window(
         font=("Microsoft YaHei UI", 9),
     )
     style.configure(
+        "CampaignNotice.TLabel",
+        background="#242a30",
+        foreground="#ffc28e",
+        font=("Microsoft YaHei UI", 10, "bold"),
+    )
+    style.configure(
         "Primary.TButton",
         font=("Microsoft YaHei UI", 10, "bold"),
         padding=(14, 10),
@@ -1691,6 +1715,7 @@ def run_launcher_window(
     )
     port_var = tk.StringVar(value=str(manager.port))
     error_var = tk.StringVar(value="")
+    campaign_notice_var = tk.StringVar(value="")
     env_var = tk.StringVar(value=_environment_display_text(manager.snapshot().environment))
     status_card_vars = {
         label: tk.StringVar(value="尚未检查") for label in audit.status_cards
@@ -1784,8 +1809,14 @@ def run_launcher_window(
         text="团务存档保留在本机，关闭程序后仍可继续；试玩数据与本地团分开保存。",
         style="CardBody.TLabel",
     ).grid(row=1, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
+    campaign_notice = ttk.Label(
+        campaign_frame, textvariable=campaign_notice_var, style="CampaignNotice.TLabel",
+        wraplength=670, justify="left",
+    )
+    campaign_notice.grid(row=2, column=0, columnspan=2, sticky="w", padx=5, pady=(8, 0))
+    campaign_notice.grid_remove()
     archive_tools = ttk.Frame(campaign_frame, style="Card.TFrame")
-    archive_tools.grid(row=2, column=0, columnspan=2, sticky="w", padx=5, pady=(10, 0))
+    archive_tools.grid(row=3, column=0, columnspan=2, sticky="w", padx=5, pady=(10, 0))
     ttk.Button(
         archive_tools,
         text="备份本地团",
@@ -1809,16 +1840,16 @@ def run_launcher_window(
         text="备份含主持人秘密与调查员私密资料。单文件备份便于搬迁；本机 SQLite 备份需连同校验文件保存。",
         style="CardBody.TLabel",
         wraplength=800,
-    ).grid(row=3, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
+    ).grid(row=4, column=0, columnspan=2, sticky="w", padx=5, pady=(7, 0))
     player_controls = ttk.Frame(campaign_frame, style="Card.TFrame")
-    player_controls.grid(row=4, column=0, columnspan=2, sticky="ew", padx=5, pady=(12, 0))
+    player_controls.grid(row=5, column=0, columnspan=2, sticky="ew", padx=5, pady=(12, 0))
     ttk.Button(player_controls, text="开放局域网玩家入口…", command=lambda: _open_player_gateway(),
                style="Secondary.TButton").pack(side="left")
     ttk.Button(player_controls, text="关闭玩家入口", command=lambda: _stop_player_gateway(),
                style="Secondary.TButton").pack(side="left", padx=8)
     ttk.Label(player_controls, textvariable=player_status, style="CardBody.TLabel").pack(side="left")
     ttk.Entry(campaign_frame, textvariable=player_url, state="readonly").grid(
-        row=5, column=0, columnspan=2, sticky="ew", padx=5, pady=(4, 0),
+        row=6, column=0, columnspan=2, sticky="ew", padx=5, pady=(4, 0),
     )
 
     primary_frame = ttk.LabelFrame(
@@ -2060,13 +2091,23 @@ def run_launcher_window(
                 manager.open_play_workspace()
         _apply_snapshot(manager.snapshot())
 
+    def _set_campaign_notice(message: str) -> None:
+        campaign_notice_var.set(message)
+        if message:
+            campaign_notice.grid()
+        else:
+            campaign_notice.grid_remove()
+
     def _start_campaign(*, new_session: bool) -> None:
         started = manager.start(storage_mode="campaign")
         if started:
             manager.wait_until_running(timeout_seconds=STARTUP_TIMEOUT_SECONDS)
         snapshot = manager.poll()
-        if snapshot.status == "running" and snapshot.storage_mode == "campaign":
-            manager.open_campaign_workspace(new_session=new_session)
+        opened = (
+            snapshot.status == "running" and snapshot.storage_mode == "campaign"
+            and manager.open_campaign_workspace(new_session=new_session)
+        )
+        _set_campaign_notice("" if opened else _campaign_open_problem(manager.snapshot()))
         _apply_snapshot(manager.snapshot())
 
     archive_errors = {
@@ -2148,8 +2189,10 @@ def run_launcher_window(
         if player_process is not None and player_process.poll() is None:
             messagebox.showwarning("请先关闭玩家入口", "恢复前请先关闭局域网玩家入口。", parent=root)
             return
-        if manager.poll().status != "not_running":
-            messagebox.showwarning("请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。")
+        if not _campaign_restore_is_available(manager.poll()):
+            messagebox.showwarning(
+                "请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。", parent=root,
+            )
             return
         backup_dir = manager.project_root / "local-data" / "backups"
         selected = filedialog.askopenfilename(
@@ -2167,13 +2210,14 @@ def run_launcher_window(
                 ):
                     return
                 if ((player_process is not None and player_process.poll() is None)
-                        or manager.poll().status != "not_running"):
+                        or not _campaign_restore_is_available(manager.poll())):
                     messagebox.showwarning("服务仍在运行", "请停止本地服务和玩家入口后重新核对备份。", parent=root)
                     return
                 restored = preview.restore()
         except CampaignArchiveError as exc:
             _show_archive_error(exc)
             return
+        _set_campaign_notice("")
         previous = str(restored.previous_path) if restored.previous_path else "此前没有本地团存档"
         messagebox.showinfo(
             "本地团已恢复",
