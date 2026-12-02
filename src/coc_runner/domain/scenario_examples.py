@@ -6,6 +6,7 @@ from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.models import (
     BeatCondition,
     BeatConsequence,
+    BeatStatusIsCondition,
     ClueFailForwardTrigger,
     ClueProgressState,
     ClueStateCondition,
@@ -1059,6 +1060,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 keeper_notes=[
                     "近看可发现门槛异常干燥，锁芯周围结着新鲜盐晶；只开放可验证的声源与物证，不直接揭示林守潮的位置或搬运者身份。",
                     "公共厅与钟楼外侧均可在开场走访，可分组调查，不要求先找脚印再访旅店；机械层与潮洞仍需核对线索或由 Keeper 单独确认进入。",
+                    "可用短信和账册核对时间，也可把后门鞋印和账册压痕交叉核对。两份记录核实后才开放机械层；物证不等于阿岚已经作证。",
                 ],
             ),
             ScenarioScene(
@@ -1181,8 +1183,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_cave_signal",
                 title="潮洞中的三短一长",
                 text=(
-                    "礁岸潮洞传出三短一长的重复敲击，与林守潮短信背面的记号一致，"
-                    "说明他仍在洞内并能回应。"
+                    "礁岸潮洞先传出三短一长的敲击；听见外面的回应后，洞内又敲了一轮。"
+                    "那里有人能规律应答，不只是海浪的回声。要确认是谁、状况如何，仍须接近核对。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
@@ -1265,14 +1267,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ScenarioBeat(
                 beat_id="beat.fog_harbor_contradiction",
                 title="连接账册与钟声矛盾",
-                unlock_conditions=BeatCondition.model_validate(
-                    {
-                        "beat_status_is": {
-                            "beat_id": "beat.fog_harbor_witness",
-                            "status": "completed",
-                        }
-                    }
-                ),
+                unlock_conditions=BeatCondition(any_of=[
+                    BeatCondition(beat_status_is=BeatStatusIsCondition(beat_id="beat.fog_harbor_witness", status="completed")),
+                    _verified_investigation_lead("clue.fog_harbor_footprints"),
+                ]),
                 complete_conditions=_verified_investigation_lead("clue.fog_harbor_missing_ledger_page"),
                 consequences=[
                     BeatConsequence(
@@ -1461,7 +1459,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 outcome=ScenarioConclusionOutcome.RESOLVED,
                 public_epilogue=(
                     "调查员在涨潮前救出林守潮，并保全了受潮货签中的搬运记录。"
-                    "当晚旧钟楼没有再响，码头与旅店的证词也首次能够相互核验。"
+                    "当晚旧钟楼没有再响，码头与旅店留下的证据也首次能够相互核验。"
                 ),
                 public_follow_up_hook=(
                     "货签中仍有一枚外港仓库暗号，Keeper 可在幕间成长后决定是否延伸为后续案件。"
