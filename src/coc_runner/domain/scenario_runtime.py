@@ -60,6 +60,7 @@ from coc_runner.domain.models import (
     SceneState,
     VisibilityScope,
 )
+from coc_runner.domain.scenario_clue_routes import complete_clue_routes
 
 
 @dataclass(frozen=True)
@@ -1425,17 +1426,31 @@ def build_objective_runtime_map(
     return objective_runtime
 
 
+def is_scene_entry_clue_confirmed(clue: ScenarioClue) -> bool:
+    return clue.status in {
+        ClueProgressState.DISCOVERED, ClueProgressState.SHARED_WITH_PARTY, ClueProgressState.PRIVATE_TO_ACTOR,
+    }
+
+
+def satisfied_scene_clue_routes(
+    scene: ScenarioScene, scenario: ScenarioScaffold,
+) -> tuple[tuple[str, ...], ...]:
+    if scene.entry_policy != "clues":
+        return ()
+    discovered = {clue.clue_id for clue in scenario.clues if is_scene_entry_clue_confirmed(clue)}
+    return tuple(route for route in complete_clue_routes(scene.entry_clue_ids, scene.entry_clue_routes)
+                 if set(route) <= discovered)
+
+
 def scene_entry_source(
     scene: ScenarioScene, scenario: ScenarioScaffold,
 ) -> tuple[CanonicalSceneGateSource, list[str]]:
     """Eligibility never publishes a location or moves an investigator."""
     if scene.entry_policy == "open":
         return CanonicalSceneGateSource.SCENARIO_START, ["scenario:authored_entry"]
-    discovered = {clue.clue_id for clue in scenario.clues
-                  if clue.status in {ClueProgressState.DISCOVERED, ClueProgressState.SHARED_WITH_PARTY,
-                                     ClueProgressState.PRIVATE_TO_ACTOR}}
-    if scene.entry_policy == "clues" and scene.entry_clue_ids and set(scene.entry_clue_ids) <= discovered:
-        return CanonicalSceneGateSource.CLUE_DISCOVERY, list(scene.entry_clue_ids)
+    routes = satisfied_scene_clue_routes(scene, scenario)
+    if routes:
+        return CanonicalSceneGateSource.CLUE_DISCOVERY, list(routes[0])
     return CanonicalSceneGateSource.UNKNOWN, []
 
 

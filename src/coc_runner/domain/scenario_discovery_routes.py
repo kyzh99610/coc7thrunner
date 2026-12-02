@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from coc_runner.domain.canonical_state import CanonicalSceneGateSource, CanonicalSceneGateStatus
+from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.clue_discovery import (
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
     ClueDiscoveryOutcomeKind,
@@ -8,7 +8,7 @@ from coc_runner.domain.clue_discovery import (
 from coc_runner.domain.models import (
     ActorType, EventType, ParticipantKind, SessionState, SessionStatus, ViewerRole, VisibilityScope,
 )
-from coc_runner.domain.scenario_runtime import scene_entry_source
+from coc_runner.domain.scenario_runtime import satisfied_scene_clue_routes
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator, is_visible_to_viewer
 
@@ -22,7 +22,7 @@ _FULL_OUTCOMES = {
 
 
 def discovery_route_recipients(session: SessionState, event_id: str) -> dict[str, tuple[str, ...]]:
-    """Offer an introduction only to witnesses who already know all entry clues."""
+    """Offer an introduction only to witnesses who each know a complete evidence route."""
     if session.status != SessionStatus.ACTIVE:
         return {}
     event = next((item for item in session.timeline if item.event_id == event_id), None)
@@ -47,18 +47,18 @@ def discovery_route_recipients(session: SessionState, event_id: str) -> dict[str
     clues = {clue.clue_id: clue for clue in session.scenario.clues}
     introductions: dict[str, tuple[str, ...]] = {}
     for scene in session.scenario.scenes:
-        if scene.visibility_scope != VisibilityScope.PUBLIC or clue_id not in scene.entry_clue_ids:
+        if scene.visibility_scope != VisibilityScope.PUBLIC:
             continue
         gate = session.canonical_state.scene_gate_runtime.get(scene.scene_id)
         if gate is None or gate.status not in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}:
             continue
-        source, required_clue_ids = scene_entry_source(scene, session.scenario)
-        if source != CanonicalSceneGateSource.CLUE_DISCOVERY:
+        routes = tuple(route for route in satisfied_scene_clue_routes(scene, session.scenario) if clue_id in route)
+        if not routes:
             continue
         eligible = tuple(actor for actor in witnesses
                          if not is_scene_known_to_investigator(scene, actor)
-                         and all(is_clue_known_to_investigator(clues[ref], actor_id=actor)
-                                 for ref in required_clue_ids))
+                         and any(all(is_clue_known_to_investigator(clues[ref], actor_id=actor) for ref in route)
+                                 for route in routes))
         if eligible:
             introductions[scene.scene_id] = eligible
     return introductions

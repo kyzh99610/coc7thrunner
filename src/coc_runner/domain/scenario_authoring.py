@@ -9,7 +9,9 @@ from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRAC
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+    MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
+from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
@@ -46,16 +48,24 @@ class AuthoredScene(AuthoringFields):
     keeper_notes: str = Field(default="", max_length=2000)
     entry_policy: SceneEntryPolicy = "keeper"
     required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
+    alternative_clue_routes: list[Annotated[
+        list[Annotated[int, Field(ge=1, le=ROW_LIMITS["clue"], strict=True)]],
+        Field(min_length=1, max_length=MAX_SCENE_CLUE_ROUTE_SIZE),
+    ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda value: not value)
     known_at_start: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_entry_policy(self) -> Self:
         if self.known_at_start and self.entry_policy != "open":
             raise ValueError(f"场景 {self.key} 要在开场让全桌知道，请先设为起初可前往。")
-        if self.entry_policy == "clues" and not self.required_clues:
-            raise ValueError(f"场景 {self.key} 按线索开放时，请填写必要线索序号。")
-        if self.entry_policy != "clues" and self.required_clues:
-            raise ValueError(f"场景 {self.key} 已填写必要线索，请选择按线索开放。")
+        has_clue_requirements = bool(self.required_clues or self.alternative_clue_routes)
+        if self.entry_policy == "clues" and not has_clue_requirements:
+            raise ValueError(f"场景 {self.key} 按线索开放时，请填写必要线索或备选取证路线。")
+        if self.entry_policy != "clues" and has_clue_requirements:
+            raise ValueError(f"场景 {self.key} 已填写取证条件，请选择按线索开放。")
+        if not distinct_clue_routes(self.required_clues, self.alternative_clue_routes):
+            raise ValueError(f"场景 {self.key} 的线索或路线重复、互相包含，或备选路线少于两条。"
+                             "请把共同条件只写在必要线索栏。")
         return self
 
 
@@ -249,22 +259,28 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 scene_clue_ids={f"authoring.scene.{key}": {f"authoring.clue.{clue.key}" for clue in self.clues
                     if key in {clue.primary_scene, clue.alternate_scene}} for key in scenes},
             )
-        for scene in self.scenes:
-            if len(set(scene.required_clues)) != len(scene.required_clues) or not set(scene.required_clues).issubset(clues):
-                raise ValueError(f"场景 {scene.key} 的必要线索无效或重复。")
-            if not set(scene.required_clues).issubset(core_clues):
+        entry_routes = {scene.key: complete_clue_routes(scene.required_clues, scene.alternative_clue_routes)
+                        for scene in self.scenes}
+        for key, routes in entry_routes.items():
+            refs = {ref for route in routes for ref in route}
+            if not refs <= clues:
+                raise ValueError(f"场景 {key} 的取证条件引用了未填写的线索。")
+            if not refs <= core_clues:
                 raise ValueError("普通线索不能作为场景或结局的必要条件；请改为核心线索并补齐双路径与失败推进。")
         if self.scenes[0].entry_policy == "clues":
             raise ValueError("首个场景是开场地点，不能以尚未取得的线索作为进入前提。")
         # Manual locations are deliberately reachable with a Keeper decision.
         # A clue gate must have a route that does not depend on its own unlock.
-        def reachable_without(excluded_clue: int | None = None) -> set[int]:
+        def obtainable_clues(reachable: set[int], excluded_clue: int | None = None) -> set[int]:
+            return {clue.key for clue in self.clues if clue.key != excluded_clue
+                    and {clue.primary_scene, clue.alternate_scene} & reachable}
+
+        def reachable_without(excluded_clue: int | None = None, *, blocked_scene: int | None = None) -> set[int]:
             reachable = {scene.key for scene in self.scenes if scene.entry_policy != "clues"}
             for _ in self.scenes:
-                obtainable = {clue.key for clue in self.clues if clue.key != excluded_clue
-                              and {clue.primary_scene, clue.alternate_scene} & reachable}
-                expanded = reachable | {scene.key for scene in self.scenes
-                                        if set(scene.required_clues).issubset(obtainable)}
+                obtainable = obtainable_clues(reachable, excluded_clue)
+                expanded = reachable | {key for key, routes in entry_routes.items() if key != blocked_scene
+                                        and any(set(route) <= obtainable for route in routes)}
                 if expanded == reachable:
                     break
                 reachable = expanded
@@ -274,6 +290,13 @@ class ScenarioAuthoringDraft(AuthoringFields):
         if blocked:
             raise ValueError("场景进入条件形成无法取证的循环：" + "、".join(map(str, sorted(blocked)))
                              + "。请把至少一条取证路径放在已可达场景。")
+        for key, routes in entry_routes.items():
+            if len(routes) > 1:
+                obtainable = obtainable_clues(reachable_without(blocked_scene=key))
+                for index, route in enumerate(routes, 1):
+                    if not set(route) <= obtainable:
+                        raise ValueError(f"场景 {key} 的第 {index} 条备选取证路线需要先进入该场景。"
+                                         "请在外部提供独立的取证路径。")
         for clue in self.clues:
             if clue.core_clue_flag and not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
@@ -347,6 +370,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             revealed=scene.key == first.key or scene.known_at_start,
             entry_policy=scene.entry_policy,
             entry_clue_ids=[clue_id(key) for key in scene.required_clues],
+            entry_clue_routes=[[clue_id(key) for key in route] for route in scene.alternative_clue_routes],
             linked_clue_ids=[clue_id(clue.key) for clue in self.clues
                              if scene.key in {clue.primary_scene, clue.alternate_scene}],
             scene_objectives=[SceneObjective(objective_id=f"{prefix}.objective.{scene.key}", text=scene.objective)],

@@ -240,7 +240,11 @@ from coc_runner.api.web_session_directory import (
     investigator_directory_entry, keeper_directory_entry, render_campaign_directory,
 )
 from coc_runner.api.web_session_reentry import render_session_reentry
-from coc_runner.api.web_scene_knowledge import render_discovery_route_introductions, render_keeper_scene_introductions
+from coc_runner.api.web_scene_knowledge import (
+    render_discovery_route_introductions,
+    render_keeper_scene_entry_progress,
+    render_keeper_scene_introductions,
+)
 from coc_runner.api.web_clue_share_scene import (
     investigator_clue_share_scene_form_values, investigator_clue_share_scene_options,
     render_clue_share_scene_choices, render_investigator_clue_share_scene_options, scene_introduction_form_values,
@@ -14450,6 +14454,7 @@ def _render_keeper_scene_transition_controls(
     session_id: str,
     snapshot: dict[str, Any],
 ) -> str:
+    session = SessionState.model_validate(snapshot)
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
     current_scene = snapshot.get("current_scene") or {}
@@ -14513,6 +14518,8 @@ def _render_keeper_scene_transition_controls(
             status_label = "可进入"
         elif scene_id.startswith("scene.keeper-"):
             status_label = "临时地点 · 需 Keeper 确认进入"
+        elif scene.get("entry_policy") == "clues":
+            status_label = "尚未开放 · 核对取证条件"
         else:
             status_label = "已锁定 · 需要 Keeper override"
         visibility_scope = str(scene.get("visibility_scope") or "public")
@@ -14573,15 +14580,15 @@ def _render_keeper_scene_transition_controls(
         <div class="list-head"><h3>场景切换</h3><span class="tag">{escape(str(current_scene.get('title') or '未知场景'))}</span></div>
         <p class="helper">由 Keeper 明确确认已登记场景的切换。公开说明与场景描述会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
         <p class="meta-line">此处移动全队。移动者的待办声明必须先裁定，或显式勾选随本次切换收束；只移动部分调查员请使用分队移动。不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景和新登记地点只能通过单独勾选确认进入。</p>
+        {render_keeper_scene_entry_progress(session)}
         {form_html}
         {create_form}
-        {_render_keeper_split_movement(session_id=session_id, snapshot=snapshot)}
+        {_render_keeper_split_movement(session_id=session_id, snapshot=snapshot, session=session)}
       </article>
     """
 
 
-def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any]) -> str:
-    session = SessionState.model_validate(snapshot)
+def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any], session: SessionState) -> str:
     current = snapshot.get("current_scene") or {}
     placements = snapshot.get("investigator_scenes") or {}
     participants = snapshot.get("participants") or []

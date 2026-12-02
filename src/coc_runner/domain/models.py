@@ -126,7 +126,9 @@ from coc_runner.domain.npc_investigation import (
 )
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+    MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
+from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.scenario_epilogue import PersonalEpilogues, PersonalEpilogueText, validate_personal_epilogue_recipients
 
 
@@ -1019,6 +1021,9 @@ class ScenarioScene(BaseModel):
         default="keeper", exclude_if=lambda value: value == "keeper",
     )
     entry_clue_ids: list[str] = Field(default_factory=list, max_length=16, exclude_if=lambda value: not value)
+    entry_clue_routes: list[Annotated[
+        list[str], Field(min_length=1, max_length=MAX_SCENE_CLUE_ROUTE_SIZE),
+    ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda value: not value)
     linked_clue_ids: list[str] = Field(default_factory=list)
     scene_objectives: list[SceneObjective] = Field(default_factory=list)
     keeper_notes: list[str] = Field(default_factory=list)
@@ -1034,10 +1039,10 @@ class ScenarioScene(BaseModel):
 
     @model_validator(mode="after")
     def validate_entry_requirements(self) -> Self:
-        if (self.entry_policy == "clues") != bool(self.entry_clue_ids):
-            raise ValueError("scene clue entry policy requires nonempty entry_clue_ids only")
-        if len(set(self.entry_clue_ids)) != len(self.entry_clue_ids):
-            raise ValueError("scene entry_clue_ids must be unique")
+        if (self.entry_policy == "clues") != bool(self.entry_clue_ids or self.entry_clue_routes):
+            raise ValueError("scene clue entry policy requires common clue IDs or alternative routes")
+        if not distinct_clue_routes(self.entry_clue_ids, self.entry_clue_routes):
+            raise ValueError("scene clue routes must be distinct, non-redundant, and separate from common clues")
         return self
 
 
@@ -3685,9 +3690,10 @@ class ScenarioScaffold(BaseModel):
                 )
 
         for scene in self.scenes:
-            for clue_id in scene.entry_clue_ids:
-                if clue_id not in clue_id_set:
-                    raise ValueError(f"scenario scene {scene.scene_id} entry references unknown clue {clue_id}")
+            for route in complete_clue_routes(scene.entry_clue_ids, scene.entry_clue_routes):
+                for clue_id in route:
+                    if clue_id not in clue_id_set:
+                        raise ValueError(f"scenario scene {scene.scene_id} entry references unknown clue {clue_id}")
             for clue_ref in scene.linked_clue_ids:
                 if clue_ref not in clue_refs:
                     raise ValueError(

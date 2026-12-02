@@ -833,6 +833,7 @@ def filter_session_for_viewer(
                                 "known_to_actor_ids": None,
                                 "entry_policy": "keeper",
                                 "entry_clue_ids": [],
+                                "entry_clue_routes": [],
                                 "keeper_notes": [],
                                 "runtime_notes": [],
                                 "suggestion_hooks": [],

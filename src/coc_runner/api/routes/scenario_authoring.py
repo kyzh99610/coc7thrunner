@@ -40,7 +40,7 @@ from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, Scenario
 from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
-    MAX_TIMED_EVENT_REFERENCES_TEXT,
+    MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
@@ -61,6 +61,7 @@ LABELS = {
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
+    "alternative_clue_routes": "备选取证路线（可选，完成任意一条即可）",
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
     "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
     "alternative_outcome_routes": "替代结果路径（可选，任意一条做完即可）",
@@ -77,6 +78,16 @@ LABELS = {
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
                   "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans",
                   "result": "keeper_outcomes", "track": "investigator_tracks"}
+
+
+def parse_number_routes(value: str, *, label: str, limit: int) -> list[list[int]]:
+    routes = value.replace("；", ";").replace("，", ",").replace("、", ",")
+    if len(routes) > limit:
+        raise ValueError(f"{label}过长。")
+    try:
+        return [[int(part.strip()) for part in route.split(",")] for route in routes.split(";")] if routes.strip() else []
+    except ValueError as exc:
+        raise ValueError(f"{label}请填数字，如 2,3；4。") from exc
 
 
 async def read_authoring_form(
@@ -218,6 +229,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     raise ValueError(f"{'场景' if kind == 'scene' else '结局'} {number} 的必要线索请填写数字序号。") from exc
             if kind == "scene":
                 row["entry_policy"] = row["entry_policy"] or "keeper"
+                row["alternative_clue_routes"] = parse_number_routes(
+                    row["alternative_clue_routes"], label=f"场景 {number} 的备选取证路线",
+                    limit=MAX_SCENE_CLUE_ROUTES_TEXT,
+                )
                 if row["known_at_start"] not in {"", "true"}:
                     raise ValueError(f"场景 {number} 的开场地点公开选项无效。")
                 row["known_at_start"] = row["known_at_start"] == "true"
@@ -236,16 +251,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                             references.replace("，", ",").replace("、", ",").split(",") if part.strip()]
                     except ValueError as exc:
                         raise ValueError(f"结局 {number} 的{label}请填写数字序号。") from exc
-                routes = row["alternative_outcome_routes"].replace("；", ";").replace("，", ",").replace("、", ",")
-                if len(routes) > MAX_ENDING_OUTCOME_ROUTES_TEXT:
-                    raise ValueError(f"结局 {number} 的替代结果路径过长。")
-                try:
-                    row["alternative_outcome_routes"] = [
-                        [int(part.strip()) for part in route.split(",")]
-                        for route in routes.split(";")
-                    ] if routes.strip() else []
-                except ValueError as exc:
-                    raise ValueError(f"结局 {number} 的替代结果路径请填数字，如 2,3；4。") from exc
+                row["alternative_outcome_routes"] = parse_number_routes(
+                    row["alternative_outcome_routes"], label=f"结局 {number} 的替代结果路径",
+                    limit=MAX_ENDING_OUTCOME_ROUTES_TEXT,
+                )
             if kind == "npc":
                 row = {field: value for field, value in row.items() if field not in NPC_COMBAT_FIELDS}
                 row["combat_profile"] = profile
@@ -275,7 +284,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in {"requires_player_declaration", "known_at_start"}:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
-                if field == "alternative_outcome_routes":
+                if field in {"alternative_clue_routes", "alternative_outcome_routes"}:
                     values[f"{kind}_{row.key}_{field}"] = ";".join(",".join(map(str, route)) for route in value)
                     continue
                 values[f"{kind}_{row.key}_{field}"] = ("table" if kind == "timed" and field == "scene" and value is None else
@@ -307,7 +316,15 @@ def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> 
     if scene.entry_policy == "open":
         return SCENE_ENTRY_LABELS["open"]
     paths: list[str] = []
-    if scene.entry_clue_ids:
+    if scene.entry_clue_routes:
+        clue_titles = {clue.clue_id: clue.title for clue in scenario.clues}
+        common = "、".join(clue_titles[ref] for ref in scene.entry_clue_ids)
+        alternatives = " 或 ".join(
+            "（" + "、".join(clue_titles[ref] for ref in branch) + "）" for branch in scene.entry_clue_routes
+        )
+        common_description = f"核实全部共同线索：{common}；并" if common else ""
+        paths.append(f"{common_description}核实任一完整取证路线：{alternatives}")
+    elif scene.entry_clue_ids:
         paths.append(SCENE_ENTRY_LABELS["clues"] + "：" + "、".join(
             clue.title for clue in scenario.clues if clue.clue_id in scene.entry_clue_ids
         ))
@@ -487,7 +504,7 @@ def render_editor(
                                     + '<p class="helper">例如把「告别」和「同行」都填为「潮边抉择」，并勾选玩家亲自声明。'
                                     '每位调查员在同组选一个分支，叙事只发给本人。留空则仍是全桌结果。</p>')
                 elif item in {"primary_scene", "alternate_scene", "outcome", "entry_policy", "initial_scene", "core_clue_flag"}:
-                    options = (SCENE_ENTRY_LABELS if item == "entry_policy" else
+                    options = (SCENE_ENTRY_LABELS | {"clues": "按线索条件开放"} if item == "entry_policy" else
                                {"resolved": "解决", "partial": "部分解决", "failed": "失败", "abandoned": "主动放弃"}
                                if item == "outcome" else {str(index): f"场景 {index}" +
                                    (f" · {values[f'scene_{index}_title']}" if values.get(f'scene_{index}_title') else "")
@@ -512,6 +529,10 @@ def render_editor(
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
                                     '知道做法、骰出成功或时间到了，都不能代替 Keeper 确认实际结果。</p>')
+                elif item == "alternative_clue_routes":
+                    controls.append(field(name, LABELS[item], limit=MAX_SCENE_CLUE_ROUTES_TEXT)
+                                    + '<p class="helper">仅用于按线索开放。2,3；4 表示核实 2 与 3，或只核实 4。'
+                                    '可写 2–4 条路线，每条均须满足上面的共同必要线索。只获得下一步方向不算核实。</p>')
                 elif item == "alternative_outcome_routes":
                     controls.append(field(name, LABELS[item], limit=MAX_ENDING_OUTCOME_ROUTES_TEXT)
                                     + '<p class="helper">例如 2,3；4 表示确认 2 和 3，或者单独确认 4。'
