@@ -252,6 +252,7 @@ The internal desktop launcher now offers **创建本地团** and **继续本地�
 existing Demo actions. Those buttons use `local-data/campaigns.sqlite`, which
 is Git-ignored and separate from the disposable Demo DB under `build-artifacts`.
 原创剧本编写台可保存未完成内容，并从“我的私有剧本草稿”继续；不必先填完或创建游戏。
+第一次可以在「编写 / 导入原创剧本」打开《最后一班空车》主持预览，直接阅读或修改这份 1–4 人原创短案；预览不创建游戏。手册和导出的剧本含幕后真相，请勿交给玩家。
 剧本可选填建议时代（JSON 字段 `suggested_campaign_era`：`1980s`、`1920s` 或 `modern`）。导入或重新打开可预填新团时代，但 Keeper 仍须确认实际时代和财务参考表；续场保持前案设置。
 也可填写第 1 日的建议开场时刻（例如 `20:30`）。新团会预填主持台时钟，Keeper 可调整并须明确确认；预览、导入及开团都不会启动时钟或发布固定事件。续案仍可另行选择采纳前案时间。
 也可定义最多 8 项个人计量（如「潮引」）。开始后在主持台“队伍、物品与共享”逐人核对并登记；每位调查员只看到自己的数值。计量不替代规则检定，下一案按该剧本的初值开始。

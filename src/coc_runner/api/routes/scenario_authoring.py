@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from html import escape
+from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qsl, quote
 from uuid import uuid4
@@ -454,7 +455,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
 def render_editor(
     values: dict[str, str], cards: list[dict[str, Any]], *, preview: ScenarioScaffold | None = None,
     error: str = "", status: int = 200, follow_up_source: SessionState | None = None, notice: str = "",
-    expanded_row: tuple[str, int] | None = None,
+    expanded_row: tuple[str, int] | None = None, show_sample: bool = False,
 ) -> HTMLResponse:
     prefix = (f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
               if follow_up_source is not None else "/app/scenarios")
@@ -672,11 +673,20 @@ def render_editor(
                          '<nav class="pill-row" aria-label="预览后的操作">'
                          '<a class="button-link secondary" href="#authoring-details">返回剧本内容</a>'
                          f'<a class="button-link secondary" href="#authoring-party">{next_step}</a></nav></section>')
+    sample_html = (
+        '<section class="surface" aria-labelledby="authored-example-title">'
+        '<h2 id="authored-example-title">从完整样例开始</h2>'
+        '<p>《最后一班空车》：1987 年，一座城市即将停掉最后一条电车线路。适合 1–4 名调查员分头查证。</p>'
+        '<a class="button-link secondary" href="/app/scenarios/examples/last-empty-car">打开《最后一班空车》主持预览</a>'
+        '<p class="helper">仅 Keeper。打开后可修改并另存，也可核对队伍后开团；打开不会保存草稿或创建游戏。</p></section>'
+        if show_sample else ""
+    )
     body = ('<header class="page-head"><h1>编写自己的原创剧本</h1><p>填写公开开场、至少两个场景、核心与普通线索、NPC 与结局。'
             + party_instruction + '</p></header>'
             + context
             + (f'<section class="surface" role="status"><p>{escape(notice)}</p></section>' if notice else '')
             + (f'<section class="detail-error" role="alert"><h2>尚未创建游戏</h2><p>{escape(error)}</p></section>' if error else '')
+            + sample_html
             + '<section class="surface" aria-labelledby="authoring-import-title">'
             + '<h2 id="authoring-import-title">从本地文件导入剧本</h2>'
             + '<p>选择已导出的剧本（.json）或私有剧本草稿（.cocdraft）。只载入剧本内容，不会导入队伍、角色秘密或旧团进度；导入后仍需审阅并确认开团。</p>'
@@ -771,7 +781,30 @@ def error_copy(exc: Exception) -> str:
 
 @router.get("/app/scenarios/new", response_class=HTMLResponse)
 def new_scenario(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
-    return ensure_writer_cookie(request, render_editor({"start_request_id": uuid4().hex}, _list_playtest_imported_character_options(knowledge)))
+    return ensure_writer_cookie(request, render_editor({"start_request_id": uuid4().hex},
+                                _list_playtest_imported_character_options(knowledge), show_sample=True))
+
+
+def read_last_empty_car() -> ScenarioAuthoringDraft:
+    resource = files("coc_runner").joinpath("scenarios", "last-empty-car.json")
+    return ScenarioAuthoringDraft.model_validate_json(resource.read_bytes())
+
+
+@router.get("/app/scenarios/examples/last-empty-car", response_class=HTMLResponse)
+def preview_last_empty_car(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    start_request_id = uuid4().hex
+    try:
+        draft = read_last_empty_car()
+        preview = draft.compile(start_request_id)
+    except (OSError, ValueError):
+        return shell('<section class="surface"><h1>暂时无法打开样例</h1>'
+                     '<p>当前安装的剧本样例缺失或无法读取，尚未创建游戏。</p>'
+                     '<a href="/app/scenarios/new">返回原创剧本编写台</a></section>', status=503)
+    return ensure_writer_cookie(request, render_editor(
+        {"start_request_id": start_request_id, **draft_form_values(draft)},
+        _list_playtest_imported_character_options(knowledge), preview=preview,
+        notice="已打开可编辑的样例。尚未保存或开团；请先阅读主持手册，再确认实际队伍和时代。",
+    ))
 
 
 @router.post("/app/scenarios/preview", response_class=HTMLResponse)

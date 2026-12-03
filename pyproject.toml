@@ -37,3 +37,6 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+coc_runner = ["scenarios/last-empty-car.json"]
