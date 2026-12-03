@@ -20472,10 +20472,17 @@ class SessionService:
             for source in selected_sources
         ):
             raise ValueError("移动目的地与调查员的请求不一致。请先裁定原请求，再处理改道。")
+        confirmed_travel_actors = frozenset(
+            action.actor_id for source in selected_sources
+            if (action := pending[source]).actor_id is not None
+            and recorded_travel_request(action.structured_action) is not None
+            and is_authenticated_player_declaration(session, action)
+        )
         locations = plan_investigator_locations(
             session, actor_ids=tuple(request.actor_ids), target_scene_id=request.target_scene_id,
             visible_title=request.public_title, visible_summary=request.public_summary,
             keeper_override_confirmed=request.keeper_override_confirmed,
+            confirmed_travel_actor_ids=confirmed_travel_actors,
         )
         npc_updates = plan_accompanying_npcs(
             session, actor_ids=tuple(request.actor_ids),

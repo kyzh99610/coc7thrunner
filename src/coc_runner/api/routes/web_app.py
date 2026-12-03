@@ -36112,6 +36112,7 @@ async def web_app_keeper_scene_introduction(
             actor_ids=[key.removeprefix("introduce_actor__") for key, value in form.items()
                        if key.startswith("introduce_actor__") and value == "true"],
             introduction_confirmed=form.get("introduction_confirmed") == "true",
+            travel_permission_confirmed=form.get("travel_permission_confirmed") == "true",
             source_discovery_event_id=source_discovery_event_id,
         ))
         return _demo_loop_redirect(

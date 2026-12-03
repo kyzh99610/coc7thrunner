@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from pydantic import ConfigDict, Field
 
+from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.models import (
-    KeeperLiveControlRequest, ScenarioScene, SessionState, VisibilityScope,
+    ActorType, EventType, KeeperLiveControlRequest, ScenarioScene, SessionEvent, SessionState, VisibilityScope,
 )
+
+KEEPER_SCENE_TRAVEL_PERMISSION = "keeper_scene_travel_permission"
 
 
 class KeeperSceneIntroductionRequest(KeeperLiveControlRequest):
@@ -13,7 +18,37 @@ class KeeperSceneIntroductionRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     actor_ids: list[str] = Field(min_length=1, max_length=8)
     introduction_confirmed: bool = Field(default=False, strict=True)
+    travel_permission_confirmed: bool = Field(default=False, strict=True)
     source_discovery_event_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+def is_manual_entry_scene(scene: ScenarioScene, *, authored: bool, gate_status: str | None) -> bool:
+    return (authored and scene.entry_policy == "keeper" and scene.visibility_scope == VisibilityScope.PUBLIC
+            and not scene.revealed and gate_status == CanonicalSceneGateStatus.LOCKED)
+
+
+def manual_entry_recipients(
+    timeline: Iterable[SessionEvent], *, keeper_id: str, scene_id: str,
+) -> set[str]:
+    return {
+        actor for event in timeline
+        if event.is_authoritative and event.event_type == EventType.MANUAL_ACTION
+        and event.actor_type == ActorType.KEEPER and event.actor_id == keeper_id
+        and event.visibility_scope == VisibilityScope.SHARED_SUBSET
+        and event.structured_payload.get("type") == KEEPER_SCENE_TRAVEL_PERMISSION
+        and event.structured_payload.get("scene_id") == scene_id
+        for actor in event.visible_to
+    }
+
+
+def has_manual_entry_permission(session: SessionState, scene: ScenarioScene, actor_id: str) -> bool:
+    gate = session.canonical_state.scene_gate_runtime.get(scene.scene_id) if session.canonical_state else None
+    return (
+        is_manual_entry_scene(scene, authored=session.scenario.authoring_source is not None,
+                              gate_status=gate.status if gate else None)
+        and is_scene_known_to_investigator(scene, actor_id)
+        and actor_id in manual_entry_recipients(session.timeline, keeper_id=session.keeper_id, scene_id=scene.scene_id)
+    )
 
 
 def is_scene_known_to_investigator(scene: ScenarioScene, actor_id: str | None) -> bool:

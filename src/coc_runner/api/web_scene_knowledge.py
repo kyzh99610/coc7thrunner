@@ -5,10 +5,14 @@ from typing import Any
 from urllib.parse import quote
 
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
-from coc_runner.domain.models import ClueProgressState, ScenarioClue, ScenarioScene, SessionState
+from coc_runner.domain.models import (
+    ClueProgressState, ParticipantKind, ScenarioClue, ScenarioScene, SessionEvent, SessionState,
+)
 from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
 from coc_runner.domain.scenario_runtime import is_scene_entry_clue_confirmed, satisfied_scene_clue_routes
-from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
+from coc_runner.domain.scene_knowledge import (
+    KEEPER_SCENE_TRAVEL_PERMISSION, is_manual_entry_scene, is_scene_known_to_investigator, manual_entry_recipients,
+)
 
 
 def _render_evidence_requirements(clues: list[ScenarioClue]) -> str:
@@ -70,6 +74,7 @@ def render_keeper_scene_entry_progress(session: SessionState) -> str:
 def _render_introduction_card(
     session_id: str, scene: ScenarioScene, recipients: list[tuple[str, str]], *,
     keeper_id: str, state_version: int, source_discovery_event_id: str | None = None,
+    travel_permission: bool = False,
 ) -> str:
     choices = "".join(
         '<label class="checkbox-row">'
@@ -80,16 +85,23 @@ def _render_introduction_card(
         f'<input type="hidden" name="source_discovery_event_id" value="{escape(source_discovery_event_id, quote=True)}" />'
         if source_discovery_event_id is not None else ""
     )
+    label = "开放前往" if travel_permission else "介绍地点"
+    audience = "允许哪些调查员申请前往" if travel_permission else "把上方地点介绍发给谁"
+    confirmation = (
+        "我已核对上方地点描述，向所选调查员介绍此地并开放前往申请，不立即移动"
+        if travel_permission else "我已审阅上方名称和完整描述，确认只介绍给勾选的调查员"
+    )
+    mode_input = '<input type="hidden" name="travel_permission_confirmed" value="true" />' if travel_permission else ""
     return f"""
-      <details class="list-card"><summary>介绍地点：{escape(scene.title)}</summary>
+      <details class="list-card"><summary>{label}：{escape(scene.title)}</summary>
         <p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(scene.summary)}</p>
         <form class="form-stack" method="post" action="/app/sessions/{quote(session_id, safe='')}/keeper/scenes/{quote(scene.scene_id, safe='')}/introduction">
           <input type="hidden" name="operator_id" value="{escape(keeper_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{state_version}" />
-          {source_input}
-          <fieldset><legend>把上方地点介绍发给谁</legend>{choices}</fieldset>
-          <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" required /> 我已审阅上方名称和完整描述，确认只介绍给勾选的调查员</label>
-          <button class="button-button secondary" type="submit">确认介绍地点</button>
+          {source_input}{mode_input}
+          <fieldset><legend>{audience}</legend>{choices}</fieldset>
+          <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" required /> {confirmation}</label>
+          <button class="button-button secondary" type="submit">确认{label}</button>
         </form>
       </details>
     """
@@ -123,20 +135,44 @@ def render_keeper_scene_introductions(session_id: str, snapshot: dict[str, Any])
             '<p>本局已结束，地点资料只读，不再新增介绍；既有接收范围保持不变。</p></article>'
         )
     cards: list[str] = []
-    for payload in (snapshot.get("scenario") or {}).get("scenes") or []:
+    travel_cards: list[str] = []
+    scenario = snapshot.get("scenario") or {}
+    authored = snapshot.get("status") == "active" and scenario.get("authoring_source") is not None
+    participants = snapshot.get("participants") or []
+    keeper = str(snapshot["keeper_id"])
+    gates = (snapshot.get("canonical_state") or {}).get("scene_gate_runtime") or {}
+    grants = [
+        SessionEvent.model_validate(event) for event in (snapshot.get("timeline") or ())
+        if (event.get("structured_payload") or {}).get("type") == KEEPER_SCENE_TRAVEL_PERMISSION
+    ] if authored else []
+    for payload in scenario.get("scenes") or []:
         scene = ScenarioScene.model_validate(payload)
         if scene.visibility_scope.value != "public":
             continue
-        recipients = [(person["actor_id"], person["display_name"]) for person in snapshot.get("participants") or []
+        recipients = [(person["actor_id"], person["display_name"]) for person in participants
                       if not is_scene_known_to_investigator(scene, person["actor_id"])]
-        if not recipients:
-            continue
-        cards.append(_render_introduction_card(
-            session_id, scene, recipients, keeper_id=str(snapshot["keeper_id"]), state_version=snapshot["state_version"],
-        ))
+        if recipients:
+            cards.append(_render_introduction_card(
+                session_id, scene, recipients, keeper_id=keeper, state_version=snapshot["state_version"],
+            ))
+        if is_manual_entry_scene(scene, authored=authored, gate_status=gates.get(scene.scene_id, {}).get("status")):
+            permitted = manual_entry_recipients(grants, keeper_id=keeper, scene_id=scene.scene_id)
+            eligible = [(person["actor_id"], person["display_name"]) for person in participants
+                        if person["kind"] == ParticipantKind.HUMAN and person["actor_id"] not in permitted]
+            if eligible:
+                travel_cards.append(_render_introduction_card(
+                    session_id, scene, eligible, keeper_id=keeper, state_version=snapshot["state_version"],
+                    travel_permission=True,
+                ))
+    travel = (
+        '<section><h4>开放手动地点的前往申请</h4>'
+        '<p>只向所选调查员开放，不立即移动、不公布给其他人，也不跳过任何取证条件。</p>'
+        f'<div class="card-list">{"".join(travel_cards)}</div></section>'
+        if travel_cards else ""
+    )
     return (
         '<article id="keeper-scene-introductions" class="list-card"><h3>地点信息介绍</h3>'
         '<p>剧情解锁不等于所有人已经知道。这里仅发送上方预览的名称与描述，不移动人物、'
         '不解锁入口、不传递线索正文，也不会改变其他人已知的信息。</p>'
-        f'<div class="card-list">{"".join(cards) or "<p>本团调查员已获知全部可介绍的地点资料。</p>"}</div></article>'
+        f'<div class="card-list">{"".join(cards) or "<p>本团调查员已获知全部可介绍的地点资料。</p>"}</div>{travel}</article>'
     )

@@ -4,12 +4,13 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from coc_runner.domain.models import (
-    ActorType, AuditActionType, EventType, LanguagePreference, ScenarioScene,
-    SessionEvent, SessionState, VisibilityScope,
+    ActorType, AuditActionType, EventType, LanguagePreference, ParticipantKind, ScenarioScene,
+    SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
 from coc_runner.domain.scene_knowledge import (
-    KeeperSceneIntroductionRequest, extended_scene_knowledge, is_scene_known_to_investigator,
+    KEEPER_SCENE_TRAVEL_PERMISSION, KeeperSceneIntroductionRequest, extended_scene_knowledge,
+    is_manual_entry_scene, is_scene_known_to_investigator, manual_entry_recipients,
 )
 
 if TYPE_CHECKING:
@@ -36,12 +37,41 @@ def introduce_keeper_scene(
         eligible = discovery_route_recipients(session, request.source_discovery_event_id)
         if not set(request.actor_ids) <= set(eligible.get(scene_id, ())):
             raise ValueError("此回执不能向所选调查员介绍该地点。请核对仍可用的地点和收件人。")
+    travel_recipients = []
+    if request.travel_permission_confirmed:
+        gate = session.canonical_state.scene_gate_runtime.get(scene_id)
+        if (session.status != SessionStatus.ACTIVE or request.source_discovery_event_id is not None
+                or not is_manual_entry_scene(scene, authored=session.scenario.authoring_source is not None,
+                                             gate_status=gate.status if gate else None)):
+            raise ValueError("只能在进行中的原创剧本里，向所选调查员开放原本由 Keeper 手动开放的地点。")
+        human_ids = {person.actor_id for person in session.participants if person.kind == ParticipantKind.HUMAN}
+        if not set(request.actor_ids) <= human_ids:
+            raise ValueError("这里只能向本桌的真人调查员开放前往。")
+        existing = manual_entry_recipients(session.timeline, keeper_id=session.keeper_id, scene_id=scene_id)
+        travel_recipients = [actor for actor in request.actor_ids if actor not in existing]
     new_recipients = [actor for actor in request.actor_ids if not is_scene_known_to_investigator(scene, actor)]
-    if not new_recipients:
+    if request.travel_permission_confirmed and not travel_recipients:
+        raise ValueError("所选调查员已可以申请前往此地，无需重复开放。")
+    if not new_recipients and not travel_recipients:
         raise ValueError("所选调查员已经知道这份地点介绍，没有新内容需要发送。")
     now = datetime.now(timezone.utc)
-    event = append_scene_introduction(service, session, scene, actor_ids=new_recipients,
-                                      operator_id=request.operator_id, language=language, current_time=now)
+    if new_recipients:
+        event = append_scene_introduction(service, session, scene, actor_ids=new_recipients,
+                                          operator_id=request.operator_id, language=language, current_time=now)
+    if travel_recipients:
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=travel_recipients,
+            text=f"Keeper 已开放“{scene.title}”的前往申请。你可以在行动中选择此地点；确认前仍留在原处。",
+            structured_payload={"type": KEEPER_SCENE_TRAVEL_PERMISSION, "scene_id": scene_id},
+            language_preference=language, is_authoritative=True, created_at=now,
+        )
+        session.timeline.append(event)
+        service._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
+            subject_id=scene_id, current_time=now,
+            details={"control_type": KEEPER_SCENE_TRAVEL_PERMISSION, "actor_ids": travel_recipients},
+        )
     session.state_version += 1
     session.updated_at = now
     service._save_session(session, expected_version=expected, reason="keeper_scene_introduction", language=language)

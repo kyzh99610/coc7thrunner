@@ -12,7 +12,7 @@ from coc_runner.domain.models import (
     AuthoritativeAction, KeeperLiveControlRequest, ScenarioScene, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.scenario_beat_outcome import is_authenticated_player_declaration
-from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
+from coc_runner.domain.scene_knowledge import has_manual_entry_permission, is_scene_known_to_investigator
 
 
 TRAVEL_REQUEST_KEY = "travel_request"
@@ -87,8 +87,9 @@ def can_use_direct_travel_confirmation(session: SessionState, actor_id: str, sce
     if target is None or investigator_movement_blocker(session, actor_ids=(actor_id,), target_scene_id=scene_id):
         return False
     gate = session.canonical_state.scene_gate_runtime.get(scene_id) if session.canonical_state else None
-    return (gate.status in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}
-            if gate is not None else target.revealed)
+    available = (gate.status in {CanonicalSceneGateStatus.AVAILABLE, CanonicalSceneGateStatus.COMPLETED}
+                 if gate is not None else target.revealed)
+    return available or has_manual_entry_permission(session, target, actor_id)
 
 
 def group_travel_destination(

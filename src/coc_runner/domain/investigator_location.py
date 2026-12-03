@@ -11,8 +11,9 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.models import (
-    AuthoritativeAction, ParticipantAttendanceStatus, SceneState, SessionState, VisibilityScope,
+    AuthoritativeAction, ParticipantAttendanceStatus, SceneState, SessionState, SessionStatus, VisibilityScope,
 )
+from coc_runner.domain.scene_knowledge import has_manual_entry_permission
 
 
 def investigator_scene(session: SessionState, actor_id: str) -> SceneState:
@@ -234,6 +235,7 @@ def plan_investigator_locations(
     visible_title: str | None = None,
     visible_summary: str | None = None,
     keeper_override_confirmed: bool = False,
+    confirmed_travel_actor_ids: frozenset[str] = frozenset(),
 ) -> dict[str, SceneState]:
     """Build a complete replacement without moving peers or revealing scene truth."""
     participant_ids = {participant.actor_id for participant in session.participants}
@@ -256,7 +258,9 @@ def plan_investigator_locations(
         if gate is not None else target.revealed
     )
     if not accessible and not keeper_override_confirmed:
-        raise ValueError("investigator_scene_gate_locked")
+        if (session.status != SessionStatus.ACTIVE or not set(actor_ids) <= confirmed_travel_actor_ids
+                or not all(has_manual_entry_permission(session, target, actor_id) for actor_id in actor_ids)):
+            raise ValueError("investigator_scene_gate_locked")
     title = (visible_title or "").strip()
     summary = (visible_summary or "").strip()
     if target.visibility_scope == VisibilityScope.PUBLIC:
