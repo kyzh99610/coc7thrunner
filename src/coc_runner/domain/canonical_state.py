@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.game_calendar import CalendarDate
 from coc_runner.domain.combat import (
     COC7_FIGHTING_MANEUVER_RULE_REFERENCE,
     FightingManeuverEffect,
@@ -214,6 +215,7 @@ class WorldTimeState(BaseModel):
     clock_configured: bool = False
     game_day: int = Field(default=1, ge=1)
     minute_of_day: int = Field(default=0, ge=0, lt=1440)
+    calendar_day_one: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
     elapsed_minutes_total: int = Field(default=0, ge=0)
     last_advance_minutes: int = Field(default=0, ge=0)
     clock_last_changed_at: datetime | None = None

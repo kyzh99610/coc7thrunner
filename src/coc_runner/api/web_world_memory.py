@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from coc_runner.api.web_case_memory import OUTCOME_LABELS
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 
 
@@ -104,9 +105,11 @@ def render_world_memory_cards(history: list[dict[str, Any]], *, limit: int) -> s
             )
 
         if memory.get("world_time_configured"):
+            day = int(memory.get("final_world_day") or 1)
             archived_world_time = format_world_time(
-                game_day=int(memory.get("final_world_day") or 1),
+                game_day=day,
                 minute_of_day=int(memory.get("final_minute_of_day") or 0),
+                calendar_date=game_calendar_date(memory.get("calendar_day_one"), day),
             )
             archived_time_reason = str(
                 memory.get("final_world_time_reason") or "未记录公开说明"

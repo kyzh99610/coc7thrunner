@@ -589,6 +589,7 @@ def build_campaign_world_memory(
         ),
         final_world_day=(world_time.game_day if world_time is not None else 1),
         final_minute_of_day=(world_time.minute_of_day if world_time is not None else 0),
+        calendar_day_one=(world_time.calendar_day_one if world_time is not None and world_time.clock_configured else None),
         elapsed_minutes_total=(
             world_time.elapsed_minutes_total if world_time is not None else 0
         ),

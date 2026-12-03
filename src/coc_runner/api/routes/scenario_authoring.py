@@ -131,7 +131,7 @@ async def read_authoring_form(
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
-    allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time",
+    allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time", "suggested_opening_date",
                "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
@@ -192,6 +192,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload: dict[str, Any] = {key: form.get(key, "") for key in ("title", "hook", "keeper_truth")}
     payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
     payload["suggested_opening_time"] = form.get("suggested_opening_time", "").strip() or None
+    payload["suggested_opening_date"] = form.get("suggested_opening_date", "").strip() or None
     for kind, fields in ROW_FIELDS.items():
         rows = []
         for number in range(1, ROW_LIMITS[kind] + 1):
@@ -304,6 +305,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         values["suggested_campaign_era"] = draft.suggested_campaign_era.value
     if draft.suggested_opening_time is not None:
         values["suggested_opening_time"] = draft.suggested_opening_time
+    if draft.suggested_opening_date is not None:
+        values["suggested_opening_date"] = draft.suggested_opening_date
     for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
@@ -380,6 +383,9 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     opening_time = draft.suggested_opening_time if draft is not None else None
     opening_notice = (f'<p>剧本建议开场时刻：第 1 日 {escape(opening_time)}。以 Keeper 设置的游戏内时钟为准。</p>'
                       if opening_time is not None else '')
+    opening_date = draft.suggested_opening_date if draft is not None else None
+    if opening_date is not None:
+        opening_notice += f'<p>剧本建议开场日期：{escape(opening_date)}。未确认前不会设定日期。</p>'
     named_clue_sources: dict[str, str] = {}
     if draft is not None:
         titles = {scene.key: scene.title for scene in draft.scenes}
@@ -729,6 +735,8 @@ def render_editor(
             + '</select></label><p class="helper">建议随剧本和私有草稿保存。导入或重新打开时可预填新团时代；实际时代须在开团时核对。</p>'
             + '<label>第 1 日开场时刻（可选）<input type="time" name="suggested_opening_time" step="60" value="'
             + escape(values.get("suggested_opening_time", ""), quote=True) + '" /></label>'
+            + '<label>第 1 日开场日期（可选）<input type="date" name="suggested_opening_date" value="'
+            + escape(values.get("suggested_opening_date", ""), quote=True) + '" /></label>'
             + '<p class="helper">只预填新团的时钟表单。Keeper 仍须核对并确认；续案不会覆盖前案时间。</p>'
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
@@ -754,6 +762,7 @@ def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
                  "suggested_campaign_era": "剧本建议时代", "suggested_opening_time": "剧本建议开场时刻",
+                 "suggested_opening_date": "剧本建议开场日期",
                  "investigator_tracks": "个人计量",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
@@ -776,6 +785,8 @@ def error_copy(exc: Exception) -> str:
             }.get(kind, error["msg"].removeprefix("Value error, "))
             if error["loc"] == ("suggested_opening_time",):
                 message = "请填写 24 小时时刻，如 20:30，或留空。"
+            if error["loc"] == ("suggested_opening_date",):
+                message = "请填写实际存在的公历日期，如 1983-08-26，或留空。"
             message = {
                 "NPC firearm loaded ammo cannot exceed magazine capacity": "初始装填弹药不能超过容量。",
                 "NPC full-auto skill name and value must be reviewed together": "全自动技能名称与数值必须一起核对。",

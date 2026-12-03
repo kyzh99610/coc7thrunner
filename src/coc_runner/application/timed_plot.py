@@ -13,6 +13,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.timed_plot import (
     TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, next_timed_plot_stop, timed_plot_is_due,
 )
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import RecordedWorldTime
 
 if TYPE_CHECKING:
@@ -76,7 +77,8 @@ def resolve_timed_plot(
         clock = session.canonical_state.world_time_state if session.canonical_state else None
         if clock is None or not timed_plot_is_due(clock, entry):
             raise ValueError("此事件尚未到点；如已不适用，可以提前跳过。")
-        recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day)
+        recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
+                                          calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
         scope = VisibilityScope.PUBLIC
         if entry.scene_id is not None:
             visible_to = present_investigators_at_scene(session, entry.scene_id)

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, next_timed_plot_stop, timed_plot_is_due
@@ -22,7 +23,9 @@ def event_recorded_time_label(value: object, fallback: str) -> str:
         position = RecordedWorldTime.model_validate(value)
     except ValidationError:
         return fallback
-    return "发布时游戏内时间：" + format_world_time(game_day=position.game_day, minute_of_day=position.minute_of_day)
+    return "发布时游戏内时间：" + format_world_time(
+        game_day=position.game_day, minute_of_day=position.minute_of_day, calendar_date=position.calendar_date,
+    )
 
 
 def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_keys: list[int]) -> str:
@@ -45,8 +48,9 @@ def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_ke
             f'maxlength="600" rows="3">{note}</textarea></label>')
 
 
-def _when(plan: TimedPlotPlan) -> str:
-    return format_world_time(game_day=plan.game_day, minute_of_day=plan.minute_of_day)
+def _when(plan: TimedPlotPlan, day_one: str | None = None) -> str:
+    return format_world_time(game_day=plan.game_day, minute_of_day=plan.minute_of_day,
+                             calendar_date=game_calendar_date(day_one, plan.game_day))
 
 
 def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeState | None) -> str:
@@ -58,7 +62,7 @@ def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeStat
         return "缺少有效的 Keeper 发布回执"
     if timed_plot_is_due(clock, entry):
         return "已到点，等待 Keeper 发布"
-    return f"尚未到点（{_when(entry)}）"
+    return f"尚未到点（{_when(entry, clock.calendar_day_one if clock else None)}）"
 
 
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
@@ -69,13 +73,14 @@ def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
     if not scenario.timed_plot:
         return ""
     scenes = {scene.scene_id: scene.title for scene in scenario.scenes}
+    day_one = scenario.authoring_source.suggested_opening_date if scenario.authoring_source else None
     cards = "".join(
-        f'<article class="list-card"><h4>{escape(_when(plan))} · {escape(plan.title)}</h4>'
+        f'<article class="list-card"><h4>{escape(_when(plan, day_one))} · {escape(plan.title)}</h4>'
         f'<p>{escape(_audience(plan, scenes))}</p><p>仅 Keeper：{escape(plan.keeper_note)}</p></article>'
         for plan in sorted(scenario.timed_plot, key=lambda plan: (plan.game_day, plan.minute_of_day, plan.plan_id))
     )
     return ('<section class="surface"><h3>固定剧情事件 · 仅 Keeper</h3>'
-            f'<p>下列日期相对于本案起始游戏日。到点只提醒，请根据实际经过发布或跳过。</p>{cards}</section>')
+            f'<p>下列时点相对于本案起始游戏日；如有日期，为剧本预览。到点只提醒，请根据实际经过发布或跳过。</p>{cards}</section>')
 
 
 def _read_runtime(snapshot: Mapping[str, Any]) -> tuple[list[TimedPlotEntry], WorldTimeState | None]:
@@ -103,7 +108,8 @@ def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any],
         return ('<p class="helper">还有<a href="#keeper-first-turn-surface">调查员声明等待裁定</a>，'
                 '暂不可快捷跳时。若已确认当下经过的时间，仍可手动推进。</p>')
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/advance-to-next-event'
-    label = format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day)
+    label = format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day,
+                              calendar_date=game_calendar_date(clock.calendar_day_one, stop.game_day) if clock else None)
     return f"""
       <details class="list-card" id="keeper-next-timed-plot">
         <summary>推进到下一个固定事件时点</summary>
@@ -183,7 +189,7 @@ def render_keeper_timed_plot(
                              f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />{confirmation}</label>'
                              f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')
         cards.append(f'<details class="list-card" {"open" if current or (due and controls_allowed) else ""}>'
-                     f'<summary>{escape(_when(entry))} · {escape(entry.title)} · {label}</summary>'
+                     f'<summary>{escape(_when(entry, clock.calendar_day_one if clock else None))} · {escape(entry.title)} · {label}</summary>'
                      f'<p>{escape(_audience(entry, scenes))}</p>{audience_html}{ending_notice}<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
                      f'{"".join(forms)}</details>')
     return intro + "".join(cards) + '</section>'

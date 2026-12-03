@@ -116,6 +116,7 @@ from coc_runner.domain.npc_conversation import (
     VisibleNpcConversation,
     conversation_text,
 )
+from coc_runner.domain.game_calendar import CalendarDate
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, RecordedWorldTime
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
@@ -1868,6 +1869,7 @@ class CampaignWorldMemory(BaseModel):
     world_time_configured: bool = False
     final_world_day: int = Field(default=1, ge=1)
     final_minute_of_day: int = Field(default=0, ge=0, lt=1440)
+    calendar_day_one: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
     elapsed_minutes_total: int = Field(default=0, ge=0)
     final_world_time_reason: str | None = Field(
         default=None,
@@ -6991,6 +6993,7 @@ class KeeperWorldTimeInitializeRequest(BaseModel):
     game_day: int = Field(ge=1, le=9999)
     hour: int = Field(ge=0, le=23)
     minute: int = Field(ge=0, le=59)
+    calendar_date: CalendarDate | None = None
     reason: str = Field(
         min_length=1,
         max_length=200,
@@ -7006,6 +7009,13 @@ class KeeperWorldTimeInitializeRequest(BaseModel):
         if not normalized:
             raise ValueError("world time reason must not be blank")
         return normalized
+
+
+class KeeperWorldCalendarAnchorRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    calendar_date: CalendarDate
+    calendar_anchor_confirmed: bool
 
 
 class KeeperWorldTimeAdvanceRequest(BaseModel):

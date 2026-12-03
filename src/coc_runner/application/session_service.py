@@ -326,6 +326,7 @@ from coc_runner.domain.magic_point_recovery import (
     MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
     resolve_magic_point_recovery,
 )
+from coc_runner.domain.game_calendar import calendar_day_one, game_calendar_date
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
@@ -564,6 +565,7 @@ from coc_runner.domain.models import (
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
+    KeeperWorldCalendarAnchorRequest,
     KeeperScenarioClockStartRequest,
     ScenarioPressureClockState,
     KeeperWorldTimeResponse,
@@ -19944,9 +19946,11 @@ class SessionService:
             hour=request.hour,
             minute=request.minute,
         )
+        day_one = calendar_day_one(request.calendar_date, request.game_day) if request.calendar_date else None
         world_time.clock_configured = True
         world_time.game_day = request.game_day
         world_time.minute_of_day = minute_of_day
+        world_time.calendar_day_one = day_one
         world_time.elapsed_minutes_total = 0
         world_time.last_advance_minutes = 0
         world_time.last_advance_reason = request.reason
@@ -19960,6 +19964,7 @@ class SessionService:
         clock_label = format_world_time(
             game_day=world_time.game_day,
             minute_of_day=world_time.minute_of_day,
+            calendar_date=request.calendar_date,
             zh_cn=effective_language == LanguagePreference.ZH_CN,
         )
         event_text = self._message(
@@ -20010,6 +20015,45 @@ class SessionService:
             world_time_state=world_time.model_copy(deep=True),
             authoritative_event=authoritative_event,
         )
+
+    def anchor_keeper_world_calendar(
+        self, session_id: str, request: KeeperWorldCalendarAnchorRequest,
+    ) -> KeeperWorldTimeResponse:
+        session = self._load_session(session_id, language=self._resolve_language(None))
+        language = session.language_preference
+        self._authorize_operator(session, operator_id=request.operator_id, language=language)
+        self._validate_keeper_world_time_mutation(session, language=language)
+        if not request.calendar_anchor_confirmed:
+            raise ValueError("请确认所填日期对应当前游戏日。")
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        now = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=now)
+        clock = session.canonical_state.world_time_state
+        if not clock.clock_configured:
+            raise ValueError("请先设置游戏内时钟。")
+        if clock.calendar_day_one is not None:
+            raise ConflictError("本案已经登记日期对照，不能重写已有时间记录。")
+        clock.calendar_day_one = calendar_day_one(request.calendar_date, clock.game_day)
+        zh_cn = language == LanguagePreference.ZH_CN
+        label = format_world_time(game_day=clock.game_day, minute_of_day=clock.minute_of_day, zh_cn=zh_cn,
+                                  calendar_date=request.calendar_date)
+        reason = "补登当前日期，未推进时钟" if zh_cn else "Calendar recorded; clock unchanged"
+        event = self._append_keeper_world_time_event(
+            session=session, operator_id=request.operator_id, event_text=f"{reason}：{label}" if zh_cn else f"{reason}: {label}",
+            control_type="keeper_world_calendar_anchored", reason=reason, current_time=now, language=language,
+            structured_payload={"game_day": clock.game_day, "minute_of_day": clock.minute_of_day,
+                                "calendar_date": request.calendar_date},
+        )
+        self._append_keeper_world_time_audit(
+            session=session, operator_id=request.operator_id, expected_version=expected,
+            control_type="keeper_world_calendar_anchored", current_time=now, details=event.structured_payload,
+        )
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_world_calendar_anchored", language=language)
+        return KeeperWorldTimeResponse(message=event.text, session_id=session_id, state_version=session.state_version,
+                                       language_preference=language, world_time_state=clock.model_copy(deep=True),
+                                       authoritative_event=event)
 
     def start_keeper_scenario_clock(
         self, session_id: str, request: KeeperScenarioClockStartRequest,
@@ -20120,6 +20164,7 @@ class SessionService:
         world_time.clock_configured = True
         world_time.game_day = latest_memory.final_world_day
         world_time.minute_of_day = latest_memory.final_minute_of_day
+        world_time.calendar_day_one = latest_memory.calendar_day_one
         world_time.elapsed_minutes_total = 0
         world_time.last_advance_minutes = 0
         world_time.last_advance_reason = request.reason
@@ -20134,6 +20179,7 @@ class SessionService:
             game_day=world_time.game_day,
             minute_of_day=world_time.minute_of_day,
             zh_cn=effective_language == LanguagePreference.ZH_CN,
+            calendar_date=game_calendar_date(world_time.calendar_day_one, world_time.game_day),
         )
         event_text = self._message(
             "keeper_campaign_world_time_adopted",
@@ -20245,6 +20291,7 @@ class SessionService:
             game_day=resolution.game_day_before,
             minute_of_day=resolution.minute_of_day_before,
             zh_cn=effective_language == LanguagePreference.ZH_CN,
+            calendar_date=game_calendar_date(world_time.calendar_day_one, resolution.game_day_before),
         )
         world_time.game_day = resolution.game_day_after
         world_time.minute_of_day = resolution.minute_of_day_after
@@ -20256,6 +20303,7 @@ class SessionService:
             game_day=resolution.game_day_after,
             minute_of_day=resolution.minute_of_day_after,
             zh_cn=effective_language == LanguagePreference.ZH_CN,
+            calendar_date=game_calendar_date(world_time.calendar_day_one, resolution.game_day_after),
         )
         elapsed_label = format_elapsed_minutes(
             resolution.elapsed_minutes,

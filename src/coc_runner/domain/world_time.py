@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from coc_runner.domain.canonical_state import WorldTimeState
+from coc_runner.domain.game_calendar import CalendarDate
 
 
 MINUTES_PER_HOUR = 60
@@ -20,6 +21,7 @@ class RecordedWorldTime(BaseModel):
 
     game_day: int = Field(ge=1, strict=True)
     minute_of_day: int = Field(ge=0, lt=MINUTES_PER_DAY, strict=True)
+    calendar_date: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def continue_confirmed_campaign_time(
@@ -33,6 +35,7 @@ def continue_confirmed_campaign_time(
         "clock_configured": True,
         "game_day": previous.game_day,
         "minute_of_day": previous.minute_of_day,
+        "calendar_day_one": previous.calendar_day_one,
         "elapsed_minutes_total": previous.elapsed_minutes_total,
         "last_advance_minutes": 0,
         "clock_last_changed_at": recorded_at,
@@ -93,15 +96,16 @@ def resolve_world_time_advance(
     )
 
 
-def format_world_time(*, game_day: int, minute_of_day: int, zh_cn: bool = True) -> str:
+def format_world_time(*, game_day: int, minute_of_day: int, zh_cn: bool = True,
+                      calendar_date: str | None = None) -> str:
     if game_day < 1:
         raise ValueError("game_day must be at least 1")
     if minute_of_day < 0 or minute_of_day >= MINUTES_PER_DAY:
         raise ValueError("minute_of_day must be between 0 and 1439")
     hour, minute = divmod(minute_of_day, MINUTES_PER_HOUR)
-    if zh_cn:
-        return f"第 {game_day} 日 {hour:02d}:{minute:02d}"
-    return f"Day {game_day} {hour:02d}:{minute:02d}"
+    prefix = f"{calendar_date} · " if calendar_date is not None else ""
+    day = f"第 {game_day} 日" if zh_cn else f"Day {game_day}"
+    return f"{prefix}{day} {hour:02d}:{minute:02d}"
 
 
 def format_elapsed_minutes(elapsed_minutes: int, *, zh_cn: bool = True) -> str:

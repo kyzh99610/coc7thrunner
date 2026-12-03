@@ -12,6 +12,7 @@ from coc_runner.api.routes.playtest_setup import (
     _render_starting_weapon_input,
 )
 from coc_runner.domain.models import InvestigatorRetirementDecision, ParticipantKind, SessionParticipant, SessionState
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.scenario_beat_outcome import personal_endings_by_investigator
 from coc_runner.domain.world_time import format_world_time
 
@@ -36,7 +37,8 @@ def render_follow_up_time_notice(session: SessionState) -> str:
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if clock is None or not clock.clock_configured:
         return '<p class="helper">前案未设置游戏时钟；不会推断幕间时间，请由 Keeper 在新场明确设置。</p>'
-    label = format_world_time(game_day=clock.game_day, minute_of_day=clock.minute_of_day)
+    label = format_world_time(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
+                             calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
     return (f'<p class="helper"><strong>接续时刻：{escape(label)}</strong>。'
             '保留未结算的恢复进度，不自动经过时间或恢复资源；场次之间的间隔需由 Keeper 在新场明确推进。</p>')
 

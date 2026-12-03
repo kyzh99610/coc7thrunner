@@ -520,6 +520,7 @@ from coc_runner.domain.npc_social import (
     classify_npc_social_skill,
 )
 from coc_runner.domain.location_state import LocationAccessState
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     format_elapsed_minutes,
@@ -642,6 +643,7 @@ from coc_runner.domain.models import (
     KeeperSceneFocusRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
+    KeeperWorldCalendarAnchorRequest,
     KeeperScenarioClockStartRequest,
     KeeperPurchaseRequest,
     KeeperParticipantAttendanceRequest,
@@ -805,6 +807,9 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     ),
     "keeper-time-advanced": (
         frozenset({"keeper_world_time_advanced"}), "游戏内耗时已记录",
+    ),
+    "keeper-calendar-anchored": (
+        frozenset({"keeper_world_calendar_anchored"}), "游戏日期已补登，时间未推进",
     ),
     "keeper-campaign-time-adopted": (
         frozenset({"keeper_campaign_world_time_adopted"}), "前案结案时间已采纳",
@@ -14308,9 +14313,11 @@ def _world_time_state(payload: dict[str, Any]) -> dict[str, Any]:
 def _world_time_label(world_time: dict[str, Any]) -> str:
     if not world_time.get("clock_configured"):
         return "尚未设置"
+    day = int(world_time.get("game_day") or 1)
     return format_world_time(
-        game_day=int(world_time.get("game_day") or 1),
+        game_day=day,
         minute_of_day=int(world_time.get("minute_of_day") or 0),
+        calendar_date=game_calendar_date(world_time.get("calendar_day_one"), day),
     )
 
 
@@ -14343,9 +14350,11 @@ def _render_keeper_world_time_controls(
     elif not configured:
         adoption_html = ""
         if latest_memory is not None and latest_memory.get("world_time_configured"):
+            archived_day = int(latest_memory.get("final_world_day") or 1)
             archived_label = format_world_time(
-                game_day=int(latest_memory.get("final_world_day") or 1),
+                game_day=archived_day,
                 minute_of_day=int(latest_memory.get("final_minute_of_day") or 0),
+                calendar_date=game_calendar_date(latest_memory.get("calendar_day_one"), archived_day),
             )
             adoption_html = f"""
               <section class="subsection keeper-campaign-time-adoption">
@@ -14370,6 +14379,7 @@ def _render_keeper_world_time_controls(
             )
         draft = (snapshot.get("scenario") or {}).get("authoring_source") or {}
         suggestion = draft.get("suggested_opening_time") if latest_memory is None else None
+        suggested_date = draft.get("suggested_opening_date") if latest_memory is None else None
         hour, minute = suggestion.split(":") if suggestion else ("08", "00")
         opening_notice = (f'<p class="helper">按剧本预填第 1 日 {escape(suggestion)}，可调整。未确认前不会设置时钟。</p>'
                           if suggestion else '')
@@ -14385,6 +14395,8 @@ def _render_keeper_world_time_controls(
               <label>小时<input type="number" name="hour" value="{int(hour)}" min="0" max="23" required /></label>
               <label>分钟<input type="number" name="minute" value="{int(minute)}" min="0" max="59" required /></label>
             </div>
+            <label>当前游戏日的日期（可选）<input type="date" name="calendar_date" value="{escape(suggested_date or '', quote=True)}" /></label>
+            <p class="helper">日期将展示给全桌，只用于和手稿、日历对照；留空仍可使用游戏日。</p>
             <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="开场时间" maxlength="200" required /></label>
             <label class="checkbox-row"><input type="checkbox" name="time_position_confirmed" value="true" required /> Keeper 确认这是当前游戏内日期与时间</label>
             <button class="button-button secondary" type="submit">设置游戏内时钟</button>
@@ -14393,7 +14405,21 @@ def _render_keeper_world_time_controls(
         """
         form_html = adoption_html + manual_form
     else:
+        anchor_html = "" if world_time.get("calendar_day_one") else f"""
+          <details class="subsection">
+            <summary>补登当前游戏日的日期</summary>
+            <p class="helper">旧存档可补登一次。全桌将看到此日期，但不会推进时钟、改变事件进度或重写之前的记录。</p>
+            <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/calendar">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{state_version}" />
+              <label>当前游戏日的日期<input type="date" name="calendar_date" required /></label>
+              <label class="checkbox-row"><input type="checkbox" name="calendar_anchor_confirmed" value="true" required />我确认此日期对应当前游戏日</label>
+              <button class="button-button secondary" type="submit">确认补登日期</button>
+            </form>
+          </details>
+        """
         form_html = f"""
+          {anchor_html}
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -35806,6 +35832,7 @@ async def web_app_keeper_world_time_initialize(
                 game_day=int(form.get("game_day") or 0),
                 hour=int(form.get("hour") or 0),
                 minute=int(form.get("minute") or 0),
+                calendar_date=_normalize_form_text(form.get("calendar_date")) or None,
                 reason=_normalize_form_text(form.get("reason")) or "",
                 time_position_confirmed=(
                     _normalize_form_text(form.get("time_position_confirmed")) == "true"
@@ -35824,6 +35851,26 @@ async def web_app_keeper_world_time_initialize(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post("/sessions/{session_id}/keeper/world-time/calendar", response_class=HTMLResponse)
+async def web_app_keeper_world_calendar_anchor(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        result = service.anchor_keeper_world_calendar(session_id, KeeperWorldCalendarAnchorRequest(
+            operator_id=_normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            calendar_date=_normalize_form_text(form.get("calendar_date")) or "",
+            calendar_anchor_confirmed=(_normalize_form_text(form.get("calendar_anchor_confirmed")) == "true"),
+        ))
+        return _demo_loop_redirect(f"/app/sessions/{session_id}/keeper", result="keeper-calendar-anchored",
+                                   fragment="keeper-world-time", receipt_event_id=result.authoritative_event.event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+                                               detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
 
 
 @router.post(
