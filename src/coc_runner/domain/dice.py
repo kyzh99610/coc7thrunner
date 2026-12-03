@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Sequence
 from math import floor
 
 from pydantic import BaseModel, Field
@@ -391,6 +392,24 @@ def _resolve_damage_term(
     return int(term)
 
 
+def select_d100_digits(
+    unit_die: int, tens_dice: Sequence[int], *, bonus_dice: int = 0, penalty_dice: int = 0,
+) -> tuple[int, int]:
+    """Choose a recorded tens face by its complete percentile value."""
+    if bonus_dice < 0 or penalty_dice < 0 or (bonus_dice and penalty_dice):
+        raise ValueError("d100 pool requires one non-negative modifier")
+    if len(tens_dice) != 1 + bonus_dice + penalty_dice:
+        raise ValueError("d100 tens pool does not match its modifier")
+    if not 0 <= unit_die <= 9 or any(not 0 <= face <= 9 for face in tens_dice):
+        raise ValueError("d100 faces must be between 0 and 9")
+    candidates = [(face, (face * 10 + unit_die) or 100) for face in tens_dice]
+    if bonus_dice:
+        return min(candidates, key=lambda digit: digit[1])
+    if penalty_dice:
+        return max(candidates, key=lambda digit: digit[1])
+    return candidates[0]
+
+
 def roll_d100(
     target: int,
     *,
@@ -410,16 +429,9 @@ def roll_d100(
     extra_tens = bonus_dice or penalty_dice
     tens_dice = [rng.randint(0, 9) for _ in range(extra_tens + 1)]
 
-    if bonus_dice:
-        selected_tens = min(tens_dice)
-    elif penalty_dice:
-        selected_tens = max(tens_dice)
-    else:
-        selected_tens = tens_dice[0]
-
-    total = selected_tens * 10 + unit_die
-    if total == 0:
-        total = 100
+    selected_tens, total = select_d100_digits(
+        unit_die, tens_dice, bonus_dice=bonus_dice, penalty_dice=penalty_dice,
+    )
 
     return D100Roll(
         seed=seed,

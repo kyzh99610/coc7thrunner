@@ -20,6 +20,7 @@ from coc_runner.domain.dice import (
     resolve_hit_location,
     roll_d100,
     roll_damage_expression,
+    select_d100_digits,
 )
 
 
@@ -31,6 +32,32 @@ def test_d100_roll_is_reproducible_with_seed() -> None:
     assert first.unit_die == second.unit_die
     assert first.tens_dice == second.tens_dice
     assert first.outcome == second.outcome
+
+
+@pytest.mark.parametrize(
+    ("seed", "bonus", "penalty", "faces", "value"),
+    [
+        (113, 1, 0, [4, 0], 40),
+        (113, 0, 1, [4, 0], 100),
+        (165, 1, 0, [0, 6], 60),
+        (165, 0, 1, [0, 6], 100),
+        (86, 2, 0, [8, 5, 0], 50),
+        (86, 0, 2, [8, 5, 0], 100),
+        (165, 0, 0, [0], 100),
+    ],
+)
+def test_d100_compares_complete_values_when_zero_digits_can_mean_one_hundred(
+    seed: int, bonus: int, penalty: int, faces: list[int], value: int,
+) -> None:
+    roll = roll_d100(60, seed=seed, bonus_dice=bonus, penalty_dice=penalty)
+    assert roll.unit_die == 0 and roll.tens_dice == faces
+    assert roll.total == value and roll.selected_tens == (value % 100) // 10
+    assert roll.outcome == (RollOutcome.FUMBLE if value == 100 else RollOutcome.SUCCESS)
+
+
+def test_d100_zero_tens_is_still_the_lowest_candidate_with_nonzero_units() -> None:
+    assert select_d100_digits(7, [4, 0], bonus_dice=1) == (0, 7)
+    assert select_d100_digits(7, [4, 0], penalty_dice=1) == (4, 47)
 
 
 def test_d100_roll_classification_matches_thresholds() -> None:

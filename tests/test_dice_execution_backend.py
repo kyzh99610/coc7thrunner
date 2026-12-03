@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 from coc_runner.application.dice_execution import (
     DiceCheckKind,
@@ -19,6 +20,7 @@ from coc_runner.application.dice_execution import (
     render_dice_style_command,
 )
 from coc_runner.config import Settings
+from coc_runner.application.dice_style_subprocess_bridge import _build_modified_roll
 from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome
 from coc_runner.domain.models import LanguagePreference
 from coc_runner.main import create_app
@@ -33,6 +35,26 @@ BRIDGE_SCRIPT = (
     / "application"
     / "dice_style_subprocess_bridge.py"
 )
+
+
+@pytest.mark.parametrize(("bonus", "penalty", "base", "faces", "reported", "expected"), [
+    (1, 0, 100, [4], 100, 40),
+    (0, 1, 60, [0], 60, 100),
+    (2, 0, 40, [0, 2], 20, 20),
+])
+def test_bridge_reuses_reported_faces_and_applies_local_percentile_order(
+    bonus: int, penalty: int, base: int, faces: list[int], reported: int, expected: int,
+) -> None:
+    roll = _build_modified_roll(total=reported, target=60, base_total=base, extra_tens=faces,
+                                bonus_dice=bonus, penalty_dice=penalty)
+    assert roll.total == expected
+    assert roll.tens_dice == [(base % 100) // 10, *faces]
+    assert roll.outcome == ({100: RollOutcome.FUMBLE, 40: RollOutcome.SUCCESS, 20: RollOutcome.HARD_SUCCESS}[expected])
+
+
+def test_bridge_rejects_a_total_not_in_the_reported_die_pool() -> None:
+    with pytest.raises(ValueError, match="result does not match"):
+        _build_modified_roll(total=70, target=60, base_total=40, extra_tens=[0], bonus_dice=1, penalty_dice=0)
 
 
 def _bridge_command(provider_script_name: str) -> list[str]:

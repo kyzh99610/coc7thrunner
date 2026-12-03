@@ -25,6 +25,7 @@ from coc_runner.domain.dice import (  # noqa: E402
     RollOutcome,
     evaluate_d100_roll,
     evaluate_opposed_rolls,
+    select_d100_digits,
 )
 
 _STANDARD_DICE_RESULT_PATTERN = re.compile(
@@ -84,15 +85,20 @@ def _build_modified_roll(
     bonus_dice: int,
     penalty_dice: int,
 ) -> D100Roll:
-    selected_tens = 0 if total == 100 else total // 10
-    unit_die = 0 if total == 100 else total % 10
-    base_selected_tens = 0 if base_total == 100 else base_total // 10
-    base_unit_die = 0 if base_total == 100 else base_total % 10
-    if base_unit_die != unit_die:
-        raise ValueError("Dice-style provider returned inconsistent unit die in modified roll output")
+    if not 1 <= base_total <= 100 or not 1 <= total <= 100:
+        raise ValueError("Dice-style provider returned a non-percentile result")
+    unit_die = base_total % 10
+    tens_dice = [(base_total % 100) // 10, *extra_tens]
+    reported_tens = (total % 100) // 10
+    if total % 10 != unit_die or reported_tens not in tens_dice:
+        raise ValueError("Dice-style provider result does not match its reported d100 faces")
+    # Rank the existing faces locally; do not reroll to correct a selection.
+    selected_tens, total = select_d100_digits(
+        unit_die, tens_dice, bonus_dice=bonus_dice, penalty_dice=penalty_dice,
+    )
     return D100Roll(
         unit_die=unit_die,
-        tens_dice=[base_selected_tens, *extra_tens],
+        tens_dice=tens_dice,
         selected_tens=selected_tens,
         total=total,
         target=target,
