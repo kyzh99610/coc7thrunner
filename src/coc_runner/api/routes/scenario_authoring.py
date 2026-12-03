@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from html import escape
 from typing import Any
 from urllib.parse import parse_qsl, quote
@@ -37,9 +38,10 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
-from coc_runner.domain.scenario_authoring import SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
+from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
+    MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
+    MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
@@ -57,6 +59,7 @@ LABELS = {
     "keeper_notes": "仅 Keeper 的主持提示", "text": "发现后可交给玩家的线索内容",
     "primary_scene": "主要获取场景", "alternate_scene": "备用获取场景",
     "primary_method": "主要方法（具体行动或信息来源）", "alternate_method": "备用方法（不同来源）",
+    "additional_sources": "补充取证来源（可选）", "method": "取证方法",
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
@@ -88,6 +91,23 @@ def parse_number_routes(value: str, *, label: str, limit: int) -> list[list[int]
         return [[int(part.strip()) for part in route.split(",")] for route in routes.split(";")] if routes.strip() else []
     except ValueError as exc:
         raise ValueError(f"{label}请填数字，如 2,3；4。") from exc
+
+
+def parse_additional_clue_sources(value: str, *, clue_number: int) -> list[dict[str, int | str]]:
+    label = f"线索 {clue_number} 的补充取证来源"
+    if len(value) > MAX_ADDITIONAL_CLUE_SOURCES_TEXT:
+        raise ValueError(f"{label}过长。")
+    lines = [line.strip() for line in value.split("\n") if line.strip()]
+    if len(lines) > MAX_ADDITIONAL_CLUE_SOURCES:
+        raise ValueError(f"{label}最多填写 {MAX_ADDITIONAL_CLUE_SOURCES} 条。")
+    entries: list[dict[str, int | str]] = []
+    for line in lines:
+        match = re.fullmatch(r"([0-9]{1,2})[ \t]*[|｜][ \t]*(.+)", line)
+        if match is None:
+            raise ValueError(f"{label}请每行填写「场景编号｜方法」，例如「3｜询问夜班管理员」。")
+        scene, method = match.groups()
+        entries.append({"scene": int(scene), "method": method})
+    return entries
 
 
 async def read_authoring_form(
@@ -224,6 +244,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["core_clue_flag"] = row["core_clue_flag"] != "false"
                 if not row["alternate_scene"]:
                     row["alternate_scene"] = None
+                row["additional_sources"] = parse_additional_clue_sources(row["additional_sources"], clue_number=number)
             if kind in {"scene", "ending"}:
                 try:
                     row["required_clues"] = [int(part.strip()) for part in row["required_clues"].split(",") if part.strip()]
@@ -285,6 +306,10 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
                 value = getattr(row, field)
+                if field == "additional_sources":
+                    sources: list[AuthoredClueSource] = value
+                    values[f"clue_{row.key}_{field}"] = "\n".join(f"{source.scene}｜{source.method}" for source in sources)
+                    continue
                 if field in {"requires_player_declaration", "known_at_start"}:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
@@ -349,6 +374,12 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     opening_time = draft.suggested_opening_time if draft is not None else None
     opening_notice = (f'<p>剧本建议开场时刻：第 1 日 {escape(opening_time)}。以 Keeper 设置的游戏内时钟为准。</p>'
                       if opening_time is not None else '')
+    named_clue_sources: dict[str, str] = {}
+    if draft is not None:
+        titles = {scene.key: scene.title for scene in draft.scenes}
+        named_clue_sources = {f"{scenario.scenario_id}.clue.{clue.key}":
+                              "；".join(f"{titles[key]}：{method}" for key, method in clue.source_pairs)
+                              for clue in draft.clues}
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
               + era_notice + opening_notice
               + '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
@@ -372,8 +403,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
                       + (f'<p>初始驻留 NPC（仅 Keeper）：{escape("、".join(npc.name for npc in resident_npcs))}。'
                          '到场后仍须 Keeper 单独介绍；不会自动交给其他分组。</p>' if resident_npcs else '')
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
-                                f'<p>{"核心线索 · 双路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
-                                f'<p>可达路径：{escape("；".join(clue.alternate_paths))}</p>'
+                                f'<p>{"核心线索 · 多路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
+                                f'<p>可达路径：{escape(named_clue_sources.get(clue.clue_id, "；".join(clue.alternate_paths)))}</p>'
                                 f'<p>{"失败推进" if clue.core_clue_flag else "失败处理"}：{escape(clue.fail_forward_text or "由 Keeper 按实际行动裁定；不影响核心调查路径。")}</p></article>' for clue in clues)
                       + '</section>')
     pieces.append('<section class="surface"><h3>NPC 动机与底线</h3>' + ''.join(
@@ -533,6 +564,10 @@ def render_editor(
                                     + '<p class="helper"><a href="#authoring-timed">查看固定事件编号</a>。'
                                     '全部列出的事件须经 Keeper 发布；仅到点或跳过均不计。'
                                     '如事件可能不发生，可另写不要求它的结局。</p>')
+                elif item == "additional_sources":
+                    controls.append(field(name, LABELS[item], large=True, limit=MAX_ADDITIONAL_CLUE_SOURCES_TEXT)
+                                    + f'<p class="helper">最多 {MAX_ADDITIONAL_CLUE_SOURCES} 条，每行写「场景编号｜方法」，例如「3｜询问夜班管理员」。'
+                                    '可以在同一地点用不同办法。各来源取得的是同一条线索，不会自动交给其他调查员。</p>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
@@ -677,7 +712,7 @@ def render_editor(
             + '<p class="helper">只预填新团的时钟表单。Keeper 仍须核对并确认；续案不会覆盖前案时间。</p>'
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
-            + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
+            + '<p>核心线索至少要有两条位于不同场景的获取路径，可另外填写补充来源。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
             + '<p>普通线索是可选补充，可只填写主要获取场景与方法，并把备用场景和方法同时留空。普通线索不能作为场景或结局的必要条件；发现它不会自动推进核心调查节点。</p>'
             + '<p>场景的必要线索填写下方线索序号，例如 1,2（全部取得）。仅模糊方向不满足此条件；请给关键线索保留已可达的备用取证地点，避免互相锁死。</p>'
             + '<p>NPC 日程可选。第 1 日以本案首次确认或继承的游戏日为起点；同一人物须从初始驻留地点依次前往下一站，不能同一时刻分身。设置时钟只载入计划，到点仍需 Keeper 单独执行，不会自动移动或介绍人物。</p>'

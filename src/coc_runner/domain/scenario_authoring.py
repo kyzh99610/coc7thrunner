@@ -8,8 +8,8 @@ from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
-    MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
+    MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
+    MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
@@ -69,6 +69,11 @@ class AuthoredScene(AuthoringFields):
         return self
 
 
+class AuthoredClueSource(AuthoringFields):
+    scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
+    method: str = Field(min_length=1, max_length=MAX_CLUE_METHOD_LENGTH, pattern=r"^[^\r\n]+$")
+
+
 class AuthoredClue(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["clue"])
     title: str = Field(min_length=1, max_length=120)
@@ -76,9 +81,22 @@ class AuthoredClue(AuthoringFields):
     core_clue_flag: bool = Field(default=True, strict=True)
     primary_scene: int = Field(ge=1, le=ROW_LIMITS["scene"])
     alternate_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
-    primary_method: str = Field(min_length=1, max_length=400)
-    alternate_method: str = Field(default="", max_length=400)
+    primary_method: str = Field(min_length=1, max_length=MAX_CLUE_METHOD_LENGTH)
+    alternate_method: str = Field(default="", max_length=MAX_CLUE_METHOD_LENGTH)
     fail_forward: str = Field(default="", max_length=600)
+    additional_sources: list[AuthoredClueSource] = Field(
+        default_factory=list, max_length=MAX_ADDITIONAL_CLUE_SOURCES, exclude_if=lambda value: not value,
+    )
+
+    @property
+    def source_pairs(self) -> tuple[tuple[int, str], ...]:
+        primary = ((self.primary_scene, self.primary_method),)
+        alternate = ((self.alternate_scene, self.alternate_method),) if self.alternate_scene is not None else ()
+        return (*primary, *alternate, *((source.scene, source.method) for source in self.additional_sources))
+
+    @property
+    def source_scene_keys(self) -> set[int]:
+        return {scene for scene, _ in self.source_pairs}
 
     @model_validator(mode="after")
     def distinct_paths(self) -> Self:
@@ -88,6 +106,9 @@ class AuthoredClue(AuthoringFields):
             raise ValueError("备用获取场景与备用方法必须一起填写；普通线索可将两项同时留空。")
         if self.alternate_scene is not None and (self.primary_scene == self.alternate_scene or self.primary_method == self.alternate_method):
             raise ValueError("备用路径需要不同场景中的不同获取方法。")
+        methods = [method for _, method in self.source_pairs]
+        if len(set(methods)) != len(methods):
+            raise ValueError("补充取证方法不能与本条线索的其他方法重复。")
         return self
 
 
@@ -242,8 +263,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
         scenes = {entry.key for entry in self.scenes}
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
+        clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
         for clue in self.clues:
-            if not {key for key in (clue.primary_scene, clue.alternate_scene) if key is not None}.issubset(scenes):
+            if not clue_locations[clue.key] <= scenes:
                 raise ValueError(f"线索 {clue.key} 指向了未填写的场景。")
         for npc in self.npcs:
             if npc.initial_scene is not None and npc.initial_scene not in scenes:
@@ -261,7 +283,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 [plan.compile("authoring") for plan in self.npc_investigation_plans],
                 npc_ids={f"authoring.npc.{npc.key}" for npc in self.npcs},
                 scene_clue_ids={f"authoring.scene.{key}": {f"authoring.clue.{clue.key}" for clue in self.clues
-                    if key in {clue.primary_scene, clue.alternate_scene}} for key in scenes},
+                    if key in clue_locations[clue.key]} for key in scenes},
             )
         entry_routes = {scene.key: complete_clue_routes(scene.required_clues, scene.alternative_clue_routes)
                         for scene in self.scenes}
@@ -276,8 +298,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
         # Manual locations are deliberately reachable with a Keeper decision.
         # A clue gate must have a route that does not depend on its own unlock.
         def obtainable_clues(reachable: set[int], excluded_clue: int | None = None) -> set[int]:
-            return {clue.key for clue in self.clues if clue.key != excluded_clue
-                    and {clue.primary_scene, clue.alternate_scene} & reachable}
+            return {key for key, locations in clue_locations.items() if key != excluded_clue and locations & reachable}
 
         def reachable_without(excluded_clue: int | None = None, *, blocked_scene: int | None = None) -> set[int]:
             reachable = {scene.key for scene in self.scenes if scene.entry_policy != "clues"}
@@ -302,9 +323,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
                         raise ValueError(f"场景 {key} 的第 {index} 条备选取证路线需要先进入该场景。"
                                          "请在外部提供独立的取证路径。")
         for clue in self.clues:
-            if clue.core_clue_flag and not {clue.primary_scene, clue.alternate_scene} <= reachable_without(clue.key):
+            if clue.core_clue_flag and not clue_locations[clue.key] <= reachable_without(clue.key):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
-                                 "请让两处取证地点在尚未取得这条线索时也能抵达。")
+                                 "请让所有取证地点在尚未取得这条线索时也能抵达。")
         timed_events = {plan.key for plan in self.timed_plot}
         outcomes = {outcome.key for outcome in self.keeper_outcomes}
         personal_endings = {outcome.key for outcome in self.keeper_outcomes if outcome.personal_ending_group}
@@ -369,6 +390,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
         def clue_id(key: int) -> str:
             return f"{prefix}.clue.{key}"
         first = self.scenes[0]
+        clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
         scenes = [ScenarioScene(
             scene_id=scene_id(scene.key), title=scene.title, summary=scene.summary,
             revealed=scene.key == first.key or scene.known_at_start,
@@ -376,7 +398,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             entry_clue_ids=[clue_id(key) for key in scene.required_clues],
             entry_clue_routes=[[clue_id(key) for key in route] for route in scene.alternative_clue_routes],
             linked_clue_ids=[clue_id(clue.key) for clue in self.clues
-                             if scene.key in {clue.primary_scene, clue.alternate_scene}],
+                             if scene.key in clue_locations[clue.key]],
             scene_objectives=[SceneObjective(objective_id=f"{prefix}.objective.{scene.key}", text=scene.objective)],
             keeper_notes=([self.keeper_truth] if scene.key == first.key else [])
             + ([scene.keeper_notes] if scene.keeper_notes else []),
@@ -385,7 +407,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
         clues = [ScenarioClue(
             clue_id=clue_id(clue.key), title=clue.title, text=clue.text,
             visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=clue.core_clue_flag,
-            alternate_paths=[method for method in (clue.primary_method, clue.alternate_method) if method],
+            alternate_paths=[method for _, method in clue.source_pairs],
             fail_forward_text=clue.fail_forward or None,
         ) for clue in self.clues]
         beats = [ScenarioBeat(
