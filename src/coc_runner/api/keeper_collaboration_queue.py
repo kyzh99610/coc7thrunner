@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import Request
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
+from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_clue_share_scene import SCENE_FIELD_PREFIX, render_clue_share_scene_choices
 
 from coc_runner.domain.models import (
@@ -53,7 +54,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
         add("clue_share", action["action_id"], action["actor_id"], request.get("target_actor_ids", []),
             request.get("clue_title") or clue.get("title") or "待核对线索", request.get("share_note") or "没有附加说明。",
             outcome.get("decision") or "pending", action.get("created_at", ""),
-            clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
+            clue_id=request.get("clue_id"), clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
             source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
             requested_scene_ids=requested_scene_introduction_ids(request),
             introduced_scene_ids=list(outcome.get("introduced_scene_ids") or []),
@@ -91,6 +92,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
     }[kind]
     if kind == "clue_share":
         proof = '<h3>将交付的既有线索</h3>' + _paragraph(item.get("clue_text") or "来源线索不可用，请返回主持台核对。")
+        proof += render_clue_handout((snapshot.get("authored_clue_handouts") or {}).get(item.get("clue_id")), keeper_preview=True)
         introductions = [event for event in snapshot.get("timeline") or []
                          if (event.get("structured_payload") or {}).get("type") == "keeper_scene_introduction"
                          and (event.get("structured_payload") or {}).get("scene_id") in item.get("introduced_scene_ids", [])

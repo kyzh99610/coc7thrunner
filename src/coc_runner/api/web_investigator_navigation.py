@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from html import escape
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from coc_runner.api.web_clue_reference import render_clue_action_reference
+from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_timed_plot import event_recorded_time_label
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, clue_reference_payload
 from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
@@ -167,18 +169,21 @@ def render_investigator_history(
 
 def render_investigator_clues(
     clues: list[dict[str, Any]], *, recap_href: str, query: str = "", history_query: str = "", history_page: int = 1,
+    handouts: Mapping[str, str] | None = None,
 ) -> str:
     """Search only the clue projection already granted to this investigator."""
     query = query.strip()
     needle = query.casefold()
-    matches = [clue for clue in clues if any(
-        needle in str(clue.get(field) or "").casefold() for field in ("title", "text")
-    )]
+    handouts = handouts or {}
+    matches = [clue for clue in clues if any(needle in str(text or "").casefold() for text in (
+        clue.get("title"), clue.get("text"), handouts.get(clue.get("clue_id")),
+    ))]
     cards = "".join(
         f'<details class="list-card"{" open" if len(matches) == 1 and query else ""}><summary>'
         f'{escape(str(clue.get("title") or "已知线索"))}</summary>'
         f'<p class="helper">{CLUE_STATUS_LABELS.get(clue.get("status"), "已知材料，内容仍可核对")}</p>'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(clue.get("text") or ""))}</p>'
+        f'{render_clue_handout(handouts.get(clue.get("clue_id")))}'
         '</details>'
         for clue in matches
     )
@@ -202,7 +207,8 @@ def render_investigator_clues(
     return (
         '<section id="investigator-recap-clues" class="surface"><h2>我已知的线索</h2>'
         '<p>包含已公开和明确分享给你的线索；个人获知不代表全队已经知道。展开可阅读完整正文。</p>'
-        f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
+        + ('<p>也可查找已随线索交付的玩家资料。</p>' if handouts else '')
+        + f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
         ' role="search" aria-label="搜索我的已知线索">'
         f'{hidden_history}<label for="investigator-clue-query">按线索标题或正文查找</label>'
         f'<input id="investigator-clue-query" name="clue_q" type="search" maxlength="120" value="{escape(query, quote=True)}"'

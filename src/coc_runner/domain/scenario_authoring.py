@@ -8,7 +8,7 @@ from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
+    MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
     MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
@@ -29,6 +29,10 @@ SCENE_ENTRY_LABELS = {
     "open": "从开场即可安排前往",
     "clues": "取得全部必要线索后可前往",
 }
+
+
+def normalize_clue_handout(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class AuthoringFields(BaseModel):
@@ -78,6 +82,7 @@ class AuthoredClue(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["clue"])
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=1200)
+    player_handout: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda value: not value)
     core_clue_flag: bool = Field(default=True, strict=True)
     primary_scene: int = Field(ge=1, le=ROW_LIMITS["scene"])
     alternate_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
@@ -87,6 +92,11 @@ class AuthoredClue(AuthoringFields):
     additional_sources: list[AuthoredClueSource] = Field(
         default_factory=list, max_length=MAX_ADDITIONAL_CLUE_SOURCES, exclude_if=lambda value: not value,
     )
+
+    @field_validator("player_handout", mode="before")
+    @classmethod
+    def normalize_handout_newlines(cls, value: object) -> object:
+        return normalize_clue_handout(value) if isinstance(value, str) else value
 
     @property
     def source_pairs(self) -> tuple[tuple[int, str], ...]:

@@ -27,6 +27,7 @@ from coc_runner.api.routes.playtest_setup import (
 )
 from coc_runner.api.web_campaign_settings import render_campaign_settings_form
 from coc_runner.api.web_app_layout import render_web_app_shell
+from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_scenario_npc_profile import (
     PROFILE_LABELS, npc_profile_form_values, parse_npc_profile_fields,
     render_npc_profile_editor, render_npc_profile_summary,
@@ -41,10 +42,12 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
+    MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH,
+    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
     MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
+from coc_runner.domain.scenario_handouts import authored_clue_handouts
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 
@@ -61,6 +64,7 @@ LABELS = {
     "primary_scene": "主要获取场景", "alternate_scene": "备用获取场景",
     "primary_method": "主要方法（具体行动或信息来源）", "alternate_method": "备用方法（不同来源）",
     "additional_sources": "补充取证来源（可选）", "method": "取证方法",
+    "player_handout": "随线索交付的玩家资料（可选）",
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
@@ -368,6 +372,7 @@ def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> 
 
 
 def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = None) -> str:
+    handouts = authored_clue_handouts(scenario)
     draft = scenario.authoring_source
     suggestion = draft.suggested_campaign_era if draft is not None else None
     era_notice = (f'<p>剧本建议时代：{escape(CAMPAIGN_ERA_LABELS[suggestion])}。以开团时确认的时代为准。</p>'
@@ -404,7 +409,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
                       + (f'<p>初始驻留 NPC（仅 Keeper）：{escape("、".join(npc.name for npc in resident_npcs))}。'
                          '到场后仍须 Keeper 单独介绍；不会自动交给其他分组。</p>' if resident_npcs else '')
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
-                                f'<p>{"核心线索 · 多路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
+                                + render_clue_handout(handouts.get(clue.clue_id), keeper_preview=True)
+                                + f'<p>{"核心线索 · 多路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
                                 f'<p>可达路径：{escape(named_clue_sources.get(clue.clue_id, "；".join(clue.alternate_paths)))}</p>'
                                 f'<p>{"失败推进" if clue.core_clue_flag else "失败处理"}：{escape(clue.fail_forward_text or "由 Keeper 按实际行动裁定；不影响核心调查路径。")}</p></article>' for clue in clues)
                       + '</section>')
@@ -569,6 +575,10 @@ def render_editor(
                     controls.append(field(name, LABELS[item], large=True, limit=MAX_ADDITIONAL_CLUE_SOURCES_TEXT)
                                     + f'<p class="helper">最多 {MAX_ADDITIONAL_CLUE_SOURCES} 条，每行写「场景编号｜方法」，例如「3｜询问夜班管理员」。'
                                     '可以在同一地点用不同办法。各来源取得的是同一条线索，不会自动交给其他调查员。</p>')
+                elif item == "player_handout":
+                    controls.append(field(name, LABELS[item], large=True, limit=MAX_CLUE_HANDOUT_LENGTH)
+                                    + '<p class="helper">可写信件、证物抄本或目前可告诉玩家的真相。'
+                                    '只填适合完整获知这条线索的人阅读的内容，不写主持秘密。部分提示不会交付。</p>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
