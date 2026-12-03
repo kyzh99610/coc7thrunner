@@ -219,6 +219,7 @@ def test_original_group_member_must_request_keeper_approval_before_sharing_outsi
     approved = client.post(f"/sessions/{sid}/keeper/clue-share-requests/{request_id}/decision", json={
         "operator_id": clues.KEEPER_ID, "decision": "approve",
         "expected_state_version": clues._snapshot(client, sid)["state_version"],
+        "remote_contact_channel": "courier", "remote_contact_confirmed": True,
     })
     assert approved.status_code == 201, approved.text
     assert clues.CORE_CLUE_TEXT in _visible(client, sid, "investigator-2")

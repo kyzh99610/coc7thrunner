@@ -24,6 +24,25 @@ class ClueDiscoveryOutcomeKind(StrEnum):
     NO_NEW_INFORMATION = "no_new_information"
 
 
+class ClueContactChannel(StrEnum):
+    PHONE = "phone"
+    RADIO = "radio"
+    COURIER = "courier"
+    OTHER = "other"
+
+
+CLUE_CONTACT_CHANNEL_LABELS = {
+    ClueContactChannel.PHONE: ("电话", "telephone"),
+    ClueContactChannel.RADIO: ("无线电", "radio"),
+    ClueContactChannel.COURIER: ("托人送达", "messenger"),
+    ClueContactChannel.OTHER: ("其他已核实的方式", "another verified channel"),
+}
+
+
+def clue_delivery_needs_remote_contact(source_scene_id: str, target_scene_ids: Iterable[str]) -> bool:
+    return any(target_scene_id != source_scene_id for target_scene_id in target_scene_ids)
+
+
 def clue_discovery_available(
     status: str,
     *,

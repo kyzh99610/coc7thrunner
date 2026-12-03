@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, m
 
 from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.scenario_authoring import normalize_clue_handout
+from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES_TEXT
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
@@ -43,7 +44,8 @@ MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
 def workcopy_field_limits() -> dict[str, int]:
     limits = {"title": 120, "hook": 1200, "keeper_truth": 4000,
-              "suggested_campaign_era": max(map(len, CampaignEra)), "suggested_opening_time": 5, "suggested_opening_date": 10}
+              "suggested_campaign_era": max(map(len, CampaignEra)), "suggested_opening_time": 5, "suggested_opening_date": 10,
+              "travel_estimates_text": MAX_TRAVEL_ESTIMATES_TEXT}
     field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "additional_sources": MAX_ADDITIONAL_CLUE_SOURCES_TEXT,
@@ -83,7 +85,8 @@ class ScenarioWorkCopy(BaseModel):
     @field_validator("fields")
     @classmethod
     def normalize_handout_fields(cls, fields: dict[str, str]) -> dict[str, str]:
-        return {key: normalize_clue_handout(value) if key.startswith("clue_") and key.endswith("_player_handout")
+        return {key: normalize_clue_handout(value)
+                if key == "travel_estimates_text" or key.startswith("clue_") and key.endswith("_player_handout")
                 else value for key, value in fields.items()}
 
     @model_validator(mode="after")

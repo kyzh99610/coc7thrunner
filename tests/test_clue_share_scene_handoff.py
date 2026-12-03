@@ -28,6 +28,9 @@ from tests.test_web_session_role_access import _network_client, LOCAL_ORIGIN
 from tests.test_investigator_navigation_and_recap import _join
 
 
+REMOTE_FORM = {"remote_contact_channel": "courier", "remote_contact_confirmed": "true"}
+
+
 @dataclass
 class Handoff:
     sid: str
@@ -62,9 +65,10 @@ def _state(client: TestClient, case: Handoff) -> SessionState:
 
 
 def _payload(client: TestClient, case: Handoff, **changes: object) -> dict[str, Any]:
+    contact = {"remote_contact_channel": "courier", "remote_contact_confirmed": True} if changes.get("decision") != "reject" else {}
     return {"operator_id": case.keeper, "decision": "approve",
             "expected_state_version": _state(client, case).state_version,
-            "scene_introduction_ids": [MECHANISM], "scene_introductions_confirmed": True, **changes}
+            "scene_introduction_ids": [MECHANISM], "scene_introductions_confirmed": True, **contact, **changes}
 
 
 def _decide(client: TestClient, case: Handoff, **changes: object) -> Response:
@@ -122,7 +126,8 @@ def test_player_names_a_known_place_and_keeper_can_only_deliver_requested_places
         target += f'?{query}&return_to_queue=true'
     approved = client.post(target, data={'operator_id': case.keeper, 'expected_state_version': str(pending.state_version),
                                          'decision': 'approve', 'decision_confirmed': 'true',
-                                         f'introduce_scene__{MECHANISM}': 'true', 'scene_introductions_confirmed': 'true'},
+                                         f'introduce_scene__{MECHANISM}': 'true', 'scene_introductions_confirmed': 'true',
+                                         **REMOTE_FORM},
                            follow_redirects=False)
     assert approved.status_code == 303 and 'demo_error' not in approved.headers['location']
     after = _state(client, case)
@@ -373,7 +378,8 @@ def test_both_keeper_forms_preview_unselected_places_and_commit_one_scoped_hando
     assert "钟楼内部只见一组停摆齿轮" not in form
     assert not re.search(r'<input[^>]*\bchecked\b', form)
     body = {"operator_id": case.keeper, "expected_state_version": str(_state(client, case).state_version),
-            "decision": "approve", f"introduce_scene__{MECHANISM}": "true", "scene_introductions_confirmed": "true"}
+            "decision": "approve", f"introduce_scene__{MECHANISM}": "true", "scene_introductions_confirmed": "true",
+            **REMOTE_FORM}
     if queue:
         body["decision_confirmed"] = "true"
     target = base + f"/clue-share-requests/{case.request_id}/decision" + ("?" + query + "&return_to_queue=true" if queue else "")

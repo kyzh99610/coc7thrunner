@@ -248,8 +248,9 @@ from coc_runner.api.web_scene_knowledge import (
     render_keeper_scene_introductions,
 )
 from coc_runner.api.web_clue_share_scene import (
-    investigator_clue_share_scene_form_values, investigator_clue_share_scene_options,
-    render_clue_share_scene_choices, render_investigator_clue_share_scene_options, scene_introduction_form_values,
+    clue_remote_contact_form_values, investigator_clue_share_scene_form_values, investigator_clue_share_scene_options,
+    render_clue_remote_contact, render_clue_share_scene_choices, render_investigator_clue_share_scene_options,
+    scene_introduction_form_values,
 )
 from coc_runner.domain.scene_knowledge import requested_scene_introduction_ids
 from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
@@ -896,6 +897,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "clue-share-target-visible": "至少一名目标已经能看到该线索；请刷新后重新选择。",
     "clue-share-not-active": "只有进行中的会话可以请求或裁定线索分享。",
     "clue-share-invalid": "线索分享请求不完整或无效，状态没有改变。",
+    "clue-share-remote-contact": "异地分享需要核实实际联络方式和完整交接。请核对当前地点后再批准；请求仍未送出。",
     "clue-share-scene-confirmation": "若需同时介绍地点，请选择地点并确认已审阅完整名称与描述；只分享线索时，两者均不勾选。没有保存本次决定。",
     "clue-share-scene-invalid": "所选地点不能随本次线索分享介绍。请刷新核对分享者已知资料、接收人和当前版本；线索与地点均未改变。",
     "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持未达到要求且尚未选择孤注一掷的非大失败技能或属性检定。",
@@ -1352,6 +1354,8 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "clue-share-not-found"
     if "clue_share_request_already_decided" in marker:
         return "clue-share-already-decided"
+    if "clue_share_remote_contact_" in marker:
+        return "clue-share-remote-contact"
     if "clue_share_target_already_visible" in marker:
         return "clue-share-target-visible"
     if "clue_share_session_not_active" in marker or "clue_share_session_completed" in marker:
@@ -18498,6 +18502,7 @@ def _render_keeper_clue_share_controls(
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
               <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
+              {render_clue_remote_contact(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []))}
               {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []), requested_scene_ids=item.get('requested_scene_ids'))}
               <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
             </form>
@@ -34221,6 +34226,7 @@ async def web_app_keeper_clue_share_decision(
                 decision=_normalize_form_text(form.get("decision")) or "",
                 keeper_note=_normalize_form_text(form.get("keeper_note")),
                 expected_state_version=keeper_prompt_version(form) if queue_query else _parse_optional_state_version(form.get("expected_state_version")),
+                **clue_remote_contact_form_values(form),
                 **scene_introduction_form_values(form),
             ),
             clue_share_request_action_id=clue_share_request_action_id,

@@ -50,6 +50,7 @@ from coc_runner.domain.scenario_authoring_limits import (
 from coc_runner.domain.scenario_handouts import authored_clue_handouts
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
+from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES, MAX_TRAVEL_ESTIMATES_TEXT
 
 
 router = APIRouter()
@@ -115,6 +116,20 @@ def parse_additional_clue_sources(value: str, *, clue_number: int) -> list[dict[
     return entries
 
 
+def parse_travel_estimates(value: str) -> list[dict[str, int]]:
+    lines = [line for line in value.splitlines() if line.strip()]
+    if len(value.replace("\r\n", "\n")) > MAX_TRAVEL_ESTIMATES_TEXT or len(lines) > MAX_TRAVEL_ESTIMATES:
+        raise ValueError(f"路程参考最多填写 {MAX_TRAVEL_ESTIMATES} 条。")
+    rows = []
+    for number, line in enumerate(lines, 1):
+        match = re.fullmatch(r"[ \t]*([0-9]{1,2})[ \t]*[,，][ \t]*([0-9]{1,2})[ \t]*[,，][ \t]*([0-9]{1,4})[ \t]*", line)
+        if match is None:
+            raise ValueError(f"路程参考第 {number} 行请填写「出发地编号,目的地编号,分钟数」，例如 1,2,25。")
+        origin, destination, minutes = map(int, match.groups())
+        rows.append({"origin_scene": origin, "destination_scene": destination, "estimated_minutes": minutes})
+    return rows
+
+
 async def read_authoring_form(
     request: Request, *, follow_up_source: SessionState | None = None, editing: bool = False,
 ) -> dict[str, str]:
@@ -132,6 +147,7 @@ async def read_authoring_form(
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
     allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time", "suggested_opening_date",
+               "travel_estimates_text",
                "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
@@ -193,6 +209,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
     payload["suggested_opening_time"] = form.get("suggested_opening_time", "").strip() or None
     payload["suggested_opening_date"] = form.get("suggested_opening_date", "").strip() or None
+    payload["travel_estimates"] = parse_travel_estimates(form.get("travel_estimates_text", ""))
     for kind, fields in ROW_FIELDS.items():
         rows = []
         for number in range(1, ROW_LIMITS[kind] + 1):
@@ -307,6 +324,9 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         values["suggested_opening_time"] = draft.suggested_opening_time
     if draft.suggested_opening_date is not None:
         values["suggested_opening_date"] = draft.suggested_opening_date
+    if draft.travel_estimates:
+        values["travel_estimates_text"] = "\n".join(f"{row.origin_scene},{row.destination_scene},{row.estimated_minutes}"
+                                                   for row in draft.travel_estimates)
     for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
@@ -428,6 +448,14 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         + render_npc_profile_summary(npc.combat_profile) + '</article>' for npc in scenario.npcs) + '</section>')
     pieces.append(render_schedule_run_sheet(scenario))
     pieces.append(render_timed_plot_run_sheet(scenario))
+    if draft is not None and draft.travel_estimates:
+        titles = {scene.key: scene.title for scene in draft.scenes}
+        routes = "".join(
+            f'<li>{escape(titles[row.origin_scene])} → {escape(titles[row.destination_scene])}：预计 {row.estimated_minutes} 分钟</li>'
+            for row in draft.travel_estimates
+        )
+        pieces.append('<section class="surface"><h3>路程参考 · 仅 Keeper</h3>'
+                      f'<p>按单方向记录。仅用于安排行程，不开放地点、不推进时间。</p><ul>{routes}</ul></section>')
     pieces.append(render_npc_investigation_run_sheet(scenario, session_id=session_id))
     timed_titles = {plan.plan_id: plan.title for plan in scenario.timed_plot}
     outcome_titles = {beat.beat_id: beat.title for beat in scenario.beats}
@@ -739,6 +767,8 @@ def render_editor(
             + escape(values.get("suggested_opening_date", ""), quote=True) + '" /></label>'
             + '<p class="helper">只预填新团的时钟表单。Keeper 仍须核对并确认；续案不会覆盖前案时间。</p>'
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
+            + field("travel_estimates_text", "路程参考（可选，仅 Keeper）", large=True, limit=MAX_TRAVEL_ESTIMATES_TEXT)
+            + '<p class="helper">每行填写「出发地编号,目的地编号,分钟数」，例如 1,2,25。反方向要另填。未填写时不猜测；预计耗时不代表可以前往。</p>'
             + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
             + '<p>核心线索至少要有两条位于不同场景的获取路径，可另外填写补充来源。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
             + '<p>普通线索是可选补充，可只填写主要获取场景与方法，并把备用场景和方法同时留空。普通线索不能作为场景或结局的必要条件；发现它不会自动推进核心调查节点。</p>'
@@ -763,6 +793,7 @@ def error_copy(exc: Exception) -> str:
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
                  "suggested_campaign_era": "剧本建议时代", "suggested_opening_time": "剧本建议开场时刻",
                  "suggested_opening_date": "剧本建议开场日期",
+                 "travel_estimates": "路程参考",
                  "investigator_tracks": "个人计量",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []

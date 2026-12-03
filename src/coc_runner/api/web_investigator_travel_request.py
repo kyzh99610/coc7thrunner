@@ -13,8 +13,11 @@ from coc_runner.domain.investigator_travel_request import (
     GroupArrivalMode, can_use_direct_travel_confirmation, recorded_travel_request,
 )
 from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.models import SessionState, VisibilityScope
 from coc_runner.domain.scenario_beat_outcome import is_authenticated_player_declaration
+from coc_runner.domain.travel_timing import forecast_travel_arrival, parallel_travel_minutes
+from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 
 
 async def read_group_travel_form(request: Request) -> dict[str, str]:
@@ -65,9 +68,47 @@ def render_pending_travel_reference(pending: dict[str, Any]) -> str:
             '。Keeper 确认前，你仍在原地点。</p>')
 
 
+def _travel_times(session: SessionState) -> dict[tuple[str, str], int]:
+    scenario = session.scenario
+    source = scenario.authoring_source
+    if source is None:
+        return {}
+    prefix = scenario.scenario_id
+    return {(f"{prefix}.scene.{row.origin_scene}", f"{prefix}.scene.{row.destination_scene}"): row.estimated_minutes
+            for row in source.travel_estimates}
+
+
+def _timing_forecast(session: SessionState, minutes: int, *, departure: str) -> str:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    duration = escape(format_elapsed_minutes(minutes))
+    arrival = forecast_travel_arrival(clock, minutes, session.timed_plot)
+    if arrival is None:
+        return f'<p class="helper keeper-travel-timing">参考路程：{duration}。<a href="#keeper-world-time">设置游戏内时钟</a>后可估算到达时刻。</p>'
+    date = game_calendar_date(clock.calendar_day_one, arrival.game_day) if clock else None
+    time = escape(format_world_time(game_day=arrival.game_day, minute_of_day=arrival.minute_of_day, calendar_date=date))
+    events = (f' <a href="#keeper-timed-plot">抵达前有 {arrival.pending_before_arrival} 条固定事件待核对</a>'
+              '（含已到点的事件）。' if arrival.pending_before_arrival else '')
+    return (f'<p class="helper keeper-travel-timing">{departure}，预计 {duration}，{time} 抵达。{events}'
+            '先核对经过的游戏内时间；查看预估不移动任何人，也不推进时钟。</p>')
+
+
+def _regroup_timing(
+    session: SessionState, origins: Sequence[tuple[str, int | None]],
+) -> str:
+    notes = "".join(f'<li>{escape(label)}：{escape(format_elapsed_minutes(minutes)) if minutes is not None else "未填写"}</li>'
+                    for label, minutes in origins)
+    shared = parallel_travel_minutes(minutes for _, minutes in origins)
+    estimate = (_timing_forecast(session, shared, departure="若所列各组同时从现在出发，按最长一段估算")
+                if shared is not None else '<p class="helper">有出发地尚无路程参考，不推算全部会合时间。</p>')
+    return '<div class="keeper-regroup-timing"><ul>' + notes + '</ul>' + estimate + (
+        '<p class="helper">只选部分人，或各组在不同时刻出发时，请按实际安排重新核对。</p></div>'
+    )
+
+
 def _render_group_confirmation(
     session: SessionState, *, destination_title: str, origin_title: str, choices: list[tuple[str, str]],
     arrival_mode: GroupArrivalMode = "together",
+    timing_html: str = "",
 ) -> str:
     checkboxes = "".join(
         f'<label class="checkbox-row"><input type="checkbox" name="resolve_player_action__{escape(source, quote=True)}" '
@@ -89,6 +130,7 @@ def _render_group_confirmation(
     return f"""
       <details class="list-card">
         <summary>{summary}</summary>
+        {timing_html}
         <form method="post" action="/app/sessions/{escape(session.session_id, quote=True)}/keeper/travel-request/confirm-group" class="form-stack">
           <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{session.state_version}" />
@@ -112,6 +154,7 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
     groups: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     group_titles: dict[tuple[str, str], tuple[str, str]] = {}
     cards: list[str] = []
+    travel_times = _travel_times(session)
     for row in pending:
         reference = recorded_travel_request(row)
         actor_id = row["actor_id"]
@@ -121,6 +164,9 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
         scene_id = reference["destination_scene_id"]
         title = escape(reference["destination_title"])
         details = f'<strong>{escape(names[actor_id])} 请求前往 {title}</strong><p>{escape(row["text"])}</p>'
+        origin = investigator_scene(session, actor_id)
+        if minutes := travel_times.get((origin.scene_id, scene_id)):
+            details += _timing_forecast(session, minutes, departure="若现在出发")
         ready = (
             pending_counts[actor_id] == 1 and action_id not in blocked
             and can_use_direct_travel_confirmation(session, actor_id, scene_id)
@@ -128,7 +174,6 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
         if ready:
             source = source_lookup.get(action_id)
             if source is not None and is_authenticated_player_declaration(session, source):
-                origin = investigator_scene(session, actor_id)
                 key = (origin.scene_id, scene_id)
                 groups[key].append((action_id, names[actor_id]))
                 group_titles[key] = (origin.title, reference["destination_title"])
@@ -149,16 +194,21 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
         return ""
     together = "".join(
         _render_group_confirmation(session, origin_title=group_titles[key][0], destination_title=group_titles[key][1],
-                                   choices=choices)
+                                   choices=choices,
+                                   timing_html=_timing_forecast(session, travel_times[key], departure="若同路现在出发")
+                                   if key in travel_times else "")
         for key, choices in groups.items() if 2 <= len(choices) <= 4
     )
-    destinations: dict[str, list[tuple[list[tuple[str, str]], str]]] = defaultdict(list)
+    destinations: dict[str, list[tuple[str, str, list[tuple[str, str]]]]] = defaultdict(list)
     for key, choices in groups.items():
-        destinations[key[1]].append((choices, group_titles[key][1]))
+        destinations[key[1]].append((key[0], group_titles[key][0], choices))
     regroup = "".join(
-        _render_group_confirmation(session, destination_title=parts[0][1], origin_title="",
-                                   choices=[item for group, _ in parts for item in group], arrival_mode="regroup")
-        for parts in destinations.values() if len(parts) > 1
+        _render_group_confirmation(session, destination_title=group_titles[parts[0][0], destination][1], origin_title="",
+                                   choices=[item for _, _, group in parts for item in group], arrival_mode="regroup",
+                                   timing_html=_regroup_timing(session, [
+                                       (label, travel_times.get((origin_id, destination))) for origin_id, label, _ in parts
+                                   ]) if travel_times else "")
+        for destination, parts in destinations.items() if len(parts) > 1
     )
     return f"""
       <div id="keeper-travel-requests">

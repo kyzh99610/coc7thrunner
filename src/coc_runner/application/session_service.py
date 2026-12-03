@@ -815,6 +815,8 @@ from coc_runner.domain.opposed_check import (
     OpposedCheckReferenceKind,
 )
 from coc_runner.domain.clue_discovery import (
+    CLUE_CONTACT_CHANNEL_LABELS,
+    clue_delivery_needs_remote_contact,
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
     COC7_CLUE_DISCOVERY_RULE_REFERENCE,
     COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
@@ -6872,6 +6874,14 @@ class SessionService:
                 for actor_id in target_actor_ids
             ):
                 raise ConflictError("clue_share_target_already_visible")
+            remote_required = approved and clue_delivery_needs_remote_contact(
+                investigator_scene(session, source_actor_id).scene_id,
+                (investigator_scene(session, actor_id).scene_id for actor_id in target_actor_ids),
+            )
+            if remote_required and not request.remote_contact_confirmed:
+                raise ValueError("clue_share_remote_contact_required")
+            if request.remote_contact_confirmed and not remote_required:
+                raise ValueError("clue_share_remote_contact_not_needed")
 
             action_type = (
                 KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE
@@ -6920,6 +6930,12 @@ class SessionService:
                         f'clue "{clue.title}"; visibility did not change.'
                     )
                 )
+            if request.remote_contact_channel is not None:
+                channel_zh, channel_en = CLUE_CONTACT_CHANNEL_LABELS[request.remote_contact_channel]
+                decision_text += (
+                    f"已核实异地交接：{channel_zh}。" if effective_language == LanguagePreference.ZH_CN
+                    else f" Remote delivery verified by Keeper: {channel_en}."
+                )
             decision_action = self._build_authoritative_action(
                 source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
                 actor_id=request.operator_id,
@@ -6938,6 +6954,8 @@ class SessionService:
                     "target_actor_ids": target_actor_ids,
                     "keeper_note": request.keeper_note,
                     "visibility_changed": approved,
+                    **({"remote_contact_channel": request.remote_contact_channel.value}
+                       if request.remote_contact_channel is not None else {}),
                     **({"introduced_scene_ids": list(scene_introductions)} if scene_introductions else {}),
                     "approved_at_state_version": (
                         session.state_version + 1 if approved else None
@@ -7044,6 +7062,8 @@ class SessionService:
                 "clue_share_session_completed",
                 "clue_share_session_not_active",
                 "clue_share_scene_introduction_not_requested",
+                "clue_share_remote_contact_required",
+                "clue_share_remote_contact_not_needed",
             } else "clue_share_invalid"
             raise ValueError(
                 build_session_action_error_detail(
@@ -35974,6 +35994,8 @@ class SessionService:
             "clue_share_target_already_visible": "至少一名分享目标已经能看到该线索，请刷新后重新选择。",
             "clue_share_scene_introduction_request_not_known": "只能提请介绍你已知且可转述的地点；线索与地点均未改变。",
             "clue_share_scene_introduction_not_requested": "只能一并介绍本次申请中选定的地点；线索与地点均未改变。",
+            "clue_share_remote_contact_required": "至少一名接收者在不同地点。请选择联络方式并确认完整内容已经送达；也可暂留待办，等实际联系后再批准。",
+            "clue_share_remote_contact_not_needed": "当前接收者均在分享者同一地点。请刷新后按现场情况重新核对；未转交线索。",
             "clue_share_self_target": "不能把自己列为线索分享目标。",
             "clue_share_state_conflict": "线索分享页面已过期，请刷新后重试。",
             "clue_share_session_completed": "本局已结束，当前页面不再接受线索分享请求。",
@@ -36556,6 +36578,8 @@ class SessionService:
             "clue_share_target_already_visible": "At least one target can already see this clue; reload and select again.",
             "clue_share_scene_introduction_request_not_known": "Only locations you already know and can describe may be requested; nothing was shared.",
             "clue_share_scene_introduction_not_requested": "A combined approval may only include requested locations; nothing was shared.",
+            "clue_share_remote_contact_required": "At least one recipient is elsewhere. Select a channel and confirm that all material was delivered, or leave the request pending.",
+            "clue_share_remote_contact_not_needed": "All recipients are in the same place. Reload and confirm the actual delivery; nothing was shared.",
             "clue_share_self_target": "The requesting investigator cannot be a clue-share target.",
             "clue_share_state_conflict": "The clue-share page is stale; reload and try again.",
             "clue_share_session_completed": "This session is completed and no longer accepts clue-share requests.",

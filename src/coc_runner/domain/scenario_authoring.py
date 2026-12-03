@@ -17,6 +17,7 @@ from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_sch
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
 from coc_runner.domain.timed_plot import TimedPlotPlan
+from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -260,6 +261,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
     endings: list[AuthoredEnding] = Field(min_length=1, max_length=ROW_LIMITS["ending"])
     npc_schedule: list[AuthoredNpcSchedule] = Field(default_factory=list, max_length=ROW_LIMITS["schedule"], exclude_if=lambda value: not value)
     timed_plot: list[AuthoredTimedPlot] = Field(default_factory=list, max_length=ROW_LIMITS["timed"], exclude_if=lambda value: not value)
+    travel_estimates: list[AuthoredTravelEstimate] = Field(default_factory=list, max_length=MAX_TRAVEL_ESTIMATES,
+                                                          exclude_if=lambda value: not value)
     npc_investigation_plans: list[AuthoredNpcInvestigation] = Field(default_factory=list, max_length=ROW_LIMITS["search"], exclude_if=lambda value: not value)
     keeper_outcomes: list[AuthoredKeeperOutcome] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
@@ -273,6 +276,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             if len(set(keys)) != len(keys):
                 raise ValueError("同类条目的序号不能重复。")
         scenes = {entry.key for entry in self.scenes}
+        validate_travel_estimates(self.travel_estimates, scene_keys=scenes)
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
         clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}

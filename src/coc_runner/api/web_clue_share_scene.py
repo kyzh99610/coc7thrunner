@@ -4,6 +4,7 @@ from collections.abc import Collection, Mapping, Sequence
 from html import escape
 from typing import Any
 
+from coc_runner.domain.clue_discovery import CLUE_CONTACT_CHANNEL_LABELS, clue_delivery_needs_remote_contact
 from coc_runner.domain.models import ScenarioScene, VisibilityScope
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 
@@ -11,6 +12,33 @@ from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 SCENE_FIELD_PREFIX = "introduce_scene__"
 _REQUEST_SCENE_PREFIX = "request_scene__"
 _REQUEST_SCENES_PRESENT = "scene_requests_explicit"
+
+
+def render_clue_remote_contact(
+    snapshot: Mapping[str, Any], *, source_actor_id: str, target_actor_ids: Sequence[str],
+) -> str:
+    current = snapshot.get("current_scene") or {}
+    placements = snapshot.get("investigator_scenes") or {}
+
+    def scene_of(actor: str) -> str:
+        return str((placements.get(actor) or current).get("scene_id") or "")
+
+    if not clue_delivery_needs_remote_contact(scene_of(source_actor_id), map(scene_of, target_actor_ids)):
+        return ""
+    options = "".join(f'<option value="{channel.value}">{escape(labels[0])}</option>'
+                      for channel, labels in CLUE_CONTACT_CHANNEL_LABELS.items())
+    return ('<fieldset><legend>异地线索交接</legend>'
+            '<p>接收者不全在同一地点。只有本次线索及随附资料已经通过剧中联系方式送达，才能批准。'
+            '仅口头概括可改用笔记摘要，不要直接发整份资料。</p>'
+            '<label>已核实的联络方式<select name="remote_contact_channel" required>'
+            f'<option value="">请选择</option>{options}</select></label>'
+            '<label class="checkbox-row"><input type="checkbox" name="remote_contact_confirmed" value="true" required />'
+            '我确认所选接收者已通过该方式收到完整内容</label></fieldset>')
+
+
+def clue_remote_contact_form_values(form: Mapping[str, str]) -> dict[str, Any]:
+    return {"remote_contact_channel": form.get("remote_contact_channel") or None,
+            "remote_contact_confirmed": form.get("remote_contact_confirmed") == "true"}
 
 
 def investigator_clue_share_scene_options(known_scenes: Sequence[dict[str, Any]]) -> dict[str, str]:

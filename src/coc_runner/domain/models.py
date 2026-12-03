@@ -58,7 +58,7 @@ from coc_runner.domain.combat import (
     NpcCombatStatus,
     melee_impaling_extra_damage_expression,
 )
-from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
+from coc_runner.domain.clue_discovery import ClueContactChannel, ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -5243,6 +5243,8 @@ class KeeperClueShareDecisionRequest(BaseModel):
     language_preference: LanguagePreference | None = None
     scene_introduction_ids: list[str] = Field(default_factory=list, max_length=12)
     scene_introductions_confirmed: bool = Field(default=False, strict=True)
+    remote_contact_channel: ClueContactChannel | None = None
+    remote_contact_confirmed: bool = Field(default=False, strict=True)
 
     @field_validator("scene_introduction_ids")
     @classmethod
@@ -5257,6 +5259,15 @@ class KeeperClueShareDecisionRequest(BaseModel):
             self.decision != KeeperClueShareDecision.APPROVE or self.expected_state_version is None
         ):
             raise ValueError("clue_share_scene_introduction_requires_current_approval")
+        return self
+
+    @model_validator(mode="after")
+    def validate_remote_contact_confirmation(self) -> "KeeperClueShareDecisionRequest":
+        if (self.remote_contact_channel is not None) != self.remote_contact_confirmed or (
+            self.remote_contact_confirmed
+            and (self.decision != KeeperClueShareDecision.APPROVE or self.expected_state_version is None)
+        ):
+            raise ValueError("clue_share_remote_contact_required")
         return self
 
     @field_validator("keeper_note")
