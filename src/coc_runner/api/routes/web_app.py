@@ -14366,16 +14366,22 @@ def _render_keeper_world_time_controls(
                 "最新前案未设置游戏内时钟，不能自动推断；请由 Keeper 手动设置。"
                 "</p>"
             )
+        draft = (snapshot.get("scenario") or {}).get("authoring_source") or {}
+        suggestion = draft.get("suggested_opening_time") if latest_memory is None else None
+        hour, minute = suggestion.split(":") if suggestion else ("08", "00")
+        opening_notice = (f'<p class="helper">按剧本预填第 1 日 {escape(suggestion)}，可调整。未确认前不会设置时钟。</p>'
+                          if suggestion else '')
         manual_form = f"""
           <section class="subsection">
             <h4>手动设置当前时间</h4>
+            {opening_notice}
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/initialize">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
             <div class="field-grid compact">
               <label>游戏日<input type="number" name="game_day" value="1" min="1" max="9999" required /></label>
-              <label>小时<input type="number" name="hour" value="8" min="0" max="23" required /></label>
-              <label>分钟<input type="number" name="minute" value="0" min="0" max="59" required /></label>
+              <label>小时<input type="number" name="hour" value="{int(hour)}" min="0" max="23" required /></label>
+              <label>分钟<input type="number" name="minute" value="{int(minute)}" min="0" max="59" required /></label>
             </div>
             <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="开场时间" maxlength="200" required /></label>
             <label class="checkbox-row"><input type="checkbox" name="time_position_confirmed" value="true" required /> Keeper 确认这是当前游戏内日期与时间</label>

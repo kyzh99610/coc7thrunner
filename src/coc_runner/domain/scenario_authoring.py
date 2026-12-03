@@ -214,6 +214,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
     hook: str = Field(min_length=1, max_length=1200)
     keeper_truth: str = Field(min_length=1, max_length=4000)
     suggested_campaign_era: CampaignEra | None = Field(default=None, exclude_if=lambda value: value is None)
+    suggested_opening_time: str | None = Field(
+        default=None, min_length=5, max_length=5, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+        exclude_if=lambda value: value is None,
+    )
     investigator_tracks: list[ScenarioInvestigatorTrack] = Field(
         default_factory=list, max_length=MAX_INVESTIGATOR_TRACKS, exclude_if=lambda value: not value,
     )

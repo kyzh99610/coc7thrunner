@@ -106,7 +106,8 @@ async def read_authoring_form(
         raise ValueError("剧本表单编码或字段数量无效。") from exc
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
-    allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "authoring_confirmed", "workcopy_id", "workcopy_revision"}
+    allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time",
+               "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
     if follow_up_source is None:
@@ -165,6 +166,7 @@ def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
 def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload: dict[str, Any] = {key: form.get(key, "") for key in ("title", "hook", "keeper_truth")}
     payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
+    payload["suggested_opening_time"] = form.get("suggested_opening_time", "").strip() or None
     for kind, fields in ROW_FIELDS.items():
         rows = []
         for number in range(1, ROW_LIMITS[kind] + 1):
@@ -274,6 +276,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
     values = {key: getattr(draft, key) for key in ("title", "hook", "keeper_truth")}
     if draft.suggested_campaign_era is not None:
         values["suggested_campaign_era"] = draft.suggested_campaign_era.value
+    if draft.suggested_opening_time is not None:
+        values["suggested_opening_time"] = draft.suggested_opening_time
     for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
@@ -338,11 +342,15 @@ def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> 
 
 
 def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = None) -> str:
-    suggestion = scenario.authoring_source.suggested_campaign_era if scenario.authoring_source is not None else None
+    draft = scenario.authoring_source
+    suggestion = draft.suggested_campaign_era if draft is not None else None
     era_notice = (f'<p>剧本建议时代：{escape(CAMPAIGN_ERA_LABELS[suggestion])}。以开团时确认的时代为准。</p>'
                   if suggestion is not None else '')
+    opening_time = draft.suggested_opening_time if draft is not None else None
+    opening_notice = (f'<p>剧本建议开场时刻：第 1 日 {escape(opening_time)}。以 Keeper 设置的游戏内时钟为准。</p>'
+                      if opening_time is not None else '')
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
-              + era_notice
+              + era_notice + opening_notice
               + '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
               '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
@@ -664,6 +672,9 @@ def render_editor(
             + ''.join(f'<option value="{era.value}"{" selected" if era == suggested_era else ""}>{escape(label)}</option>'
                       for era, label in CAMPAIGN_ERA_LABELS.items())
             + '</select></label><p class="helper">建议随剧本和私有草稿保存。导入或重新打开时可预填新团时代；实际时代须在开团时核对。</p>'
+            + '<label>第 1 日开场时刻（可选）<input type="time" name="suggested_opening_time" step="60" value="'
+            + escape(values.get("suggested_opening_time", ""), quote=True) + '" /></label>'
+            + '<p class="helper">只预填新团的时钟表单。Keeper 仍须核对并确认；续案不会覆盖前案时间。</p>'
             + field("keeper_truth", "仅 Keeper：隐藏真相与主持方向", large=True, limit=4000)
             + '<p>按需点击“增加场景 / 线索 / NPC / 结局”，不必填写所有空位。增加条目只保留当前表单，不会自动保存；离开前请保存未完成剧本。剧本内容与草稿备份最多 256 KiB。</p>'
             + '<p>核心线索必须有两条不同场景的获取路径。线索不会自动交给玩家；失败时按手册提供替代方向和代价，由 Keeper 审阅后揭示。</p>'
@@ -687,7 +698,7 @@ def render_editor(
 def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
-                 "suggested_campaign_era": "剧本建议时代",
+                 "suggested_campaign_era": "剧本建议时代", "suggested_opening_time": "剧本建议开场时刻",
                  "investigator_tracks": "个人计量",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
@@ -708,6 +719,8 @@ def error_copy(exc: Exception) -> str:
                 "less_than_equal": f'数值不得大于 {context.get("le", "规定上限")}。',
                 "string_pattern_mismatch": "格式不受支持，请核对伤害表达式或标识。",
             }.get(kind, error["msg"].removeprefix("Value error, "))
+            if error["loc"] == ("suggested_opening_time",):
+                message = "请填写 24 小时时刻，如 20:30，或留空。"
             message = {
                 "NPC firearm loaded ammo cannot exceed magazine capacity": "初始装填弹药不能超过容量。",
                 "NPC full-auto skill name and value must be reviewed together": "全自动技能名称与数值必须一起核对。",

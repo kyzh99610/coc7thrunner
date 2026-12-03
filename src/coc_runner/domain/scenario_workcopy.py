@@ -40,7 +40,8 @@ MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
 
 def workcopy_field_limits() -> dict[str, int]:
-    limits = {"title": 120, "hook": 1200, "keeper_truth": 4000, "suggested_campaign_era": max(map(len, CampaignEra))}
+    limits = {"title": 120, "hook": 1200, "keeper_truth": 4000,
+              "suggested_campaign_era": max(map(len, CampaignEra)), "suggested_opening_time": 5}
     field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
                     "boundary": 600, "fail_forward": 600, "follow_up": 600,
