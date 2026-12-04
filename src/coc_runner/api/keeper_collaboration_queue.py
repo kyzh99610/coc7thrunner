@@ -44,6 +44,11 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
         if (a.get("structured_action") or {}).get("type") in {
             KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE, KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE}
         and (a.get("structured_action") or {}).get("clue_share_request_action_id")}
+    share_receipts = {
+        payload.get("authoritative_action_id"): event.get("event_id")
+        for event in snapshot.get("timeline") or []
+        if (payload := event.get("structured_payload") or {}).get("type") == KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE
+    }
     clues = {c["clue_id"]: c for c in (snapshot.get("scenario") or {}).get("clues", [])}
     for action in actions:
         request = action.get("structured_action") or {}
@@ -59,6 +64,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
             source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
             requested_scene_ids=requested_scene_introduction_ids(request),
             remote_contact_channel=outcome.get("remote_contact_channel"),
+            share_receipt_event_id=share_receipts.get(decision_action.get("action_id")),
             introduced_scene_ids=list(outcome.get("introduced_scene_ids") or []),
             search_notes=[outcome.get("keeper_note") or ""], updated_at=decision_action.get("created_at", ""))
     for record in snapshot.get("npc_conversations") or []:
@@ -103,6 +109,10 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
                          and (event.get("structured_payload") or {}).get("clue_share_request_action_id") == item["collaboration_id"]]
         if introductions:
             proof += '<h3>本次一并介绍的地点（已保存原文）</h3>' + ''.join(_paragraph(event["text"]) for event in introductions)
+        if item["status"] == "completed" and (receipt := item.get("share_receipt_event_id")):
+            href = root + "?" + urlencode({"demo_result": "clue-share-approved", "receipt_event_id": receipt})
+            proof += (f'<p><a class="button-link ghost" href="{escape(href, quote=True)}#keeper-clue-share-receipt">'
+                      '查看交接回执与可介绍的地点</a></p>')
     elif kind == "npc_share":
         copy = item["snapshot"]
         proof = '<h3>申请时的证言副本</h3>' + _paragraph(copy["text"])

@@ -20,6 +20,7 @@ class KeeperSceneIntroductionRequest(KeeperLiveControlRequest):
     introduction_confirmed: bool = Field(default=False, strict=True)
     travel_permission_confirmed: bool = Field(default=False, strict=True)
     source_discovery_event_id: str | None = Field(default=None, min_length=1, max_length=120)
+    source_clue_share_event_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 def is_manual_entry_scene(scene: ScenarioScene, *, authored: bool, gate_status: str | None) -> bool:

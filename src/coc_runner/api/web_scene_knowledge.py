@@ -8,7 +8,7 @@ from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.models import (
     ClueProgressState, ParticipantKind, ScenarioClue, ScenarioScene, SessionEvent, SessionState,
 )
-from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
+from coc_runner.domain.scenario_discovery_routes import clue_share_route_recipients, discovery_route_recipients
 from coc_runner.domain.scenario_runtime import is_scene_entry_clue_confirmed, satisfied_scene_clue_routes
 from coc_runner.domain.scene_knowledge import (
     KEEPER_SCENE_TRAVEL_PERMISSION, is_manual_entry_scene, is_scene_known_to_investigator, manual_entry_recipients,
@@ -74,6 +74,7 @@ def render_keeper_scene_entry_progress(session: SessionState) -> str:
 def _render_introduction_card(
     session_id: str, scene: ScenarioScene, recipients: list[tuple[str, str]], *,
     keeper_id: str, state_version: int, source_discovery_event_id: str | None = None,
+    source_clue_share_event_id: str | None = None,
     travel_permission: bool = False,
 ) -> str:
     choices = "".join(
@@ -81,10 +82,10 @@ def _render_introduction_card(
         f'<input type="checkbox" name="introduce_actor__{escape(actor_id, quote=True)}" value="true" />'
         f'{escape(display_name)}</label>' for actor_id, display_name in recipients
     )
-    source_input = (
-        f'<input type="hidden" name="source_discovery_event_id" value="{escape(source_discovery_event_id, quote=True)}" />'
-        if source_discovery_event_id is not None else ""
-    )
+    source_input = "".join(
+        f'<input type="hidden" name="{field}" value="{escape(value, quote=True)}" />'
+        for field, value in (("source_discovery_event_id", source_discovery_event_id),
+                             ("source_clue_share_event_id", source_clue_share_event_id)) if value is not None)
     label = "开放前往" if travel_permission else "介绍地点"
     audience = "允许哪些调查员申请前往" if travel_permission else "把上方地点介绍发给谁"
     confirmation = (
@@ -107,22 +108,27 @@ def _render_introduction_card(
     """
 
 
-def render_discovery_route_introductions(session: SessionState, event_id: str) -> str:
-    eligible = discovery_route_recipients(session, event_id)
+def render_discovery_route_introductions(session: SessionState, event_id: str, *, from_share: bool = False) -> str:
+    eligible = (clue_share_route_recipients if from_share else discovery_route_recipients)(session, event_id)
     if not eligible:
         return ""
     names = {person.actor_id: person.display_name for person in session.participants}
     cards = "".join(
         _render_introduction_card(
             session.session_id, scene, [(actor, names[actor]) for actor in eligible[scene.scene_id]],
-            keeper_id=session.keeper_id, state_version=session.state_version, source_discovery_event_id=event_id,
+            keeper_id=session.keeper_id, state_version=session.state_version,
+            source_discovery_event_id=None if from_share else event_id,
+            source_clue_share_event_id=event_id if from_share else None,
         )
         for scene in session.scenario.scenes if scene.scene_id in eligible
     )
+    anchor = "keeper-clue-share-route-introductions" if from_share else "keeper-discovery-route-introductions"
+    title = "交接后可介绍的地点" if from_share else "根据已确认线索介绍可前往的地点"
+    basis = "已收到本次线索交接" if from_share else "看过这条裁定"
     return (
-        '<article id="keeper-discovery-route-introductions" class="list-card">'
-        '<h3>根据已确认线索介绍可前往的地点</h3>'
-        '<p>这里仅列出看过这条裁定、已知一条完整取证路线且还未获知该处的调查员。'
+        f'<article id="{anchor}" class="list-card">'
+        f'<h3>{title}</h3>'
+        f'<p>这里仅列出{basis}、已知一条完整取证路线且还未获知该处的调查员。'
         '先核对地点描述并勾选收件人；介绍后仍由玩家自行提出前往请求，不会立即移动。</p>'
         f'<div class="card-list">{cards}</div></article>'
     )

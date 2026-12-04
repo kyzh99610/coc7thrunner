@@ -7,7 +7,7 @@ from coc_runner.domain.models import (
     ActorType, AuditActionType, EventType, LanguagePreference, ParticipantKind, ScenarioScene,
     SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
-from coc_runner.domain.scenario_discovery_routes import discovery_route_recipients
+from coc_runner.domain.scenario_discovery_routes import clue_share_route_recipients, discovery_route_recipients
 from coc_runner.domain.scene_knowledge import (
     KEEPER_SCENE_TRAVEL_PERMISSION, KeeperSceneIntroductionRequest, extended_scene_knowledge,
     is_manual_entry_scene, is_scene_known_to_investigator, manual_entry_recipients,
@@ -33,14 +33,18 @@ def introduce_keeper_scene(
         raise LookupError("地点不存在。")
     if scene.visibility_scope != VisibilityScope.PUBLIC:
         raise ValueError("此地点原始资料有额外保密限制，不能通过此入口介绍。请使用另行审阅的安全叙事。")
-    if request.source_discovery_event_id is not None:
-        eligible = discovery_route_recipients(session, request.source_discovery_event_id)
+    discovery_id, share_id = request.source_discovery_event_id, request.source_clue_share_event_id
+    if discovery_id and share_id:
+        raise ValueError("地点介绍只可引用一条发现或交接回执。")
+    if discovery_id or share_id:
+        eligible = (discovery_route_recipients(session, discovery_id) if discovery_id
+                    else clue_share_route_recipients(session, share_id or ""))
         if not set(request.actor_ids) <= set(eligible.get(scene_id, ())):
             raise ValueError("此回执不能向所选调查员介绍该地点。请核对仍可用的地点和收件人。")
     travel_recipients = []
     if request.travel_permission_confirmed:
         gate = session.canonical_state.scene_gate_runtime.get(scene_id)
-        if (session.status != SessionStatus.ACTIVE or request.source_discovery_event_id is not None
+        if (session.status != SessionStatus.ACTIVE or discovery_id or share_id
                 or not is_manual_entry_scene(scene, authored=session.scenario.authoring_source is not None,
                                              gate_status=gate.status if gate else None)):
             raise ValueError("只能在进行中的原创剧本里，向所选调查员开放原本由 Keeper 手动开放的地点。")
@@ -57,7 +61,8 @@ def introduce_keeper_scene(
     now = datetime.now(timezone.utc)
     if new_recipients:
         event = append_scene_introduction(service, session, scene, actor_ids=new_recipients,
-                                          operator_id=request.operator_id, language=language, current_time=now)
+                                          operator_id=request.operator_id, language=language, current_time=now,
+                                          source_clue_share_event_id=share_id)
     if travel_recipients:
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
@@ -82,6 +87,7 @@ def append_scene_introduction(
     service: SessionService, session: SessionState, scene: ScenarioScene, *, actor_ids: list[str],
     operator_id: str, language: LanguagePreference, current_time: datetime,
     clue_share_request_action_id: str | None = None,
+    source_clue_share_event_id: str | None = None,
 ) -> SessionEvent:
     """Append validated knowledge in the caller's single versioned save."""
     scene.known_to_actor_ids = extended_scene_knowledge(scene, tuple(actor_ids))
@@ -98,6 +104,7 @@ def append_scene_introduction(
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=operator_id,
         subject_id=scene.scene_id, current_time=current_time,
-        details={"control_type": "keeper_scene_introduction", "actor_ids": actor_ids},
+        details={"control_type": "keeper_scene_introduction", "actor_ids": actor_ids,
+                 **({"source_clue_share_event_id": source_clue_share_event_id} if source_clue_share_event_id else {})},
     )
     return event

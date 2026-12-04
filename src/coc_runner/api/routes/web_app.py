@@ -800,6 +800,9 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     "keeper-clue-discovery-recorded": (
         frozenset({"resolve_clue_discovery"}), "调查行动与线索已由 Keeper 裁定",
     ),
+    "clue-share-approved": (
+        frozenset({KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE}), "定向线索交接已保存",
+    ),
     "keeper-location-state-recorded": (
         frozenset({"update_location_state", "adopt_campaign_location_memory"}), "地点状况已由 Keeper 更新",
     ),
@@ -1117,7 +1120,9 @@ def _saved_keeper_control_receipt(
             or event.get("actor_type") != "keeper" or not event.get("is_authoritative")):
         return None
     payload = event.get("structured_payload") or {}
-    control_type = payload.get("control_type") or (payload.get("type") if result == "keeper-npc-registered" else None)
+    control_type = payload.get("control_type")
+    if result in {"clue-share-approved", "keeper-npc-registered"}:
+        control_type = control_type or payload.get("type")
     if not isinstance(control_type, str) or control_type not in expected[0]:
         return None
     # Re-read this exact saved event, never reconstruct an old ruling from current state.
@@ -16966,7 +16971,8 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             lines=["已保存的裁定回执：以下是当时记录；当前状态以下方工作区为准，刷新不会再次执行。",
                    *payload.get("lines", [])],
         )
-        return panel + payload.get("discovery_route_introductions_html", "")
+        body = panel + payload.get("discovery_route_introductions_html", "")
+        return f'<div id="keeper-clue-share-receipt">{body}</div>' if payload.get("clue_share_receipt") else body
     if kind == "keeper_clue_discovery":
         clue_state = payload.get("clue_state") or {}
         return _render_feedback_panel(
@@ -28329,9 +28335,11 @@ def _render_app_keeper_from_service(
             action_result = _saved_keeper_control_receipt(
                 events, event_id=receipt_event_id, result=receipt_event_kind,
             )
-            if action_result is not None and receipt_event_kind == "keeper-clue-discovery-recorded":
+            if action_result is not None and receipt_event_kind in {"keeper-clue-discovery-recorded", "clue-share-approved"}:
+                from_share = receipt_event_kind == "clue-share-approved"
+                action_result["payload"]["clue_share_receipt"] = from_share
                 action_result["payload"]["discovery_route_introductions_html"] = (
-                    render_discovery_route_introductions(session, receipt_event_id)
+                    render_discovery_route_introductions(session, receipt_event_id, from_share=from_share)
                 )
         else:
             receipt_builder = (_saved_wound_treatment_receipt if receipt_event_kind == "wound_treatment" else _saved_conflict_control_receipt
@@ -34233,14 +34241,12 @@ async def web_app_keeper_clue_share_decision(
         )
         if queue_query:
             return RedirectResponse(queue_href(session_id, queue_query, prompt=f"clue_share:{clue_share_request_action_id}") + '#keeper-prompt-detail', status_code=303)
+        approved = decision.decision.value == "approve"
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper",
-            result=(
-                "clue-share-approved"
-                if decision.decision.value == "approve"
-                else "clue-share-rejected"
-            ),
-            fragment="keeper-clue-share-control",
+            result="clue-share-approved" if approved else "clue-share-rejected",
+            fragment="keeper-clue-share-receipt" if approved else "keeper-clue-share-control",
+            receipt_event_id=decision.authoritative_event.event_id if approved else None,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         if queue_query or "return_to_queue" in request.query_params:
@@ -36172,6 +36178,7 @@ async def web_app_keeper_scene_introduction(
 ) -> Response:
     form = await _read_form_payload(request)
     source_discovery_event_id = _normalize_form_text(form.get("source_discovery_event_id")) or None
+    source_clue_share_event_id = _normalize_form_text(form.get("source_clue_share_event_id")) or None
     try:
         service.introduce_keeper_scene(session_id, scene_id, KeeperSceneIntroductionRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
@@ -36181,6 +36188,7 @@ async def web_app_keeper_scene_introduction(
             introduction_confirmed=form.get("introduction_confirmed") == "true",
             travel_permission_confirmed=form.get("travel_permission_confirmed") == "true",
             source_discovery_event_id=source_discovery_event_id,
+            source_clue_share_event_id=source_clue_share_event_id,
         ))
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-scene-introduced",
@@ -36190,7 +36198,8 @@ async def web_app_keeper_scene_introduction(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
-            receipt_event_id=source_discovery_event_id, receipt_event_kind="keeper-clue-discovery-recorded",
+            receipt_event_id=source_discovery_event_id or source_clue_share_event_id,
+            receipt_event_kind="keeper-clue-discovery-recorded" if source_discovery_event_id else "clue-share-approved",
         )
 
 
