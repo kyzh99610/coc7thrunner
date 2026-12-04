@@ -68,14 +68,35 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 def test_campaign_restore_picker_initial_filter_includes_both_backup_formats(tmp_path: Path) -> None:
     backup_dir = tmp_path / "local-data" / "backups"
     backup_dir.mkdir(parents=True)
-    options = _campaign_restore_dialog_options(backup_dir)
+    options = _campaign_restore_dialog_options(tmp_path)
     assert options["initialdir"] == str(backup_dir)
     assert options["filetypes"] == (
         ("本地团备份", ("*.sqlite", "*.cocsave")),
         ("本机 SQLite 备份", "*.sqlite"),
         ("CoC 单文件备份包", "*.cocsave"),
     )
-    assert _campaign_restore_dialog_options(tmp_path / "missing")["initialdir"] == str(Path.home())
+
+
+def test_campaign_restore_picker_for_new_workspace_stays_in_that_folder(tmp_path: Path) -> None:
+    portable_root = tmp_path / "新本地团"
+    portable_root.mkdir()
+    bundle = portable_root / "carried-backup.cocsave"
+    bundle.write_bytes(b"local test data")
+    contents_before = tuple(portable_root.iterdir())
+    assert _campaign_restore_dialog_options(portable_root)["initialdir"] == str(portable_root.resolve())
+    assert tuple(portable_root.iterdir()) == contents_before
+
+
+def test_campaign_restore_picker_does_not_default_to_redirected_backups(tmp_path: Path) -> None:
+    local = tmp_path / "campaign" / "local-data"
+    local.mkdir(parents=True)
+    outside = tmp_path / "not-this-campaign"
+    outside.mkdir()
+    try:
+        (local / "backups").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this host")
+    assert _campaign_restore_dialog_options(local.parent)["initialdir"] == str(local.parent.resolve())
 
 
 def test_campaign_restore_can_be_previewed_after_failure_but_never_while_in_use() -> None:

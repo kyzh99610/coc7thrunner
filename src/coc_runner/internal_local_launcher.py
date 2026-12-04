@@ -441,10 +441,13 @@ def default_launcher_pythonw(project_root: Path) -> Path:
     return project_root / ".venv" / "Scripts" / "pythonw.exe"
 
 
-def _campaign_restore_dialog_options(backup_dir: Path) -> dict[str, object]:
+def _campaign_restore_dialog_options(project_root: Path) -> dict[str, object]:
+    project_root = project_root.resolve()
+    backup_dir = project_root / "local-data" / "backups"
+    start_dir = backup_dir if backup_dir.is_dir() and backup_dir.resolve() == backup_dir else project_root
     return {
         "title": "选择本地团备份或单文件备份包",
-        "initialdir": str(backup_dir if backup_dir.is_dir() else Path.home()),
+        "initialdir": str(start_dir),
         "filetypes": (
             ("本地团备份", ("*.sqlite", "*.cocsave")),
             ("本机 SQLite 备份", "*.sqlite"),
@@ -780,7 +783,7 @@ def collect_environment_snapshot(
 
 def _campaign_restore_confirmation_text(preview: CampaignRestorePreview) -> str:
     if not preview.current_exists:
-        current = "这台电脑还没有本地团存档。"
+        current = "当前本地团目录还没有本地团存档。恢复会在此目录新建存档，不会修改备份文件。"
     elif preview.current_session_count is None:
         current = "当前存档无法完整读取；恢复前会先原样保留副本。"
     else:
@@ -2194,9 +2197,8 @@ def run_launcher_window(
                 "请先停止服务", "恢复前请先停止本地服务并关闭其他使用该存档的程序。", parent=root,
             )
             return
-        backup_dir = manager.project_root / "local-data" / "backups"
         selected = filedialog.askopenfilename(
-            parent=root, **_campaign_restore_dialog_options(backup_dir),
+            parent=root, **_campaign_restore_dialog_options(manager.project_root),
         )
         if not selected:
             return

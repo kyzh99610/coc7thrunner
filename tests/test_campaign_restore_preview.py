@@ -97,7 +97,8 @@ def test_first_restore_on_new_install_can_preview_without_creating_campaign(tmp_
     with prepare_campaign_restore(target, bundle) as preview:
         assert not preview.current_exists and preview.current_session_count is None
         assert not (target / "local-data" / "campaigns.sqlite").exists()
-        assert "还没有本地团存档" in _campaign_restore_confirmation_text(preview)
+        message = _campaign_restore_confirmation_text(preview)
+        assert "当前本地团目录还没有本地团存档" in message and "不会修改备份文件" in message
         restored = preview.restore()
     assert restored.previous_path is None and restored.session_count == 1
     assert restored.restored_path.is_file()
