@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import ExitStack
+from html.parser import HTMLParser
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -25,10 +27,22 @@ OWNER = '我私下核对柜子里的旧记号 <只给主持人看>'
 PEER = '这条分队证词当前只给第二位调查员'
 FINAL = '你核对了柜上的刻痕，词尾的部分仍然看不清。'
 ROLES = ('keeper', 'investigator-1', 'investigator-2', 'investigator-3')
+START_ID = '0' * 30 + '17'
 
 
 def _card(html: str, card_id: str) -> str:
     return html.split(f'<article id="{card_id}"', 1)[1].split('</article>', 1)[0]
+
+
+def _card_text(card: str) -> str:
+    parts: list[str] = []
+
+    class CardText(HTMLParser):
+        def handle_data(self, data: str) -> None:
+            parts.append(data)
+
+    CardText().feed('<article' + card + '</article>')
+    return ' '.join(parts)
 
 
 def _role(client: TestClient, sid: str, role: str, code: str) -> str:
@@ -41,13 +55,16 @@ def _role(client: TestClient, sid: str, role: str, code: str) -> str:
     return path
 
 
-def _prepare_paused_case(settings: Settings, template: str) -> tuple[str, str, dict[str, str], SessionState]:
+def _prepare_paused_case(
+    settings: Settings, template: str, *, start_request_id: str = '',
+) -> tuple[str, str, dict[str, str], SessionState]:
     first = create_app(settings)
     with _network_client(first) as keeper, ExitStack() as guests:
         keeper.headers['origin'] = LOCAL_ORIGIN
         assert keeper.get('/app/setup').status_code == 200
         created = keeper.post('/app/setup', follow_redirects=False, data={
             'keeper_name':'隔离复桌主持人','scenario_template':template,
+            **({'start_request_id': start_request_id} if start_request_id else {}),
             **{f'investigator_{i}_name':f'复桌调查员 {i}' for i in range(1,4)},
         })
         assert created.status_code == 303
@@ -100,7 +117,8 @@ def _prepare_paused_case(settings: Settings, template: str) -> tuple[str, str, d
 @pytest.mark.parametrize('template', ['whispering_guesthouse', 'fog_harbor_bells'])
 def test_paused_reentry_preserves_only_own_pending_work(isolated_db: Path, template: str) -> None:
     settings = Settings(db_url='sqlite:///' + isolated_db.as_posix(), local_llm_enabled=False)
-    sid,pending_id,codes,before = _prepare_paused_case(settings,template)
+    sid,pending_id,codes,before = _prepare_paused_case(settings,template,start_request_id=START_ID)
+    assert sid == f'session-web-{START_ID}'
     base = f'/app/sessions/{sid}'
     rebooted = create_app(settings)
     with _network_client(rebooted) as keeper, ExitStack() as guests:
@@ -119,7 +137,8 @@ def test_paused_reentry_preserves_only_own_pending_work(isolated_db: Path, templ
             next_action = _card(page,'investigator-next-action')
             assert '本局已暂停' in turn and '提交行动给 Keeper' not in page
             assert '#investigator-action-tools' not in next_action
-            assert '17/' not in turn and '<form' not in turn
+            assert f'href="{path}/recap"' in turn and '<form' not in turn
+            assert re.search(r'\b17\s*/', _card_text(turn)) is None
             if role == 'investigator-1':
                 assert '我私下核对柜子里的旧记号 &lt;只给主持人看&gt;' in turn and OWNER not in page
                 assert PEER not in page and '关联草稿待 Keeper 审查' in turn and '检定结果已保存' in turn
