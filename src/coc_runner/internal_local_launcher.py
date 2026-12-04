@@ -1631,6 +1631,11 @@ def run_launcher_window(
     except ImportError as exc:  # pragma: no cover - depends on interpreter build
         raise RuntimeError("当前 Python 缺少 Tkinter，无法启动 internal local launcher。") from exc
 
+    from coc_runner.launcher_player_gateway import (
+        PlayerGatewayHandoff, PlayerGatewaySelection, handoff_player_gateway, record_player_gateway_certificate,
+        select_player_gateway,
+    )
+
     manager = LocalServiceManager(
         project_root=project_root,
         service_python=service_python,
@@ -1728,7 +1733,7 @@ def run_launcher_window(
     player_ready: Path | None = None
     player_url = tk.StringVar()
     player_status = tk.StringVar(value="未开放 · 默认只在本机主持")
-    player_invite: str | None = None
+    player_selection: PlayerGatewaySelection | None = None
     player_deadline = 0.0
 
     content_canvas = tk.Canvas(root, background="#171b1f", highlightthickness=0)
@@ -1850,6 +1855,9 @@ def run_launcher_window(
                style="Secondary.TButton").pack(side="left")
     ttk.Button(player_controls, text="关闭玩家入口", command=lambda: _stop_player_gateway(),
                style="Secondary.TButton").pack(side="left", padx=8)
+    player_handoff = ttk.Button(player_controls, text="切换到下一场…", command=lambda: _handoff_player_gateway(),
+                                style="Secondary.TButton", state="disabled")
+    player_handoff.pack(side="left", padx=(0, 8))
     ttk.Label(player_controls, textvariable=player_status, style="CardBody.TLabel").pack(side="left")
     ttk.Entry(campaign_frame, textvariable=player_url, state="readonly").grid(
         row=6, column=0, columnspan=2, sticky="ew", padx=5, pady=(4, 0),
@@ -2234,7 +2242,7 @@ def run_launcher_window(
         _apply_snapshot(manager.snapshot())
 
     def _stop_player_gateway(message: str = "未开放 · 默认只在本机主持") -> None:
-        nonlocal player_process, player_invite, player_ready
+        nonlocal player_process, player_selection, player_ready
         if player_process is not None and player_process.poll() is None:
             player_process.terminate()
             try:
@@ -2244,16 +2252,38 @@ def run_launcher_window(
                 player_process.wait(timeout=5)
         if player_ready is not None:
             player_ready.unlink(missing_ok=True)
-        player_process = player_ready = player_invite = None
+        player_process = player_ready = player_selection = None
         player_url.set("")
         player_status.set(message)
+        player_handoff.configure(state="disabled")
+
+    def _player_gateway_ready() -> bool:
+        if player_process is None or player_process.poll() is not None or player_ready is None:
+            return False
+        try:
+            return player_ready.read_text(encoding="ascii") == str(player_process.pid)
+        except (OSError, UnicodeError):
+            return False
+
+    def _launch_player_gateway(selected: PlayerGatewaySelection) -> None:
+        nonlocal player_process, player_ready, player_selection, player_deadline
+        selected = record_player_gateway_certificate(selected)
+        child_env = build_launcher_subprocess_env(manager.project_root, manager.base_env, storage_mode="campaign")
+        ready_path = manager.project_root / ".tmp" / f"players-{uuid4().hex}.ready"
+        child_env["COC_RUNNER_PLAYER_READY_FILE"] = str(ready_path)
+        command = build_player_gateway_command(
+            service_python=manager.service_python, project_root=manager.project_root, settings=selected.access,
+            certificate=selected.certificate, key=selected.key,
+        )
+        process = subprocess.Popen(command, cwd=manager.project_root, env=child_env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        player_process, player_ready, player_selection = process, ready_path, selected
+        player_deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        player_status.set("正在开启玩家入口…")
 
     def _open_player_gateway() -> None:
-        nonlocal player_process, player_ready, player_invite, player_deadline
-        from coc_runner.launcher_player_gateway import select_player_gateway
-
         if player_process is not None and player_process.poll() is None:
-            messagebox.showinfo("玩家入口已开启", "要切换跑团，请先关闭当前玩家入口。", parent=root)
+            messagebox.showinfo("玩家入口已开启", "接续当前案请选择「切换到下一场」；另开其他团须先关闭此入口。", parent=root)
             return
         local = manager.poll()
         if local.status != "running" or local.storage_mode != "campaign" or not local.owns_process:
@@ -2261,23 +2291,44 @@ def run_launcher_window(
             return
         try:
             selected = select_player_gateway(root, default_launcher_campaign_db_path(manager.project_root))
-            if selected is None:
-                return
-            child_env = build_launcher_subprocess_env(manager.project_root, manager.base_env, storage_mode="campaign")
-            player_ready = manager.project_root / ".tmp" / f"players-{uuid4().hex}.ready"
-            child_env["COC_RUNNER_PLAYER_READY_FILE"] = str(player_ready)
-            command = build_player_gateway_command(
-                service_python=manager.service_python, project_root=manager.project_root, settings=selected.access,
-                certificate=selected.certificate, key=selected.key,
-            )
-            player_process = subprocess.Popen(command, cwd=manager.project_root, env=child_env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if selected is not None:
+                _launch_player_gateway(selected)
         except (ValueError, OSError):
             _stop_player_gateway("未能开启 · 请核对存档、地址和证书")
+
+    def _handoff_player_gateway() -> None:
+        selected, previous_process = player_selection, player_process
+        if selected is None:
             return
-        player_invite = selected.access.invite_url
-        player_deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-        player_status.set("正在开启玩家入口…")
+
+        def still_current() -> bool:
+            local = manager.poll()
+            return (player_process is previous_process and player_selection is selected and _player_gateway_ready()
+                    and local.status == "running" and local.storage_mode == "campaign" and local.owns_process)
+
+        def confirm(plan: PlayerGatewayHandoff) -> bool:
+            note = (
+                "已获准接续且登录仍有效的留队调查员，可在原浏览器确认进入；其他调查员仍须使用下一场加入码。"
+                if plan.previous_browser_join_allowed else "调查员仍须使用下一场的各自加入码。"
+            )
+            return messagebox.askyesno(
+                "切换局域网玩家入口",
+                f"从「{plan.source_title}」切到「{plan.next_title}」。\n\n"
+                f"沿用当前 HTTPS 地址和证书文件，新加入链接：\n{plan.next_gateway.access.invite_url}\n\n"
+                f"旧入口会先关闭；不会开始下一场，也不会自动给角色授权。{note}",
+                default="no", parent=root,
+            )
+
+        try:
+            handoff_player_gateway(
+                default_launcher_campaign_db_path(manager.project_root), selected,
+                confirm=confirm, still_current=still_current, stop=_stop_player_gateway, start=_launch_player_gateway,
+            )
+        except (OSError, ValueError) as exc:
+            if player_process is None:
+                player_status.set("切换未完成 · 请重新核对并开启")
+            message = str(exc) if isinstance(exc, ValueError) else "无法读取证书文件或启动玩家入口；请重新核对。"
+            messagebox.showwarning("未能切换玩家入口", message, parent=root)
 
     def _open_browser() -> None:
         manager.open_browser()
@@ -2295,19 +2346,14 @@ def run_launcher_window(
         current = manager.poll()
         _apply_snapshot(current)
         if player_process is not None:
-            ready = False
-            if player_ready is not None:
-                try:
-                    ready = player_ready.read_text(encoding="ascii") == str(player_process.pid)
-                except (OSError, UnicodeError):
-                    pass
-            if current.status != "running" or current.storage_mode != "campaign":
+            if current.status != "running" or current.storage_mode != "campaign" or not current.owns_process:
                 _stop_player_gateway()
             elif player_process.poll() is not None:
                 _stop_player_gateway("玩家入口已退出 · 请核对地址、端口和证书")
-            elif ready:
-                player_url.set(player_invite or "")
+            elif player_selection is not None and _player_gateway_ready():
+                player_url.set(player_selection.access.invite_url)
                 player_status.set("已开放 · 只分享地址和各自的玩家码")
+                player_handoff.configure(state="normal")
             elif time.monotonic() > player_deadline:
                 _stop_player_gateway("开启超时 · 未保留玩家连接")
         root.after(300, _poll)

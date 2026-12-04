@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import errno
+from hashlib import file_digest
 from pathlib import Path
 import socket
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, private_ipv4, valid_session_id
-from coc_runner.domain.models import SessionState
+from coc_runner.application.session_continuity import (
+    continuity_campaign_id, continuity_sequence_number, deterministic_follow_up_session_id,
+)
+from coc_runner.domain.errors import StoredSessionUnreadable
+from coc_runner.domain.models import ParticipantKind, SessionState, SessionStatus
+from coc_runner.infrastructure.stored_session_payload import read_stored_session
 from coc_runner.launcher_player_addresses import LocalPlayerAddress, local_player_addresses
 from coc_runner.launcher_player_tls import LocalPlayerCertificate, PlayerCertificateRenewalRequired, prepare_local_player_certificate
 from coc_runner.windows_player_network import require_windows_private_player_network
@@ -23,6 +29,99 @@ class PlayerGatewaySelection:
     access: LanInvestigatorAccess
     certificate: Path
     key: Path
+    certificate_sha256: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerGatewayHandoff:
+    next_gateway: PlayerGatewaySelection
+    source_title: str
+    next_title: str
+    source_version: int
+    next_version: int
+    previous_browser_join_allowed: bool
+
+
+def _read_protected_case(conn: sqlite3.Connection, session_id: str) -> SessionState | None:
+    saved = conn.execute(
+        "SELECT s.session_json,s.current_version,s.status,s.language_preference FROM sessions s "
+        "JOIN session_role_access r ON r.session_id=s.session_id WHERE s.session_id=?",
+        (session_id,),
+    ).fetchone()
+    if saved is None:
+        return None
+    payload, version, status, language = saved
+    return read_stored_session(payload, session_id=session_id, state_version=version, header=(status, language))
+
+
+def plan_player_gateway_handoff(database: Path, current: PlayerGatewaySelection) -> PlayerGatewayHandoff:
+    """Only plan the same endpoint for the current case's direct, saved successor."""
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            conn.execute("BEGIN")
+            source = _read_protected_case(conn, current.access.session_id)
+            if source is None or source.status != SessionStatus.COMPLETED or source.scenario_resolution is None:
+                raise ValueError("请先由 Keeper 完成当前案并确认结局；没有切换玩家入口。")
+            next_case = _read_protected_case(conn, deterministic_follow_up_session_id(source))
+    except (OSError, sqlite3.DatabaseError, StoredSessionUnreadable):
+        raise ValueError("无法核对当前案与下一场的存档；没有切换玩家入口。") from None
+    link = next_case.continuity if next_case else None
+    if (next_case is None or next_case.status == SessionStatus.COMPLETED or link is None
+            or next_case.keeper_id != source.keeper_id
+            or link.previous_session_id != source.session_id
+            or link.previous_session_version != source.state_version
+            or link.previous_resolution_id != source.scenario_resolution.resolution_id
+            or link.campaign_id != continuity_campaign_id(source)
+            or link.sequence_number != continuity_sequence_number(source)
+            or not any(p.kind == ParticipantKind.HUMAN for p in next_case.participants)):
+        raise ValueError("没有可切换的已确认下一场。请先在主持台确认续案；不会选择其他案件。")
+    access = replace(current.access, session_id=next_case.session_id)
+    return PlayerGatewayHandoff(
+        replace(current, access=access), source.scenario.title, next_case.scenario.title,
+        source.state_version, next_case.state_version, link.previous_browser_join_allowed,
+    )
+
+
+def record_player_gateway_certificate(selection: PlayerGatewaySelection) -> PlayerGatewaySelection:
+    with selection.certificate.open("rb") as certificate:
+        fingerprint = file_digest(certificate, "sha256").hexdigest()
+    if selection.certificate_sha256 is not None and selection.certificate_sha256 != fingerprint:
+        raise ValueError("证书文件已变化；请先核对证书，再重新开启玩家入口。")
+    return replace(selection, certificate_sha256=fingerprint)
+
+
+def _validate_handoff_endpoint(selection: PlayerGatewaySelection) -> None:
+    from coc_runner.lan_player_runtime import validate_player_tls
+
+    require_windows_private_player_network(selection.access.host)
+    validate_player_tls(selection.certificate, selection.key, host=selection.access.host)
+    if selection.certificate_sha256 is None:
+        raise ValueError("无法确认原玩家入口的证书；请重新开启玩家入口后再切换。")
+    record_player_gateway_certificate(selection)
+
+
+def handoff_player_gateway(
+    database: Path,
+    current: PlayerGatewaySelection,
+    *,
+    confirm: Callable[[PlayerGatewayHandoff], bool],
+    still_current: Callable[[], bool],
+    stop: Callable[[], None],
+    start: Callable[[PlayerGatewaySelection], None],
+) -> bool:
+    if not still_current():
+        raise ValueError("当前玩家入口未就绪；没有切换。")
+    plan = plan_player_gateway_handoff(database, current)
+    _validate_handoff_endpoint(current)
+    if not confirm(plan):
+        return False
+    if not still_current() or plan_player_gateway_handoff(database, current) != plan:
+        raise ValueError("确认期间入口或存档已变化；请重新核对，未执行切换。")
+    _validate_handoff_endpoint(current)
+    # Release the old listener before the one-case successor listener is started.
+    stop()
+    start(plan.next_gateway)
+    return True
 
 
 def validate_player_bind(access: LanInvestigatorAccess) -> None:
