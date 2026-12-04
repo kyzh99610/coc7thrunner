@@ -117,7 +117,7 @@ from coc_runner.domain.npc_conversation import (
     conversation_text,
 )
 from coc_runner.domain.game_calendar import CalendarDate
-from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, RecordedWorldTime
+from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, PendingClockPlan, RecordedWorldTime
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
@@ -4337,6 +4337,7 @@ class SessionState(BaseModel):
     timed_plot: list[TimedPlotEntry] = Field(
         default_factory=list, max_length=MAX_TIMED_PLOT_ENTRIES, exclude_if=lambda value: not value,
     )
+    pending_clock_plan: PendingClockPlan | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_investigations: list[NpcInvestigation] = Field(
         default_factory=list, max_length=MAX_NPC_INVESTIGATIONS, exclude_if=lambda value: not value,
     )
@@ -7852,6 +7853,25 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperClockPlanRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    decision: Literal["start", "resume", "discard"]
+    confirmed: Literal[True]
+    planned_minutes: int | None = Field(default=None, ge=1, le=MAX_KEEPER_TIME_ADVANCE_MINUTES, strict=True)
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def validate_plan_input(self) -> "KeeperClockPlanRequest":
+        if self.decision == "start":
+            if self.planned_minutes is None or self.label is None:
+                raise ValueError("请填写计划时长和仅 Keeper 可见的名称。")
+        elif self.planned_minutes is not None or self.label is not None:
+            raise ValueError("继续或放弃时请使用已保存的剩余计划。")
+        return self
 
 
 class KeeperInvestigatorTrackRequest(KeeperLiveControlRequest):

@@ -530,7 +530,7 @@ from coc_runner.domain.world_time import (
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
     event_recorded_time_label, missing_timed_plot_reason, render_clock_checkpoint_hint,
-    render_keeper_timed_plot, render_next_timed_plot_advance,
+    render_keeper_clock_plan, render_keeper_timed_plot, render_next_timed_plot_advance,
     render_timed_plot_notice, timed_plot_due_count,
 )
 from coc_runner.api.web_npc_investigation import (
@@ -754,6 +754,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-schedule-executed": "NPC 日程已执行；地点与日程回执一并保存，调查员位置未改变。",
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
+    "keeper-clock-plan-discarded": "已放弃剩余计划，时钟保持原样。",
     "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
     "npc-investigation-prepared": "已按模组方案登记 NPC 查访，从当前游戏时刻开始计时。",
     "npc-investigation-roll": "已结算 NPC 调查，骰点仅 Keeper 可见。请决定如何回报。",
@@ -14428,9 +14429,7 @@ def _render_keeper_world_time_controls(
             </form>
           </details>
         """
-        form_html = f"""
-          {anchor_html}
-          {render_clock_checkpoint_hint(snapshot)}
+        manual_advance = "" if snapshot.get("pending_clock_plan") else f"""
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -14445,6 +14444,10 @@ def _render_keeper_world_time_controls(
           </form>
           {render_next_timed_plot_advance(session_id, snapshot, operator_id=operator_id)}
         """
+        form_html = (
+            anchor_html + render_clock_checkpoint_hint(snapshot) + manual_advance
+            + render_keeper_clock_plan(session_id, snapshot, operator_id=operator_id)
+        )
     return f"""
       <article id="keeper-world-time" class="list-card">
         <div class="list-head"><h3>游戏内时钟</h3><span class="tag">{escape(current_label)}</span></div>

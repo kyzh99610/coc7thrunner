@@ -9,7 +9,7 @@ from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.timed_plot import advance_to_next_timed_plot, resolve_timed_plot
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse
+from coc_runner.domain.models import KeeperClockPlanRequest, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse
 from coc_runner.error_details import extract_error_detail
 
 
@@ -84,6 +84,42 @@ async def advance_to_next_event_form(session_id: str, request: Request,
         }))
         response = _demo_loop_redirect(f'/app/sessions/{quote(session_id, safe="")}/keeper',
             result="keeper-time-advanced", fragment="keeper-timed-plot", receipt_event_id=result.authoritative_event.event_id)
+    except (ValueError, PermissionError, LookupError, ConflictError) as exc:
+        response = _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+    response.headers.update(PRIVATE_HEADERS)
+    return response
+
+
+@router.post("/app/sessions/{session_id}/keeper/world-time/plan")
+async def clock_plan_form(session_id: str, request: Request,
+                          service: SessionService = Depends(get_session_service)) -> Response:
+    try:
+        values = await _read_form(request, allowed=frozenset({
+            "operator_id", "expected_state_version", "decision", "confirmed", "label", "hours", "minutes",
+        }))
+        decision = values.get("decision")
+        supplied_duration = "hours" in values or "minutes" in values
+        planned = None
+        if decision == "start":
+            hours, minutes = int(values.get("hours", "")), int(values.get("minutes", ""))
+            if not (0 <= hours <= 168 and 0 <= minutes <= 59):
+                raise ValueError("请核对小时和分钟的取值范围。")
+            planned = hours * 60 + minutes
+        elif supplied_duration:
+            raise ValueError("继续或放弃时不能另填时长。")
+        payload = KeeperClockPlanRequest.model_validate({
+            "operator_id": values.get("operator_id"), "expected_state_version": int(values.get("expected_state_version", "0")),
+            "decision": decision, "confirmed": values.get("confirmed") == "true", "label": values.get("label"),
+            "planned_minutes": planned,
+        })
+        result = service.apply_keeper_clock_plan(session_id, payload)
+        response = _demo_loop_redirect(
+            f'/app/sessions/{quote(session_id, safe="")}/keeper',
+            result="keeper-time-advanced" if result else "keeper-clock-plan-discarded",
+            fragment="keeper-world-time",
+            receipt_event_id=result.authoritative_event.event_id if result else None,
+        )
     except (ValueError, PermissionError, LookupError, ConflictError) as exc:
         response = _render_app_keeper_from_service(service=service, session_id=session_id,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc))

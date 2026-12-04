@@ -331,6 +331,8 @@ from coc_runner.domain.timed_plot import next_clock_checkpoint
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
+    PendingClockPlan,
+    WorldTimeAdvanceResolution,
     continue_confirmed_campaign_time,
     format_elapsed_minutes,
     format_world_time,
@@ -564,6 +566,7 @@ from coc_runner.domain.models import (
     KeeperInvestigatorSceneRequest,
     KeeperSceneFocusRequest,
     KeeperSceneTransitionResponse,
+    KeeperClockPlanRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperWorldCalendarAnchorRequest,
@@ -20297,16 +20300,71 @@ class SessionService:
         )
         current_time = datetime.now(timezone.utc)
         self._ensure_session_canonical_state(session, current_time=current_time)
+        if session.pending_clock_plan is not None:
+            raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
+        resolution = self._checked_world_time_advance(session, request.elapsed_minutes, language=effective_language)
+        return self._record_world_time_advance(
+            session, resolution, operator_id=request.operator_id, language=effective_language,
+            reason=request.reason, expected_version=expected_version, current_time=current_time,
+        )
+
+    def apply_keeper_clock_plan(
+        self, session_id: str, request: KeeperClockPlanRequest,
+    ) -> KeeperWorldTimeResponse | None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        self._validate_keeper_world_time_mutation(session, language=language)
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        now = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=now)
+        plan = session.pending_clock_plan
+        if request.decision == "start":
+            if plan is not None:
+                raise ConflictError(self._message("keeper_clock_plan_in_progress", language))
+            assert request.planned_minutes is not None and request.label is not None
+            minutes, original, label = request.planned_minutes, request.planned_minutes, request.label
+        elif plan is None:
+            raise ConflictError(self._message("keeper_clock_plan_missing", language))
+        elif request.decision == "discard":
+            session.pending_clock_plan = None
+            self._append_keeper_world_time_audit(
+                session=session, operator_id=request.operator_id, expected_version=expected,
+                control_type="keeper_clock_plan_discarded", current_time=now,
+                details={"discarded_minutes": plan.remaining_minutes},
+            )
+            session.state_version += 1
+            session.updated_at = now
+            self._save_session(session, expected_version=expected, reason="keeper_clock_plan_discarded", language=language)
+            return None
+        else:
+            minutes, original, label = plan.remaining_minutes, plan.planned_minutes, plan.label
+
+        clock = session.canonical_state.world_time_state
+        checkpoint = next_clock_checkpoint(clock, session.timed_plot)
+        elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
+        resolution = self._checked_world_time_advance(session, elapsed, language=language)
+        remaining = minutes - elapsed
+        session.pending_clock_plan = PendingClockPlan(
+            label=label, planned_minutes=original, remaining_minutes=remaining,
+        ) if remaining else None
+        return self._record_world_time_advance(
+            session, resolution, operator_id=request.operator_id, language=language,
+            reason=self._message("keeper_clock_plan_elapsed", language), expected_version=expected, current_time=now,
+            plan_audit={"plan_decision": request.decision, "remaining_minutes": remaining},
+        )
+
+    def _checked_world_time_advance(
+        self, session: SessionState, elapsed_minutes: int, *, language: LanguagePreference,
+    ) -> WorldTimeAdvanceResolution:
         world_time = session.canonical_state.world_time_state
         if not world_time.clock_configured:
             raise ValueError(
-                self._message("keeper_world_time_not_configured", effective_language)
+                self._message("keeper_world_time_not_configured", language)
             )
         resolution = resolve_world_time_advance(
             game_day=world_time.game_day,
             minute_of_day=world_time.minute_of_day,
             elapsed_minutes_total=world_time.elapsed_minutes_total,
-            elapsed_minutes=request.elapsed_minutes,
+            elapsed_minutes=elapsed_minutes,
         )
         checkpoint = next_clock_checkpoint(world_time, session.timed_plot)
         if checkpoint is not None and (
@@ -20315,52 +20373,60 @@ class SessionService:
             label = format_world_time(
                 game_day=checkpoint.game_day,
                 minute_of_day=checkpoint.minute_of_day,
-                zh_cn=effective_language == LanguagePreference.ZH_CN,
+                zh_cn=language == LanguagePreference.ZH_CN,
                 calendar_date=game_calendar_date(world_time.calendar_day_one, checkpoint.game_day),
             )
             raise ConflictError(self._message(
                 "keeper_world_time_checkpoint_due" if checkpoint.elapsed_minutes <= 0 else "keeper_world_time_checkpoint_ahead",
-                effective_language,
+                language,
                 checkpoint_label=label,
             ))
+        return resolution
+
+    def _record_world_time_advance(
+        self, session: SessionState, resolution: WorldTimeAdvanceResolution, *, operator_id: str,
+        language: LanguagePreference, reason: str, expected_version: int, current_time: datetime,
+        plan_audit: dict[str, Any] | None = None,
+    ) -> KeeperWorldTimeResponse:
+        world_time = session.canonical_state.world_time_state
         before_label = format_world_time(
             game_day=resolution.game_day_before,
             minute_of_day=resolution.minute_of_day_before,
-            zh_cn=effective_language == LanguagePreference.ZH_CN,
+            zh_cn=language == LanguagePreference.ZH_CN,
             calendar_date=game_calendar_date(world_time.calendar_day_one, resolution.game_day_before),
         )
         world_time.game_day = resolution.game_day_after
         world_time.minute_of_day = resolution.minute_of_day_after
         world_time.elapsed_minutes_total = resolution.elapsed_minutes_total_after
         world_time.last_advance_minutes = resolution.elapsed_minutes
-        world_time.last_advance_reason = request.reason
+        world_time.last_advance_reason = reason
         world_time.clock_last_changed_at = current_time
         after_label = format_world_time(
             game_day=resolution.game_day_after,
             minute_of_day=resolution.minute_of_day_after,
-            zh_cn=effective_language == LanguagePreference.ZH_CN,
+            zh_cn=language == LanguagePreference.ZH_CN,
             calendar_date=game_calendar_date(world_time.calendar_day_one, resolution.game_day_after),
         )
         elapsed_label = format_elapsed_minutes(
             resolution.elapsed_minutes,
-            zh_cn=effective_language == LanguagePreference.ZH_CN,
+            zh_cn=language == LanguagePreference.ZH_CN,
         )
         event_text = self._message(
             "keeper_world_time_advanced",
-            effective_language,
+            language,
             elapsed_label=elapsed_label,
             before_label=before_label,
             after_label=after_label,
-            reason=request.reason,
+            reason=reason,
         )
         authoritative_event = self._append_keeper_world_time_event(
             session=session,
-            operator_id=request.operator_id,
+            operator_id=operator_id,
             event_text=event_text,
             control_type="keeper_world_time_advanced",
-            reason=request.reason,
+            reason=reason,
             current_time=current_time,
-            language=effective_language,
+            language=language,
             structured_payload={
                 "game_day_before": resolution.game_day_before,
                 "minute_of_day_before": resolution.minute_of_day_before,
@@ -20372,7 +20438,7 @@ class SessionService:
         )
         self._append_keeper_world_time_audit(
             session=session,
-            operator_id=request.operator_id,
+            operator_id=operator_id,
             expected_version=expected_version,
             control_type="keeper_world_time_advanced",
             current_time=current_time,
@@ -20381,7 +20447,8 @@ class SessionService:
                 "game_day_after": resolution.game_day_after,
                 "minute_of_day_after": resolution.minute_of_day_after,
                 "elapsed_minutes_total": resolution.elapsed_minutes_total_after,
-                "reason": request.reason,
+                "reason": reason,
+                **(plan_audit or {}),
             },
         )
         session.state_version += 1
@@ -20390,13 +20457,13 @@ class SessionService:
             session,
             expected_version=expected_version,
             reason="keeper_world_time_advanced",
-            language=effective_language,
+            language=language,
         )
         return KeeperWorldTimeResponse(
             message=event_text,
             session_id=session.session_id,
             state_version=session.state_version,
-            language_preference=effective_language,
+            language_preference=language,
             world_time_state=world_time.model_copy(deep=True),
             authoritative_event=authoritative_event,
         )
@@ -36152,6 +36219,9 @@ class SessionService:
             "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
             "keeper_world_time_checkpoint_ahead": "不能越过剧情停点 {checkpoint_label}。请先推进到该时点。",
             "keeper_world_time_checkpoint_due": "剧情停点 {checkpoint_label} 尚未处理。请先发布或跳过该时点的停点事件。",
+            "keeper_clock_plan_in_progress": "还有一段时间计划未处理，请先继续或放弃剩余时长。",
+            "keeper_clock_plan_missing": "没有待继续的时间计划，请刷新后核对当前时钟。",
+            "keeper_clock_plan_elapsed": "已确认经过的调查时间",
             "keeper_campaign_world_time_adopted": "Keeper 采纳前案结案时间为{clock_label}（{reason}）。本场恢复计时从 0 重新开始。",
             "keeper_campaign_world_time_unconfirmed": "必须由 Keeper 明确确认采纳最新前案的结案时间。",
             "keeper_campaign_world_time_missing": "当前会话没有可采纳的前案世界时间归档。",
@@ -36738,6 +36808,9 @@ class SessionService:
             "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
             "keeper_world_time_checkpoint_ahead": "You cannot advance past the plot checkpoint at {checkpoint_label}. Advance to it first.",
             "keeper_world_time_checkpoint_due": "The plot checkpoint at {checkpoint_label} is unresolved. Publish or skip its checkpoint events first.",
+            "keeper_clock_plan_in_progress": "A clock plan is pending. Resume it or discard its remaining time first.",
+            "keeper_clock_plan_missing": "There is no pending clock plan. Refresh and check the current clock.",
+            "keeper_clock_plan_elapsed": "Confirmed investigation time",
             "keeper_campaign_world_time_adopted": "The Keeper adopted the prior session's closing time as {clock_label} ({reason}). Recovery accounting restarts from zero for this session.",
             "keeper_campaign_world_time_unconfirmed": "The Keeper must explicitly confirm adoption of the latest archived closing time.",
             "keeper_campaign_world_time_missing": "This session has no archived campaign world time to adopt.",

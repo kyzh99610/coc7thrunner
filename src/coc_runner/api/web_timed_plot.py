@@ -15,7 +15,7 @@ from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
 )
-from coc_runner.domain.world_time import RecordedWorldTime, format_elapsed_minutes, format_world_time
+from coc_runner.domain.world_time import PendingClockPlan, RecordedWorldTime, format_elapsed_minutes, format_world_time
 
 
 def event_recorded_time_label(value: object, fallback: str) -> str:
@@ -122,6 +122,53 @@ def render_clock_checkpoint_hint(snapshot: Mapping[str, Any]) -> str:
                 '<a href="#keeper-timed-plot">先发布或跳过停点事件</a>，再推进时钟。</p>')
     return (f'<p class="helper">本次最多先到剧情停点 {label}'
             f'（还差 {escape(format_elapsed_minutes(stop.elapsed_minutes))}）。到点不会自动发布。</p>')
+
+
+def render_keeper_clock_plan(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:
+    entries, clock = _read_runtime(snapshot)
+    checkpoint = next_clock_checkpoint(clock, entries)
+    raw_plan = snapshot.get("pending_clock_plan")
+    plan = PendingClockPlan.model_validate(raw_plan) if raw_plan else None
+    if plan is None and (checkpoint is None or checkpoint.elapsed_minutes <= 0):
+        return ""
+    action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/plan'
+    fields = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
+              f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />')
+    form = f'<form class="form-stack" method="post" action="{action}">{fields}'
+    confirm = '<input type="checkbox" name="confirmed" value="true" required />'
+    if plan is None:
+        return f"""
+          <details class="list-card" id="keeper-clock-plan">
+            <summary>按计划耗时推进，可在剧情停点续办</summary>
+            <p class="helper">只推进到本次计划的末尾或最早的剧情停点。未经过的时长会留到下次确认，不会结算调查员的行动。</p>
+            {form}<input type="hidden" name="decision" value="start" />
+              <label>仅 Keeper 可见的计划名称<input name="label" maxlength="120" required /></label>
+              <div class="field-grid compact">
+                <label>计划小时<input type="number" name="hours" value="0" min="0" max="168" required /></label>
+                <label>额外分钟<input type="number" name="minutes" value="0" min="0" max="59" required /></label>
+              </div>
+              <label class="checkbox-row">{confirm}我确认推进到计划结束或下一个剧情停点，以先到者为准</label>
+              <button class="button-button secondary" type="submit">按计划推进</button>
+            </form>
+          </details>
+        """
+    due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
+    resume = ('<p class="helper"><a href="#keeper-timed-plot">处理剧情停点</a>后才能继续这一计划。</p>' if due else
+              f'{form}<input type="hidden" name="decision" value="resume" />'
+              f'<label class="checkbox-row">{confirm}我确认按剩余计划继续，遇到下一停点仍先停下</label>'
+              '<button class="button-button secondary" type="submit">继续剩余计划</button></form>')
+    return f"""
+      <section class="list-card" id="keeper-clock-plan">
+        <h4>待继续的时间计划 · 仅 Keeper</h4>
+        <p><strong>{escape(plan.label)}</strong> · 还剩 {escape(format_elapsed_minutes(plan.remaining_minutes))}（原计划 {escape(format_elapsed_minutes(plan.planned_minutes))}）</p>
+        <p class="helper">后续不再按原计划行动时，可放弃剩余时长；不会退回已经过的时间，也不会改变待裁定行动。</p>
+        {resume}
+        {form}<input type="hidden" name="decision" value="discard" />
+          <label class="checkbox-row">{confirm}我确认放弃剩余时长，不修改当前时钟</label>
+          <button class="button-button secondary" type="submit">放弃剩余计划</button>
+        </form>
+      </section>
+    """
 
 
 def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import CalendarDate
@@ -12,6 +12,22 @@ from coc_runner.domain.game_calendar import CalendarDate
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 MAX_KEEPER_TIME_ADVANCE_MINUTES = 7 * MINUTES_PER_DAY
+
+
+class PendingClockPlan(BaseModel):
+    """Only the unspent portion of an explicitly confirmed Keeper clock plan."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    planned_minutes: int = Field(ge=2, le=MAX_KEEPER_TIME_ADVANCE_MINUTES, strict=True)
+    remaining_minutes: int = Field(ge=1, lt=MAX_KEEPER_TIME_ADVANCE_MINUTES, strict=True)
+
+    @model_validator(mode="after")
+    def requires_partial_progress(self) -> "PendingClockPlan":
+        if self.remaining_minutes >= self.planned_minutes:
+            raise ValueError("A pending clock plan must have elapsed at least one minute.")
+        return self
 
 
 class RecordedWorldTime(BaseModel):
