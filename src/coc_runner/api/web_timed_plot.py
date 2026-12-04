@@ -124,12 +124,14 @@ def render_clock_checkpoint_hint(snapshot: Mapping[str, Any]) -> str:
             f'（还差 {escape(format_elapsed_minutes(stop.elapsed_minutes))}）。到点不会自动发布。</p>')
 
 
-def render_keeper_clock_plan(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:
+def render_keeper_clock_plan(
+    session_id: str, snapshot: Mapping[str, Any], *, operator_id: str, advance_blocked: bool = False,
+) -> str:
     entries, clock = _read_runtime(snapshot)
     checkpoint = next_clock_checkpoint(clock, entries)
     raw_plan = snapshot.get("pending_clock_plan")
     plan = PendingClockPlan.model_validate(raw_plan) if raw_plan else None
-    if plan is None and (checkpoint is None or checkpoint.elapsed_minutes <= 0):
+    if plan is None and (advance_blocked or checkpoint is None or checkpoint.elapsed_minutes <= 0):
         return ""
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/plan'
     fields = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
@@ -153,10 +155,14 @@ def render_keeper_clock_plan(session_id: str, snapshot: Mapping[str, Any], *, op
           </details>
         """
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
-    resume = ('<p class="helper"><a href="#keeper-timed-plot">处理剧情停点</a>后才能继续这一计划。</p>' if due else
-              f'{form}<input type="hidden" name="decision" value="resume" />'
-              f'<label class="checkbox-row">{confirm}我确认按剩余计划继续，遇到下一停点仍先停下</label>'
-              '<button class="button-button secondary" type="submit">继续剩余计划</button></form>')
+    if advance_blocked:
+        resume = '<p class="helper">时钟暂不可推进；你仍可以放弃尚未经过的时长。</p>'
+    elif due:
+        resume = '<p class="helper"><a href="#keeper-timed-plot">处理剧情停点</a>后才能继续这一计划。</p>'
+    else:
+        resume = (f'{form}<input type="hidden" name="decision" value="resume" />'
+                  f'<label class="checkbox-row">{confirm}我确认按剩余计划继续，遇到下一停点仍先停下</label>'
+                  '<button class="button-button secondary" type="submit">继续剩余计划</button></form>')
     return f"""
       <section class="list-card" id="keeper-clock-plan">
         <h4>待继续的时间计划 · 仅 Keeper</h4>
@@ -169,6 +175,13 @@ def render_keeper_clock_plan(session_id: str, snapshot: Mapping[str, Any], *, op
         </form>
       </section>
     """
+
+
+def render_clock_plan_completion_notice(snapshot: Mapping[str, Any]) -> str:
+    if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("pending_clock_plan"):
+        return ""
+    return ('<p class="helper">结案前请先<a href="#keeper-clock-plan">继续或放弃剩余时间计划</a>。'
+            '未经过的时间不会记入正式时钟。</p>')
 
 
 def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:

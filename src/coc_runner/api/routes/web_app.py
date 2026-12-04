@@ -529,7 +529,7 @@ from coc_runner.domain.world_time import (
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
-    event_recorded_time_label, missing_timed_plot_reason, render_clock_checkpoint_hint,
+    event_recorded_time_label, missing_timed_plot_reason, render_clock_checkpoint_hint, render_clock_plan_completion_notice,
     render_keeper_clock_plan, render_keeper_timed_plot, render_next_timed_plot_advance,
     render_timed_plot_notice, timed_plot_due_count,
 )
@@ -14358,6 +14358,8 @@ def _render_keeper_world_time_controls(
     latest_memory = campaign_history[-1] if campaign_history else None
     if blocked_reason is not None:
         form_html = f'<p class="meta-line">时钟暂不可操作：{escape(blocked_reason)}</p>'
+        if configured and snapshot.get("status") in {"active", "paused"} and snapshot.get("pending_clock_plan"):
+            form_html += render_keeper_clock_plan(session_id, snapshot, operator_id=operator_id, advance_blocked=True)
     elif not configured:
         adoption_html = ""
         if latest_memory is not None and latest_memory.get("world_time_configured"):
@@ -17364,6 +17366,7 @@ def _render_keeper_scenario_resolution_controls(
         """
 
     runtime_blockers = collect_scenario_resolution_runtime_blockers(session)
+    clock_plan_notice = render_clock_plan_completion_notice(snapshot)
     blocker_list = "".join(
         f"<li>{escape(_SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS.get(code, code))}</li>"
         for code in runtime_blockers
@@ -17377,9 +17380,10 @@ def _render_keeper_scenario_resolution_controls(
           </div>
         """
         if runtime_blockers
-        else '<p class="helper">运行中流程已清空；结局仍必须由 Keeper 明确确认。</p>'
+        else ('' if clock_plan_notice else '<p class="helper">运行中流程已清空；结局仍必须由 Keeper 明确确认。</p>')
     )
-    disabled = " disabled" if runtime_blockers else ""
+    runtime_notice += clock_plan_notice
+    disabled = " disabled" if runtime_blockers or clock_plan_notice else ""
     beat_title_by_id = {
         str(beat.get("beat_id") or ""): str(beat.get("title") or "")
         for beat in scenario.get("beats") or []
@@ -17672,6 +17676,7 @@ def _render_keeper_follow_up_session_controls(
 
 def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     operator_id = _keeper_operator_id(snapshot)
+    clock_plan_notice = render_clock_plan_completion_notice(snapshot)
     structured_resolution_required = bool(
         ((snapshot.get("scenario") or {}).get("conclusions") or [])
     )
@@ -17688,6 +17693,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
             snapshot.get("status"),
             structured_resolution_required=structured_resolution_required,
         )
+        if not (clock_plan_notice and target_status == SessionStatus.COMPLETED.value)
     )
     return (
         f"""
@@ -17702,6 +17708,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
               if structured_resolution_required and snapshot.get('status') != SessionStatus.COMPLETED.value
               else ''
           }
+          {clock_plan_notice if not structured_resolution_required else ''}
           <div class="inline-form-grid">
             {target_forms or '<p class="empty">当前状态没有可继续的生命周期切换。</p>'}
           </div>

@@ -20312,10 +20312,12 @@ class SessionService:
         self, session_id: str, request: KeeperClockPlanRequest,
     ) -> KeeperWorldTimeResponse | None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
-        self._validate_keeper_world_time_mutation(session, language=language)
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(self._message("keeper_world_time_session_unavailable", language))
+        if request.decision != "discard":
+            self._validate_keeper_world_time_mutation(session, language=language)
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         now = datetime.now(timezone.utc)
-        self._ensure_session_canonical_state(session, current_time=now)
         plan = session.pending_clock_plan
         if request.decision == "start":
             if plan is not None:
@@ -20338,6 +20340,7 @@ class SessionService:
         else:
             minutes, original, label = plan.remaining_minutes, plan.planned_minutes, plan.label
 
+        self._ensure_session_canonical_state(session, current_time=now)
         clock = session.canonical_state.world_time_state
         checkpoint = next_clock_checkpoint(clock, session.timed_plot)
         elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
@@ -29628,6 +29631,8 @@ class SessionService:
             )
             if session.scenario_resolution is not None:
                 raise ConflictError("scenario resolution was already recorded")
+            if session.pending_clock_plan is not None:
+                raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
             runtime_blockers = collect_scenario_resolution_runtime_blockers(session)
             if runtime_blockers:
                 raise ConflictError(
@@ -29984,6 +29989,8 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            if request.target_status == SessionStatus.COMPLETED and session.pending_clock_plan is not None:
+                raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
             session.status = request.target_status
             if request.target_status == SessionStatus.COMPLETED:
                 session.combat_context = None
