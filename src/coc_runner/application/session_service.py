@@ -327,6 +327,7 @@ from coc_runner.domain.magic_point_recovery import (
     resolve_magic_point_recovery,
 )
 from coc_runner.domain.game_calendar import calendar_day_one, game_calendar_date
+from coc_runner.domain.timed_plot import next_clock_checkpoint
 from coc_runner.domain.world_time import (
     MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
@@ -20307,6 +20308,21 @@ class SessionService:
             elapsed_minutes_total=world_time.elapsed_minutes_total,
             elapsed_minutes=request.elapsed_minutes,
         )
+        checkpoint = next_clock_checkpoint(world_time, session.timed_plot)
+        if checkpoint is not None and (
+            resolution.game_day_after, resolution.minute_of_day_after
+        ) > (checkpoint.game_day, checkpoint.minute_of_day):
+            label = format_world_time(
+                game_day=checkpoint.game_day,
+                minute_of_day=checkpoint.minute_of_day,
+                zh_cn=effective_language == LanguagePreference.ZH_CN,
+                calendar_date=game_calendar_date(world_time.calendar_day_one, checkpoint.game_day),
+            )
+            raise ConflictError(self._message(
+                "keeper_world_time_checkpoint_due" if checkpoint.elapsed_minutes <= 0 else "keeper_world_time_checkpoint_ahead",
+                effective_language,
+                checkpoint_label=label,
+            ))
         before_label = format_world_time(
             game_day=resolution.game_day_before,
             minute_of_day=resolution.minute_of_day_before,
@@ -36134,6 +36150,8 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "必须由 Keeper 明确确认该段游戏内时间已经经过。",
             "keeper_world_time_already_configured": "游戏内时钟已经设置；如需纠正，请回滚到设置前的版本。",
             "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
+            "keeper_world_time_checkpoint_ahead": "不能越过剧情停点 {checkpoint_label}。请先推进到该时点。",
+            "keeper_world_time_checkpoint_due": "剧情停点 {checkpoint_label} 尚未处理。请先发布或跳过该时点的停点事件。",
             "keeper_campaign_world_time_adopted": "Keeper 采纳前案结案时间为{clock_label}（{reason}）。本场恢复计时从 0 重新开始。",
             "keeper_campaign_world_time_unconfirmed": "必须由 Keeper 明确确认采纳最新前案的结案时间。",
             "keeper_campaign_world_time_missing": "当前会话没有可采纳的前案世界时间归档。",
@@ -36718,6 +36736,8 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
             "keeper_world_time_already_configured": "The in-game clock is already configured; roll back to a version before initialization to correct it.",
             "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
+            "keeper_world_time_checkpoint_ahead": "You cannot advance past the plot checkpoint at {checkpoint_label}. Advance to it first.",
+            "keeper_world_time_checkpoint_due": "The plot checkpoint at {checkpoint_label} is unresolved. Publish or skip its checkpoint events first.",
             "keeper_campaign_world_time_adopted": "The Keeper adopted the prior session's closing time as {clock_label} ({reason}). Recovery accounting restarts from zero for this session.",
             "keeper_campaign_world_time_unconfirmed": "The Keeper must explicitly confirm adoption of the latest archived closing time.",
             "keeper_campaign_world_time_missing": "This session has no archived campaign world time to adopt.",

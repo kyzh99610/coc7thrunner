@@ -211,11 +211,13 @@ class AuthoredTimedPlot(AuthoringFields):
     minute: int = Field(ge=0, le=59, strict=True)
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
+    clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     def compile(self, prefix: str) -> TimedPlotPlan:
         return TimedPlotPlan(
             plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
+            clock_checkpoint=self.clock_checkpoint,
         )
 
 

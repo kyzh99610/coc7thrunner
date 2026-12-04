@@ -8404,6 +8404,7 @@ class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):
 
     expected_state_version: int = Field(ge=1, strict=True)
     advance_confirmed: bool = Field(strict=True)
+    keep_pending_actions_confirmed: bool = Field(default=False, strict=True)
 
 
 class KeeperTimedPlotResponse(BaseModel):

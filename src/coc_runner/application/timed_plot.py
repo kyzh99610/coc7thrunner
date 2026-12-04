@@ -47,8 +47,14 @@ def advance_to_next_timed_plot(
     stop = next_timed_plot_stop(clock, session.timed_plot)
     if stop is None:
         raise ValueError("没有可以在本次时间范围内抵达的固定事件时点。")
-    if inspect_player_turn(session).source_actions:
-        raise ConflictError("还有调查员声明等待裁定，不能快捷跳时。请先处理声明，或手动推进确实已过的时间。")
+    pending = bool(inspect_player_turn(session).source_actions)
+    if pending:
+        if not stop.checkpoint_count:
+            raise ConflictError("还有调查员声明等待裁定，不能快捷跳时。请先处理声明，或手动推进确实已过的时间。")
+        if not request.keep_pending_actions_confirmed:
+            raise ValueError("请明确确认只推进到停点，所有待裁定行动继续保留。")
+    elif request.keep_pending_actions_confirmed:
+        raise ValueError("当前没有待裁定行动，请刷新后核对下一时点。")
     # Reuse the guarded write and its version check; the public receipt must not reveal event labels.
     return service.advance_keeper_world_time(session_id, KeeperWorldTimeAdvanceRequest(
         operator_id=request.operator_id, language_preference=language, expected_state_version=expected,

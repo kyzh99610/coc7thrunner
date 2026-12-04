@@ -529,7 +529,8 @@ from coc_runner.domain.world_time import (
 )
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
-    event_recorded_time_label, missing_timed_plot_reason, render_keeper_timed_plot, render_next_timed_plot_advance,
+    event_recorded_time_label, missing_timed_plot_reason, render_clock_checkpoint_hint,
+    render_keeper_timed_plot, render_next_timed_plot_advance,
     render_timed_plot_notice, timed_plot_due_count,
 )
 from coc_runner.api.web_npc_investigation import (
@@ -14429,6 +14430,7 @@ def _render_keeper_world_time_controls(
         """
         form_html = f"""
           {anchor_html}
+          {render_clock_checkpoint_hint(snapshot)}
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />

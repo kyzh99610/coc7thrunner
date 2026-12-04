@@ -12,7 +12,9 @@ from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
-from coc_runner.domain.timed_plot import TimedPlotEntry, TimedPlotPlan, next_timed_plot_stop, timed_plot_is_due
+from coc_runner.domain.timed_plot import (
+    TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
+)
 from coc_runner.domain.world_time import RecordedWorldTime, format_elapsed_minutes, format_world_time
 
 
@@ -37,6 +39,7 @@ def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_ke
                       for key, label in choices.items())
     title = escape(values.get(prefix + "title", ""), quote=True)
     note = escape(values.get(prefix + "keeper_note", ""))
+    checked = " checked" if values.get(prefix + "clock_checkpoint") == "true" else ""
     numbers = "".join(
         f'<label>{label}<input type="number" name="{prefix}{key}" min="{minimum}" max="{maximum}" '
         f'value="{escape(values.get(prefix + key, str(minimum)), quote=True)}" /></label>'
@@ -44,6 +47,8 @@ def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_ke
     )
     return (f'<label>仅 Keeper：事件标题<input name="{prefix}title" maxlength="120" value="{title}" /></label>'
             f'<label>叙事范围<select name="{prefix}scene">{options}</select></label>{numbers}'
+            f'<label class="checkbox-row"><input type="checkbox" name="{prefix}clock_checkpoint" value="true"{checked} />'
+            '到点必须停：处理事件前不能继续推进时钟（不会自动发布）</label>'
             f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
             f'maxlength="600" rows="3">{note}</textarea></label>')
 
@@ -69,6 +74,10 @@ def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
     return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
 
 
+def _checkpoint_note(plan: TimedPlotPlan) -> str:
+    return '<p class="helper">剧情停点：到点后须先发布或跳过，才能继续推进。</p>' if plan.clock_checkpoint else ""
+
+
 def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
     if not scenario.timed_plot:
         return ""
@@ -76,11 +85,12 @@ def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
     day_one = scenario.authoring_source.suggested_opening_date if scenario.authoring_source else None
     cards = "".join(
         f'<article class="list-card"><h4>{escape(_when(plan, day_one))} · {escape(plan.title)}</h4>'
-        f'<p>{escape(_audience(plan, scenes))}</p><p>仅 Keeper：{escape(plan.keeper_note)}</p></article>'
+        f'<p>{escape(_audience(plan, scenes))}</p>{_checkpoint_note(plan)}<p>仅 Keeper：{escape(plan.keeper_note)}</p></article>'
         for plan in sorted(scenario.timed_plot, key=lambda plan: (plan.game_day, plan.minute_of_day, plan.plan_id))
     )
     return ('<section class="surface"><h3>固定剧情事件 · 仅 Keeper</h3>'
-            f'<p>下列时点相对于本案起始游戏日；如有日期，为剧本预览。到点只提醒，请根据实际经过发布或跳过。</p>{cards}</section>')
+            f'<p>下列时点相对于本案起始游戏日；如有日期，为剧本预览。'
+            f'普通事件只提醒；无论哪种，到点都须由 Keeper 核对并决定是否发布。</p>{cards}</section>')
 
 
 def _read_runtime(snapshot: Mapping[str, Any]) -> tuple[list[TimedPlotEntry], WorldTimeState | None]:
@@ -96,20 +106,44 @@ def timed_plot_due_count(snapshot: Mapping[str, Any]) -> int:
     return sum(timed_plot_is_due(clock, entry) for entry in entries)
 
 
+def _stop_label(stop: TimedPlotStop, clock: WorldTimeState | None) -> str:
+    return format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day,
+                             calendar_date=game_calendar_date(clock.calendar_day_one, stop.game_day) if clock else None)
+
+
+def render_clock_checkpoint_hint(snapshot: Mapping[str, Any]) -> str:
+    entries, clock = _read_runtime(snapshot)
+    stop = next_clock_checkpoint(clock, entries)
+    if stop is None:
+        return ""
+    label = escape(_stop_label(stop, clock))
+    if stop.elapsed_minutes <= 0:
+        return (f'<p class="helper">已到剧情停点 {label}。'
+                '<a href="#keeper-timed-plot">先发布或跳过停点事件</a>，再推进时钟。</p>')
+    return (f'<p class="helper">本次最多先到剧情停点 {label}'
+            f'（还差 {escape(format_elapsed_minutes(stop.elapsed_minutes))}）。到点不会自动发布。</p>')
+
+
 def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:
     entries, clock = _read_runtime(snapshot)
-    if any(timed_plot_is_due(clock, entry) for entry in entries):
+    due = [entry for entry in entries if timed_plot_is_due(clock, entry)]
+    if due:
+        manual = '' if any(entry.clock_checkpoint for entry in due) else '仍可手动推进时间。'
         return ('<p class="helper">先处理<a href="#keeper-timed-plot">已到点的固定事件</a>，'
-                '再使用下一个时点快捷入口。仍可手动推进时间。</p>')
+                f'再使用下一个时点快捷入口。{manual}</p>')
     stop = next_timed_plot_stop(clock, entries)
     if stop is None:
         return ""
-    if inspect_player_turn(SessionState.model_validate(snapshot)).source_actions:
+    pending = bool(inspect_player_turn(SessionState.model_validate(snapshot)).source_actions)
+    if pending and not stop.checkpoint_count:
         return ('<p class="helper">还有<a href="#keeper-first-turn-surface">调查员声明等待裁定</a>，'
                 '暂不可快捷跳时。若已确认当下经过的时间，仍可手动推进。</p>')
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/advance-to-next-event'
-    label = format_world_time(game_day=stop.game_day, minute_of_day=stop.minute_of_day,
-                              calendar_date=game_calendar_date(clock.calendar_day_one, stop.game_day) if clock else None)
+    label = _stop_label(stop, clock)
+    keep_pending = (
+        '<label class="checkbox-row"><input type="checkbox" name="keep_pending_actions_confirmed" value="true" required />'
+        '只推进到停点；所有待裁定行动继续保留，不结算或发布</label>' if pending else ''
+    )
     return f"""
       <details class="list-card" id="keeper-next-timed-plot">
         <summary>推进到下一个固定事件时点</summary>
@@ -119,6 +153,7 @@ def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any],
           <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />
           <label class="checkbox-row"><input type="checkbox" name="advance_confirmed" value="true" required />我确认桌上已经过这段时间，可以停在该时点</label>
+          {keep_pending}
           <button type="submit" class="button-button secondary">确认推进时钟至此</button>
         </form>
       </details>
@@ -190,6 +225,7 @@ def render_keeper_timed_plot(
                              f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')
         cards.append(f'<details class="list-card" {"open" if current or (due and controls_allowed) else ""}>'
                      f'<summary>{escape(_when(entry, clock.calendar_day_one if clock else None))} · {escape(entry.title)} · {label}</summary>'
-                     f'<p>{escape(_audience(entry, scenes))}</p>{audience_html}{ending_notice}<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
+                     f'<p>{escape(_audience(entry, scenes))}</p>{_checkpoint_note(entry)}{audience_html}{ending_notice}'
+                     f'<p>仅 Keeper：{escape(entry.keeper_note)}</p>'
                      f'{"".join(forms)}</details>')
     return intro + "".join(cards) + '</section>'

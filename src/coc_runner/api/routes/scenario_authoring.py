@@ -237,6 +237,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"日程 {number} 请填写完整的人物、地点与整数时间。") from exc
             if kind == "timed":
+                if row["clock_checkpoint"] not in {"", "true"}:
+                    raise ValueError(f"固定事件 {number} 的到点停留选项无效。")
+                row["clock_checkpoint"] = row["clock_checkpoint"] == "true"
                 try:
                     for field in ("game_day", "hour", "minute"):
                         row[field] = int(row[field])
@@ -338,7 +341,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     sources: list[AuthoredClueSource] = value
                     values[f"clue_{row.key}_{field}"] = "\n".join(f"{source.scene}｜{source.method}" for source in sources)
                     continue
-                if field in {"requires_player_declaration", "known_at_start"}:
+                if field in {"requires_player_declaration", "known_at_start", "clock_checkpoint"}:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
                 if field in {"alternative_clue_routes", "alternative_outcome_routes"}:

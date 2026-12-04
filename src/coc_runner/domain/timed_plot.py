@@ -26,6 +26,7 @@ class TimedPlotPlan(BaseModel):
     scene_id: str | None = Field(min_length=1, max_length=160)
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
+    clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
 
 def validate_timed_plot_plans(plans: list[TimedPlotPlan], *, scene_ids: set[str]) -> None:
@@ -60,10 +61,10 @@ class TimedPlotStop:
     minute_of_day: int
     elapsed_minutes: int
     event_count: int
+    checkpoint_count: int = 0
 
 
-def next_timed_plot_stop(clock: WorldTimeState | None, entries: Sequence[TimedPlotEntry]) -> TimedPlotStop | None:
-    """Stop before the next unresolved scene changes could be overlooked."""
+def _earliest_pending_stop(clock: WorldTimeState | None, entries: Sequence[TimedPlotEntry]) -> TimedPlotStop | None:
     if clock is None or not clock.clock_configured:
         return None
     pending = [entry for entry in entries if entry.status == "pending"]
@@ -71,7 +72,16 @@ def next_timed_plot_stop(clock: WorldTimeState | None, entries: Sequence[TimedPl
         return None
     day, minute = min((entry.game_day, entry.minute_of_day) for entry in pending)
     advance = (day - clock.game_day) * MINUTES_PER_DAY + minute - clock.minute_of_day
-    if not 1 <= advance <= MAX_KEEPER_TIME_ADVANCE_MINUTES:
-        return None
-    return TimedPlotStop(day, minute, advance,
-                         sum((entry.game_day, entry.minute_of_day) == (day, minute) for entry in pending))
+    at_stop = [entry for entry in pending if (entry.game_day, entry.minute_of_day) == (day, minute)]
+    return TimedPlotStop(day, minute, advance, len(at_stop), sum(entry.clock_checkpoint for entry in at_stop))
+
+
+def next_timed_plot_stop(clock: WorldTimeState | None, entries: Sequence[TimedPlotEntry]) -> TimedPlotStop | None:
+    """Stop before the next unresolved scene changes could be overlooked."""
+    stop = _earliest_pending_stop(clock, entries)
+    return stop if stop is not None and 1 <= stop.elapsed_minutes <= MAX_KEEPER_TIME_ADVANCE_MINUTES else None
+
+
+def next_clock_checkpoint(clock: WorldTimeState | None, entries: Sequence[TimedPlotEntry]) -> TimedPlotStop | None:
+    """An unresolved authored checkpoint blocks passage, including if it is already due."""
+    return _earliest_pending_stop(clock, [entry for entry in entries if entry.clock_checkpoint])

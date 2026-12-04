@@ -73,10 +73,14 @@ async def resolve_plot_form(session_id: str, plan_id: str, request: Request,
 async def advance_to_next_event_form(session_id: str, request: Request,
                                      service: SessionService = Depends(get_session_service)) -> Response:
     try:
-        values = await _read_form(request, allowed=frozenset({"operator_id", "expected_state_version", "advance_confirmed"}))
+        values = await _read_form(request, allowed=frozenset({"operator_id", "expected_state_version", "advance_confirmed",
+                                                             "keep_pending_actions_confirmed"}))
+        if "keep_pending_actions_confirmed" in values and values["keep_pending_actions_confirmed"] != "true":
+            raise ValueError("待裁定行动的保留确认无效。")
         result = advance_to_next_timed_plot(service, session_id, KeeperNextTimedPlotRequest.model_validate({
             **values, "expected_state_version": int(values.get("expected_state_version", "0")),
             "advance_confirmed": values.get("advance_confirmed") == "true",
+            "keep_pending_actions_confirmed": values.get("keep_pending_actions_confirmed") == "true",
         }))
         response = _demo_loop_redirect(f'/app/sessions/{quote(session_id, safe="")}/keeper',
             result="keeper-time-advanced", fragment="keeper-timed-plot", receipt_event_id=result.authoritative_event.event_id)
