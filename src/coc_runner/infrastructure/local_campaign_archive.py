@@ -11,6 +11,7 @@ import zlib
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO, Callable, Iterator
@@ -32,6 +33,15 @@ MAX_BUNDLE_CONTAINER_BYTES = MAX_BUNDLE_DATABASE_BYTES + MAX_BUNDLE_MANIFEST_BYT
 MAX_BUNDLE_DIRECTORY_BYTES = 4 * 1024
 BUNDLE_BLOCK_BYTES = 1024 * 1024
 _ZIP_DIRECTORY_TRAILER = struct.Struct("<4s4H2IH")
+_DETACHED_CREDENTIAL_TABLE = "campaign_restore_role_credentials"
+_DETACHED_CREDENTIAL_SQL = f"""CREATE TABLE {_DETACHED_CREDENTIAL_TABLE} (
+    session_id TEXT NOT NULL,
+    access_fingerprint TEXT NOT NULL,
+    role TEXT NOT NULL,
+    secret_hex TEXT NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (session_id, access_fingerprint, role)
+)"""
 
 
 class CampaignArchiveError(ValueError):
@@ -74,6 +84,7 @@ class _DatabaseCheck:
     character_tables: tuple[tuple[str, str], ...] = ()
     review_workcopy_table_sql: str | None = None
     action_workcopy_table_sql: str | None = None
+    detached_credential_table: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,12 +147,16 @@ def _check_database(path: Path) -> _DatabaseCheck:
             ).fetchall()
             if not REQUIRED_TABLES.issubset({name for name, _ in rows}):
                 raise CampaignArchiveError("invalid_database")
+            detached_sql = dict(rows).get(_DETACHED_CREDENTIAL_TABLE)
+            if detached_sql is not None and detached_sql.strip() != _DETACHED_CREDENTIAL_SQL:
+                raise CampaignArchiveError("invalid_database")
             schema = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
             without_credentials = json.dumps(
                 [(name, sql) for name, sql in rows if name not in {
                     "session_role_credentials", "scenario_workcopies", "local_ai_configuration",
                     "investigator_workcopies", "investigator_roll_keys", "keeper_review_workcopies",
                     "investigator_action_workcopies",
+                    _DETACHED_CREDENTIAL_TABLE,
                 }],
                 ensure_ascii=True, separators=(",", ":"),
             )
@@ -158,6 +173,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 }),
                 review_workcopy_table_sql=next((sql for name, sql in rows if name == 'keeper_review_workcopies'), None),
                 action_workcopy_table_sql=next((sql for name, sql in rows if name == "investigator_action_workcopies"), None),
+                detached_credential_table=detached_sql is not None,
             )
     except sqlite3.DatabaseError as exc:
         raise CampaignArchiveError("invalid_database") from exc
@@ -540,27 +556,63 @@ def _restore_schemas_compatible(current: _DatabaseCheck, backup: _DatabaseCheck)
 def _preserve_current_role_revocations(
     current_path: Path, stage_path: Path, current: _DatabaseCheck, backup: _DatabaseCheck,
 ) -> None:
-    if current.credential_table_sql is None:
+    if current.credential_table_sql is None and not current.detached_credential_table:
         return
-    if current.credential_table_sql.strip() != _credential_table_sql():
+    if current.credential_table_sql is not None and current.credential_table_sql.strip() != _credential_table_sql():
         raise CampaignArchiveError("incompatible_schema")
-    with closing(sqlite3.connect(f"{current_path.as_uri()}?mode=ro", uri=True)) as source:
-        credentials = source.execute(
-            "SELECT r.session_id, r.role, r.secret_hex, r.updated_at, a.secret_hex "
+    with (
+        closing(sqlite3.connect(f"{current_path.as_uri()}?mode=ro", uri=True)) as source,
+        closing(sqlite3.connect(stage_path)) as stage,
+        stage,
+    ):
+        # Restore metadata for cases absent from this save is not live authorization.
+        detached = source.execute(
+            f"SELECT session_id, access_fingerprint, role, secret_hex, updated_at FROM {_DETACHED_CREDENTIAL_TABLE}"
+        ) if current.detached_credential_table else ()
+        active = source.execute(
+            "SELECT r.session_id, a.secret_hex, r.role, r.secret_hex, r.updated_at "
             "FROM session_role_credentials r JOIN session_role_access a ON a.session_id=r.session_id"
-        ).fetchall()
-    with closing(sqlite3.connect(stage_path)) as stage, stage:
-        if backup.credential_table_sql is None:
-            stage.execute(_credential_table_sql())
-        # Restoring gameplay must not resurrect credentials already revoked on this device.
-        for sid, role, secret, updated, parent_secret in credentials:
-            if stage.execute("SELECT secret_hex FROM session_role_access WHERE session_id=?", (sid,)).fetchone() != (parent_secret,):
-                continue
-            stage.execute(
-                "INSERT INTO session_role_credentials (session_id, role, secret_hex, updated_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(session_id,role) DO UPDATE SET secret_hex=excluded.secret_hex, updated_at=excluded.updated_at",
-                (sid, role, secret, updated),
-            )
+        ) if current.credential_table_sql else ()
+        have_detached = backup.detached_credential_table
+        have_active = backup.credential_table_sql is not None
+        for sid, fingerprint, role, secret, updated in chain(
+            detached,
+            ((sid, _access_fingerprint(parent), role, secret, updated)
+             for sid, parent, role, secret, updated in active),
+        ):
+            parent = stage.execute(
+                "SELECT a.secret_hex FROM session_role_access a JOIN sessions s ON s.session_id=a.session_id "
+                "WHERE a.session_id=?", (sid,),
+            ).fetchone()
+            if parent is not None and _access_fingerprint(parent[0]) == fingerprint:
+                if not have_active:
+                    stage.execute(_credential_table_sql())
+                    have_active = True
+                stage.execute(
+                    "INSERT INTO session_role_credentials (session_id, role, secret_hex, updated_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(session_id,role) DO UPDATE SET secret_hex=excluded.secret_hex, updated_at=excluded.updated_at",
+                    (sid, role, secret, updated),
+                )
+                if have_detached:
+                    stage.execute(
+                        f"DELETE FROM {_DETACHED_CREDENTIAL_TABLE} WHERE session_id=? AND access_fingerprint=? AND role=?",
+                        (sid, fingerprint, role),
+                    )
+            else:
+                if not have_detached:
+                    stage.execute(_DETACHED_CREDENTIAL_SQL)
+                    have_detached = True
+                stage.execute(
+                    f"INSERT INTO {_DETACHED_CREDENTIAL_TABLE} "
+                    "(session_id, access_fingerprint, role, secret_hex, updated_at) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(session_id,access_fingerprint,role) "
+                    "DO UPDATE SET secret_hex=excluded.secret_hex, updated_at=excluded.updated_at",
+                    (sid, fingerprint, role, secret, updated),
+                )
+
+
+def _access_fingerprint(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
 def export_campaign_bundle(project_root: Path, destination: Path) -> Path:
