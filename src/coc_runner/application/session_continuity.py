@@ -39,6 +39,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
 from coc_runner.domain.scenario_beat_outcome import personal_endings_by_investigator
+from coc_runner.domain.scenario_handouts import investigator_clue_handouts
 from coc_runner.domain.scenario_runtime import campaign_npc_archive_audience
 
 
@@ -227,6 +228,7 @@ def build_investigator_case_memory(
     if source_state is None:
         raise ValueError(f"character_state_missing:{actor_id}")
     known_clues: list[ArchivedClueMemory] = []
+    handouts = investigator_clue_handouts(source_session, actor_id=actor_id)
     for clue in source_session.scenario.clues:
         if not is_clue_known_to_investigator(clue, actor_id=actor_id):
             continue
@@ -241,6 +243,7 @@ def build_investigator_case_memory(
                 title=clue.title,
                 summary=summary,
                 full_text=clue.text,
+                player_handout=handouts.get(clue.clue_id),
                 archive_ref=archive_refs[clue.clue_id] if archive_refs is not None else uuid4().hex,
                 status=clue.status,
                 shared_with_party=(

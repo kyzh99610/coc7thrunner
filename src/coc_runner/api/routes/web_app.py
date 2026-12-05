@@ -29154,11 +29154,14 @@ def _render_experimental_ai_demo_live_playthrough_from_service(
 
 def _load_investigator_web_view(
     service: SessionService, session_id: str, viewer_id: str, *, include_clue_handouts: bool = False,
+    include_case_archive: bool = False,
 ) -> dict[str, Any]:
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
     if include_clue_handouts:
         view["own_clue_handouts"] = investigator_clue_handouts(session, actor_id=viewer_id)
+    if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
+        view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
         view["own_personal_endings"] = [
             receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
@@ -32740,7 +32743,7 @@ def web_app_investigator_case_history(
         ):
             return JSONResponse({"message": "请使用此调查员的角色加入码访问。"}, status_code=403, headers=headers)
     try:
-        view = _load_investigator_web_view(service, session_id, viewer_id)
+        view = _load_investigator_web_view(service, session_id, viewer_id, include_case_archive=not picker)
     except (LookupError, ValueError, PermissionError) as exc:
         if picker:
             return JSONResponse({"message": "此调查员的案件档案不可用。"}, status_code=_exception_status_code(exc),
@@ -32758,6 +32761,7 @@ def web_app_investigator_case_history(
     if picker:
         return JSONResponse({"session_id": session_id, "viewer_id": viewer_id,
                              **archived_clue_picker_page(history, q, page, reference_key=reference_key)}, headers=headers)
+    history = view.get("own_case_archive") or []
 
     access = request.app.state.session_role_access
 

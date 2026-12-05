@@ -53,12 +53,21 @@ def _clue_row(
         f'<a class="button-link ghost" href="{escape(action_workspace + "?" + urlencode({"archived_clue_key": reference.reference_key}), quote=True)}#investigator-free-action">引用归档材料发起行动</a>'
         if reference is not None else ''
     )
+    handout = clue.get("player_handout")
+    handout_html = ""
+    if full_text and isinstance(handout, str) and handout.strip():
+        matched = bool(query and query.casefold() in " ".join(handout.split()).casefold())
+        handout_html = (
+            f'<details class="case-memory-handout"{" open" if matched else ""}>'
+            '<summary>查看归档玩家资料</summary>'
+            f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(handout)}</p></details>'
+        )
     return (
         '<li>' + f'<span class="tag {"success" if clue.get("shared_with_party") else ""}">'
         f'{"队伍共享" if clue.get("shared_with_party") else "个人记忆"}</span> '
         f'<strong>{escape(str(clue.get("title") or "未命名线索"))}</strong> '
         f'<span class="tag">{CLUE_STATUS_LABELS.get(clue.get("status"), "旧档案未记理解状态")}</span> '
-        + _clue_document(clue, expanded=full_text, query=query) + action_link + '</li>'
+        + _clue_document(clue, expanded=full_text, query=query) + handout_html + action_link + '</li>'
     )
 
 
@@ -136,8 +145,7 @@ def _searchable_case_text(memory: dict[str, Any]) -> str:
     for clue in memory.get("known_clues") or []:
         if isinstance(clue, dict):
             values.extend((clue.get("title"), clue.get("summary")))
-            if isinstance(clue.get("full_text"), str):
-                values.append(clue["full_text"])
+            values.extend(clue[key] for key in ("full_text", "player_handout") if isinstance(clue.get(key), str))
     for finding in memory.get("investigation_findings") or []:
         if isinstance(finding, dict):
             values.extend((finding.get("summary"), finding.get("correction_summary")))

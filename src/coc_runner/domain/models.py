@@ -126,7 +126,7 @@ from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+    MAX_CLUE_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
     MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
@@ -1558,6 +1558,10 @@ class ArchivedClueMemory(BaseModel):
     shared_with_party: bool = False
     status: ClueProgressState | None = Field(default=None, exclude_if=lambda value: value is None)
     archive_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
+    player_handout: str | None = Field(
+        default=None, min_length=1, max_length=MAX_CLUE_HANDOUT_LENGTH,
+        pattern=r"\S", exclude_if=lambda value: value is None,
+    )
 
     @field_validator("title", "summary")
     @classmethod
@@ -1580,6 +1584,14 @@ class ArchivedClueMemory(BaseModel):
         if value == ClueProgressState.UNDISCOVERED:
             raise ValueError("archived clues must have been known to this investigator")
         return value
+
+    @model_validator(mode="after")
+    def require_complete_discovery_for_handout(self) -> "ArchivedClueMemory":
+        if self.player_handout is not None and self.status not in {
+            ClueProgressState.DISCOVERED, ClueProgressState.PRIVATE_TO_ACTOR, ClueProgressState.SHARED_WITH_PARTY,
+        }:
+            raise ValueError("archived handouts require a fully discovered clue")
+        return self
 
 
 class ArchivedInvestigationFinding(BaseModel):

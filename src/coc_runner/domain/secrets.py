@@ -64,6 +64,19 @@ _CLUE_SHARE_DECISIONS = (
 )
 
 
+def _character_state_without_archived_handouts(state: SessionCharacterState) -> SessionCharacterState:
+    history = []
+    for memory in state.case_memory_history:
+        if any(clue.player_handout is not None for clue in memory.known_clues):
+            clues = [clue if clue.player_handout is None else clue.model_copy(update={"player_handout": None})
+                     for clue in memory.known_clues]
+            memory = memory.model_copy(update={"known_clues": clues})
+        history.append(memory)
+    if all(projected is original for projected, original in zip(history, state.case_memory_history, strict=True)):
+        return state
+    return state.model_copy(update={"case_memory_history": history})
+
+
 def project_investigator_follow_up(
     source: SessionState, child: SessionState, viewer_id: str,
 ) -> InvestigatorFollowUpEntry | None:
@@ -706,7 +719,10 @@ def filter_session_for_viewer(
         visible_private_state_by_actor = {
             participant.actor_id: participant.secrets for participant in session.participants
         }
-        visible_character_states_by_actor = dict(session.character_states)
+        visible_character_states_by_actor = {
+            actor: _character_state_without_archived_handouts(state)
+            for actor, state in session.character_states.items()
+        }
         behavior_memory_by_actor = session.behavior_memory
         keeper_progress_state = session.progress_state.model_copy(deep=True)
         keeper_progress_state.queued_kp_prompts = [
@@ -772,7 +788,8 @@ def filter_session_for_viewer(
             if participant.actor_id == viewer_id:
                 own_private_state = participant.secrets
                 break
-        own_character_state = session.character_states.get(viewer_id)
+        if (state := session.character_states.get(viewer_id)) is not None:
+            own_character_state = _character_state_without_archived_handouts(state)
 
     active_development_phase = None
     if session.active_development_phase is not None:
