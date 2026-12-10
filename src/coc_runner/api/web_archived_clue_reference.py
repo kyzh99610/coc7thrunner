@@ -1,38 +1,60 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from html import escape
 from typing import Any
 
-from coc_runner.domain.archived_clue_reference import archived_clue_source, archived_clue_reference_payload
+from coc_runner.domain.archived_clue_reference import (
+    ArchivedClueActionReference, archived_clue_source, archived_clue_reference_payload,
+)
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 
 
 ARCHIVED_CLUE_PICKER_PAGE_SIZE = 6
 
 
+def _archived_documents(
+    history: list[dict[str, Any]],
+) -> Iterator[tuple[ArchivedClueActionReference, dict[str, Any]]]:
+    for memory in reversed(history):
+        for clue in memory.get("known_clues") or []:
+            if (source := archived_clue_source(memory, clue)) is not None:
+                yield source, clue
+
+
+def archived_handout_text(history: list[dict[str, Any]], reference_key: str) -> str | None:
+    matches = [clue.get("player_handout") for source, clue in _archived_documents(history)
+               if source.reference_key == reference_key]
+    if len(matches) == 1 and isinstance(matches[0], str) and matches[0].strip():
+        return matches[0]
+    return None
+
+
 def archived_clue_picker_page(
     history: list[dict[str, Any]], query: str, page: int, *, reference_key: str | None = None,
+    search_handouts: bool = False,
 ) -> dict[str, Any]:
     normalized = " ".join(query.split()).casefold() if reference_key is None else ""
     matches: dict[str, dict[str, Any]] = {}
-    for memory in reversed(history):
-        for clue in memory.get("known_clues") or []:
-            source = archived_clue_source(memory, clue)
-            if source is None:
-                continue
-            key = source.reference_key
-            if key in matches or (reference_key is not None and key != reference_key):
-                continue
-            original = clue.get("full_text")
-            searchable = " ".join((source.source_scenario_title, source.title,
-                                   original if isinstance(original, str) and original.strip() else source.text))
-            if normalized and normalized not in " ".join(searchable.split()).casefold():
-                continue
-            status = CLUE_STATUS_LABELS.get(source.status, "旧档案未记理解状态")
-            matches[key] = {
-                "key": key, "title": source.title, "case": source.source_scenario_title,
-                "text": source.text, "status": status, "summary_only": source.summary_only, "excerpt": source.text_is_excerpt,
-            }
+    for source, clue in _archived_documents(history):
+        key = source.reference_key
+        if key in matches or (reference_key is not None and key != reference_key):
+            continue
+        original = clue.get("full_text")
+        handout = clue.get("player_handout") if search_handouts else None
+        has_handout = isinstance(handout, str) and bool(handout.strip())
+        searchable = " ".join((source.source_scenario_title, source.title,
+                               original if isinstance(original, str) and original.strip() else source.text,
+                               handout if has_handout else ""))
+        if normalized and normalized not in " ".join(searchable.split()).casefold():
+            continue
+        status = CLUE_STATUS_LABELS.get(source.status, "旧档案未记理解状态")
+        matches[key] = {
+            "key": key, "title": source.title, "case": source.source_scenario_title,
+            "text": source.text, "status": status, "summary_only": source.summary_only, "excerpt": source.text_is_excerpt,
+        }
+        if has_handout:
+            matches[key]["handout_available"] = True
     pages = max(1, (len(matches) + ARCHIVED_CLUE_PICKER_PAGE_SIZE - 1) // ARCHIVED_CLUE_PICKER_PAGE_SIZE)
     page = min(max(page, 1), pages)
     start = (page - 1) * ARCHIVED_CLUE_PICKER_PAGE_SIZE
@@ -71,13 +93,14 @@ def render_archived_clue_selector(
         + f'<details class="list-card" data-archived-clue-picker data-url="{escape(archive_href, quote=True)}">'
         '<summary>在此页查找往期线索</summary>'
         '<p>查看你当时已知的材料。选材不会提交行动，也不会改变你的行动文字与可见范围。</p>'
-        '<label>搜索往期线索<input type="search" maxlength="120" data-archive-query placeholder="线索、文字或案件名"></label>'
+        '<label>搜索往期线索<input type="search" maxlength="120" data-archive-query placeholder="线索、手稿原文或案件名"></label>'
         '<button type="button" class="button-button secondary" data-archive-load>查找线索</button>'
         '<p role="status" aria-live="polite" data-archive-status>输入关键词，或留空查看最近材料。</p>'
         '<div class="card-list" data-archive-results></div>'
         '<div class="toolbar"><button type="button" class="button-button ghost" data-archive-prev hidden>上一页</button> '
         '<button type="button" class="button-button ghost" data-archive-next hidden>下一页</button></div>'
-        f'<p><a href="{escape(archive_href, quote=True)}">打开整页档案（会离开当前行动草稿）</a></p></details>'
+        f'<p><a href="{escape(archive_href, quote=True)}" target="_blank" rel="noopener noreferrer">'
+        '在新标签页打开整页档案</a></p></details>'
     )
 
 
@@ -122,11 +145,59 @@ ARCHIVED_CLUE_PICKER_SCRIPT = r"""
     picker.querySelector("[data-archive-status]").textContent = "已选：" + row.title + "。行动未提交。";
     field.focus();
   }
+  function attachHandout(card, row, root, archiveUrl, state, current) {
+    const button = place("button", "查看归档手稿", card);
+    button.type = "button"; button.className = "button-button ghost";
+    const status = place("p", "", card);
+    status.setAttribute("role", "status");
+    const text = place("blockquote", "", card);
+    text.hidden = true; text.style.whiteSpace = "pre-wrap"; text.style.overflowWrap = "anywhere";
+    text.setAttribute("data-archive-handout-text", "");
+    const visible = () => current() && authorizedPage() && card.isConnected;
+    button.addEventListener("click", async () => {
+      if (!visible()) return;
+      if (!text.hidden) {
+        text.replaceChildren(); text.hidden = true;
+        button.textContent = "查看归档手稿"; status.textContent = "";
+        return;
+      }
+      const url = new URL(archiveUrl);
+      url.searchParams.set("picker", "1");
+      url.searchParams.set("handout_key", row.key);
+      const request = new AbortController();
+      const abort = () => request.abort();
+      state.request.signal.addEventListener("abort", abort, { once: true });
+      const timeout = setTimeout(abort, 8000);
+      button.disabled = true; status.textContent = "正在读取你已获知的手稿…";
+      try {
+        const response = await fetch(url, { method: "GET", cache: "no-store", credentials: "same-origin",
+          redirect: "error", headers: { Accept: "application/json" }, signal: request.signal });
+        if (!visible()) return;
+        if ([401, 403, 404].includes(response.status)) {
+          status.textContent = "手稿已不可用，请重新核对角色与档案。行动未提交。"; return;
+        }
+        if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error();
+        const data = await response.json();
+        if (!visible()) return;
+        if (data.session_id !== root.dataset.session || data.viewer_id !== root.dataset.viewer ||
+            data.key !== row.key || typeof data.text !== "string" || data.text.length === 0) throw new Error();
+        text.textContent = data.text; text.hidden = false;
+        button.textContent = "收起归档手稿"; status.textContent = "手稿已展开。行动未提交。";
+      } catch (_) {
+        if (visible()) status.textContent = "暂时无法读取手稿；可重试。行动未提交。";
+      } finally {
+        clearTimeout(timeout);
+        state.request.signal.removeEventListener("abort", abort);
+        if (card.isConnected) button.disabled = false;
+      }
+    });
+  }
   async function search(picker, page, query, referenceKey = null) {
     const root = picker.closest("#investigator-live-workspace");
     if (!root || !authorizedPage()) return;
     const url = new URL(picker.dataset.url, location.href);
     if (url.origin !== location.origin || url.pathname !== pathFor(root) || url.search || url.hash) return;
+    const archiveUrl = url.href;
     states.get(picker)?.request?.abort();
     const request = new AbortController();
     const state = { request, page, query };
@@ -138,6 +209,7 @@ ARCHIVED_CLUE_PICKER_SCRIPT = r"""
     results.replaceChildren(); previous.hidden = true; next.hidden = true;
     status.textContent = "正在查找你自己的往期线索…";
     url.searchParams.set("picker", "1");
+    url.searchParams.set("search_handouts", "1");
     url.searchParams.set("q", query);
     url.searchParams.set("page", String(page));
     if (referenceKey) url.searchParams.set("reference_key", referenceKey);
@@ -167,6 +239,7 @@ ARCHIVED_CLUE_PICKER_SCRIPT = r"""
         place("summary", row.summary_only ? "查看归档摘要" : row.excerpt ? "查看原文节选" : "查看归档原文", details);
         const text = place("blockquote", row.text, details);
         text.style.whiteSpace = "pre-wrap"; text.style.overflowWrap = "anywhere";
+        if (row.handout_available === true) attachHandout(card, row, root, archiveUrl, state, current);
         const button = place("button", "使用此线索：" + row.title, card);
         button.type = "button"; button.className = "button-button secondary";
         button.addEventListener("click", () => { if (current()) select(picker, row); });
