@@ -39,4 +39,4 @@ testpaths = ["tests"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-coc_runner = ["scenarios/last-empty-car.json"]
+coc_runner = ["scenarios/last-empty-car.json", "scenarios/missing-rainfall.json"]

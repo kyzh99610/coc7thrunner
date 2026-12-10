@@ -73,6 +73,7 @@ $arguments = @(
     "--collect-submodules", "uvicorn",
     "--add-data", "$srcPath\coc_runner\prompts;coc_runner/prompts",
     "--add-data", "$srcPath\coc_runner\scenarios\last-empty-car.json;coc_runner/scenarios",
+    "--add-data", "$srcPath\coc_runner\scenarios\missing-rainfall.json;coc_runner/scenarios",
     "--add-data", "$projectRoot\desktop\react_renderer;desktop/react_renderer",
     $entryScript
 )

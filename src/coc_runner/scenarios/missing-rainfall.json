@@ -1,0 +1,47 @@
+{
+  "format": "coc-original-scenario/v1",
+  "title": "缺席的雨量",
+  "suggested_campaign_era": "1920s",
+  "suggested_opening_date": "1926-10-21",
+  "suggested_opening_time": "16:40",
+  "hook": "1926 年，鹭岭观测所收到一封天气电报。末行写着「十七点整，骤雨，观测员林衡已交班」。离十七点还有二十分钟，山上没下雨。林衡今天休假，他的妹妹却听见井台有人用他的声音应答。她请你们查清：这是谁的交班、谁还留在山上？",
+  "keeper_truth": "井台会把被写成「交班已完」的旧现场重演。七年前天黑还没人回来，观测所却把空栏补满。今夜留在暗处等候答名的人会被当成当年没能回来的人；重演不会追人离开照明范围。要使它停止，可以核对真正次序并由当班人更正，也可交回旧原件及异议，令假记录不再是唯一的原本。先把灯外的人接回，不用猜鬼的名字。\n开场：选来校准仪器、为报社查快报、替林家找人或来核对记录。调查员可去校准室和邮亭，也可一起行动。失败给明确方向与代价，不交付尚未证实的事实。\n中段：查到井台路线后，先明说黑暗、湿滑与熟人声音的风险。允许站在灯下等待，让本人沿灯火回来，或找现场熟人协助；不强制战斗。不把声音当目击，不把方法当已完成的救援。若要检定，先交代使用什么能力、难度和失败代价。\n尾段：两条纠错路线任选其一，救援仍须实际核对。少人团可先处理当面救援，再回来改记录；未在场的固定事件可由 Keeper 跳过而不锁死主要结局。若没有亲眼看见失手，时间过去也不能写成有人没回来。题材含失踪、溺水往事；不必描写伤口。",
+  "scenes": [
+    {"key": 1, "title": "接报室", "entry_policy": "open", "summary": "窄窗上挂着一根干透的雨绳。桌上三份电报从左往右放好，最后一张却是还没撕下来的底稿。", "objective": "核对电报的接收时间与林衡去向，决定是否分头。", "keeper_notes": "林霜愿意展示收到的纸，不愿没核实就声称哥哥失踪。给每位调查员一个参与理由，不必人人认识她。"},
+    {"key": 2, "title": "校准室", "entry_policy": "open", "known_at_start": true, "summary": "暖炉上的壶盖轻轻跳动。记录员把两根笔摆在两块布上，没有擦干其中一根。", "objective": "比对接收时间、纸带编号与被补写的位置。", "keeper_notes": "问坐班流程比质问谁造假有效。失败可指出外部副本，不能把猜到的数字当结论。"},
+    {"key": 3, "title": "山脚邮亭", "entry_policy": "open", "known_at_start": true, "summary": "木柜压着几张过时的换值纸。邮工把一封已经盖章却没写收件人的信推到柜台边。", "objective": "比对邮戳与换值纸，核对今晚是谁去了井台。", "keeper_notes": "熟悉人名可换来当面核对；愿出示原电报也可从编号查明。不必索要私人信。"},
+    {"key": 4, "title": "井口观测台", "entry_policy": "clues", "required_clues": [1], "summary": "灯只照到石阶的一半。黑处传来一声平实的「已经回来」，接着又有人说了同一句。", "objective": "核对谁还在等待，帮助在暗处的人回到灯下。", "keeper_notes": "踏出照明前说明风险。让当事人走回灯下并有人看清他的位置，才可以确认救援。仅听见答话不足以判断救援或失踪。"},
+    {"key": 5, "title": "档案烘纸间", "entry_policy": "clues", "required_clues": [3], "summary": "晾绳上夹着没字的纸角，铁盒边留了三块用来压纸的石头。", "objective": "核对原件，请登记员一同存下原版与异议。", "keeper_notes": "找到纸不等于封存。确认登记员接收原件和异议，并保留能日后核对的收件证据。"},
+    {"key": 6, "title": "守夜药房", "entry_policy": "open", "known_at_start": true, "summary": "长凳上放着干毛巾和温水，墙上的钟和接报室差了一分钟。", "objective": "安置回来的人，核对实际仍有谁不在安全区，决定是否暂缓。", "keeper_notes": "此处可安全退下。先告知还有哪些事实未核对，再由调查员本人选择是否停下。"}
+  ],
+  "clues": [
+    {"key": 1, "title": "提前的交班记录", "text": "井台尚无人交班，但时刻与交班人已提前写满。页脚记着观察点，仍可走接报室后的小路到达。", "player_handout": "收电时间：十六点二十七分。\n报文末行：十七点整，骤雨，林衡已交班。\n接报室手记：屋外未见雨，换班尚未行。", "primary_scene": 2, "alternate_scene": 1, "primary_method": "请记录员摊开纸带，按实际送达时间核对", "alternate_method": "当面向林霜确认送达时刻，再看接收盖章", "additional_sources": [{"scene": 3, "method": "比对邮亭留档的接报时间与观察点名"}], "fail_forward": "只确认末行补抄过，不能证明先后。去另一个出处对照收件章，或等记录员查好纸带。"},
+    {"key": 2, "title": "今夜在岗签名", "text": "林衡休假，今晚代班的是齐程。此时仍不能确定井台那声答话是谁说的。", "primary_scene": 3, "alternate_scene": 2, "primary_method": "请邮工对照代班纸与今天信件交接名单", "alternate_method": "请记录员区分墨迹未干的实签与旧版印好的名字", "fail_forward": "能确认林衡不在岗，代班写得潦草。去另一个出处找清楚的副本，不凭声音辨认。"},
+    {"key": 3, "title": "旧匣的短编号", "text": "不同年份的抄件用了同一份迟到的换值记录。馆藏原件还有短编号，持它可请烘纸间登记员出示。", "player_handout": "馆藏点收抄件\n短编号：鹭岭／雨／第六匣\n原签收人未核对。原件未销。", "primary_scene": 2, "alternate_scene": 3, "primary_method": "从留底卷册页码反查原匣编号", "alternate_method": "请邮工把当年的寄存登记与编号存根相对", "fail_forward": "只找到料架大类，不猜匣号。另问寄存传递登记，或让保管人对照原册。"},
+    {"key": 4, "title": "妹妹认得的停顿", "text": "林衡念时刻会在分钟数前停一下。井台答声不是这个节奏；只够提醒不要轻信，不能辨认说话的人。", "core_clue_flag": false, "primary_scene": 1, "primary_method": "先说明不会公开她的家事，再请林霜回忆哥哥的说话习惯"}
+  ],
+  "npcs": [
+    {"key": 1, "name": "林霜", "role": "装订学徒，负责替哥哥送记录", "motive": "想弄清名字为什么提前出现，不想其他人为了传闻走到暗处。", "boundary": "不会替哥哥答应任何安排，更不会把私信交给陌生人。", "initial_scene": 1, "initial_attitude": "紧张，但愿核对收到的纸"},
+    {"key": 2, "name": "宋絮", "role": "当晚负责签时的记录员", "motive": "怕再有人被一张错表留在外头；想确认在哪个环节写错。", "boundary": "只更正能够当面核对的事实，拒绝销毁记录。", "initial_scene": 2, "initial_attitude": "克制，可按顺序比对留底"},
+    {"key": 3, "name": "赵守秩", "role": "邮亭点收员", "motive": "希望旧纸匣能被正确退还保管处，不能凭传闻说丢了。", "boundary": "只按编号查寄存登记，不替调查员自称目击。", "initial_scene": 3, "initial_attitude": "重手续，但接受留底原件"},
+    {"key": 4, "name": "齐程", "role": "当晚代班观察员", "motive": "想让人亲眼见到自己回来，而不是替他在纸上签名。", "boundary": "听见未经辨认的熟人声音，不会独自走出暗处。", "initial_scene": 4, "initial_attitude": "担心认错来的人"}
+  ],
+  "timed_plot": [
+    {"key": 1, "scene": 2, "game_day": 1, "hour": 17, "minute": 0, "title": "旧纸带重新走动", "clock_checkpoint": true, "keeper_note": "只向校准室在场者描述。无人可跳过；事后仍可用留底还原记录。"},
+    {"key": 2, "scene": 4, "game_day": 1, "hour": 17, "minute": 0, "title": "照明外的迟到答话", "clock_checkpoint": true, "keeper_note": "若齐程已安全回来，可确认跳过。未回时先提醒现场风险；有人答话仍不证明失踪。"},
+    {"key": 3, "scene": 4, "game_day": 1, "hour": 17, "minute": 20, "title": "第二张交班纸到了", "keeper_note": "纸上出现新名字。只有现场调查员亲眼看见当事人被带离，才可再登记重大失手。"}
+  ],
+  "keeper_outcomes": [
+    {"key": 1, "scene": 4, "title": "代班观察员确实回到灯下", "keeper_note": "确认当事人姓名及所在，同行者看见他离开暗处。仅听见答话或看到名字不满足。"},
+    {"key": 2, "scene": 2, "title": "当班人签署了更正次序", "keeper_note": "当面核对接收、观察、交班的实际顺序并留下签署；拿到副本不等于更正已经生效。"},
+    {"key": 3, "scene": 5, "title": "原匣与异议一并正式收存", "keeper_note": "实际见证登记员接收实物并注明待核之处。若玩家另辟蹊径，仍须能核对原件实际由谁保存。"},
+    {"key": 4, "scene": 6, "title": "调查员在安全处亲自说明暂缓", "keeper_note": "本人先获知仍有哪些人和事实未核对，再决定暂缓。保留已完成的救援和证据。", "requires_player_declaration": true},
+    {"key": 5, "scene": 4, "title": "目击未获接应的人被带离", "keeper_note": "当事人确被带离且现场调查员实际见证。经过时点、没听见回应、没看见人都不够。"}
+  ],
+  "endings": [
+    {"key": 1, "title": "空格终于没有被补写", "outcome": "resolved", "required_clues": [1, 2], "required_outcomes": [1], "alternative_outcome_routes": [[2], [3]], "epilogue": "值班册上第一次留下一个诚实的空格。没有亲眼看见的事，没有人替别人填。代班人喝一口温茶，自己说出了名字。", "follow_up": "下月某份外地雨量账单的附记里，出现了同样的短编号。"},
+    {"key": 2, "title": "人回来了，字还没改", "outcome": "partial", "required_outcomes": [1], "excluded_outcomes": [2, 3], "epilogue": "灯下的椅背搭着一件湿外套。人已回来，那封尚未更正的电报仍夹在账本里，明天还得核对。"},
+    {"key": 3, "title": "把今夜留在灯外", "outcome": "abandoned", "required_outcomes": [4], "epilogue": "药房的门留一条窄缝。大家把已知和未知分别说清，不拿雨声替仍在外面的人回答。"},
+    {"key": 4, "title": "仍有人等不到接班", "outcome": "failed", "required_timed_events": [3], "required_outcomes": [5], "epilogue": "新的纸送到时，灯外没有立刻回话。大家写了谁确实没回来，也把不知道的事原样留在纸上。"}
+  ]
+}

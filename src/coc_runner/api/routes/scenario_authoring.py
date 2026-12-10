@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import re
 from html import escape
@@ -725,6 +726,8 @@ def render_editor(
         '<h2 id="authored-example-title">从完整样例开始</h2>'
         '<p>《最后一班空车》：1987 年，一座城市即将停掉最后一条电车线路。适合 1–4 名调查员分头查证。</p>'
         '<a class="button-link secondary" href="/app/scenarios/examples/last-empty-car">打开《最后一班空车》主持预览</a>'
+        '<p>《缺席的雨量》：1926 年，山上的天气电报提前写完一场还没下的雨。可以分头查记录和接应，也可一路同行。</p>'
+        '<a class="button-link secondary" href="/app/scenarios/examples/missing-rainfall">打开《缺席的雨量》主持预览</a>'
         '<p class="helper">仅 Keeper。打开后可修改并另存，也可核对队伍后开团；打开不会保存草稿或创建游戏。</p></section>'
         if show_sample else ""
     )
@@ -845,11 +848,17 @@ def read_last_empty_car() -> ScenarioAuthoringDraft:
     return ScenarioAuthoringDraft.model_validate_json(resource.read_bytes())
 
 
-@router.get("/app/scenarios/examples/last-empty-car", response_class=HTMLResponse)
-def preview_last_empty_car(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+def read_missing_rainfall() -> ScenarioAuthoringDraft:
+    resource = files("coc_runner").joinpath("scenarios", "missing-rainfall.json")
+    return ScenarioAuthoringDraft.model_validate_json(resource.read_bytes())
+
+
+def _preview_bundled_example(
+    request: Request, knowledge: KnowledgeService, read_draft: Callable[[], ScenarioAuthoringDraft],
+) -> Response:
     start_request_id = uuid4().hex
     try:
-        draft = read_last_empty_car()
+        draft = read_draft()
         preview = draft.compile(start_request_id)
     except (OSError, ValueError):
         return shell('<section class="surface"><h1>暂时无法打开样例</h1>'
@@ -860,6 +869,16 @@ def preview_last_empty_car(request: Request, knowledge: KnowledgeService = Depen
         _list_playtest_imported_character_options(knowledge), preview=preview,
         notice="已打开可编辑的样例。尚未保存或开团；请先阅读主持手册，再确认实际队伍和时代。",
     ))
+
+
+@router.get("/app/scenarios/examples/last-empty-car", response_class=HTMLResponse)
+def preview_last_empty_car(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    return _preview_bundled_example(request, knowledge, read_last_empty_car)
+
+
+@router.get("/app/scenarios/examples/missing-rainfall", response_class=HTMLResponse)
+def preview_missing_rainfall(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    return _preview_bundled_example(request, knowledge, read_missing_rainfall)
 
 
 @router.post("/app/scenarios/preview", response_class=HTMLResponse)
