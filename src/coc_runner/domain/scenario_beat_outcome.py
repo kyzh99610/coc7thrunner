@@ -35,6 +35,14 @@ def is_authenticated_player_declaration(session: SessionState, action: Authorita
     )
 
 
+def human_declaration_seats(session: SessionState) -> set[str]:
+    return {person.actor_id for person in session.participants if person.kind == ParticipantKind.HUMAN}
+
+
+def covers_all_player_declarations(session: SessionState, actors: tuple[str, ...]) -> bool:
+    return bool(actors) and len(actors) == len(set(actors)) and set(actors) == human_declaration_seats(session)
+
+
 def keeper_outcome_reporter_available(session: SessionState, outcome: KeeperOutcomeSpec) -> bool:
     if session.canonical_state is None or outcome.reporter_npc_id is None:
         return False
@@ -69,16 +77,21 @@ def _keeper_record_confirms_beat(
     )
 
 
-def _confirmed_declaration_actor(session: SessionState, action: AuthoritativeAction) -> str | None:
+def _confirmed_declaration_actors(session: SessionState, action: AuthoritativeAction) -> tuple[str, ...]:
     links = action.structured_action.get("source_player_action_ids")
-    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], str):
-        return None
+    if not isinstance(links, list) or not links or not all(isinstance(link, str) for link in links):
+        return ()
+    required = set(links)
+    if len(required) != len(links):
+        return ()
+    actors: list[str] = []
     for previous in session.authoritative_actions:
         if previous.action_id == action.action_id:
             break
-        if previous.action_id == links[0]:
-            return previous.actor_id if is_authenticated_player_declaration(session, previous) else None
-    return None
+        if previous.action_id in required and is_authenticated_player_declaration(session, previous):
+            required.remove(previous.action_id)
+            actors.append(previous.actor_id)
+    return tuple(actors) if not required else ()
 
 
 def action_confirms_beat(session: SessionState, action: AuthoritativeAction, beat_id: str) -> bool:
@@ -88,10 +101,12 @@ def action_confirms_beat(session: SessionState, action: AuthoritativeAction, bea
     if beat is None:
         return False
     outcome = beat.keeper_outcome
+    if outcome is not None and outcome.requires_all_player_declarations:
+        return covers_all_player_declarations(session, _confirmed_declaration_actors(session, action))
     if outcome is None or not outcome.requires_player_declaration:
         return True
     # Personal endings do not complete global beats; their authority is checked separately.
-    return not outcome.personal_ending_group and _confirmed_declaration_actor(session, action) is not None
+    return not outcome.personal_ending_group and len(_confirmed_declaration_actors(session, action)) == 1
 
 
 @dataclass(frozen=True)
@@ -126,8 +141,9 @@ def investigator_personal_ending_choices(session: SessionState) -> dict[tuple[st
         beat_id = action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
         if not isinstance(beat_id, str) or beat_id not in groups or not _keeper_record_confirms_beat(session, action, beat_id):
             continue
-        actor = _confirmed_declaration_actor(session, action)
-        if actor is not None and action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE and action.visible_to == [actor]:
+        actors = _confirmed_declaration_actors(session, action)
+        if len(actors) == 1 and action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE and action.visible_to == list(actors):
+            actor = actors[0]
             choices.setdefault((actor, groups[beat_id]), PersonalEndingReceipt(beat_id, action.text))
     return choices
 

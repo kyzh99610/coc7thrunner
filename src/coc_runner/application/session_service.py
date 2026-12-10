@@ -871,6 +871,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     is_authenticated_player_declaration,
     investigator_personal_ending_choices,
     action_confirms_beat,
+    covers_all_player_declarations,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
@@ -21708,7 +21709,12 @@ class SessionService:
                     "异地回报只能关联接收地点在场调查员的声明。" if report is not None
                     else "重大结果只能关联指定场景在场调查员的声明。"
                 )
-            if outcome.requires_player_declaration:
+            if outcome.requires_all_player_declarations:
+                actors = tuple(action.actor_id for action in pending_actions if action.action_id in source_ids
+                               and is_authenticated_player_declaration(session, action))
+                if len(actors) != len(source_ids) or not covers_all_player_declarations(session, actors):
+                    raise ValueError("全队共同决定须由每名真人调查员到场亲自提交，并逐人关联一条尚待裁定的声明。不能替缺席者或未同意的人决定。")
+            elif outcome.requires_player_declaration:
                 chosen = [action for action in pending_actions if action.action_id in source_ids]
                 if len(chosen) != 1 or not is_authenticated_player_declaration(session, chosen[0]):
                     raise ValueError("此结果须关联一条在场真人调查员亲自提交、尚待裁定的自由行动声明。")
@@ -29642,6 +29648,8 @@ class SessionService:
 
             conclusion = find_scenario_conclusion(session, request.conclusion_id)
             assessment = assess_scenario_conclusion(session, conclusion)
+            if assessment.missing_required_player_consensus:
+                raise ValueError("此结局尚未取得全队共同声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
             if assessment.eligible:
                 if request.override_confirmed or request.override_reason is not None:
                     raise ValueError(

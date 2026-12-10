@@ -17456,6 +17456,8 @@ def _render_keeper_scenario_resolution_controls(
         readiness_html = (
             '<span class="tag success">条件已满足</span>'
             if assessment.eligible
+            else '<span class="tag warn">缺少全队共同声明</span>'
+            if assessment.missing_required_player_consensus
             else '<span class="tag warn">需要 Keeper override</span>'
         )
         route_ready_html = (
@@ -17470,7 +17472,9 @@ def _render_keeper_scenario_resolution_controls(
         outcome_link = ('<p><a href="#keeper-beat-outcomes">去记录实际剧情结果</a></p>'
                         if assessment.missing_keeper_confirmed_beat_ids or assessment.missing_alternative_outcome_routes else '')
         override_html = ""
-        if not assessment.eligible:
+        if assessment.missing_required_player_consensus:
+            override_html = ('<p class="helper">不能替其他玩家同意此结局。可以继续本案，或按实际情况选择其他结局。</p>')
+        elif not assessment.eligible:
             override_html = f"""
               <label>Keeper override 理由
                 <textarea name="override_reason" rows="3" maxlength="600" required placeholder="说明为何仍在当前证据状态下收束；不会公开给调查员。"></textarea>
@@ -17504,7 +17508,7 @@ def _render_keeper_scenario_resolution_controls(
               {personal_fields}
               {override_html}
               <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> 我确认该结局与公开尾声，并结束本局。</label>
-              <button class="button-button danger" type="submit"{disabled}>确认此结局</button>
+              <button class="button-button danger" type="submit"{disabled or (' disabled' if assessment.missing_required_player_consensus else '')}>确认此结局</button>
               <details class="web-shell-advanced">
                 <summary>Keeper 条件与规则锚点</summary>
                 <ul class="meta-list">

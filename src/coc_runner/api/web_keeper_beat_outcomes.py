@@ -11,6 +11,7 @@ from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     action_confirms_beat,
+    human_declaration_seats,
     investigator_personal_ending_choices,
     is_authenticated_player_declaration,
     keeper_confirmed_beat_ids,
@@ -45,6 +46,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     records: list[str] = []
     npc_names = {npc.npc_id: npc.name for npc in session.scenario.npcs}
     actor_names = {person.actor_id: person.display_name for person in session.participants}
+    human_seats = human_declaration_seats(session)
     report_option_present = False
     for beat in beats:
         title = escape(beat.title)
@@ -73,7 +75,8 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
             reporter_available = keeper_outcome_reporter_available(session, outcome)
             report_option_present |= outcome.reporter_npc_id is not None and not disabled
-            if not present_investigators_at_scene(session, outcome.scene_id):
+            witnesses = set(present_investigators_at_scene(session, outcome.scene_id))
+            if not witnesses:
                 if not disabled and reporter_available:
                     status = "无调查员在场，可核实 NPC 回报"
                 else:
@@ -81,7 +84,14 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
             personal_note = ""
-            if outcome.requires_player_declaration and not disabled:
+            if outcome.requires_all_player_declarations and not disabled:
+                missing = human_seats - (personal_pending[outcome.scene_id] & witnesses)
+                if not human_seats or missing:
+                    status = f"等待所有真人调查员到场并声明（{len(human_seats) - len(missing)}/{len(human_seats)}）"
+                    disabled = " disabled"
+                else:
+                    status = "逐人核对同意后，一起勾选每人的声明"
+            elif outcome.requires_player_declaration and not disabled:
                 group = outcome.personal_ending_group
                 if group:
                     available_actors = {
@@ -103,6 +113,9 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 personal_note = f"<p>个人结局组：{escape(outcome.personal_ending_group)}（不影响全队结局）。"
                 personal_note += f"本分支已确认：{escape(actors)}。</p>" if actors else "</p>"
             pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
+            if outcome.requires_all_player_declarations:
+                pending_note += ("<p>全队共同决定：一人提出不代表全队。请读原声明，确认每名真人玩家选择相同，"
+                                 "再逐人勾选。如果有人要留下，请分别处理个人行动，不确认这个结果。</p>")
             if outcome.requires_player_declaration and not disabled:
                 pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
             if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):

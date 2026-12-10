@@ -257,9 +257,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"查访方案 {number} 请填写完整的人物、场景、技能值与耗时。") from exc
             if kind == "result":
-                if row["requires_player_declaration"] not in {"", "true"}:
-                    raise ValueError(f"重大结果 {number} 的玩家声明选项无效。")
-                row["requires_player_declaration"] = row["requires_player_declaration"] == "true"
+                for flag in ("requires_player_declaration", "requires_all_player_declarations"):
+                    if row[flag] not in {"", "true"}:
+                        raise ValueError(f"重大结果 {number} 的玩家声明选项无效。")
+                    row[flag] = row[flag] == "true"
                 try:
                     row["scene"] = int(row["scene"])
                     row["reporter_npc"] = int(row["reporter_npc"]) if row["reporter_npc"] else None
@@ -342,7 +343,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     sources: list[AuthoredClueSource] = value
                     values[f"clue_{row.key}_{field}"] = "\n".join(f"{source.scene}｜{source.method}" for source in sources)
                     continue
-                if field in {"requires_player_declaration", "known_at_start", "clock_checkpoint"}:
+                if field in {"requires_player_declaration", "requires_all_player_declarations", "known_at_start", "clock_checkpoint"}:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
                 if field in {"alternative_clue_routes", "alternative_outcome_routes"}:
@@ -472,6 +473,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
             f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
             + ('<p>须关联一条在场真人调查员亲自提交的声明。</p>' if outcome.requires_player_declaration else '')
+            + ('<p>全队共同决定：每名真人调查员须亲自声明，由 Keeper 逐人核对同意后一起裁定。'
+               '缺席、未同意或尚未提交都不能当作同意。</p>' if outcome.requires_all_player_declarations else '')
             + (f'<p>个人结局组：{escape(outcome.personal_ending_group)}。每位调查员独立确认，不改变全队结局。</p>'
                if outcome.personal_ending_group else '')
             + (f'<p>可核实的异地回报人：{escape(npc_names[outcome.reporter_npc_id])}</p>'
@@ -583,6 +586,12 @@ def render_editor(
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
                                     '这个结果须由真人玩家亲自声明</label>'
                                     '<p class="helper">用于告别、离队等个人决定。确认时须关联一条在场玩家的待裁定声明；不能用 NPC 回报替代。</p>')
+                elif kind == "result" and item == "requires_all_player_declarations":
+                    checked = " checked" if values.get(name) == "true" else ""
+                    controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
+                                    '这个结果须全队真人玩家一致决定</label>'
+                                    '<p class="helper">例如全队乘船撤离。每名真人调查员都须到场并亲自声明；请逐人核对实际同意。'
+                                    '与单人声明、个人结局或 NPC 回报互斥。缺席不视为同意。</p>')
                 elif kind == "result" and item == "personal_ending_group":
                     controls.append(field(name, "个人结局组（可选）", limit=MAX_PERSONAL_ENDING_GROUP)
                                     + '<p class="helper">例如把「告别」和「同行」都填为「潮边抉择」，并勾选玩家亲自声明。'

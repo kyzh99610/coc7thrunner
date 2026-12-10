@@ -1065,6 +1065,7 @@ class KeeperOutcomeSpec(BaseModel):
     keeper_note: str = Field(min_length=1, max_length=600)
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    requires_all_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     personal_ending_group: str = Field(
         default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda value: not value,
     )
@@ -1076,9 +1077,11 @@ class KeeperOutcomeSpec(BaseModel):
 
     @model_validator(mode="after")
     def player_choice_cannot_be_reported(self) -> "KeeperOutcomeSpec":
+        if self.requires_all_player_declarations and (self.requires_player_declaration or self.personal_ending_group):
+            raise ValueError("全队共同决定不能同时设为单人声明或个人结局。")
         if self.personal_ending_group and not self.requires_player_declaration:
             raise ValueError("个人结局必须由该调查员亲自声明。")
-        if self.requires_player_declaration and self.reporter_npc_id is not None:
+        if (self.requires_player_declaration or self.requires_all_player_declarations) and self.reporter_npc_id is not None:
             raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
         return self
 
