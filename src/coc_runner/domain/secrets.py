@@ -48,8 +48,6 @@ from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
 )
 from coc_runner.domain.scenario_beat_outcome import (
-    KEEPER_CONFIRMED_BEAT_KEY,
-    KEEPER_OUTCOME_REPORT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
     REMOTE_NARRATION_REBASE_KEY,
     PLAYER_DECLARATION_ROLE_PROOF,
@@ -436,7 +434,7 @@ def _sanitize_event_for_investigator(
             if own_sources:
                 payload["source_player_action_ids"] = own_sources
                 payload["source_actor_ids"] = [viewer_id] * len(own_sources)
-    if {KEEPER_CONFIRMED_BEAT_KEY, KEEPER_OUTCOME_REPORT_KEY} & sanitized_event.structured_payload.keys():
+    if any(key in sanitized_event.structured_payload for key in PRIVATE_BEAT_OUTCOME_KEYS):
         for key in (
             *PRIVATE_BEAT_OUTCOME_KEYS,
             "applied_beat_transitions", "applied_effects", "execution_summary",
@@ -487,9 +485,8 @@ def _sanitize_event_for_investigator(
 
 def _sanitize_action_for_investigator(action: AuthoritativeAction) -> AuthoritativeAction:
     has_private_outcome = (
-        KEEPER_CONFIRMED_BEAT_KEY in action.structured_action
-        or NARRATION_NPC_OUTCOME_KEY in action.structured_action
-        or KEEPER_OUTCOME_REPORT_KEY in action.structured_action
+        NARRATION_NPC_OUTCOME_KEY in action.structured_action
+        or any(key in action.structured_action for key in PRIVATE_BEAT_OUTCOME_KEYS)
     )
     is_clue_share_decision = action.structured_action.get("type") in _CLUE_SHARE_DECISIONS
     has_clue_reference = "clue_reference" in action.structured_action

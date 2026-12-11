@@ -869,6 +869,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_CONFIRMED_BEAT_KEY,
     KEEPER_OUTCOME_REPORT_KEY,
     OUTCOME_DEADLINE_RECEIPT_KEY,
+    OUTCOME_EVIDENCE_RECEIPT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
     PLAYER_DECLARATION_ROLE_PROOF,
     REMOTE_NARRATION_REBASE_KEY,
@@ -883,6 +884,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
     keeper_outcome_deadline_blocker,
+    keeper_outcome_evidence_sources,
     requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_pressure import (
@@ -4274,6 +4276,8 @@ class SessionService:
                 raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
             if OUTCOME_DEADLINE_RECEIPT_KEY in request.structured_action:
                 raise ValueError("重大结果的时钟凭据只能在 Keeper 确认时由系统生成。")
+            if OUTCOME_EVIDENCE_RECEIPT_KEY in request.structured_action:
+                raise ValueError("重大结果的证据凭据只能在 Keeper 确认时由系统生成。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -21714,6 +21718,7 @@ class SessionService:
             witnesses = set(present_investigators_at_scene(session, scene_id))
             if not witnesses:
                 raise ValueError("重大结果的指定场景没有在场调查员，不能确认现场结果。")
+            evidence_witnesses = {report.receiver_actor_id} if report is not None else witnesses
             if request.visibility_scope == VisibilityScope.PUBLIC:
                 recipients = {participant.actor_id for participant in session.participants}
             elif request.visibility_scope == VisibilityScope.SHARED_SUBSET:
@@ -21739,6 +21744,7 @@ class SessionService:
                 seats = scene_human_declaration_seats(session, scene_id)
                 if len(actors) != len(source_ids) or not covers_declaration_seats(actors, seats):
                     raise ValueError("现场小组结果须关联每名在场真人调查员亲自提交的一条待裁定声明，不能由他人代签。")
+                evidence_witnesses = seats
                 local_scope = VisibilityScope.INVESTIGATOR_PRIVATE if len(seats) == 1 else VisibilityScope.SHARED_SUBSET
                 if request.visibility_scope != local_scope or recipients != seats:
                     raise ValueError("现场小组结果只发给本次声明的在场真人调查员；如需跨组通报，请另行审阅并发送。")
@@ -21748,10 +21754,12 @@ class SessionService:
             elif outcome.requires_all_player_declarations:
                 if len(actors) != len(source_ids) or not covers_all_player_declarations(session, actors):
                     raise ValueError("全队共同决定须由每名真人调查员到场亲自提交，并逐人关联一条尚待裁定的声明。不能替缺席者或未同意的人决定。")
+                evidence_witnesses = set(actors)
             elif outcome.requires_player_declaration:
                 chosen = [action for action in pending_actions if action.action_id in source_ids]
                 if len(chosen) != 1 or not is_authenticated_player_declaration(session, chosen[0]):
                     raise ValueError("此结果须关联一条在场真人调查员亲自提交、尚待裁定的自由行动声明。")
+                evidence_witnesses = {chosen[0].actor_id}
                 if outcome.personal_ending_group:
                     actor = chosen[0].actor_id
                     if request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or request.recipient_actor_id != actor:
@@ -21762,6 +21770,13 @@ class SessionService:
                         raise ConflictError("该调查员已确认本组个人结局；其他调查员仍可作自己的决定。")
                 # The witnessed choice has exactly one source; it is not a ruling on the rest of the scene.
                 selected_declaration_only = report is None and request.npc_outcome is None
+            if outcome.required_evidence_clue_ids:
+                sources = keeper_outcome_evidence_sources(session, outcome, evidence_witnesses)
+                missing = set(outcome.required_evidence_clue_ids) - sources.keys()
+                if missing:
+                    names = "、".join(clue.title for clue in session.scenario.clues if clue.clue_id in missing)
+                    raise ConflictError(f"本次确认缺少可核实的必要证据：{names}。请先取证或明确传达，再确认实际结果。")
+                details[OUTCOME_EVIDENCE_RECEIPT_KEY] = sources
             # Movement cannot carry an unresolved declaration to a different scene.
             local_actors = set(investigators_at_scene(session, scene_id))
             local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)

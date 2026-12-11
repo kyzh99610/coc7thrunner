@@ -280,11 +280,17 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if not row["alternate_scene"]:
                     row["alternate_scene"] = None
                 row["additional_sources"] = parse_additional_clue_sources(row["additional_sources"], clue_number=number)
-            if kind in {"scene", "ending"}:
+            if kind in {"scene", "ending", "result"}:
                 try:
-                    row["required_clues"] = [int(part.strip()) for part in row["required_clues"].split(",") if part.strip()]
+                    refs = row["required_clues"]
+                    if kind == "result":
+                        refs = refs.replace("，", ",").replace("、", ",")
+                        if len(refs) > 256:
+                            raise ValueError("必要证据编号过长。")
+                    row["required_clues"] = [int(part.strip()) for part in refs.split(",") if part.strip()]
                 except ValueError as exc:
-                    raise ValueError(f"{'场景' if kind == 'scene' else '结局'} {number} 的必要线索请填写数字序号。") from exc
+                    label = {"scene": "场景", "ending": "结局", "result": "重大结果"}[kind]
+                    raise ValueError(f"{label} {number} 的必要线索请填写数字序号。") from exc
             if kind == "scene":
                 row["entry_policy"] = row["entry_policy"] or "keeper"
                 row["alternative_clue_routes"] = parse_number_routes(
@@ -479,10 +485,14 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     if outcomes:
         scene_titles = {scene.scene_id: scene.title for scene in scenario.scenes}
         npc_names = {npc.npc_id: npc.name for npc in scenario.npcs}
+        clue_titles = {clue.clue_id: clue.title for clue in scenario.clues}
         pieces.append('<section class="surface"><h3>重大结果 · 仅 Keeper</h3>' + ''.join(
             f'<article class="list-card"><h4>{escape(beat.title)}</h4>'
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
             f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
+            + (f'<p>必要证据：{escape("、".join(clue_titles[key] for key in outcome.required_evidence_clue_ids))}'
+               '（须由本次现场见证人或异地回报接收者掌握；模糊提示不计。）</p>'
+               if outcome.required_evidence_clue_ids else '')
             + (f'<p>截止时间：须在 {escape(timed_titles[deadline.plan_id])}（本案第 {deadline.game_day} 天 '
                f'{deadline.minute_of_day // 60:02d}:{deadline.minute_of_day % 60:02d}）之前确认；到点即关闭。</p>'
                if (deadline := timed_plans.get(outcome.deadline_timed_plot_id or "")) is not None else '')
@@ -596,6 +606,11 @@ def render_editor(
                                     + '<p class="helper"><a href="#authoring-timed">查看固定事件编号</a>。'
                                     '按本局游戏时钟，到该时刻即不能确认；事件未发布或被跳过也不会延长。'
                                     '若错过这条路，请准备一个不同结果或结局。</p>')
+                elif kind == "result" and item == "required_clues":
+                    controls.append(field(name, "确认前的必要证据（选填核心线索编号）", limit=256)
+                                    + '<p class="helper"><a href="#authoring-clue">查看线索编号</a>。例如 1,2。'
+                                    '每条证据都须已核实，并由这次参与确认的调查员掌握；单人声明或异地回报由本人核对。'
+                                    '另一组只私下知道、Keeper 未揭示，或只有模糊方向时，均不计。</p>')
                 elif kind == "scene" and item == "known_at_start":
                     checked = " checked" if values.get(name) == "true" else ""
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'

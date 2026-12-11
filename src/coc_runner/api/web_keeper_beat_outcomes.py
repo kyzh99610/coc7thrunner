@@ -17,6 +17,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
     keeper_outcome_deadline,
     keeper_outcome_deadline_blocker,
+    keeper_outcome_evidence_sources,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
     scene_human_declaration_seats,
@@ -48,6 +49,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     options = ['<option value="">不确认剧情节点，仅记录叙事</option>']
     records: list[str] = []
     npc_names = {npc.npc_id: npc.name for npc in session.scenario.npcs}
+    clue_titles = {clue.clue_id: clue.title for clue in session.scenario.clues}
     actor_names = {person.actor_id: person.display_name for person in session.participants}
     human_seats = human_declaration_seats(session)
     report_option_present = False
@@ -78,8 +80,9 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
             reporter_available = keeper_outcome_reporter_available(session, outcome)
             deadline_blocker = keeper_outcome_deadline_blocker(session, outcome)
-            report_option_present |= outcome.reporter_npc_id is not None and not disabled and deadline_blocker is None
+            report_selectable = outcome.reporter_npc_id is not None and not disabled and deadline_blocker is None
             witnesses = set(present_investigators_at_scene(session, outcome.scene_id))
+            evidence_groups = (witnesses,)
             if not witnesses:
                 if not disabled and reporter_available:
                     status = "无调查员在场，可核实 NPC 回报"
@@ -90,6 +93,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             personal_note = ""
             if outcome.requires_scene_player_declarations and not disabled:
                 scene_seats = scene_human_declaration_seats(session, outcome.scene_id)
+                evidence_groups = (scene_seats,)
                 missing = scene_seats - personal_pending[outcome.scene_id]
                 if not scene_seats:
                     status = "等待真人调查员到场"
@@ -102,6 +106,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     pending_note_names = "、".join(escape(actor_names[actor]) for actor in sorted(scene_seats))
                     personal_note = f"<p>接收人：{pending_note_names}</p>"
             elif outcome.requires_all_player_declarations and not disabled:
+                evidence_groups = (human_seats,)
                 missing = human_seats - (personal_pending[outcome.scene_id] & witnesses)
                 if not human_seats or missing:
                     status = f"等待所有真人调查员到场并声明（{len(human_seats) - len(missing)}/{len(human_seats)}）"
@@ -110,10 +115,12 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     status = "逐人核对同意后，一起勾选每人的声明"
             elif outcome.requires_player_declaration and not disabled:
                 group = outcome.personal_ending_group
+                candidates = personal_pending[outcome.scene_id]
                 if group:
                     available_actors = {
-                        actor for actor in personal_pending[outcome.scene_id] if (actor, group) not in personal_choices
+                        actor for actor in candidates if (actor, group) not in personal_choices
                     }
+                    candidates = available_actors
                     status = "个人结局：只勾选本人声明、私下发送" if available_actors else "没有待确认个人结局的声明"
                     disabled = "" if available_actors else " disabled"
                 elif not personal_pending[outcome.scene_id]:
@@ -121,9 +128,34 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     disabled = " disabled"
                 else:
                     status = "须关联一条在场玩家声明"
+                evidence_groups = tuple({actor} for actor in candidates)
+            evidence_note = ""
+            if outcome.required_evidence_clue_ids:
+                required = set(outcome.required_evidence_clue_ids)
+                local_ready = bool(witnesses) and any(
+                    required.issubset(keeper_outcome_evidence_sources(session, outcome, group))
+                    for group in evidence_groups
+                )
+                remote_ready = reporter_available and any(
+                    person.actor_id not in witnesses
+                    and (where := investigator_scene(session, person.actor_id).scene_id) != outcome.scene_id
+                    and person.actor_id in present_investigators_at_scene(session, where)
+                    and required.issubset(keeper_outcome_evidence_sources(session, outcome, (person.actor_id,)))
+                    for person in session.participants if person.kind == ParticipantKind.HUMAN
+                )
+                report_selectable = report_selectable and remote_ready
+                if not local_ready and remote_ready and beat.beat_id in available:
+                    status = "现场证据不足，可核实接收者掌握证据的 NPC 回报"
+                    disabled = ""
+                elif not disabled and not local_ready and not remote_ready:
+                    status = "参与确认的调查员尚未掌握全部必要证据"
+                    disabled = " disabled"
+                label = escape("、".join(clue_titles[key] for key in outcome.required_evidence_clue_ids))
+                evidence_note = f"<p>必要证据（仅 Keeper）：{label}。模糊提示或未传达的异地证据不计。</p>"
             if deadline_blocker:
                 status = deadline_blocker
                 disabled = " disabled"
+            report_option_present |= report_selectable
             deadline = keeper_outcome_deadline(session, outcome)
             deadline_note = (
                 f"<p>有效窗口：第 {deadline.game_day} 天 {deadline.minute_of_day // 60:02d}:"
@@ -159,7 +191,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 if outcome.reporter_npc_id is not None else ""
             )
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
-                           f"{deadline_note}{pending_note}{personal_note}{reporter_note}"
+                           f"{deadline_note}{evidence_note}{pending_note}{personal_note}{reporter_note}"
                            f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'

@@ -35,7 +35,7 @@ ROW_FIELDS = {
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note", "clock_checkpoint", "individual_narration"),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes"),
-    "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "requires_player_declaration",
+    "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
     "track": ("title", "maximum", "initial", "keeper_note"),

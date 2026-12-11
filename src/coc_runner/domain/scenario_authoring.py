@@ -172,6 +172,9 @@ class AuthoredKeeperOutcome(AuthoringFields):
     deadline_timed_event: int | None = Field(
         default=None, ge=1, le=ROW_LIMITS["timed"], strict=True, exclude_if=lambda value: value is None,
     )
+    required_clues: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["clue"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["clue"], exclude_if=lambda value: not value,
+    )
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_all_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_scene_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
@@ -370,6 +373,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"重大结果 {outcome.key} 的回报人指向了未填写的 NPC。")
             if outcome.deadline_timed_event is not None and outcome.deadline_timed_event not in timed_events:
                 raise ValueError(f"重大结果 {outcome.key} 的截止时间指向了未填写的固定事件。")
+            if len(set(outcome.required_clues)) != len(outcome.required_clues) or set(outcome.required_clues) - core_clues:
+                raise ValueError(f"重大结果 {outcome.key} 的必要证据须引用已填写且不重复的核心线索。")
         for ending in self.endings:
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
@@ -460,6 +465,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
                 deadline_timed_plot_id=(f"{prefix}.timed.{outcome.deadline_timed_event}"
                                         if outcome.deadline_timed_event is not None else None),
+                required_evidence_clue_ids=[clue_id(key) for key in outcome.required_clues],
                 requires_player_declaration=outcome.requires_player_declaration,
                 requires_all_player_declarations=outcome.requires_all_player_declarations,
                 requires_scene_player_declarations=outcome.requires_scene_player_declarations,

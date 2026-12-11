@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from coc_runner.domain.combat import NpcCombatStatus
@@ -9,6 +9,7 @@ from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
     AuthoritativeActionSource,
+    ClueProgressState,
     KeeperOutcomeSpec,
     ParticipantKind,
     ScenarioBeat,
@@ -26,9 +27,56 @@ KEEPER_OUTCOME_REPORT_KEY = "keeper_outcome_report"
 PLAYER_DECLARATION_ROLE_PROOF = "authenticated_player_declaration"
 REMOTE_NARRATION_REBASE_KEY = "remote_narration_rebase"
 OUTCOME_DEADLINE_RECEIPT_KEY = "keeper_outcome_deadline_receipt"
+OUTCOME_EVIDENCE_RECEIPT_KEY = "keeper_outcome_evidence_receipt"
 PRIVATE_BEAT_OUTCOME_KEYS = (
     KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_OUTCOME_REPORT_KEY, OUTCOME_DEADLINE_RECEIPT_KEY,
+    OUTCOME_EVIDENCE_RECEIPT_KEY,
 )
+
+
+def keeper_outcome_evidence_sources(
+    session: SessionState, outcome: KeeperOutcomeSpec, witness_ids: Iterable[str],
+) -> dict[str, str]:
+    """Use full clues already known to the witnesses, never raw Keeper preparation."""
+    if not outcome.required_evidence_clue_ids:
+        return {}
+    witnesses = sorted(set(witness_ids))
+    required = set(outcome.required_evidence_clue_ids)
+    sources: dict[str, str] = {}
+    for clue in session.scenario.clues:
+        if clue.clue_id not in required or clue.status not in {
+            ClueProgressState.DISCOVERED, ClueProgressState.SHARED_WITH_PARTY, ClueProgressState.PRIVATE_TO_ACTOR,
+        }:
+            continue
+        viewers = set(clue.visible_to)
+        for actor_id in witnesses:
+            if clue.visibility_scope == VisibilityScope.PUBLIC or (
+                clue.visibility_scope in {VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET}
+                and actor_id in viewers
+            ):
+                sources[clue.clue_id] = actor_id
+                break
+    return sources
+
+
+def _has_evidence_receipt(session: SessionState, action: AuthoritativeAction, outcome: KeeperOutcomeSpec) -> bool:
+    if not outcome.required_evidence_clue_ids:
+        return True
+    # Later sharing, travel, or withdrawal of a clue doesn't change what the witnesses knew at the time.
+    record = action.structured_action.get(OUTCOME_EVIDENCE_RECEIPT_KEY)
+    if (not isinstance(record, dict) or set(record) != set(outcome.required_evidence_clue_ids)
+            or not all(isinstance(actor, str) for actor in record.values())):
+        return False
+    if outcome.requires_player_declaration:
+        witnesses = set(_confirmed_declaration_actors(session, action))
+    elif outcome.requires_scene_player_declarations:
+        witnesses = set(action.visible_to)
+    elif isinstance(report := action.structured_action.get(KEEPER_OUTCOME_REPORT_KEY), dict):
+        receiver = report.get("receiver_actor_id")
+        witnesses = {receiver} if isinstance(receiver, str) else set()
+    else:
+        witnesses = {person.actor_id for person in session.participants}
+    return witnesses.issuperset(record.values())
 
 
 def keeper_outcome_deadline(session: SessionState, outcome: KeeperOutcomeSpec) -> TimedPlotEntry | None:
@@ -120,6 +168,7 @@ def _keeper_record_confirms_beat(
         and action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY) == beat_id
         and action.structured_action.get(BEAT_OUTCOME_CONFIRMED_KEY) is True
         and all(_has_valid_deadline_receipt(session, action, beat.keeper_outcome)
+                and _has_evidence_receipt(session, action, beat.keeper_outcome)
                 for beat in session.scenario.beats if beat.beat_id == beat_id and beat.keeper_outcome is not None)
     )
 
