@@ -13,6 +13,9 @@ from coc_runner.application.environmental_damage import record_environmental_dam
 from coc_runner.domain.environmental_damage import KeeperEnvironmentalDamageRequest
 from coc_runner.application.keeper_objective_registration import register_keeper_objective
 from coc_runner.domain.models import KeeperObjectiveCreateRequest
+from coc_runner.application.setup_seat_card import (
+    SetupSeatCardRequest, is_reviewed_investigator_card, setup_card_fingerprint, untouched_setup_seats,
+)
 from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
 
 from coc_runner.domain.weapon_transfer import (
@@ -23836,6 +23839,54 @@ class SessionService:
             authoritative_event=authoritative_event,
             authoritative_action=authoritative_action,
         )
+
+    def assign_reviewed_setup_card(self, session_id: str, request: SetupSeatCardRequest) -> None:
+        language = LanguagePreference.ZH_CN
+        session = self.repository.get(session_id)
+        if session is None:
+            raise LookupError("找不到此团。")
+        self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        if not request.assignment_confirmed:
+            raise ValueError("请确认这张定稿卡的时代、装备和归属，再换入原席位。")
+        seat = next((seat for seat in untouched_setup_seats(session) if seat.actor_id == request.actor_id), None)
+        if seat is None:
+            raise ValueError("此席位不是尚未开团、可替换的临时快速卡；已定稿、续案和已有记录的席位不能从这里替换。")
+        if any(person.imported_character_source_id == request.source_id for person in session.participants):
+            raise ValueError("这张人物卡已经分配给本团的其他席位。")
+        source = self._load_character_import_source(request.source_id, language=language)
+        if not is_reviewed_investigator_card(source):
+            raise ValueError("只能使用已由 Keeper 定稿的调查员卡；未审卡和 Keeper 自有 NPC 不可分配。")
+        if setup_card_fingerprint(source) != request.source_fingerprint:
+            raise ConflictError("人物卡内容已更新，未换卡。请重新核对后再确认。")
+
+        current_time = datetime.now(timezone.utc)
+        current = session.character_states[seat.actor_id]
+        expected = self._build_initial_character_states([seat], current_time=current.last_updated_at)[seat.actor_id]
+        if session.campaign_settings is not None:
+            expected.financial_state = self._build_initial_financial_state(
+                seat, current_time=current.last_updated_at, era=session.campaign_settings.financial_reference,
+            )
+        if current.model_dump(exclude={"financial_state": {"last_updated_at"}}) != expected.model_dump(
+            exclude={"financial_state": {"last_updated_at"}},
+        ):
+            raise ValueError("席位的开局数值或记录已经变更，未覆盖现有内容。")
+        session.character_states[seat.actor_id] = expected
+        self._apply_character_sheet_extraction_to_session(
+            session, actor_id=seat.actor_id, source=source,
+            sync_policy=CharacterImportSyncPolicy.INITIALIZE_IF_MISSING, force_apply_manual_review=False,
+            current_time=current_time, language=language,
+        )
+        seat.provisional_setup_card = False
+        self._initialize_campaign_finances(session, current_time=current_time, actor_ids={seat.actor_id})
+        session.state_version += 1
+        session.updated_at = current_time
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+            subject_id=seat.actor_id, current_time=current_time,
+            details={"control_type": "reviewed_setup_card", "source_id": source.source_id},
+        )
+        self._save_session(session, expected_version=request.expected_state_version,
+                           reason="reviewed_setup_card_assigned", language=language)
 
     def apply_character_import(
         self,

@@ -295,6 +295,7 @@ from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_fo
 from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
 from coc_runner.api.web_setup_scenario_picker import render_setup_scenario_picker
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
+from coc_runner.api.routes.setup_seat_card import router as setup_seat_card_router
 from coc_runner.api.web_app_layout import (
     build_bounded_sequence_keeper_review_fixture,
     build_original_scenario_scaffold_contract,
@@ -710,6 +711,7 @@ from coc_runner.runtime_paths import bundled_resource_root, runtime_project_root
 
 router = APIRouter(prefix="/app", tags=["web-app"])
 router.include_router(character_sheet_review_router)
+router.include_router(setup_seat_card_router)
 
 DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "unopposed-attack-returned": "已返回主持台。请核对最新战斗记录与伤势；刷新不会再次执行攻击。",
@@ -17681,6 +17683,8 @@ def _render_keeper_follow_up_session_controls(
 
 def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     operator_id = _keeper_operator_id(snapshot)
+    card_link = (f'<p><a href="/app/sessions/{escape(quote(session_id, safe=""), quote=True)}/keeper/setup-cards">'
+                 '开团前换入正式人物卡</a></p>' if snapshot.get("status") == SessionStatus.PLANNED.value else '')
     clock_plan_notice = render_clock_plan_completion_notice(snapshot)
     structured_resolution_required = bool(
         ((snapshot.get("scenario") or {}).get("conclusions") or [])
@@ -17714,6 +17718,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
               else ''
           }
           {clock_plan_notice if not structured_resolution_required else ''}
+          {card_link}
           <div class="inline-form-grid">
             {target_forms or '<p class="empty">当前状态没有可继续的生命周期切换。</p>'}
           </div>

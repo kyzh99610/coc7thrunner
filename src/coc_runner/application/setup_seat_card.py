@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from coc_runner.domain.models import EventType, ParticipantKind, SessionParticipant, SessionState, SessionStatus
+from knowledge.schemas import KnowledgeSourceFormat, KnowledgeSourceKind, KnowledgeSourceState
+
+
+class SetupSeatCardRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    actor_id: str = Field(min_length=1, max_length=80)
+    source_id: str = Field(min_length=1, max_length=160)
+    source_fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
+    expected_state_version: int = Field(ge=1)
+    assignment_confirmed: bool = Field(default=False, strict=True)
+
+
+def is_reviewed_investigator_card(source: KnowledgeSourceState) -> bool:
+    metadata = source.source_metadata
+    extraction = source.character_sheet_extraction
+    if not (
+        source.source_kind == KnowledgeSourceKind.CHARACTER_SHEET
+        and metadata.get('card_category') != 'owned_npc'
+        and extraction is not None
+        and source.character_sheet_review is not None
+        and not source.character_sheet_review.manual_review_required
+    ):
+        return False
+    if source.source_format == KnowledgeSourceFormat.JSON:
+        fingerprint = metadata.get('creation_fingerprint')
+        return (metadata.get('creation_status') == 'keeper_confirmed'
+                and metadata.get('creation_origin') == 'manual_web_builder'
+                and bool(fingerprint) and fingerprint == extraction.source_metadata.get('creation_fingerprint'))
+    return (source.source_format == KnowledgeSourceFormat.XLSX and metadata.get('creation_status') == 'keeper_reviewed'
+            and bool(source.character_sheet_revisions) and source.character_sheet_revisions[-1].approved_extraction == extraction)
+
+
+def setup_card_fingerprint(source: KnowledgeSourceState) -> str:
+    payload = json.dumps(source.model_dump(mode='json'), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+
+def untouched_setup_seats(session: SessionState) -> tuple[SessionParticipant, ...]:
+    if (
+        session.status != SessionStatus.PLANNED or session.continuity is not None
+        or session.authoritative_actions or session.draft_actions or session.reviewed_actions
+        or session.rollback_invalidation_history or len(session.timeline) != 1
+        or session.timeline[0].event_type != EventType.SESSION_STARTED
+        or session.investigator_notebooks or session.investigator_track_values
+    ):
+        return ()
+    eligible = []
+    for seat in session.participants:
+        if (
+            seat.kind != ParticipantKind.HUMAN or seat.imported_character_source_id is not None
+            or not seat.provisional_setup_card
+            or seat.starting_inventory or seat.character.weapons or seat.character.melee_weapons
+            or seat.suggestion_hooks or any(seat.secrets.model_dump().values())
+        ):
+            continue
+        current = session.character_states.get(seat.actor_id)
+        if current is None or current.import_source_id is not None:
+            continue
+        eligible.append(seat)
+    return tuple(eligible)

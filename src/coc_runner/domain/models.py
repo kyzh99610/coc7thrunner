@@ -4193,6 +4193,7 @@ class SessionParticipant(BaseModel):
     kind: ParticipantKind
     character: Character
     imported_character_source_id: str | None = None
+    provisional_setup_card: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     character_import_sync_policy: CharacterImportSyncPolicy = (
         CharacterImportSyncPolicy.INITIALIZE_IF_MISSING
     )

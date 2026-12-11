@@ -603,6 +603,8 @@ def _build_playtest_setup_request(
         }
         if source_id:
             participant["imported_character_source_id"] = source_id
+        elif not inventory and not include_weapons:
+            participant["provisional_setup_card"] = True
         if inventory:
             participant["starting_inventory"] = inventory
             participant["starting_inventory_confirmed"] = (
