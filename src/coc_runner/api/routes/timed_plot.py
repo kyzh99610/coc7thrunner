@@ -52,7 +52,9 @@ async def resolve_plot_form(session_id: str, plan_id: str, request: Request,
                             service: SessionService = Depends(get_session_service)) -> Response:
     values: dict[str, str] = {}
     try:
-        values = await _read_form(request, allowed=frozenset({"operator_id", "expected_state_version", "decision", "text", "confirmed"}))
+        values = await _read_form(request, allowed=frozenset({
+            "operator_id", "expected_state_version", "decision", "text", "confirmed", "recipient_actor_id",
+        }))
         payload = KeeperTimedPlotRequest.model_validate({
             **values, "expected_state_version": int(values.get("expected_state_version", "0")),
             "confirmed": values.get("confirmed") == "true",

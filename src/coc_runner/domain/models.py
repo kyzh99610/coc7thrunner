@@ -121,7 +121,10 @@ from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, Pendin
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
 )
-from coc_runner.domain.timed_plot import MAX_TIMED_PLOT_ENTRIES, TimedPlotEntry, TimedPlotPlan, validate_timed_plot_plans
+from coc_runner.domain.timed_plot import (
+    MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
+    validate_timed_plot_plans,
+)
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
 )
@@ -3836,6 +3839,7 @@ class ScenarioScaffold(BaseModel):
             if clock_beat.beat_id in personal_ending_ids:
                 raise ValueError("不能用个人结局结束全桌倒计时。")
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
+        personal_plot_ids = {plan.plan_id for plan in self.timed_plot if plan.individual_narration}
         authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
         for conclusion in self.conclusions:
             referenced_outcomes = set(conclusion.required_completed_beat_ids) | set(conclusion.excluded_keeper_outcome_ids)
@@ -3859,6 +3863,8 @@ class ScenarioScaffold(BaseModel):
                         f"scenario conclusion {conclusion.conclusion_id} references unknown clue {clue_id}"
                     )
             for plan_id in conclusion.required_narrated_timed_plot_ids:
+                if plan_id in personal_plot_ids:
+                    raise ValueError("全队结局不能以个人固定事件为条件。")
                 if plan_id not in timed_plot_ids:
                     raise ValueError(
                         f"scenario conclusion {conclusion.conclusion_id} references unknown timed plot event {plan_id}"
@@ -4460,6 +4466,21 @@ class SessionState(BaseModel):
         if len({record.plan_id for record in records}) != len(records):
             raise ValueError("同一模组固定事件不能重复载入。")
         return records
+
+    @model_validator(mode="after")
+    def validate_personal_timed_plot_receipts(self) -> Self:
+        receipts = [(actor, event_id) for entry in self.timed_plot for actor, event_id in entry.personal_receipts.items()]
+        if not any(entry.individual_narration for entry in self.timed_plot):
+            return self
+        events = {event.event_id: event for event in self.timeline
+                  if event.event_type == EventType.MANUAL_ACTION and event.actor_type == ActorType.KEEPER
+                  and event.is_authoritative and event.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE
+                  and event.structured_payload.get("type") == TIMED_PLOT_PRIVATE_NARRATION}
+        if len(events) != len(receipts) or len({event_id for _, event_id in receipts}) != len(receipts) or any(
+            event_id not in events or events[event_id].visible_to != [actor] for actor, event_id in receipts
+        ):
+            raise ValueError("个人固定事件缺少与接收者一致的私密叙事回执。")
+        return self
 
     @field_validator("npc_investigations")
     @classmethod
@@ -8432,6 +8453,7 @@ class KeeperTimedPlotRequest(KeeperLiveControlRequest):
     decision: Literal["narrate", "skip"]
     text: str = Field(min_length=1, max_length=1200)
     confirmed: bool = Field(strict=True)
+    recipient_actor_id: RecipientId | None = None
 
 
 class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):

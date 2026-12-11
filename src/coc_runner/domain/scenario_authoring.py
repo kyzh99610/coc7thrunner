@@ -215,12 +215,13 @@ class AuthoredTimedPlot(AuthoringFields):
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     def compile(self, prefix: str) -> TimedPlotPlan:
         return TimedPlotPlan(
             plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
-            clock_checkpoint=self.clock_checkpoint,
+            clock_checkpoint=self.clock_checkpoint, individual_narration=self.individual_narration,
         )
 
 
@@ -348,6 +349,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"核心线索 {clue.key} 的取证路径被自身或间接进入条件锁住。"
                                  "请让所有取证地点在尚未取得这条线索时也能抵达。")
         timed_events = {plan.key for plan in self.timed_plot}
+        personal_events = {plan.key for plan in self.timed_plot if plan.individual_narration}
         outcomes = {outcome.key for outcome in self.keeper_outcomes}
         personal_endings = {outcome.key for outcome in self.keeper_outcomes if outcome.personal_ending_group}
         npc_keys = {npc.key for npc in self.npcs}
@@ -364,6 +366,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
             required_events = set(ending.required_timed_events)
             if len(required_events) != len(ending.required_timed_events) or not required_events <= timed_events:
                 raise ValueError(f"结局 {ending.key} 的必要固定事件序号无效或重复。")
+            if required_events & personal_events:
+                raise ValueError("全队结局不能以个人固定事件为条件。")
             required_outcomes = set(ending.required_outcomes)
             if len(required_outcomes) != len(ending.required_outcomes) or not required_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的必要重大结果序号无效或重复。")

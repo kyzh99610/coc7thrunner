@@ -58,7 +58,7 @@ def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
     }
     confirmed = {
         (entry.plan_id, entry.resolution_event_id) for entry in session.timed_plot
-        if entry.status == "narrated" and entry.resolution_event_id in narrations
+        if not entry.individual_narration and entry.status == "narrated" and entry.resolution_event_id in narrations
     }
     return {
         plan_id for audit in session.audit_log

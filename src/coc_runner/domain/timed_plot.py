@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 MAX_TIMED_PLOT_ENTRIES = 128
 TIMED_PLOT_RESOLUTION = "keeper_timed_plot_resolution"
 TIMED_PLOT_NARRATION = "keeper_timed_plot_narration"
+TIMED_PLOT_PRIVATE_NARRATION = "keeper_timed_plot_private_narration"
+
+RecipientId = Annotated[str, Field(min_length=1, max_length=80)]
+ReceiptId = Annotated[str, Field(min_length=1, max_length=160)]
 
 
 class TimedPlotPlan(BaseModel):
@@ -27,6 +31,7 @@ class TimedPlotPlan(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
 
 def validate_timed_plot_plans(plans: list[TimedPlotPlan], *, scene_ids: set[str]) -> None:
@@ -42,11 +47,19 @@ class TimedPlotEntry(TimedPlotPlan):
     game_day: int = Field(ge=1, strict=True)
     status: Literal["pending", "narrated", "skipped"] = "pending"
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+    personal_receipts: dict[RecipientId, ReceiptId] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value,
+    )
 
     @model_validator(mode="after")
     def consistent_receipt(self) -> Self:
         if (self.status == "pending") != (self.resolution_event_id is None):
             raise ValueError("固定事件的处理状态与回执不一致。")
+        receipts = set(self.personal_receipts.values())
+        if (len(receipts) != len(self.personal_receipts) or (receipts and not self.individual_narration)
+                or (self.individual_narration and self.status == "narrated" and self.resolution_event_id not in receipts)
+                or (self.status == "skipped" and self.resolution_event_id in receipts)):
+            raise ValueError("个人固定事件的处理状态与接收回执不一致。")
         return self
 
 

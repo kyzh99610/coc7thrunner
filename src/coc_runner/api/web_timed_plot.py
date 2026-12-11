@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import game_calendar_date
-from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
@@ -34,21 +34,24 @@ def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_ke
     prefix = f"timed_{number}_"
     selected = values.get(prefix + "scene", "")
     scenes = {str(key): f"场景 {key} · {values.get(f'scene_{key}_title') or '待填写'}" for key in scene_keys}
-    choices = {"": "请选择接收范围", **scenes, "table": "全桌消息（不限地点）"}
+    choices = {"": "请选择地点范围", **scenes, "table": "不限地点"}
     options = "".join(f'<option value="{key}" {"selected" if key == selected else ""}>{escape(label)}</option>'
                       for key, label in choices.items())
     title = escape(values.get(prefix + "title", ""), quote=True)
     note = escape(values.get(prefix + "keeper_note", ""))
     checked = " checked" if values.get(prefix + "clock_checkpoint") == "true" else ""
+    individual = " checked" if values.get(prefix + "individual_narration") == "true" else ""
     numbers = "".join(
         f'<label>{label}<input type="number" name="{prefix}{key}" min="{minimum}" max="{maximum}" '
         f'value="{escape(values.get(prefix + key, str(minimum)), quote=True)}" /></label>'
         for key, label, minimum, maximum in (("game_day", "本案第几日", 1, 9999), ("hour", "小时", 0, 23), ("minute", "分钟", 0, 59))
     )
     return (f'<label>仅 Keeper：事件标题<input name="{prefix}title" maxlength="120" value="{title}" /></label>'
-            f'<label>叙事范围<select name="{prefix}scene">{options}</select></label>{numbers}'
+            f'<label>叙事地点<select name="{prefix}scene">{options}</select></label>{numbers}'
             f'<label class="checkbox-row"><input type="checkbox" name="{prefix}clock_checkpoint" value="true"{checked} />'
             '到点必须停：处理事件前不能继续推进时钟（不会自动发布）</label>'
+            f'<label class="checkbox-row"><input type="checkbox" name="{prefix}individual_narration" value="true"{individual} />'
+            '逐人私下发布：每次只发给一名在场真人。选定地点时，接收者也须在该处。</label>'
             f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
             f'maxlength="600" rows="3">{note}</textarea></label>')
 
@@ -71,6 +74,9 @@ def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeStat
 
 
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
+    if plan.individual_narration:
+        location = scenes.get(plan.scene_id, "指定场景") if plan.scene_id else "不限地点"
+        return f"{location} · 逐人私下发布，每名真人只收一次"
     return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
 
 
@@ -242,7 +248,8 @@ def render_keeper_timed_plot(
     scenes = {scene["scene_id"]: scene["title"] for scene in scenario.get("scenes", [])}
     controls_allowed = snapshot.get("status") in {"active", "paused"}
     session = SessionState.model_validate(snapshot) if controls_allowed and any(
-        entry.scene_id is not None and timed_plot_is_due(clock, entry) for entry in entries
+        (entry.scene_id is not None or entry.individual_narration) and timed_plot_is_due(clock, entry)
+        for entry in entries
     ) else None
     names = {participant["actor_id"]: participant["display_name"] for participant in snapshot.get("participants", [])}
     required_by: dict[str, list[str]] = {}
@@ -255,6 +262,8 @@ def render_keeper_timed_plot(
     for entry in sorted(entries, key=lambda row: (row.game_day, row.minute_of_day, row.plan_id)):
         due = timed_plot_is_due(clock, entry)
         label = {"narrated": "已发布", "skipped": "已跳过", "pending": "已到点" if due else "未到点"}[entry.status]
+        if entry.status == "skipped" and entry.personal_receipts:
+            label = "已关闭其余发布"
         current = values.get("plan_id") == entry.plan_id
         action = f'/app/sessions/{quote(session_id, safe="")}/keeper/timed-plot/{quote(entry.plan_id, safe="")}'
         hidden = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
@@ -265,7 +274,15 @@ def render_keeper_timed_plot(
         ending_notice = (f'<p>以下结局要求发布此事件：{escape("、".join(endings))}。'
                          '跳过不会满足这些结局的条件。</p>' if endings else '')
         witnesses: list[str] | None = None
-        if session is not None and entry.scene_id is not None and due:
+        if entry.individual_narration:
+            if entry.personal_receipts:
+                sent = "、".join(names.get(actor, actor) for actor in entry.personal_receipts)
+                audience_html = f'<p>已私下发布给：{escape(sent)}。</p>'
+            if session is not None and due:
+                witnesses = personal_timed_plot_recipients(session, entry)
+                if not witnesses:
+                    audience_html += '<p>当前没有尚未接收的在场真人。可等待归队，或关闭其余发布。</p>'
+        elif session is not None and entry.scene_id is not None and due:
             witnesses = present_investigators_at_scene(session, entry.scene_id)
             audience_html = ('<p>当前接收者：' + escape("、".join(names.get(actor, actor) for actor in witnesses)) + '</p>'
                              if witnesses else '<p>当前无人可接收现场叙事。请暂留待处理，或确认跳过。</p>')
@@ -278,8 +295,25 @@ def render_keeper_timed_plot(
                     continue
                 draft = values.get("text", "") if current and values.get("decision") == decision else ""
                 disabled = ' disabled' if decision == "narrate" and witnesses == [] else ''
+                recipient_field = ""
+                if entry.individual_narration and decision == "narrate":
+                    options = "".join(
+                        f'<option value="{escape(actor, quote=True)}">{escape(names.get(actor, actor))}</option>'
+                        for actor in witnesses or []
+                    )
+                    recipient_field = ('<label>仅发送给<select name="recipient_actor_id" required>'
+                                       f'<option value="">请选择一名调查员</option>{options}</select></label>')
+                    heading, confirmation, button = (
+                        "这名调查员可见的叙事", "我已核对这名接收者，确认只向该调查员发布", "私下发布给这名调查员",
+                    )
+                if entry.personal_receipts and decision == "skip":
+                    heading, confirmation, button = (
+                        "仅 Keeper：不再发布给其余调查员的理由",
+                        "我确认关闭余下发布，保留已送达的私密叙事", "关闭其余发布",
+                    )
                 forms.append(f'<form method="post" action="{action}" class="form-stack">{hidden}'
                              f'<input type="hidden" name="decision" value="{decision}" />'
+                             f'{recipient_field}'
                              f'<label>{heading}<textarea name="text" maxlength="1200" rows="3" required>{escape(draft)}</textarea></label>'
                              f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />{confirmation}</label>'
                              f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')

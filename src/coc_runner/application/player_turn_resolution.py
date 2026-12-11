@@ -250,6 +250,9 @@ def build_player_turn_token(session: SessionState) -> str:
         + rebasable_combined_skill_check_action_count(session.authoritative_actions)
         + rebasable_opposed_check_action_count(session.authoritative_actions)
     )
+    # Individual timed messages add validated private receipts, but do not
+    # change turn eligibility, rules, positions, or any character state.
+    normalized_state_version -= sum(len(entry.personal_receipts) for entry in session.timed_plot)
     payload = {
         "session_id": session.session_id,
         "normalized_state_version": normalized_state_version,

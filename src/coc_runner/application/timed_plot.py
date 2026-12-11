@@ -5,13 +5,14 @@ from typing import TYPE_CHECKING
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import (
-    ActorType, AuditActionType, EventType, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse,
+    ActorType, AuditActionType, EventType, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse, ParticipantKind,
     KeeperWorldTimeAdvanceRequest, KeeperWorldTimeResponse, SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.timed_plot import (
-    TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry, next_timed_plot_stop, timed_plot_is_due,
+    TIMED_PLOT_NARRATION, TIMED_PLOT_PRIVATE_NARRATION, TIMED_PLOT_RESOLUTION, TimedPlotEntry,
+    next_timed_plot_stop, timed_plot_is_due,
 )
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import RecordedWorldTime
@@ -76,6 +77,10 @@ def resolve_timed_plot(
         raise ValueError("这条固定事件已处理，不能重复记录。")
 
     narrated = request.decision == "narrate"
+    personal = narrated and entry.individual_narration
+    recipient = request.recipient_actor_id
+    if recipient is not None and not personal:
+        raise ValueError("只有个人事件的发布可以填写单独接收者。")
     visible_to: list[str] = []
     scope = VisibilityScope.KP_ONLY
     recorded_time = None
@@ -86,22 +91,37 @@ def resolve_timed_plot(
         recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
                                           calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
         scope = VisibilityScope.PUBLIC
-        if entry.scene_id is not None:
+        if personal:
+            if recipient is None or recipient not in personal_timed_plot_recipients(session, entry):
+                raise ValueError("请选择尚未收到这条事件且在场的一名真人调查员。")
+            visible_to = [recipient]
+            scope = VisibilityScope.INVESTIGATOR_PRIVATE
+        elif entry.scene_id is not None:
             visible_to = present_investigators_at_scene(session, entry.scene_id)
             if not visible_to:
                 raise ValueError("此场景没有在场调查员，不能发布现场叙事。可保留待处理，或明确跳过。")
             scope = VisibilityScope.SHARED_SUBSET
 
     now = datetime.now(timezone.utc)
+    payload_type = (
+        TIMED_PLOT_PRIVATE_NARRATION if personal else TIMED_PLOT_NARRATION if narrated else "keeper_timed_plot_skip"
+    )
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=scope, visible_to=visible_to,
         text=request.text if narrated else f"已跳过固定事件「{entry.title}」：{request.text}",
-        structured_payload={"type": TIMED_PLOT_NARRATION if narrated else "keeper_timed_plot_skip"},
+        structured_payload={"type": payload_type},
         is_authoritative=True, language_preference=language, created_at=now, recorded_world_time=recorded_time,
     )
+    receipts = dict(entry.personal_receipts)
+    status = "narrated" if narrated else "skipped"
+    if personal:
+        receipts[visible_to[0]] = event.event_id
+        if any(person.kind == ParticipantKind.HUMAN and person.actor_id not in receipts for person in session.participants):
+            status = "pending"
     resolved = TimedPlotEntry.model_validate({
-        **entry.model_dump(), "status": "narrated" if narrated else "skipped", "resolution_event_id": event.event_id,
+        **entry.model_dump(), "status": status, "resolution_event_id": event.event_id if status != "pending" else None,
+        "personal_receipts": receipts,
     })
     session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
     session.timeline.append(event)

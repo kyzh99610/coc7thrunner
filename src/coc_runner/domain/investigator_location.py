@@ -11,9 +11,11 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.models import (
-    AuthoritativeAction, ParticipantAttendanceStatus, SceneState, SessionState, SessionStatus, VisibilityScope,
+    AuthoritativeAction, ParticipantAttendanceStatus, ParticipantKind, SceneState, SessionState, SessionStatus,
+    VisibilityScope,
 )
 from coc_runner.domain.scene_knowledge import has_manual_entry_permission
+from coc_runner.domain.timed_plot import TimedPlotEntry
 
 
 def investigator_scene(session: SessionState, actor_id: str) -> SceneState:
@@ -34,6 +36,18 @@ def present_investigators_at_scene(session: SessionState, scene_id: str) -> list
     return [actor for actor in investigators_at_scene(session, scene_id)
             if actor not in session.participant_attendance
             or session.participant_attendance[actor].status == ParticipantAttendanceStatus.PRESENT]
+
+
+def personal_timed_plot_recipients(session: SessionState, entry: TimedPlotEntry) -> list[str]:
+    witnesses = set(present_investigators_at_scene(session, entry.scene_id)) if entry.scene_id is not None else None
+    return [
+        actor for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+        and (actor := participant.actor_id) not in entry.personal_receipts
+        and (actor not in session.participant_attendance
+             or session.participant_attendance[actor].status == ParticipantAttendanceStatus.PRESENT)
+        and (witnesses is None or actor in witnesses)
+    ]
 
 
 class SceneEventAudience(TypedDict):
