@@ -17,6 +17,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
+    scene_human_declaration_seats,
 )
 from coc_runner.domain.scenario_pressure import scenario_pressure
 
@@ -84,7 +85,20 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
             personal_note = ""
-            if outcome.requires_all_player_declarations and not disabled:
+            if outcome.requires_scene_player_declarations and not disabled:
+                scene_seats = scene_human_declaration_seats(session, outcome.scene_id)
+                missing = scene_seats - personal_pending[outcome.scene_id]
+                if not scene_seats:
+                    status = "等待真人调查员到场"
+                    disabled = " disabled"
+                elif missing:
+                    status = f"等待现场小组声明（{len(scene_seats) - len(missing)}/{len(scene_seats)}）"
+                    disabled = " disabled"
+                else:
+                    status = "现场小组已逐人提交，请核对并勾选"
+                    pending_note_names = "、".join(escape(actor_names[actor]) for actor in sorted(scene_seats))
+                    personal_note = f"<p>接收人：{pending_note_names}</p>"
+            elif outcome.requires_all_player_declarations and not disabled:
                 missing = human_seats - (personal_pending[outcome.scene_id] & witnesses)
                 if not human_seats or missing:
                     status = f"等待所有真人调查员到场并声明（{len(human_seats) - len(missing)}/{len(human_seats)}）"
@@ -116,6 +130,9 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             if outcome.requires_all_player_declarations:
                 pending_note += ("<p>全队共同决定：一人提出不代表全队。请读原声明，确认每名真人玩家选择相同，"
                                  "再逐人勾选。如果有人要留下，请分别处理个人行动，不确认这个结果。</p>")
+            if outcome.requires_scene_player_declarations:
+                pending_note += ("<p>现场小组：逐人核对并各勾选一条相关声明，只向这些调查员发送结果。"
+                                 "未勾选的声明仍保留；其他地点的行动和信息不会一并结算。</p>")
             if outcome.requires_player_declaration and not disabled:
                 pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
             if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):

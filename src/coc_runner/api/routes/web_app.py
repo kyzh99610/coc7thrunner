@@ -17458,6 +17458,8 @@ def _render_keeper_scenario_resolution_controls(
         readiness_html = (
             '<span class="tag success">条件已满足</span>'
             if assessment.eligible
+            else '<span class="tag warn">缺少现场小组声明</span>'
+            if assessment.missing_scene_player_consensus
             else '<span class="tag warn">缺少全队共同声明</span>'
             if assessment.missing_required_player_consensus
             else '<span class="tag warn">需要 Keeper override</span>'

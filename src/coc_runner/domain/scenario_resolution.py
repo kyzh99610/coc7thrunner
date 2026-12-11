@@ -46,6 +46,7 @@ class ScenarioConclusionAssessment:
     satisfied_outcome_route_numbers: tuple[int, ...] = ()
     confirmed_excluded_outcome_ids: tuple[str, ...] = ()
     missing_required_player_consensus: bool = False
+    missing_scene_player_consensus: bool = False
 
 
 def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
@@ -118,16 +119,26 @@ def assess_scenario_conclusion(
     )
     confirmed_ids = keeper_confirmed_beat_ids(session)
     ready_outcomes = completed_beat_ids & confirmed_ids
-    unconfirmed_consensus_outcomes = {
+    unconfirmed_party_consensus = {
         beat.beat_id for beat in session.scenario.beats
         if beat.keeper_outcome is not None and beat.keeper_outcome.requires_all_player_declarations
         and beat.beat_id not in ready_outcomes
     }
+    unconfirmed_scene_consensus = {
+        beat.beat_id for beat in session.scenario.beats
+        if beat.keeper_outcome is not None and beat.keeper_outcome.requires_scene_player_declarations
+        and beat.beat_id not in ready_outcomes
+    }
+    unconfirmed_consensus_outcomes = unconfirmed_party_consensus | unconfirmed_scene_consensus
+    routes = conclusion.alternative_keeper_outcome_routes
     missing_required_player_consensus = (
         bool(unconfirmed_consensus_outcomes.intersection(conclusion.required_completed_beat_ids))
-        or (bool(conclusion.alternative_keeper_outcome_routes) and all(
-            unconfirmed_consensus_outcomes.intersection(route) for route in conclusion.alternative_keeper_outcome_routes
-        ))
+        or (bool(routes) and all(unconfirmed_consensus_outcomes.intersection(route) for route in routes))
+    )
+    missing_scene_player_consensus = (
+        bool(unconfirmed_scene_consensus.intersection(conclusion.required_completed_beat_ids))
+        or (bool(routes) and all(unconfirmed_consensus_outcomes.intersection(route) for route in routes)
+            and any(unconfirmed_scene_consensus.intersection(route) for route in routes))
     )
     # A confirmed choice still rules out an ending if the derived progress marker is missing.
     excluded_outcomes = tuple(
@@ -179,6 +190,7 @@ def assess_scenario_conclusion(
         satisfied_outcome_route_numbers=satisfied_routes,
         confirmed_excluded_outcome_ids=excluded_outcomes,
         missing_required_player_consensus=missing_required_player_consensus,
+        missing_scene_player_consensus=missing_scene_player_consensus,
     )
 
 

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from coc_runner.domain.combat import NpcCombatStatus
+from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
@@ -39,8 +40,16 @@ def human_declaration_seats(session: SessionState) -> set[str]:
     return {person.actor_id for person in session.participants if person.kind == ParticipantKind.HUMAN}
 
 
+def scene_human_declaration_seats(session: SessionState, scene_id: str) -> set[str]:
+    return human_declaration_seats(session).intersection(present_investigators_at_scene(session, scene_id))
+
+
+def covers_declaration_seats(actors: tuple[str, ...], seats: set[str]) -> bool:
+    return bool(actors) and len(actors) == len(seats) and set(actors) == seats
+
+
 def covers_all_player_declarations(session: SessionState, actors: tuple[str, ...]) -> bool:
-    return bool(actors) and len(actors) == len(set(actors)) and set(actors) == human_declaration_seats(session)
+    return covers_declaration_seats(actors, human_declaration_seats(session))
 
 
 def keeper_outcome_reporter_available(session: SessionState, outcome: KeeperOutcomeSpec) -> bool:
@@ -103,6 +112,13 @@ def action_confirms_beat(session: SessionState, action: AuthoritativeAction, bea
     outcome = beat.keeper_outcome
     if outcome is not None and outcome.requires_all_player_declarations:
         return covers_all_player_declarations(session, _confirmed_declaration_actors(session, action))
+    if outcome is not None and outcome.requires_scene_player_declarations:
+        # The service delivers only to the witnesses at confirmation. Their later movement
+        # cannot change who made this decision.
+        recipients = set(action.visible_to)
+        scope = VisibilityScope.INVESTIGATOR_PRIVATE if len(recipients) == 1 else VisibilityScope.SHARED_SUBSET
+        return (action.visibility_scope == scope and len(action.visible_to) == len(recipients)
+                and covers_declaration_seats(_confirmed_declaration_actors(session, action), recipients))
     if outcome is None or not outcome.requires_player_declaration:
         return True
     # Personal endings do not complete global beats; their authority is checked separately.

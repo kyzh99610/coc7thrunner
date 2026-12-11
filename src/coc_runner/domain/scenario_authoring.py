@@ -171,6 +171,7 @@ class AuthoredKeeperOutcome(AuthoringFields):
     )
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_all_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    requires_scene_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     personal_ending_group: str = Field(
         default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda value: not value,
     )
@@ -179,9 +180,15 @@ class AuthoredKeeperOutcome(AuthoringFields):
     def player_choice_cannot_be_reported(self) -> Self:
         if self.requires_all_player_declarations and (self.requires_player_declaration or self.personal_ending_group):
             raise ValueError("全队共同决定不能同时设为单人声明或个人结局。")
+        if self.requires_scene_player_declarations and (
+            self.requires_player_declaration or self.requires_all_player_declarations or self.personal_ending_group
+        ):
+            raise ValueError("现场小组声明不能同时设为单人声明、全队共同决定或个人结局。")
         if self.personal_ending_group and not self.requires_player_declaration:
             raise ValueError("个人结局必须由该调查员亲自声明。")
-        if (self.requires_player_declaration or self.requires_all_player_declarations) and self.reporter_npc is not None:
+        if self.reporter_npc is not None and (
+            self.requires_player_declaration or self.requires_all_player_declarations or self.requires_scene_player_declarations
+        ):
             raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
         return self
 
@@ -448,6 +455,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
                 requires_player_declaration=outcome.requires_player_declaration,
                 requires_all_player_declarations=outcome.requires_all_player_declarations,
+                requires_scene_player_declarations=outcome.requires_scene_player_declarations,
                 personal_ending_group=outcome.personal_ending_group,
             ),
         ) for outcome in self.keeper_outcomes)

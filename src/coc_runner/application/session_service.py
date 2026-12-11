@@ -875,6 +875,8 @@ from coc_runner.domain.scenario_beat_outcome import (
     investigator_personal_ending_choices,
     action_confirms_beat,
     covers_all_player_declarations,
+    covers_declaration_seats,
+    scene_human_declaration_seats,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
@@ -21712,9 +21714,20 @@ class SessionService:
                     "异地回报只能关联接收地点在场调查员的声明。" if report is not None
                     else "重大结果只能关联指定场景在场调查员的声明。"
                 )
-            if outcome.requires_all_player_declarations:
+            if outcome.requires_scene_player_declarations or outcome.requires_all_player_declarations:
                 actors = tuple(action.actor_id for action in pending_actions if action.action_id in source_ids
                                and is_authenticated_player_declaration(session, action))
+            if outcome.requires_scene_player_declarations:
+                seats = scene_human_declaration_seats(session, scene_id)
+                if len(actors) != len(source_ids) or not covers_declaration_seats(actors, seats):
+                    raise ValueError("现场小组结果须关联每名在场真人调查员亲自提交的一条待裁定声明，不能由他人代签。")
+                local_scope = VisibilityScope.INVESTIGATOR_PRIVATE if len(seats) == 1 else VisibilityScope.SHARED_SUBSET
+                if request.visibility_scope != local_scope or recipients != seats:
+                    raise ValueError("现场小组结果只发给本次声明的在场真人调查员；如需跨组通报，请另行审阅并发送。")
+                if request.npc_outcome is not None:
+                    raise ValueError("现场小组结果不能同时记录 NPC 状态变化，请另行裁定。")
+                selected_declaration_only = True
+            elif outcome.requires_all_player_declarations:
                 if len(actors) != len(source_ids) or not covers_all_player_declarations(session, actors):
                     raise ValueError("全队共同决定须由每名真人调查员到场亲自提交，并逐人关联一条尚待裁定的声明。不能替缺席者或未同意的人决定。")
             elif outcome.requires_player_declaration:
@@ -29699,6 +29712,8 @@ class SessionService:
 
             conclusion = find_scenario_conclusion(session, request.conclusion_id)
             assessment = assess_scenario_conclusion(session, conclusion)
+            if assessment.missing_scene_player_consensus:
+                raise ValueError("此结局尚未取得必要的现场小组声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
             if assessment.missing_required_player_consensus:
                 raise ValueError("此结局尚未取得全队共同声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
             if assessment.eligible:
