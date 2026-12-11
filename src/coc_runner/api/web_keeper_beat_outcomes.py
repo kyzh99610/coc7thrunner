@@ -15,6 +15,8 @@ from coc_runner.domain.scenario_beat_outcome import (
     investigator_personal_ending_choices,
     is_authenticated_player_declaration,
     keeper_confirmed_beat_ids,
+    keeper_outcome_deadline,
+    keeper_outcome_deadline_blocker,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
     scene_human_declaration_seats,
@@ -75,7 +77,8 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
         if outcome is not None:
             scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
             reporter_available = keeper_outcome_reporter_available(session, outcome)
-            report_option_present |= outcome.reporter_npc_id is not None and not disabled
+            deadline_blocker = keeper_outcome_deadline_blocker(session, outcome)
+            report_option_present |= outcome.reporter_npc_id is not None and not disabled and deadline_blocker is None
             witnesses = set(present_investigators_at_scene(session, outcome.scene_id))
             if not witnesses:
                 if not disabled and reporter_available:
@@ -118,6 +121,15 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     disabled = " disabled"
                 else:
                     status = "须关联一条在场玩家声明"
+            if deadline_blocker:
+                status = deadline_blocker
+                disabled = " disabled"
+            deadline = keeper_outcome_deadline(session, outcome)
+            deadline_note = (
+                f"<p>有效窗口：第 {deadline.game_day} 天 {deadline.minute_of_day // 60:02d}:"
+                f"{deadline.minute_of_day % 60:02d}（{escape(deadline.title)}）之前；到点即关闭。</p>"
+                if deadline is not None else ""
+            )
             if outcome.personal_ending_group:
                 actors = "、".join(
                     actor_names[person.actor_id] for person in session.participants
@@ -147,7 +159,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 if outcome.reporter_npc_id is not None else ""
             )
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
-                           f"{pending_note}{personal_note}{reporter_note}"
+                           f"{deadline_note}{pending_note}{personal_note}{reporter_note}"
                            f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'

@@ -16,6 +16,8 @@ from coc_runner.domain.models import (
     SessionState,
     VisibilityScope,
 )
+from coc_runner.domain.timed_plot import TimedPlotEntry
+from coc_runner.domain.world_time import MINUTES_PER_DAY
 
 
 KEEPER_CONFIRMED_BEAT_KEY = "keeper_confirmed_beat_id"
@@ -23,7 +25,40 @@ BEAT_OUTCOME_CONFIRMED_KEY = "beat_outcome_confirmed"
 KEEPER_OUTCOME_REPORT_KEY = "keeper_outcome_report"
 PLAYER_DECLARATION_ROLE_PROOF = "authenticated_player_declaration"
 REMOTE_NARRATION_REBASE_KEY = "remote_narration_rebase"
-PRIVATE_BEAT_OUTCOME_KEYS = (KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_OUTCOME_REPORT_KEY)
+OUTCOME_DEADLINE_RECEIPT_KEY = "keeper_outcome_deadline_receipt"
+PRIVATE_BEAT_OUTCOME_KEYS = (
+    KEEPER_CONFIRMED_BEAT_KEY, BEAT_OUTCOME_CONFIRMED_KEY, KEEPER_OUTCOME_REPORT_KEY, OUTCOME_DEADLINE_RECEIPT_KEY,
+)
+
+
+def keeper_outcome_deadline(session: SessionState, outcome: KeeperOutcomeSpec) -> TimedPlotEntry | None:
+    if outcome.deadline_timed_plot_id is None:
+        return None
+    return next((entry for entry in session.timed_plot if entry.plan_id == outcome.deadline_timed_plot_id), None)
+
+
+def keeper_outcome_deadline_blocker(session: SessionState, outcome: KeeperOutcomeSpec) -> str | None:
+    if outcome.deadline_timed_plot_id is None:
+        return None
+    entry = keeper_outcome_deadline(session, outcome)
+    clock = session.canonical_state.world_time_state if session.canonical_state is not None else None
+    if entry is None or clock is None or not clock.clock_configured:
+        return "尚未确认游戏时钟，无法核对结果的截止时间。"
+    if (clock.game_day, clock.minute_of_day) >= (entry.game_day, entry.minute_of_day):
+        return "已到结果截止时间，不能确认此结果；请按其他分支继续。"
+    return None
+
+
+def _has_valid_deadline_receipt(session: SessionState, action: AuthoritativeAction, outcome: KeeperOutcomeSpec) -> bool:
+    if outcome.deadline_timed_plot_id is None:
+        return True
+    entry = keeper_outcome_deadline(session, outcome)
+    receipt = action.structured_action.get(OUTCOME_DEADLINE_RECEIPT_KEY)
+    if entry is None or not isinstance(receipt, dict) or receipt.get("plan_id") != entry.plan_id:
+        return False
+    day, minute = receipt.get("game_day"), receipt.get("minute_of_day")
+    return (type(day) is int and day >= 1 and type(minute) is int and 0 <= minute < MINUTES_PER_DAY
+            and (day, minute) < (entry.game_day, entry.minute_of_day))
 
 
 def is_authenticated_player_declaration(session: SessionState, action: AuthoritativeAction) -> bool:
@@ -84,6 +119,8 @@ def _keeper_record_confirms_beat(
         and action.structured_action.get("type") == "keeper_narration"
         and action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY) == beat_id
         and action.structured_action.get(BEAT_OUTCOME_CONFIRMED_KEY) is True
+        and all(_has_valid_deadline_receipt(session, action, beat.keeper_outcome)
+                for beat in session.scenario.beats if beat.beat_id == beat_id and beat.keeper_outcome is not None)
     )
 
 

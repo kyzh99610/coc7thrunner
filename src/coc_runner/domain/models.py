@@ -1067,6 +1067,7 @@ class KeeperOutcomeSpec(BaseModel):
     scene_id: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
+    deadline_timed_plot_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_all_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_scene_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
@@ -3599,6 +3600,7 @@ class ScenarioScaffold(BaseModel):
             )
         scene_id_set = set(scene_ids)
         validate_timed_plot_plans(self.timed_plot, scene_ids=scene_id_set)
+        timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
                 raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
@@ -3753,6 +3755,9 @@ class ScenarioScaffold(BaseModel):
             if (beat.keeper_outcome is not None and beat.keeper_outcome.reporter_npc_id is not None
                     and beat.keeper_outcome.reporter_npc_id not in npc_ids):
                 raise ValueError(f"scenario beat {beat.beat_id} references an unknown outcome reporter")
+            if (beat.keeper_outcome is not None and beat.keeper_outcome.deadline_timed_plot_id is not None
+                    and beat.keeper_outcome.deadline_timed_plot_id not in timed_plot_ids):
+                raise ValueError(f"重大结果 {beat.title} 的截止时间引用了不存在的固定事件。")
             validate_condition_refs(unlock_condition, beat_id=beat.beat_id)
             validate_condition_refs(block_condition, beat_id=beat.beat_id)
             validate_condition_refs(complete_condition, beat_id=beat.beat_id)
@@ -3845,7 +3850,6 @@ class ScenarioScaffold(BaseModel):
                 raise ValueError("scenario pressure clock requires a Keeper-confirmed resolution beat")
             if clock_beat.beat_id in personal_ending_ids:
                 raise ValueError("不能用个人结局结束全桌倒计时。")
-        timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         personal_plot_ids = {plan.plan_id for plan in self.timed_plot if plan.individual_narration}
         authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
         for conclusion in self.conclusions:

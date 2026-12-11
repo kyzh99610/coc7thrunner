@@ -73,6 +73,7 @@ LABELS = {
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
     "alternative_clue_routes": "备选取证路线（可选，完成任意一条即可）",
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
+    "deadline_timed_event": "必须早于固定事件（选填编号）",
     "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
     "alternative_outcome_routes": "替代结果路径（可选，任意一条做完即可）",
     "excluded_outcomes": "排除此结局的重大结果序号（逗号分隔；无则留空）",
@@ -267,6 +268,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     row["reporter_npc"] = int(row["reporter_npc"]) if row["reporter_npc"] else None
                 except ValueError as exc:
                     raise ValueError(f"重大结果 {number} 请选择实际发生的场景和有效的可选回报人。") from exc
+                deadline = row["deadline_timed_event"]
+                if deadline and (not deadline.isascii() or not deadline.isdecimal()
+                                 or len(deadline) > len(str(ROW_LIMITS["timed"]))):
+                    raise ValueError(f"重大结果 {number} 的截止时间请填写一个固定事件编号。")
+                row["deadline_timed_event"] = int(deadline) if deadline else None
             if kind == "clue":
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
@@ -466,7 +472,8 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         pieces.append('<section class="surface"><h3>路程参考 · 仅 Keeper</h3>'
                       f'<p>按单方向记录。仅用于安排行程，不开放地点、不推进时间。</p><ul>{routes}</ul></section>')
     pieces.append(render_npc_investigation_run_sheet(scenario, session_id=session_id))
-    timed_titles = {plan.plan_id: plan.title for plan in scenario.timed_plot}
+    timed_plans = {plan.plan_id: plan for plan in scenario.timed_plot}
+    timed_titles = {plan_id: plan.title for plan_id, plan in timed_plans.items()}
     outcome_titles = {beat.beat_id: beat.title for beat in scenario.beats}
     outcomes = [(beat, beat.keeper_outcome) for beat in scenario.beats if beat.keeper_outcome is not None]
     if outcomes:
@@ -476,6 +483,9 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             f'<article class="list-card"><h4>{escape(beat.title)}</h4>'
             f'<p>发生地点：{escape(scene_titles[outcome.scene_id])}</p>'
             f'<p>确认依据：{escape(outcome.keeper_note)}</p>'
+            + (f'<p>截止时间：须在 {escape(timed_titles[deadline.plan_id])}（本案第 {deadline.game_day} 天 '
+               f'{deadline.minute_of_day // 60:02d}:{deadline.minute_of_day % 60:02d}）之前确认；到点即关闭。</p>'
+               if (deadline := timed_plans.get(outcome.deadline_timed_plot_id or "")) is not None else '')
             + ('<p>须关联一条在场真人调查员亲自提交的声明。</p>' if outcome.requires_player_declaration else '')
             + ('<p>全队共同决定：每名真人调查员须亲自声明，由 Keeper 逐人核对同意后一起裁定。'
                '缺席、未同意或尚未提交都不能当作同意。</p>' if outcome.requires_all_player_declarations else '')
@@ -581,6 +591,11 @@ def render_editor(
                         f'<option value="{escape(key, quote=True)}" {"selected" if selected == key else ""}>{escape(title)}</option>'
                         for key, title in reporters.items()) + '</select></label>'
                         + '<p class="helper">只允许指定 NPC 在结果发生地时回报。Keeper 必须另行核对实际回报及接收者。</p>')
+                elif kind == "result" and item == "deadline_timed_event":
+                    controls.append(field(name, LABELS[item], limit=len(str(ROW_LIMITS["timed"])))
+                                    + '<p class="helper"><a href="#authoring-timed">查看固定事件编号</a>。'
+                                    '按本局游戏时钟，到该时刻即不能确认；事件未发布或被跳过也不会延长。'
+                                    '若错过这条路，请准备一个不同结果或结局。</p>')
                 elif kind == "scene" and item == "known_at_start":
                     checked = " checked" if values.get(name) == "true" else ""
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'

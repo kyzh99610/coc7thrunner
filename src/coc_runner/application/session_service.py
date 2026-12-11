@@ -868,6 +868,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
     KEEPER_OUTCOME_REPORT_KEY,
+    OUTCOME_DEADLINE_RECEIPT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
     PLAYER_DECLARATION_ROLE_PROOF,
     REMOTE_NARRATION_REBASE_KEY,
@@ -881,6 +882,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     scene_human_declaration_seats,
     keeper_confirmed_beat_ids,
     keeper_outcome_reporter_available,
+    keeper_outcome_deadline_blocker,
     requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_pressure import (
@@ -4270,6 +4272,8 @@ class SessionService:
                 raise ValueError("调查员本人声明的凭据由工作区生成，不能由请求指定。")
             if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
                 raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
+            if OUTCOME_DEADLINE_RECEIPT_KEY in request.structured_action:
+                raise ValueError("重大结果的时钟凭据只能在 Keeper 确认时由系统生成。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -21679,6 +21683,16 @@ class SessionService:
             raise ValueError("该结果未授权 NPC 异地回报；请按现场见证确认。")
         recipients: set[str] = set()
         if outcome is not None:
+            if deadline_blocker := keeper_outcome_deadline_blocker(session, outcome):
+                raise ConflictError(deadline_blocker)
+            if outcome.deadline_timed_plot_id is not None:
+                assert session.canonical_state is not None
+                clock = session.canonical_state.world_time_state
+                details[OUTCOME_DEADLINE_RECEIPT_KEY] = {
+                    "plan_id": outcome.deadline_timed_plot_id,
+                    "game_day": clock.game_day,
+                    "minute_of_day": clock.minute_of_day,
+                }
             scene_id = outcome.scene_id
             if report is not None:
                 if not keeper_outcome_reporter_available(session, outcome):
