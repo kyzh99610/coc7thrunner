@@ -74,19 +74,23 @@ def _get(client: TestClient, actor: str = "investigator-1", **kwargs):
         return client.get(_url(actor), **kwargs)
 
 
+def _declaration_form(client: TestClient, sid: str, actor: str, *, demo: bool) -> dict[str, str]:
+    html = client.get(f"/app/sessions/{sid}/investigator/{actor}").text
+    form = re.search(r'<form[^>]*data-preserve-action-submit[^>]*>(.*?)</form>', html, re.DOTALL)
+    assert form is not None
+    fields = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)"', form.group(1)))
+    assert "expected_state_version" in fields and "expected_player_turn_token" in fields
+    assert ("expected_demo_round_token" in fields) is demo
+    return fields
+
+
 def _initial_declaration_form(client: TestClient, demo: bool) -> tuple[str, dict[str, str]]:
     if demo:
         sid = _start_source(client, participant_count=4)
     else:
         from tests.test_keeper_supervised_player_turn import _start_session
         sid = _start_session(client, participant_count=4)
-    html = client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
-    form = re.search(r'<form[^>]*data-preserve-action-submit[^>]*>(.*?)</form>', html, re.DOTALL)
-    assert form is not None
-    fields = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)"', form.group(1)))
-    assert "expected_state_version" in fields and "expected_player_turn_token" in fields
-    assert ("expected_demo_round_token" in fields) is demo
-    return sid, fields
+    return sid, _declaration_form(client, sid, "investigator-1", demo=demo)
 
 
 @pytest.mark.parametrize("demo", [False, True])
@@ -94,10 +98,12 @@ def test_four_player_original_form_survives_peer_declarations_without_rewriting_
     sid, fields = _initial_declaration_form(client, demo)
     service = client.app.state.session_service
     before = service.snapshot_session(sid)
-    for actor in ("investigator-2", "investigator-3", "investigator-4"):
+    original_forms = {actor: _declaration_form(client, sid, actor, demo=demo)
+                      for actor in ("investigator-2", "investigator-3", "investigator-4")}
+    for actor, peer_fields in original_forms.items():
         response = client.post(f"/app/sessions/{sid}/investigator/{actor}/action",
             headers={"X-CoC-Action-Receipt": "1"},
-            data=fields | {"action_text": f"{actor} 先说明自己的调查意图，不决定其他人的行动。"},
+            data=peer_fields | {"action_text": f"{actor} 先说明自己的调查意图，不决定其他人的行动。"},
             follow_redirects=False)
         assert response.status_code == 201
     changed = client.get(f"/app/sessions/{sid}/investigator/investigator-1/live",

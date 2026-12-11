@@ -791,6 +791,7 @@ from coc_runner.application.player_turn_resolution import (
     inspect_player_turn,
     require_rule_check_adjustment_open,
 )
+from coc_runner.application.private_narration_turn import capture_private_narration_baseline, record_private_narration_rebase
 from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
     require_pending_combined_skill_check_prompt,
@@ -869,6 +870,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
     PLAYER_DECLARATION_ROLE_PROOF,
+    REMOTE_NARRATION_REBASE_KEY,
     has_archived_personal_endings,
     has_personal_ending_history,
     is_authenticated_player_declaration,
@@ -4266,6 +4268,8 @@ class SessionService:
                 raise ValueError("目的地引用由存档生成，不能由请求改写。")
             if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
                 raise ValueError("调查员本人声明的凭据由工作区生成，不能由请求指定。")
+            if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
+                raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -23686,6 +23690,8 @@ class SessionService:
                 and not _validated_beat_outcome
             ):
                 raise ValueError("剧情结果确认只能由 Keeper 正式叙事的专用确认流程生成。")
+            if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
+                raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
             if (
                 request.structured_action.get("resolves_player_actions") is True
                 and request.structured_action.get("type") in {
@@ -23787,6 +23793,15 @@ class SessionService:
                 language_preference=effective_language,
                 created_at=current_time,
             )
+            def view_for_actor(actor_id: str) -> InvestigatorView:
+                return self.session_projection_service.build_view(
+                    session=session, viewer_id=actor_id, viewer_role=ViewerRole.INVESTIGATOR,
+                )
+
+            turn_baseline = (
+                capture_private_narration_baseline(session, authoritative_action, view_for_actor)
+                if _validated_player_resolution and _no_roll_request is None else None
+            )
             authoritative_event = self._apply_authoritative_action(
                 session=session,
                 authoritative_action=authoritative_action,
@@ -23797,6 +23812,8 @@ class SessionService:
                     {"active_combat", "active_chase"} & set(collect_scenario_resolution_runtime_blockers(session))
                 ),
             )
+            if turn_baseline is not None:
+                record_private_narration_rebase(session, authoritative_action, turn_baseline, view_for_actor)
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(

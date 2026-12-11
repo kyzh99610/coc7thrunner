@@ -54,6 +54,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalUnresolvedResidualProjection,
     CanonicalWorldProjection,
     CanonicalWorldState,
+    ThreatClockState,
 )
 from coc_runner.domain.models import (
     InvestigatorView,
@@ -3048,7 +3049,9 @@ class SessionProjectionService:
             ),
             current_location_ref=project_scene_ref(canonical_state.current_location_ref),
             world_time_state=projected_world_time_state,
-            threat_clock_state=canonical_state.threat_clock_state.model_copy(deep=True),
+            # These totals summarize hidden Keeper prompts and beats, not audible or visible clocks.
+            threat_clock_state=(canonical_state.threat_clock_state.model_copy(deep=True)
+                                if viewer_role == ViewerRole.KEEPER else ThreatClockState()),
             available_scene_gate_refs=(
                 list(canonical_state.available_scene_gate_refs)
                 if viewer_role == ViewerRole.KEEPER

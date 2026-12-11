@@ -1631,7 +1631,7 @@ def _player_turn_status_payload(
             unresolved_combat_check_sources(session).intersection(visible_action_ids)
         ),
         "chase_investigation_pending": bool(unresolved_chase_check_sources(session).intersection(visible_action_ids)),
-        "turn_token": build_player_turn_token(session),
+        "turn_token": build_player_turn_token(session, actor_id=viewer_id),
         "blocked_rule_check_receipt_ids": [
             action.action_id for action in session.authoritative_actions
             if action.action_id in blocked_receipts and visible_to_viewer(action)
@@ -1673,7 +1673,7 @@ def _player_turn_status_payload(
         "submitted_actor_ids": list(
             dict.fromkeys(action.actor_id for action in visible_actions)
         ),
-        "waiting_actor_ids": list(batch.waiting_actor_ids),
+        **({"waiting_actor_ids": list(batch.waiting_actor_ids)} if viewer_id is None else {}),
         "pending_draft_source_ids": list(pending_draft_source_ids),
         **({"no_check_discovery_source_ids": [
             action.action_id for action in batch.source_actions

@@ -51,6 +51,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_CONFIRMED_BEAT_KEY,
     KEEPER_OUTCOME_REPORT_KEY,
     PRIVATE_BEAT_OUTCOME_KEYS,
+    REMOTE_NARRATION_REBASE_KEY,
     PLAYER_DECLARATION_ROLE_PROOF,
 )
 from coc_runner.domain.scenario_pressure import PRESSURE_OUTCOME_KEYS
@@ -421,6 +422,7 @@ def _sanitize_event_for_investigator(
         sanitized_event.structured_payload.pop("keeper_note", None)
     sanitized_event.structured_payload.pop(NARRATION_NPC_OUTCOME_KEY, None)
     sanitized_event.structured_payload.pop(PLAYER_DECLARATION_ROLE_PROOF, None)
+    sanitized_event.structured_payload.pop(REMOTE_NARRATION_REBASE_KEY, None)
     if sanitized_event.structured_payload.get("control_type") == "investigator_scene_assignment":
         payload = sanitized_event.structured_payload
         source_ids = payload.pop("source_player_action_ids", None)
@@ -493,7 +495,7 @@ def _sanitize_action_for_investigator(action: AuthoritativeAction) -> Authoritat
     has_clue_reference = "clue_reference" in action.structured_action
     has_archived_reference = "archived_clue_reference" in action.structured_action
     if (not has_private_outcome and not is_clue_share_decision and not has_clue_reference and not has_archived_reference
-            and PLAYER_DECLARATION_ROLE_PROOF not in action.structured_action):
+            and not {PLAYER_DECLARATION_ROLE_PROOF, REMOTE_NARRATION_REBASE_KEY}.intersection(action.structured_action)):
         return action
     safe = action.model_copy(deep=True)
     if has_clue_reference:
@@ -507,6 +509,7 @@ def _sanitize_action_for_investigator(action: AuthoritativeAction) -> Authoritat
     if is_clue_share_decision:
         safe.structured_action.pop("keeper_note", None)
     safe.structured_action.pop(PLAYER_DECLARATION_ROLE_PROOF, None)
+    safe.structured_action.pop(REMOTE_NARRATION_REBASE_KEY, None)
     if not has_private_outcome:
         return safe
     safe.structured_action.pop(NARRATION_NPC_OUTCOME_KEY, None)

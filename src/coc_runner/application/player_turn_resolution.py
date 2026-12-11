@@ -12,7 +12,9 @@ from coc_runner.domain.environmental_damage import environmental_damage_source_i
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.player_declaration import is_keeper_declaration_author, withdrawn_player_action_ids
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
+from coc_runner.domain.scenario_beat_outcome import REMOTE_NARRATION_REBASE_KEY
 from coc_runner.domain.models import (
+    ActorType,
     AuthoritativeAction,
     AuthoritativeActionSource,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -237,7 +239,7 @@ def pending_draft_rule_check_receipt_ids(session: SessionState) -> frozenset[str
     )
 
 
-def build_player_turn_token(session: SessionState) -> str:
+def normalized_player_turn_version(session: SessionState) -> int:
     batch = inspect_player_turn(session)
     normalized_state_version = session.state_version - sum(
         _is_rebasable_turn_record(action)
@@ -253,12 +255,32 @@ def build_player_turn_token(session: SessionState) -> str:
     # Individual timed messages add validated private receipts, but do not
     # change turn eligibility, rules, positions, or any character state.
     normalized_state_version -= sum(len(entry.personal_receipts) for entry in session.timed_plot)
+    return normalized_state_version
+
+
+def build_player_turn_token(session: SessionState, *, actor_id: str | None = None) -> str:
+    normalized_state_version = normalized_player_turn_version(session)
+    if actor_id is not None:
+        for action in session.authoritative_actions:
+            record = action.structured_action.get(REMOTE_NARRATION_REBASE_KEY)
+            if (not isinstance(record, dict) or action.invalidated_by_rollback_version is not None
+                    or action.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
+                    or action.actor_type != ActorType.KEEPER or action.actor_id != session.keeper_id
+                    or action.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
+                    or action.visibility_scope not in {VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET}
+                    or actor_id in action.visible_to):
+                continue
+            actors, discount = record.get("actor_ids"), record.get("discount")
+            if isinstance(actors, list) and actor_id in actors and type(discount) is int and 1 <= discount <= 9:
+                normalized_state_version -= discount
     payload = {
         "session_id": session.session_id,
         "normalized_state_version": normalized_state_version,
         "session_status": session.status.value,
         "current_scene_id": session.current_scene.scene_id,
     }
+    if actor_id is not None:
+        payload["actor_id"] = actor_id
     serialized = json.dumps(
         payload,
         ensure_ascii=False,
@@ -266,6 +288,13 @@ def build_player_turn_token(session: SessionState) -> str:
         sort_keys=True,
     )
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:24]
+
+
+def _matches_player_turn_token(session: SessionState, actor_id: str, token: str | None) -> bool:
+    normalized = str(token or "").strip()
+    return bool(normalized) and normalized in {
+        build_player_turn_token(session, actor_id=actor_id), build_player_turn_token(session),
+    }
 
 
 def resolve_player_action_expected_version(
@@ -281,8 +310,7 @@ def resolve_player_action_expected_version(
         return expected_version
     if expected_version > session.state_version:
         raise ConflictError("player_turn_stale_state")
-    normalized_token = str(expected_turn_token or "").strip()
-    if not normalized_token or normalized_token != build_player_turn_token(session):
+    if not _matches_player_turn_token(session, actor_id, expected_turn_token):
         raise ConflictError("player_turn_stale_state")
     _require_player_declaration_open(session, actor_id=actor_id)
     return session.state_version
@@ -301,8 +329,7 @@ def resolve_player_rule_check_expected_version(
         return expected_version, source_action.action_id
     if expected_version > session.state_version:
         raise ConflictError("player_turn_stale_state")
-    normalized_token = str(expected_turn_token or "").strip()
-    if not normalized_token or normalized_token != build_player_turn_token(session):
+    if not _matches_player_turn_token(session, actor_id, expected_turn_token):
         raise ConflictError("player_turn_stale_state")
     source_action = _require_player_rule_check_open(session, actor_id=actor_id)
     return session.state_version, source_action.action_id
