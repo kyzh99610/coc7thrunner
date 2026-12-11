@@ -11,17 +11,22 @@ from coc_runner.application.opposed_check_workflow import (
     pending_opposed_check_prompts,
 )
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.application.push_check_workflow import has_open_push_check_workflow
+from coc_runner.application.push_check_workflow import pending_push_check_authorizations, pending_push_check_requests
 from coc_runner.application.san_check_workflow import pending_san_check_prompts
 from coc_runner.domain.chase import ChaseStatus
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.models import (
+    ActionEffects,
+    ActorType,
+    AuthoritativeAction,
+    AuthoritativeActionSource,
     DevelopmentPhaseStatus,
     KeeperPromptStatus,
     ReviewStatus,
     QueuedKPPrompt,
     SessionState,
     SessionStatus,
+    VisibilityScope,
 )
 
 
@@ -41,6 +46,8 @@ def scenario_resolution_blocking_prompts(session: SessionState) -> tuple[QueuedK
 
 def collect_scenario_resolution_runtime_blockers(
     session: SessionState,
+    *,
+    local_check_scene_id: str | None = None,
 ) -> tuple[str, ...]:
     blockers: list[str] = []
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
@@ -68,14 +75,7 @@ def collect_scenario_resolution_runtime_blockers(
         blockers.append("pending_draft")
     if inspect_player_turn(session).source_actions:
         blockers.append("unresolved_player_turn")
-    if pending_san_check_prompts(session.authoritative_actions):
-        blockers.append("pending_san_check")
-    if pending_combined_skill_check_prompts(session.authoritative_actions):
-        blockers.append("pending_combined_skill_check")
-    if pending_opposed_check_prompts(session.authoritative_actions):
-        blockers.append("pending_opposed_check")
-    if has_open_push_check_workflow(session.authoritative_actions):
-        blockers.append("open_push_check")
+    blockers.extend(_blocking_check_workflows(session, local_check_scene_id))
     if pending_clue_share_requests(session.authoritative_actions):
         blockers.append("pending_clue_share_request")
     if any(share.decision == "pending" for record in session.npc_conversations for share in record.shares):
@@ -83,3 +83,46 @@ def collect_scenario_resolution_runtime_blockers(
     if scenario_resolution_blocking_prompts(session):
         blockers.append("active_keeper_prompt")
     return tuple(blockers)
+
+
+def _blocking_check_workflows(session: SessionState, local_scene_id: str | None) -> list[str]:
+    actions = session.authoritative_actions
+    pending = (
+        ("pending_san_check", pending_san_check_prompts(actions)),
+        ("pending_combined_skill_check", pending_combined_skill_check_prompts(actions)),
+        ("pending_opposed_check", pending_opposed_check_prompts(actions)),
+        ("open_push_check", (*pending_push_check_requests(actions), *pending_push_check_authorizations(actions))),
+    )
+    if local_scene_id is None:
+        return [code for code, workflows in pending if workflows]
+
+    scene_ids = {scene.scene_id for scene in session.scenario.scenes}
+    located_elsewhere = {
+        person.actor_id for person in session.participants
+        if (scene := session.investigator_scenes.get(person.actor_id)) is not None
+        and scene.scene_id in scene_ids and scene.scene_id != local_scene_id
+    }
+    by_id = {action.action_id: action for action in actions}
+
+    def private_elsewhere(action: AuthoritativeAction) -> bool:
+        target = action.structured_action.get("target_actor_id")
+        if (not isinstance(target, str) or target not in located_elsewhere
+                or action.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or action.visible_to != [target]
+                or action.invalidated_by_rollback_version is not None or action.effects != ActionEffects()
+                or action.applied_effects or action.applied_beat_transitions):
+            return False
+        keeper_record = (action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+                         and action.actor_type == ActorType.KEEPER and action.actor_id == session.keeper_id)
+        player_record = (action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+                         and action.actor_type == ActorType.INVESTIGATOR and action.actor_id == target)
+        if not (keeper_record or player_record):
+            return False
+        # A private check is independent only if every recorded dependency belongs to that investigator.
+        for field in ("source_player_action_id", "rule_check_receipt_action_id", "push_request_action_id"):
+            link = action.structured_action.get(field)
+            if link is not None and (not isinstance(link, str) or (parent := by_id.get(link)) is None
+                                     or parent.actor_id != target or parent.invalidated_by_rollback_version is not None):
+                return False
+        return True
+
+    return [code for code, workflows in pending if any(not private_elsewhere(action) for action in workflows)]

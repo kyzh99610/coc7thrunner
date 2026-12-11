@@ -21663,12 +21663,12 @@ class SessionService:
             raise ConflictError("救援窗口已过；请明确说明实际补救行动与代价，并单独确认逾时补救，或选择撤离。")
         if not late and request.beat_outcome_override_confirmed:
             raise ValueError("当前结果并非逾时补救，不应使用逾时确认。")
-        blockers = set(collect_scenario_resolution_runtime_blockers(session))
         pending_actions = inspect_player_turn(session).source_actions
         source_ids = set(request.source_player_action_ids)
         details: dict[str, Any] = {}
         local_actions = pending_actions
         selected_declaration_only = False
+        local_check_scene_id: str | None = None
         outcome = beat.keeper_outcome
         report = request.beat_outcome_report
         if report is not None and (outcome is None or outcome.reporter_npc_id is None):
@@ -21703,12 +21703,12 @@ class SessionService:
             elif request.recipient_actor_id is not None:
                 recipients = {request.recipient_actor_id}
             if (
-                blockers & {"active_combat", "active_chase"}
-                and report is None and request.npc_outcome is None
+                report is None and request.npc_outcome is None
+                and request.visibility_scope in {VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET}
                 and recipients and recipients <= witnesses
                 and can_confirm_local_outcome_during_conflict(session, scene_id)
             ):
-                blockers.difference_update({"active_combat", "active_chase"})
+                local_check_scene_id = scene_id
             if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
                 raise ValueError(
                     "异地回报只能关联接收地点在场调查员的声明。" if report is not None
@@ -21748,6 +21748,9 @@ class SessionService:
             local_actors = set(investigators_at_scene(session, scene_id))
             local_actions = tuple(action for action in pending_actions if action.actor_id in local_actors)
 
+        blockers = set(collect_scenario_resolution_runtime_blockers(session, local_check_scene_id=local_check_scene_id))
+        if local_check_scene_id is not None:
+            blockers.difference_update({"active_combat", "active_chase"})
         if selected_declaration_only or all(action.action_id in source_ids for action in local_actions):
             blockers.discard("unresolved_player_turn")
         if outcome is not None and blockers == {"unresolved_player_turn"}:

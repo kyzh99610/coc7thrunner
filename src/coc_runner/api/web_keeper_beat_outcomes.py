@@ -138,7 +138,8 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):
                 pending_note += (
                     "<p>另一地点的冲突仍在继续。此处只可向现场调查员确认本地结果，"
-                    "不推进战斗或追逐；跨组传达、同步 NPC 或整局结案需等冲突结束。</p>"
+                    "不推进战斗或追逐。异地且仅针对一人的私密检定可继续等候；本地检定仍须处理。"
+                    "跨组传达、同步 NPC 或整局结案需等冲突结束。</p>"
                 )
             reporter_note = (
                 f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"
