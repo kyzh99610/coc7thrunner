@@ -66,6 +66,7 @@ from coc_runner.application.scene_knowledge import append_scene_introduction, in
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
+from coc_runner.domain.npc_investigation import validate_promise_assignment
 from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
 from coc_runner.domain.npc_attitude import plan_npc_attitude
@@ -1586,7 +1587,9 @@ class SessionService:
                     for phase in source.development_phase_history
                 ],
                 continuity=continuity,
-                npc_conversations=[record.model_copy(deep=True) for record in source.npc_conversations],
+                # Carry what was said, not permission to activate a different case's investigation.
+                npc_conversations=[record.model_copy(deep=True, update={"investigation_plan_id": None})
+                                   for record in source.npc_conversations],
                 investigator_notebooks={
                     actor: [entry.model_copy(deep=True) for entry in entries]
                     for actor, entries in source.investigator_notebooks.items()
@@ -27954,9 +27957,12 @@ class SessionService:
         heard_by = (
             npc_conversation_witnesses(
                 runtime, current_scene_id=session.current_scene.scene_id,
-                scene_witness_ids=list(investigators_at_scene(session)),
+                scene_witness_ids=present_investigators_at_scene(session, session.current_scene.scene_id),
             ) if request.publish_to_witnesses else []
         )
+        if request.investigation_plan_id:
+            validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
+                                        kind=request.kind, witnesses=heard_by)
         if len(session.npc_conversations) >= 512:
             raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
         current_time = datetime.now(timezone.utc)
@@ -27971,6 +27977,7 @@ class SessionService:
             kind=request.kind, text=request.text, source_session_id=session_id,
             source_scene_id=session.current_scene.scene_id, source_event_id=event.event_id,
             heard_by_actor_ids=heard_by, created_at=current_time,
+            investigation_plan_id=request.investigation_plan_id,
         )
         event.structured_payload["record_id"] = record.record_id
         session.npc_conversations.append(record)
@@ -28007,6 +28014,9 @@ class SessionService:
             )):
                 raise ConflictError("孤注一掷尚未结束；不能先用对话关闭检定。")
         heard_by = npc_dialogue_witnesses(session, source, npc_id)
+        if request.investigation_plan_id:
+            validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
+                                        kind=request.kind, witnesses=heard_by)
         if len(session.npc_conversations) >= 512:
             raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
@@ -28037,6 +28047,7 @@ class SessionService:
             source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
             reply_to_record_id=reply_to_record_id,
+            investigation_plan_id=request.investigation_plan_id,
         ))
         self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
             actor_id=request.operator_id, subject_id=record_id, current_time=now,

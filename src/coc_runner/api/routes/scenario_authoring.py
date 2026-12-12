@@ -250,6 +250,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"固定事件 {number} 请明确选择场景或全桌消息，并填写整数时间。") from exc
             if kind == "search":
+                if row["requires_witnessed_promise"] not in {"", "true"}:
+                    raise ValueError(f"查访方案 {number} 的当面约定选项无效。")
+                row["requires_witnessed_promise"] = row["requires_witnessed_promise"] == "true"
                 try:
                     for field in ("npc", "scene", "skill_value", "duration_minutes"):
                         row[field] = int(row[field])
@@ -358,7 +361,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     continue
                 if field in {
                     "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations", "known_at_start",
-                    "clock_checkpoint", "individual_narration",
+                    "clock_checkpoint", "individual_narration", "requires_witnessed_promise",
                 }:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue

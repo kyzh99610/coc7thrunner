@@ -138,6 +138,10 @@ class NpcConversationRecord(BaseModel):
     source_session_id: str = Field(min_length=1, max_length=80)
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
+    # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
+    investigation_plan_id: str | None = Field(
+        default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None,
+    )
     reply_to_record_id: str | None = Field(
         default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None
     )
@@ -153,6 +157,8 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.investigation_plan_id and (self.kind != NpcConversationKind.PROMISE or not self.heard_by_actor_ids):
+            raise ValueError("查访只能关联有现场听众的约定，不能使用证言或私档。")
         if self.reply_to_record_id == self.record_id:
             raise ValueError("NPC 回答不能引用自身作为旧证言。")
         if len(self.heard_by_actor_ids) != len(set(self.heard_by_actor_ids)) or any(

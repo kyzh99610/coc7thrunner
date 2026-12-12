@@ -37161,6 +37161,7 @@ async def web_app_keeper_record_npc_conversation(
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 kind=form.get("kind") or "", text=form.get("text") or "",
                 publish_to_witnesses=form.get("publish_to_witnesses") == "true",
+                investigation_plan_id=form.get("investigation_plan_id") or None,
                 record_confirmed=form.get("record_confirmed") == "true",
             ),
         )
@@ -37188,6 +37189,7 @@ async def web_app_keeper_resolve_npc_dialogue(
         service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
+            investigation_plan_id=form.get("investigation_plan_id") or None,
             kind=form.get("kind") or "", text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
         ))
         return _demo_loop_redirect(

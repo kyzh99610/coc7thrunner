@@ -250,6 +250,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
     difficulty: CheckDifficulty = CheckDifficulty.REGULAR
     dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
+    requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     def compile(self, prefix: str) -> NpcInvestigationPlan:
         return NpcInvestigationPlan(
@@ -257,6 +258,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
             clue_id=f"{prefix}.clue.{self.clue}" if self.clue is not None else None,
             title=self.title, assignment=self.assignment, skill=self.skill, skill_value=self.skill_value,
             difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,
+            requires_witnessed_promise=self.requires_witnessed_promise,
         )
 
 

@@ -15,9 +15,9 @@ NpcConversationOperation = Literal["record", "reply", "follow_up"]
 COMMON_LIMITS = {"operator_id": 80, "expected_state_version": 12, "language_preference": 10}
 FORM_LIMITS = {
     "record": {**COMMON_LIMITS, "npc_id": 120, "kind": 20, "text": 600,
-               "publish_to_witnesses": 5, "record_confirmed": 5},
+               "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
-              "kind": 20, "text": 600, "dialogue_confirmed": 5},
+              "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160},
     "follow_up": {**COMMON_LIMITS, "status": 20, "note": 600, "follow_up_confirmed": 5},
 }
 
@@ -66,6 +66,7 @@ def render_npc_conversation_working_copy(
         "source_player_action_id": "原提问声明", "status": "原选跟进状态",
         "text": "未提交的原话 / 回答", "note": "未提交的证据或处理说明",
         "publish_to_witnesses": "原拟发布给现场听众",
+        "investigation_plan_id": "原选查访方案",
     }
     names = {str(npc["npc_id"]): str(npc["name"])
              for npc in (snapshot.get("scenario") or {}).get("npcs") or []}
@@ -73,6 +74,9 @@ def render_npc_conversation_working_copy(
     def display(key: str, value: str) -> str:
         if key == "npc_id":
             return names.get(value, value)
+        if key == "investigation_plan_id":
+            return next((plan["title"] for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []
+                         if plan["plan_id"] == value), "方案已不可用")
         if key == "kind":
             return KIND_LABELS.get(value, value)
         if key == "status":

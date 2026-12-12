@@ -31,6 +31,10 @@ def render_npc_investigation_fields(
         + select("scene", "查访场景", {"": "请选择地点", **places})
         + select("clue", "关联线索（可空，须在查访地点已有路径）", {"": "无关联线索", **clues})
         + f'<label>仅 Keeper：查访内容与启动条件<textarea name="{prefix}assignment" rows="3" maxlength="600">{value("assignment")}</textarea></label>'
+        + f'<label class="checkbox-row"><input type="checkbox" name="{prefix}requires_witnessed_promise" value="true" '
+        f'{"checked" if value("requires_witnessed_promise") == "true" else ""} /> 须当面约定后才能查访</label>'
+        '<p class="helper">适用于受托帮忙的 NPC。要先在本场记录本人答应这件事的原话；'
+        '如果是人物自己打算做的事，请留空。</p>'
         + f'<label>技能名称<input name="{prefix}skill" maxlength="80" value="{value("skill")}" /></label>'
         + f'<label>NPC 技能值<input type="number" name="{prefix}skill_value" min="1" max="99" value="{value("skill_value")}" /></label>'
         + select("difficulty", "难度", {"regular": "常规", "hard": "困难", "extreme": "极难"}, default="regular")

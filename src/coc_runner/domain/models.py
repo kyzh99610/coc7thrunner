@@ -126,7 +126,8 @@ from coc_runner.domain.timed_plot import (
     validate_timed_plot_plans,
 )
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, validate_npc_investigation_plans,
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    check_independent_investigation, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CLUE_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
@@ -4513,6 +4514,49 @@ class SessionState(BaseModel):
             raise ValueError("同一模组 NPC 查访方案不能重复登记。")
         return records
 
+    @model_validator(mode="after")
+    def validate_investigation_promises(self) -> Self:
+        # Restored copies get a new session ID but keep their original events.
+        linked = [r for r in self.npc_conversations if r.investigation_plan_id]
+        if not linked and not self.npc_investigations:
+            return self
+        plans = {p.plan_id: p for p in self.scenario.npc_investigation_plans if p.requires_witnessed_promise}
+        evidence = {r.investigation_plan_id: r for r in linked}
+        if len(evidence) != len(linked):
+            raise ValueError("同一查访只能关联一条本场约定。")
+        events = {event.event_id: event for event in self.timeline} if linked else {}
+        origins = {self.session_id}
+        if linked:
+            origins.update(event.structured_payload.get("original_session_id") for event in self.timeline
+                           if event.event_type == EventType.IMPORT and event.actor_type == ActorType.SYSTEM
+                           and isinstance(event.structured_payload.get("original_session_id"), str))
+        for key, record in evidence.items():
+            event = events.get(record.source_event_id)
+            if (key not in plans or plans[key].npc_id != record.npc_id
+                    or record.source_session_id not in origins or event is None
+                    or event.actor_type != ActorType.KEEPER or not event.is_authoritative
+                    or event.event_type != EventType.MANUAL_ACTION or event.created_at != record.created_at
+                    or event.visibility_scope != VisibilityScope.SHARED_SUBSET
+                    or event.visible_to != record.heard_by_actor_ids
+                    or event.structured_payload.get("npc_id") != record.npc_id
+                    or event.structured_payload.get("control_type") not in {"record_npc_conversation", "resolve_npc_dialogue"}
+                    or event.structured_payload.get("record_id", event.structured_payload.get("npc_conversation_record_id"))
+                    != record.record_id):
+                raise ValueError("查访约定缺少对应的人物、方案或现场对话记录。")
+        for task in self.npc_investigations:
+            key = task.source_plan_id
+            if key is None:
+                check_independent_investigation(self.scenario.npc_investigation_plans, task, task.scene_id)
+            else:
+                plan = next((p for p in self.scenario.npc_investigation_plans if p.plan_id == key), None)
+                if not plan or plan.scene_id != task.scene_id or any(
+                    getattr(task, name) != getattr(plan, name) for name in NpcInvestigationSpec.model_fields
+                ):
+                    raise ValueError("已登记查访与原方案不一致。")
+                if key in plans and key not in evidence:
+                    raise ValueError("已登记查访缺少执行人物的当面约定。")
+        return self
+
     @field_validator("campaign_world_memory_history")
     @classmethod
     def validate_campaign_world_memory_history(
@@ -8624,6 +8668,7 @@ class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     publish_to_witnesses: bool = False
+    investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
     record_confirmed: bool
 
     _normalize_text = field_validator("text")(conversation_text)
@@ -8646,6 +8691,7 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     dialogue_confirmed: bool
+    investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
 
     _normalize_text = field_validator("text")(conversation_text)
 

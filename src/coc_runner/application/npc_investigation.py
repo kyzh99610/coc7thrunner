@@ -14,7 +14,8 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    available_npc_for_investigation, npc_investigation_is_due,
+    available_npc_for_investigation, check_independent_investigation, npc_investigation_is_due,
+    require_investigation_promise,
 )
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
@@ -84,6 +85,7 @@ def start_prepared_npc_investigation(
         raise LookupError("找不到本局剧本中的 NPC 查访方案。")
     if any(task.source_plan_id == plan_id for task in session.npc_investigations):
         raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
+    require_investigation_promise(session, plan_id)
     return _start(service, session, plan, expected=expected, language=language)
 
 
@@ -102,6 +104,8 @@ def _start(
     if scene is None:
         raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
     plan = spec if isinstance(spec, NpcInvestigationPlan) else None
+    if plan is None:
+        check_independent_investigation(session.scenario.npc_investigation_plans, spec, scene.scene_id)
     if plan is not None and plan.scene_id != scene.scene_id:
         raise ValueError("NPC 尚未到达方案指定的查访地点；请先按实际情况安排移动。")
     if spec.clue_id is not None and not (
@@ -124,6 +128,7 @@ def roll_npc_investigation(
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if not npc_investigation_is_due(clock, task):
         raise ValueError("调查尚未到点；请先确认游戏内时间经过。")
+    require_investigation_promise(session, task.source_plan_id)
     if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
         raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.dice_modifier), penalty_dice=max(0, -task.dice_modifier))
@@ -177,6 +182,7 @@ def report_npc_investigation(
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     task = _get_task(session, task_id, status="rolled")
+    require_investigation_promise(session, task.source_plan_id)
     runtime = available_npc_for_investigation(session, task.npc_id)
     active = {p.actor_id for p in session.participants if p.actor_id not in session.participant_attendance
               or session.participant_attendance[p.actor_id].status == ParticipantAttendanceStatus.PRESENT}

@@ -54,6 +54,27 @@ def _conversation_connections(
     return ''.join(links)
 
 
+def _promise_selector(snapshot: dict[str, Any], *, speakers: set[str] | None = None) -> str:
+    scenario = snapshot.get("scenario") or {}
+    names = {npc["npc_id"]: npc["name"] for npc in scenario.get("npcs") or []}
+    linked = {r.get("investigation_plan_id") for r in snapshot.get("npc_conversations") or []}
+    options = "".join(
+        f'<option value="{escape(plan["plan_id"], quote=True)}">{escape(names[plan["npc_id"]])} · '
+        f'{escape(plan["title"])}</option>'
+        for plan in scenario.get("npc_investigation_plans") or []
+        if plan.get("requires_witnessed_promise") and plan["plan_id"] not in linked
+        and (speakers is None or plan["npc_id"] in speakers)
+    )
+    if not options:
+        return ""
+    return (
+        '<label>当面答应的查访（仅 Keeper）<select name="investigation_plan_id">'
+        f'<option value="">不关联查访</option>{options}</select></label>'
+        '<p class="helper">仅在本人明确答应时选「约定」并核对现场听众。拒绝或尚在商量时请留空。'
+        '听众只听到原话，不会看到方案；登记后仍需另行开始查访。</p>'
+    )
+
+
 def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -> str:
     records = [NpcConversationRecord.model_validate(item) for item in snapshot.get("npc_conversations") or []]
     known = {record.record_id: record for record in records}
@@ -77,6 +98,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
               <label>人物<select name="npc_id" aria-label="人物" required>{npc_options}</select></label>
               <label>类型<select name="kind" aria-label="类型"><option value="statement">证言（内容仍需核验）</option><option value="promise">约定（后续追问是否履行）</option></select></label>
               <label>人物原话 / 约定内容<textarea name="text" maxlength="600" rows="3" required></textarea></label>
+              {_promise_selector(snapshot)}
               <label class="checkbox-row"><input type="checkbox" name="publish_to_witnesses" value="true" /> 记录给当前场景中已认识此 NPC 的调查员；不勾选则仅 Keeper 可见</label>
               <label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required /> 我确认这是人物说法，不自动核实为事实；已检查听众与秘密边界</label>
               <button class="button-button secondary" type="submit">确认记录对话</button>
@@ -84,6 +106,8 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
           </details>
         """
     names = {str(actor["actor_id"]): str(actor["display_name"]) for actor in snapshot.get("participants") or []}
+    plans = {plan["plan_id"]: plan["title"]
+             for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []}
     cards: list[str] = []
     for record in reversed(records):
         witnesses = "、".join(names[actor_id] for actor_id in record.heard_by_actor_ids if actor_id in names)
@@ -106,6 +130,13 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
               </details>
             """
         provenance = "前案记录" if record.source_session_id != session_id else "本场记录"
+        assignment = ""
+        if record.investigation_plan_id in plans:
+            provenance = "本场约定"
+            assignment = (
+                f'<p>仅 Keeper：<a href="#keeper-npc-investigation">查访 · {escape(plans[record.investigation_plan_id])}</a>。'
+                '若本人改口，请结束跟进，查访与回报将暂停；再次答应后可改回待追问并说明缘由。</p>'
+            )
         share_cards: list[str] = []
         for share in reversed(record.shares):
             targets = "、".join(names.get(actor_id, actor_id) for actor_id in share.target_actor_ids)
@@ -128,7 +159,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         cards.append(
             f'<article class="list-card" id="npc-conversation-{escape(record.record_id, quote=True)}" data-conversation-id="{escape(record.record_id, quote=True)}">'
             f'{_conversation_body(record)}<p class="meta-line">{provenance} · {escape(audience)}</p>'
-            f'{_conversation_connections(record, known)}'
+            f'{assignment}{_conversation_connections(record, known)}'
             f'{follow_up_form}{"".join(share_cards)}</article>'
         )
     return f"""
@@ -178,6 +209,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
                 <label>回答类型<select name="kind" aria-label="回答类型"><option value="statement">证言（原话仍需核验）</option><option value="promise">约定（等待后续履行）</option></select></label>
                 <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
+                {_promise_selector(snapshot, speakers=eligible_npc_ids)}
                 <label class="checkbox-row"><input type="checkbox" name="dialogue_confirmed" value="true" required /> 我已核对提问、规则结果与听众；记录原话并结束这条声明，不改变人物动机或公开其他秘密</label>
                 <button class="button-button secondary" type="submit">确认回答并结束提问</button>
               </form>
