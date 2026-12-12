@@ -168,7 +168,8 @@ async def read_authoring_form(
                    for index in range(1, ROW_LIMITS[kind] + 1) for field in fields)
     if any(key not in allowed for key, _ in pairs):
         raise ValueError("表单含不支持的字段或超出允许的场景 / 人数范围，未创建任何游戏。")
-    return dict(pairs)
+    # Browsers submit textarea line breaks as CRLF, but count each as one character.
+    return {key: value.replace("\r\n", "\n") for key, value in pairs}
 
 
 def ordered_row_keys(kind: str, form: dict[str, str]) -> list[int]:

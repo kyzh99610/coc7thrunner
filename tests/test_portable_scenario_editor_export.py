@@ -67,6 +67,26 @@ def test_download_before_creating_any_session_round_trips_between_installations(
         assert not sender.app.state.session_service.repository.list_session_ids()
 
 
+def test_browser_newlines_preserve_full_length_notes_through_export_and_creation(client: TestClient) -> None:
+    payload = draft_payload()
+    payload['keeper_truth'] = '甲' * 1999 + '\n\n' + '乙' * 1999
+    payload['scenes'][0]['keeper_notes'] = '先问来意。\n\n确认后再给回信。'
+    original = ScenarioAuthoringDraft.model_validate(payload)
+    fields = form_payload() | draft_form_values(original)
+    submitted = {name: value.replace('\n', '\r\n') for name, value in fields.items()}
+
+    excessive = submitted | {'keeper_truth': submitted['keeper_truth'] + '丙'}
+    assert client.post('/app/scenarios/create', data=excessive, follow_redirects=False).status_code == 400
+    assert client.post('/app/scenarios/preview', data=submitted).status_code == 200
+    download = client.post('/app/scenarios/export', data=submitted)
+    assert download.status_code == 200
+    assert ScenarioAuthoringDraft.model_validate_json(download.content) == original
+    repository = client.app.state.session_service.repository
+    assert not repository.list_session_ids()
+    sid = create(client, submitted)
+    assert repository.get(sid).scenario.authoring_source == original
+
+
 def test_follow_up_editor_can_export_without_rewriting_or_attaching_to_source(client: TestClient) -> None:
     source = _completed_source(client, count=4)
     service = client.app.state.session_service
