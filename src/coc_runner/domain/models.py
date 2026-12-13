@@ -3608,7 +3608,10 @@ class ScenarioScaffold(BaseModel):
                 f"scenario conclusion_id {duplicate_conclusion_id} must be unique"
             )
         scene_id_set = set(scene_ids)
-        validate_timed_plot_plans(self.timed_plot, scene_ids=scene_id_set)
+        validate_timed_plot_plans(
+            self.timed_plot, scene_ids=scene_id_set,
+            tracks=self.authoring_source.investigator_tracks if self.authoring_source else (),
+        )
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
@@ -4496,6 +4499,16 @@ class SessionState(BaseModel):
 
     @model_validator(mode="after")
     def validate_personal_timed_plot_receipts(self) -> Self:
+        if self.timed_plot:
+            branches = {plan.plan_id: plan.track_branch for plan in self.scenario.timed_plot if plan.track_branch}
+            if branches != {entry.plan_id: entry.track_branch for entry in self.timed_plot if entry.track_branch}:
+                raise ValueError("个人计量分支与本案固定事件不一致。")
+            for entry in self.timed_plot:
+                if entry.track_branch:
+                    source = self.scenario.authoring_source
+                    track = entry.track_branch.track(source.investigator_tracks if source else ())
+                    if any(value > track.maximum for value in entry.track_at_delivery.values()):
+                        raise ValueError("固定事件的发布时计量超过上限。")
         receipts = [(actor, event_id) for entry in self.timed_plot for actor, event_id in entry.personal_receipts.items()]
         if not any(entry.individual_narration for entry in self.timed_plot):
             return self
@@ -8564,6 +8577,7 @@ class KeeperTimedPlotRequest(KeeperLiveControlRequest):
     text: str = Field(min_length=1, max_length=1200)
     confirmed: bool = Field(strict=True)
     recipient_actor_id: RecipientId | None = None
+    expected_track_value: TrackValue | None = None
 
 
 class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):

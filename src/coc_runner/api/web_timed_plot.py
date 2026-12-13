@@ -12,6 +12,7 @@ from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
+from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
 )
@@ -30,7 +31,33 @@ def event_recorded_time_label(value: object, fallback: str) -> str:
     )
 
 
-def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_keys: list[int]) -> str:
+def _branch_fields(values: Mapping[str, str], prefix: str, track_keys: list[int]) -> str:
+    selected = values.get(prefix + "track_key", "")
+    has_values = selected or any(values.get(prefix + field) for field in ("threshold", "below_note", "reached_note"))
+    if not track_keys and not has_values:
+        return '<p class="helper">需要按每个人的情况分支？先在「个人计量」中增加一项。</p>'
+    options = "".join(
+        f'<option value="{key}" {"selected" if str(key) == selected else ""}>'
+        f'计量 {key} · {escape(values.get(f"track_{key}_title") or "待填写")}</option>'
+        for key in track_keys
+    )
+    opened = " open" if has_values else ""
+    return f"""
+      <details class="list-card"{opened}>
+        <summary>按个人计量分支 · 仅 Keeper（可选）</summary>
+        <p class="helper">请勾选逐人私下发布。按每人发布时的数值提示，不自动发消息、不改变计量。取消分支请清空这四项。</p>
+        <label>个人计量<select name="{prefix}track_key"><option value="">不分支</option>{options}</select></label>
+        <label>分支阈值<input type="number" name="{prefix}threshold" min="1" max="{MAX_INVESTIGATOR_TRACK_VALUE}"
+          value="{escape(values.get(prefix + 'threshold', ''), quote=True)}" /></label>
+        <label>低于阈值时的主持提示<textarea name="{prefix}below_note" rows="2" maxlength="400">{escape(values.get(prefix + 'below_note', ''))}</textarea></label>
+        <label>达到或超过阈值时的主持提示<textarea name="{prefix}reached_note" rows="2" maxlength="400">{escape(values.get(prefix + 'reached_note', ''))}</textarea></label>
+      </details>
+    """
+
+
+def render_timed_plot_fields(
+    values: Mapping[str, str], number: int, *, scene_keys: list[int], track_keys: list[int],
+) -> str:
     prefix = f"timed_{number}_"
     selected = values.get(prefix + "scene", "")
     scenes = {str(key): f"场景 {key} · {values.get(f'scene_{key}_title') or '待填写'}" for key in scene_keys}
@@ -53,7 +80,8 @@ def render_timed_plot_fields(values: Mapping[str, str], number: int, *, scene_ke
             f'<label class="checkbox-row"><input type="checkbox" name="{prefix}individual_narration" value="true"{individual} />'
             '逐人私下发布：每次只发给一名在场真人。选定地点时，接收者也须在该处。</label>'
             f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
-            f'maxlength="600" rows="3">{note}</textarea></label>')
+            f'maxlength="600" rows="3">{note}</textarea></label>'
+            + _branch_fields(values, prefix, track_keys))
 
 
 def _when(plan: TimedPlotPlan, day_one: str | None = None) -> str:
@@ -84,6 +112,16 @@ def _checkpoint_note(plan: TimedPlotPlan) -> str:
     return '<p class="helper">剧情停点：到点后须先发布或跳过，才能继续推进。</p>' if plan.clock_checkpoint else ""
 
 
+def _branch_guide(plan: TimedPlotPlan, scenario: ScenarioScaffold) -> str:
+    branch = plan.track_branch
+    if not branch or not scenario.authoring_source:
+        return ""
+    title = escape(branch.track(scenario.authoring_source.investigator_tracks).title)
+    return (f'<p>仅 Keeper · 按私发时的{title}分支</p><ul>'
+            f'<li>低于 {branch.threshold}：{escape(branch.below_note)}</li>'
+            f'<li>达到 {branch.threshold} 或以上：{escape(branch.reached_note)}</li></ul>')
+
+
 def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
     if not scenario.timed_plot:
         return ""
@@ -91,7 +129,8 @@ def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
     day_one = scenario.authoring_source.suggested_opening_date if scenario.authoring_source else None
     cards = "".join(
         f'<article class="list-card"><h4>{escape(_when(plan, day_one))} · {escape(plan.title)}</h4>'
-        f'<p>{escape(_audience(plan, scenes))}</p>{_checkpoint_note(plan)}<p>仅 Keeper：{escape(plan.keeper_note)}</p></article>'
+        f'<p>{escape(_audience(plan, scenes))}</p>{_checkpoint_note(plan)}<p>仅 Keeper：{escape(plan.keeper_note)}</p>'
+        f'{_branch_guide(plan, scenario)}</article>'
         for plan in sorted(scenario.timed_plot, key=lambda plan: (plan.game_day, plan.minute_of_day, plan.plan_id))
     )
     return ('<section class="surface"><h3>固定剧情事件 · 仅 Keeper</h3>'
@@ -234,6 +273,41 @@ def render_timed_plot_notice(count: int) -> str:
             '核对、发布或跳过</a></div></section>')
 
 
+def _branch_forms(
+    session: SessionState, entry: TimedPlotEntry, recipients: list[str], names: Mapping[str, str],
+    action: str, hidden: str, values: Mapping[str, str],
+) -> str:
+    branch = entry.track_branch
+    source = session.scenario.authoring_source
+    if not branch or not source:
+        return ""
+    track = branch.track(source.investigator_tracks)
+    parts = ['<p class="helper">按发布时的个人计量提示。请每次只写一人，发送后页面会刷新。主持提示不会发出。</p>']
+    if values.get("decision") == "narrate" and values.get("text"):
+        parts.append('<details open><summary>上次未送出的草稿 · 请重新核对接收人和提示</summary>'
+                     f'<p>{escape(values["text"])}</p></details>')
+    for actor in recipients:
+        name = escape(names[actor])
+        value = branch.current_value(session, actor)
+        comparison = "达到" if value >= branch.threshold else "低于"
+        parts.append(f"""
+          <article class="list-card">
+            <h4>{name} · {escape(track.title)} {value}（{comparison}阈值 {branch.threshold}）</h4>
+            <p>仅 Keeper：{escape(branch.note_for(value))}</p>
+            <form method="post" action="{action}" class="form-stack">
+              {hidden}
+              <input type="hidden" name="decision" value="narrate" />
+              <input type="hidden" name="recipient_actor_id" value="{escape(actor, quote=True)}" />
+              <input type="hidden" name="expected_track_value" value="{value}" />
+              <label>仅 {name} 可见的叙事<textarea name="text" maxlength="1200" rows="3" required></textarea></label>
+              <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />已核对分支和接收人，只发给 {name}</label>
+              <button type="submit" class="button-button secondary">私下发布给 {name}</button>
+            </form>
+          </article>
+        """)
+    return "".join(parts)
+
+
 def render_keeper_timed_plot(
     session_id: str, snapshot: Mapping[str, Any], *, operator_id: str, values: Mapping[str, str] | None = None,
 ) -> str:
@@ -278,6 +352,11 @@ def render_keeper_timed_plot(
             if entry.personal_receipts:
                 sent = "、".join(names.get(actor, actor) for actor in entry.personal_receipts)
                 audience_html = f'<p>已私下发布给：{escape(sent)}。</p>'
+                if entry.track_branch:
+                    for actor, value in entry.track_at_delivery.items():
+                        note = entry.track_branch.note_for(value)
+                        audience_html += (f'<p>仅 Keeper · {escape(names.get(actor, actor))} 发布时计量 {value}：'
+                                          f'{escape(note)}</p>')
             if session is not None and due:
                 witnesses = personal_timed_plot_recipients(session, entry)
                 if not witnesses:
@@ -292,6 +371,11 @@ def render_keeper_timed_plot(
                 ("skip", "仅 Keeper：跳过理由", "我确认跳过，不发布给玩家", "跳过此事件"),
             ):
                 if decision == "narrate" and not due:
+                    continue
+                if decision == "narrate" and entry.track_branch:
+                    if session is not None:
+                        forms.append(_branch_forms(session, entry, witnesses or [], names, action, hidden,
+                                                   values if current else {}))
                     continue
                 draft = values.get("text", "") if current and values.get("decision") == decision else ""
                 disabled = ' disabled' if decision == "narrate" and witnesses == [] else ''

@@ -53,7 +53,7 @@ from coc_runner.domain.scenario_authoring_limits import (
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_handouts import authored_clue_handouts
-from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
+from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, TIMED_BRANCH_FIELDS, ScenarioWorkCopy
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES, MAX_TRAVEL_ESTIMATES_TEXT
 
@@ -64,6 +64,8 @@ MAX_FORM_FIELDS = 128 + sum(len(fields) * ROW_LIMITS[kind] for kind, fields in R
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 LABELS = {
+    "track_branch": "个人计量分支", "track_key": "个人计量", "threshold": "分支阈值",
+    "below_note": "未达提示", "reached_note": "达到提示",
     **PROFILE_LABELS,
     "title": "标题", "summary": "初次到达时可读给玩家的描述", "objective": "该场景的调查目标",
     "keeper_notes": "仅 Keeper 的主持提示", "text": "发现后可交给玩家的线索内容",
@@ -246,6 +248,14 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"日程 {number} 请填写完整的人物、地点与整数时间。") from exc
             if kind == "timed":
+                branch = {key: row.pop(key) for key in TIMED_BRANCH_FIELDS}
+                if any(branch.values()):
+                    try:
+                        for field in ("track_key", "threshold"):
+                            branch[field] = int(branch[field])
+                    except ValueError as exc:
+                        raise ValueError(f"固定事件 {number} 请选定个人计量并填写整数阈值。") from exc
+                    row["track_branch"] = branch
                 for field, label in (("clock_checkpoint", "到点停留"), ("individual_narration", "个人发布")):
                     if row[field] not in {"", "true"}:
                         raise ValueError(f"固定事件 {number} 的{label}选项无效。")
@@ -364,6 +374,10 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         for row in getattr(draft, attribute):
             for field in ROW_FIELDS[kind]:
                 if field in NPC_COMBAT_FIELDS:
+                    continue
+                if kind == "timed" and field in TIMED_BRANCH_FIELDS:
+                    if row.track_branch:
+                        values[f"timed_{row.key}_{field}"] = str(getattr(row.track_branch, field))
                     continue
                 value = getattr(row, field)
                 if field == "additional_sources":
@@ -583,7 +597,8 @@ def render_editor(
             controls = ([render_schedule_fields(values, number, scene_keys=safe_row_keys("scene"), npc_keys=safe_row_keys("npc"))]
                         if kind == "schedule" else [])
             if kind == "timed":
-                controls.append(render_timed_plot_fields(values, number, scene_keys=safe_row_keys("scene")))
+                controls.append(render_timed_plot_fields(values, number, scene_keys=safe_row_keys("scene"),
+                                                         track_keys=safe_row_keys("track")))
             if kind == "search":
                 controls.append(render_npc_investigation_fields(values, number, npc_keys=safe_row_keys("npc"),
                     scene_keys=safe_row_keys("scene"), clue_keys=safe_row_keys("clue")))

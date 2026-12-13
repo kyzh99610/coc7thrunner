@@ -81,6 +81,9 @@ def resolve_timed_plot(
     recipient = request.recipient_actor_id
     if recipient is not None and not personal:
         raise ValueError("只有个人事件的发布可以填写单独接收者。")
+    if request.expected_track_value is not None and not (personal and entry.track_branch):
+        raise ValueError("只有分支事件的个人发布需要核对计量。")
+    readings = dict(entry.track_at_delivery)
     visible_to: list[str] = []
     scope = VisibilityScope.KP_ONLY
     recorded_time = None
@@ -94,6 +97,11 @@ def resolve_timed_plot(
         if personal:
             if recipient is None or recipient not in personal_timed_plot_recipients(session, entry):
                 raise ValueError("请选择尚未收到这条事件且在场的一名真人调查员。")
+            if entry.track_branch:
+                value = entry.track_branch.current_value(session, recipient)
+                if request.expected_track_value != value:
+                    raise ConflictError("请重新核对这名调查员当前的个人计量与分支提示，再确认发布。")
+                readings[recipient] = value
             visible_to = [recipient]
             scope = VisibilityScope.INVESTIGATOR_PRIVATE
         elif entry.scene_id is not None:
@@ -121,7 +129,7 @@ def resolve_timed_plot(
             status = "pending"
     resolved = TimedPlotEntry.model_validate({
         **entry.model_dump(), "status": status, "resolution_event_id": event.event_id if status != "pending" else None,
-        "personal_receipts": receipts,
+        "personal_receipts": receipts, "track_at_delivery": readings,
     })
     session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
     session.timeline.append(event)

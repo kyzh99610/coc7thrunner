@@ -4,7 +4,9 @@ import hashlib
 import re
 from typing import Protocol
 
-from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy, SavedScenarioWorkCopy, workcopy_field_limits
+from coc_runner.domain.scenario_workcopy import (
+    TIMED_BRANCH_FIELDS, ScenarioWorkCopy, SavedScenarioWorkCopy, workcopy_field_limits,
+)
 
 
 class ScenarioWorkCopyRepository(Protocol):
@@ -36,5 +38,9 @@ class ScenarioWorkCopyService:
         if not re.fullmatch(r"[0-9a-f]{32}", draft_id) or revision < 0:
             raise ValueError("草稿标识或版本无效，请重新打开编写台。")
         allowed = workcopy_field_limits()
-        content = ScenarioWorkCopy(fields={key: value for key, value in form.items() if key in allowed})
+        # A long module may have 128 events. Empty optional controls should not consume its writing budget.
+        content = ScenarioWorkCopy(fields={
+            key: value for key, value in form.items() if key in allowed
+            and (value or not (key.startswith("timed_") and key.endswith(TIMED_BRANCH_FIELDS)))
+        })
         return self.repository.save(self._owner(token), draft_id, revision, content)

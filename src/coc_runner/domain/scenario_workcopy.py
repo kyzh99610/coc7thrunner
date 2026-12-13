@@ -28,6 +28,7 @@ NPC_COMBAT_LIMITS = {field: 12 for field in NPC_COMBAT_FIELDS} | {
     "firearm_name": 120, "firearm_skill_name": 80, "firearm_damage": 122, "firearm_range": 16,
     "firearm_attacks": 20, "firearm_auto_skill_name": 80, "firearm_source": 160,
 }
+TIMED_BRANCH_FIELDS = ("track_key", "threshold", "below_note", "reached_note")
 ROW_FIELDS = {
     "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues",
               "alternative_clue_routes", "known_at_start"),
@@ -35,7 +36,8 @@ ROW_FIELDS = {
              "additional_sources", "fail_forward", "player_handout"),
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
-    "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note", "clock_checkpoint", "individual_narration"),
+    "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note", "clock_checkpoint", "individual_narration",
+              *TIMED_BRANCH_FIELDS),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier",
                "duration_minutes", "requires_witnessed_promise"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
@@ -71,6 +73,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4,
                     "maximum": 3, "initial": 3, "clock_checkpoint": 5, "individual_narration": 5,
+                    "track_key": 1, "threshold": 3, "below_note": 400, "reached_note": 400,
                     "requires_witnessed_promise": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
     for kind, fields in ROW_FIELDS.items():
@@ -95,6 +98,7 @@ class ScenarioWorkCopy(BaseModel):
     def normalize_handout_fields(cls, fields: dict[str, str]) -> dict[str, str]:
         return {key: normalize_clue_handout(value)
                 if key == "travel_estimates_text" or key.startswith("clue_") and key.endswith("_player_handout")
+                or key.startswith("timed_") and key.endswith(("_below_note", "_reached_note"))
                 else value for key, value in fields.items()}
 
     @model_validator(mode="after")
