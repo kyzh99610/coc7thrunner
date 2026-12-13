@@ -10,7 +10,8 @@ from pydantic import ValidationError
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
 from coc_runner.api.local_web_trust import set_session_role_cookie
 from coc_runner.api.session_role_start import prepare_session_role_start
-from coc_runner.api.web_campaign_settings import render_campaign_settings_form
+from coc_runner.api.web_campaign_settings import CAMPAIGN_FORM_FIELDS, render_campaign_settings_form
+from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.campaign_settings import CampaignSettings
 from coc_runner.api.routes.playtest_shared import (
     _normalize_form_text,
@@ -318,7 +319,7 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     values["keeper_name"] = form.get("keeper_name", "")
     values["playtest_group"] = form.get("playtest_group", "")
     # A legacy request with no settings remains unconfigured, never guessed.
-    for key in ("campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"):
+    for key in CAMPAIGN_FORM_FIELDS:
         if key in form:
             values[key] = form[key]
     values["scenario_template"] = form.get(
@@ -463,9 +464,10 @@ def _build_playtest_setup_request(
     form_values: dict[str, Any], *, scenario: ScenarioScaffold | None = None,
 ) -> SessionStartRequest:
     campaign_settings = None
-    if any(key in form_values for key in (
-        "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed",
-    )):
+    if any(key in form_values for key in CAMPAIGN_FORM_FIELDS):
+        if ("confirmed_investigation_rule" in form_values
+                and form_values["confirmed_investigation_rule"] != InvestigationRule.WIDE):
+            raise ValueError(_build_playtest_setup_error_detail(message="请重新核对本团的调查检定约定。"))
         if (form_values.get("campaign_settings_version") != "1"
                 or not form_values.get("campaign_era")
                 or not form_values.get("financial_reference")
@@ -477,6 +479,7 @@ def _build_playtest_setup_request(
             "era": form_values["campaign_era"],
             "financial_reference": form_values["financial_reference"],
             "keeper_review_confirmed": True,
+            "confirmed_investigation_rule": form_values.get("confirmed_investigation_rule", InvestigationRule.STANDARD),
         })
     scenario_template = str(form_values.get("scenario_template") or "whispering_guesthouse")
     template = _get_playtest_scenario_template(scenario_template)
@@ -849,7 +852,7 @@ async def create_playtest_session(
     service: SessionService = Depends(get_session_service),
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
-    form = _normalize_playtest_setup_form_values(await _read_form_payload(request))
+    form = _normalize_playtest_setup_form_values(await _read_form_payload(request, unique=CAMPAIGN_FORM_FIELDS))
     imported_character_options = _list_playtest_imported_character_options(
         knowledge_service
     )

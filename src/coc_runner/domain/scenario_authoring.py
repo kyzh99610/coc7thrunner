@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from coc_runner.domain.campaign_settings import CampaignEra
+from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.game_calendar import CalendarDate
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
@@ -268,6 +269,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
     hook: str = Field(min_length=1, max_length=1200)
     keeper_truth: str = Field(min_length=1, max_length=4000)
     suggested_campaign_era: CampaignEra | None = Field(default=None, exclude_if=lambda value: value is None)
+    suggested_investigation_rule: InvestigationRule | None = Field(default=None, exclude_if=lambda value: value is None)
     suggested_opening_date: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
     suggested_opening_time: str | None = Field(
         default=None, min_length=5, max_length=5, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",

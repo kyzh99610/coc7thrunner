@@ -9,7 +9,7 @@ from coc_runner.domain.canonical_state import NpcRuntimeState, WorldTimeState
 from coc_runner.domain.chase import ChaseStatus
 from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
 from coc_runner.domain.combat import CombatStatus
-from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from coc_runner.domain.dice import D100Roll, InvestigationRule, evaluate_d100_roll
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, NpcConversationStatus
 
 if TYPE_CHECKING:
@@ -99,6 +99,9 @@ def validate_npc_investigation_plans(
 
 
 class NpcInvestigation(NpcInvestigationSpec):
+    investigation_rule: InvestigationRule = Field(
+        default=InvestigationRule.STANDARD, exclude_if=lambda value: value == InvestigationRule.STANDARD,
+    )
     task_id: str = Field(default_factory=lambda: f"npc-search-{uuid4().hex}", pattern=r"^npc-search-[0-9a-f]{32}$")
     scene_id: str = Field(min_length=1, max_length=160)
     start_elapsed: int = Field(ge=0, strict=True)
@@ -121,7 +124,8 @@ class NpcInvestigation(NpcInvestigationSpec):
         if self.roll and (self.roll.target != self.skill_value
                           or self.roll.bonus_dice != max(0, self.dice_modifier)
                           or self.roll.penalty_dice != max(0, -self.dice_modifier)
-                          or self.roll.outcome != evaluate_d100_roll(self.roll.total, self.skill_value)):
+                          or self.roll.outcome != evaluate_d100_roll(
+                              self.roll.total, self.skill_value, rule=self.investigation_rule)):
             raise ValueError("NPC 调查的骰点与已登记的检定不一致。")
         return self
 

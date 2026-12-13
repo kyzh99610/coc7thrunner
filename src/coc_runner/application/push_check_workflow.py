@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
+from coc_runner.domain.dice import InvestigationRule, RollOutcome
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -228,10 +230,14 @@ def _is_rule_check_receipt(action: AuthoritativeAction) -> bool:
 
 
 def _is_pushable_rule_check_receipt(action: AuthoritativeAction) -> bool:
-    payload = action.structured_action
+    return _is_rule_check_receipt(action) and push_allowed_for_result(action.structured_action)
+
+
+def push_allowed_for_result(payload: dict[str, Any]) -> bool:
     return (
-        _is_rule_check_receipt(action)
-        and payload.get("check_kind") in {"skill", "attribute"}
+        payload.get("check_kind") in {"skill", "attribute"}
+        and not (payload.get("investigation_rule") == InvestigationRule.WIDE
+                 and (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE)
         and not bool(payload.get("success"))
         and not bool(payload.get("pushed"))
         and not bool(payload.get("combat_action_consumed"))

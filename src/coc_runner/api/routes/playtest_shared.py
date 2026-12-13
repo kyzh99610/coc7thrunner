@@ -86,9 +86,16 @@ def _normalize_form_text(value: str | None) -> str | None:
     return value.strip()
 
 
-async def _read_form_payload(request: Request) -> dict[str, str]:
+async def _read_form_payload(request: Request, *, unique: tuple[str, ...] = ()) -> dict[str, str]:
     body = (await request.body()).decode("utf-8")
-    return {key: value for key, value in parse_qsl(body, keep_blank_values=True)}
+    form: dict[str, str] = {}
+    for key, value in parse_qsl(body, keep_blank_values=True):
+        if key in unique and key in form:
+            # Leave ambiguous confirmations invalid for the setup validator.
+            form[key] = ""
+        else:
+            form[key] = value
+    return form
 
 
 def _build_validation_detail(exc: ValidationError) -> dict[str, Any]:

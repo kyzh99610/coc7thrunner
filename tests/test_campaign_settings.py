@@ -173,7 +173,10 @@ def test_imported_card_uses_campaign_finances_without_rewriting_source(client: T
     assert "KEEPER-ONLY-EDITOR-TRUTH" not in exported and "PLAYER-PRIVATE-INK-MARK" not in exported
 
 
-def test_follow_up_inherits_context_preserves_spending_and_initializes_only_newcomers(client: TestClient) -> None:
+@pytest.mark.parametrize("ruling", [{}, {"confirmed_investigation_rule": "wide_criticals"}])
+def test_follow_up_inherits_context_preserves_spending_and_initializes_only_newcomers(
+    client: TestClient, ruling: dict[str, str],
+) -> None:
     from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest
     from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 
@@ -181,7 +184,7 @@ def test_follow_up_inherits_context_preserves_spending_and_initializes_only_newc
     person["character"]["skills"]["信用评级"] = 20
     service = client.app.state.session_service
     sid = service.start_session(SessionStartRequest.model_validate({
-        "keeper_id": KEEPER_ID, "keeper_name": "连续团主持", "campaign_settings": _settings(),
+        "keeper_id": KEEPER_ID, "keeper_name": "连续团主持", "campaign_settings": _settings() | ruling,
         "scenario": build_fog_harbor_bells_scenario(), "participants": [person],
     })).session_id
     service.update_keeper_session_lifecycle(sid, UpdateSessionLifecycleRequest(
@@ -201,7 +204,7 @@ def test_follow_up_inherits_context_preserves_spending_and_initializes_only_newc
     assert response.status_code == 201, response.text
     child_id = response.json()["session_id"]
     child = service.repository.get(child_id)
-    assert child.campaign_settings.model_dump(mode="json") == _settings()
+    assert child.campaign_settings.model_dump(mode="json") == _settings() | ruling
     assert child.character_states["investigator-1"].financial_state.model_dump(mode="json") == old_finance
     assert child.character_states["investigator-new"].financial_state.current_cash_cents == 120000
     assert service.snapshot_session(sid) == source

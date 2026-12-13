@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.dice import RollOutcome
+from coc_runner.domain.dice import InvestigationRule, RollOutcome
 
 
 class CheckDifficulty(StrEnum):
@@ -34,3 +34,23 @@ def difficulty_label(difficulty: CheckDifficulty | str, language: str = "zh-CN")
         return {CheckDifficulty.REGULAR: "常规", CheckDifficulty.HARD: "困难",
                 CheckDifficulty.EXTREME: "极难"}[value]
     return value.value
+
+
+def investigation_roll_note(
+    rule: InvestigationRule | str | None, total: int | None, *,
+    opponent_total: int | None = None, language: str = "zh-CN",
+) -> str:
+    if rule != InvestigationRule.WIDE:
+        return ""
+    zh = language == "zh-CN"
+    notes = ["本团自然 01–05 大成功，96–100 大失败，优先于阈值" if zh else
+             "Natural 01–05 critical and 96–100 fumble override thresholds"]
+    if opponent_total is not None:
+        notes.append("01 优先于 02–05" if zh else "01 outranks 02–05")
+    if total is not None and total >= 96:
+        notes.append("不能花幸运或孤注一掷" if zh else "no Luck spending or pushing")
+    if 1 in (total, opponent_total):
+        notes.append("01 大成功·极：请主持人核对额外收获" if zh else "01: Keeper checks extra benefits")
+    if 100 in (total, opponent_total):
+        notes.append("100：请主持人核对额外代价" if zh else "100: Keeper checks extra costs")
+    return ("；" if zh else "; ").join(notes)

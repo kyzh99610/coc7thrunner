@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 from coc_runner.domain.canonical_state import WorldTimeState
-from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target
+from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
@@ -45,9 +45,11 @@ def _confirm(label: str) -> str:
 
 
 def _check_parameters(spec: NpcInvestigationSpec) -> str:
+    note = (investigation_roll_note(spec.investigation_rule, spec.roll.total if spec.roll else None)
+            if isinstance(spec, NpcInvestigation) else "")
     return (f'{spec.duration_minutes} 分钟 · {escape(spec.skill)} {spec.skill_value} · '
             f'{difficulty_label(spec.difficulty)}（阈值 {difficulty_target(spec.skill_value, spec.difficulty)}） · '
-            f'净奖惩骰 {spec.dice_modifier:+}')
+            f'净奖惩骰 {spec.dice_modifier:+}' + (f' · {note}' if note else ''))
 
 
 def render_npc_investigation_plan(plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None) -> str:

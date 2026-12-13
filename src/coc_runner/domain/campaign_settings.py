@@ -3,8 +3,9 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.investigator_finances import InvestigatorFinancialEra
 
 
@@ -29,3 +30,6 @@ class CampaignSettings(BaseModel):
     era: CampaignEra = CampaignEra.NINETEEN_EIGHTIES
     financial_reference: InvestigatorFinancialEra
     keeper_review_confirmed: Literal[True]
+    confirmed_investigation_rule: InvestigationRule = Field(
+        default=InvestigationRule.STANDARD, exclude_if=lambda value: value == InvestigationRule.STANDARD,
+    )

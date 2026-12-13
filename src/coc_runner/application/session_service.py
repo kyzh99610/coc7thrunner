@@ -33,7 +33,6 @@ from coc_runner.domain.wound_treatment import (
     plan_wound_treatment, resolve_wound_treatment,
 )
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
-from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.combat_withdrawal import COC7_WITHDRAWAL_RULE_REFERENCE, plan_combat_withdrawal
 from coc_runner.domain.models import KeeperCombatWithdrawalRequest
 
@@ -149,7 +148,9 @@ from coc_runner.application.check_prompt_workflow import require_no_unresolved_c
 from coc_runner.domain.chase_participation import (
     active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
 )
-from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, difficulty_label, meets_difficulty
+from coc_runner.domain.check_difficulty import (
+    CheckDifficulty, difficulty_target, difficulty_label, investigation_roll_note, meets_difficulty,
+)
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 
 import re
@@ -277,13 +278,15 @@ from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
     HitLocation,
+    InvestigationRule,
     OpposedCheckResolution,
     RollOutcome,
     compute_damage_bonus_expression,
-    evaluate_d100_roll,
+    evaluate_luck_adjustment,
     evaluate_heavy_wound,
     evaluate_melee_attack_resolution,
     evaluate_opposed_rolls,
+    opposed_success_rank,
     evaluate_wound_aftermath,
     evaluate_ranged_attack_resolution,
     maximum_damage_expression,
@@ -4611,6 +4614,10 @@ class SessionService:
                 if language == LanguagePreference.ZH_CN else
                 f"Keeper requests {participant.display_name}: {request.difficulty.value} {label}, "
                 f"score {value}, threshold {threshold}. Parameters locked; investigator rolls once.")
+        if session.investigation_rule == InvestigationRule.WIDE:
+            text += (" 本团自然 01–05 必成，96–100 必败，优先于阈值。"
+                     if language == LanguagePreference.ZH_CN else
+                     " Natural 01–05 always pass and 96–100 always fail, overriding the threshold.")
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
@@ -4620,6 +4627,8 @@ class SessionService:
                 "source_player_action_id": source.action_id, "check_kind": request.check_kind,
                 "check_name": name, "check_label": label, "target_value": value,
                 "difficulty": request.difficulty.value, "required_target": threshold,
+                **({"investigation_rule": session.investigation_rule.value}
+                   if session.investigation_rule == InvestigationRule.WIDE else {}),
                 "bonus_dice": request.bonus_dice, "penalty_dice": request.penalty_dice,
                 "player_parameters_locked": True, "single_roll_required": True,
                 "requested_at_state_version": session.state_version + 1,
@@ -4726,10 +4735,18 @@ class SessionService:
                        "required_target": payload["required_target"], **combat_metadata}
 
     @staticmethod
-    def _difficulty_result(result: DiceExecutionResult, metadata: dict[str, Any]) -> DiceExecutionResult:
-        if "difficulty" not in metadata:
+    def _investigation_result(
+        result: DiceExecutionResult, metadata: dict[str, Any], target: int, rule: InvestigationRule,
+    ) -> DiceExecutionResult:
+        if rule == InvestigationRule.STANDARD and "difficulty" not in metadata:
             return result
-        return result.model_copy(update={"success": meets_difficulty(result.roll.outcome, metadata["difficulty"])})
+        roll = result.roll
+        if rule == InvestigationRule.WIDE:
+            roll = roll.for_investigation(rule, target)
+        return result.model_copy(update={
+            "roll": roll,
+            "success": meets_difficulty(roll.outcome, metadata.get("difficulty", CheckDifficulty.REGULAR)),
+        })
 
     def perform_investigator_skill_check(
         self,
@@ -4834,10 +4851,11 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
-            dice_result = self._difficulty_result(dice_result, check_metadata)
+            dice_result = self._investigation_result(dice_result, check_metadata, skill_value, session.investigation_rule)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
+                    investigation_rule=session.investigation_rule,
                     actor_id=request.actor_id,
                     check_kind=DiceCheckKind.SKILL,
                     check_label=normalized_skill_name,
@@ -5524,16 +5542,9 @@ class SessionService:
                 mode=resolution_mode,
                 skills=selected_skills,
                 roll_total=dice_result.roll.total,
+                rule=session.investigation_rule,
             )
-            normalized_roll = dice_result.roll.model_copy(
-                update={
-                    "target": aggregate_target,
-                    "outcome": evaluate_d100_roll(
-                        dice_result.roll.total,
-                        aggregate_target,
-                    ),
-                }
-            )
+            normalized_roll = dice_result.roll.for_investigation(session.investigation_rule, aggregate_target)
             normalized_dice_result = dice_result.model_copy(
                 update={
                     "roll": normalized_roll,
@@ -5592,6 +5603,7 @@ class SessionService:
                     session=session,
                     actor_id=request.actor_id,
                     check_kind=DiceCheckKind.COMBINED_SKILL,
+                    investigation_rule=session.investigation_rule,
                     check_label=check_label,
                     target_value=aggregate_target,
                     dice_result=normalized_dice_result,
@@ -5837,10 +5849,11 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
-            dice_result = self._difficulty_result(dice_result, check_metadata)
+            dice_result = self._investigation_result(dice_result, check_metadata, attribute_value, session.investigation_rule)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
+                    investigation_rule=session.investigation_rule,
                     actor_id=request.actor_id,
                     check_kind=DiceCheckKind.ATTRIBUTE,
                     check_label=self._attribute_check_label(normalized_attribute_name),
@@ -5970,7 +5983,10 @@ class SessionService:
             require_rule_check_adjustment_open(session, receipt.action_id)
             receipt_payload = receipt.structured_action
             base_value = int(receipt_payload["target_value"])
-            adjusted_outcome = evaluate_d100_roll(opportunity.target_value, base_value)
+            adjusted_outcome = evaluate_luck_adjustment(
+                opportunity.target_value, base_value,
+                rule=InvestigationRule(receipt_payload.get("investigation_rule", InvestigationRule.STANDARD)),
+            )
             adjusted_label = self._rule_check_outcome_label(adjusted_outcome.value, language=effective_language)
             current_luck = previous_luck - opportunity.luck_cost
             if effective_language == LanguagePreference.ZH_CN:
@@ -7170,10 +7186,11 @@ class SessionService:
                 penalty_dice=int(payload.get("penalty_dice") or 0),
                 pushed=True,
             )
-            dice_result = self._difficulty_result(dice_result, check_metadata)
+            dice_result = self._investigation_result(dice_result, check_metadata, target_value, session.investigation_rule)
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
+                    investigation_rule=session.investigation_rule,
                     actor_id=request.actor_id,
                     check_kind=check_kind,
                     check_label=check_label,
@@ -7846,29 +7863,14 @@ class SessionService:
             )
             if dice_result.opposed_roll is None:
                 raise ValueError("opposed_check_secondary_roll_missing")
-            actor_roll = dice_result.roll.model_copy(
-                update={
-                    "target": actor_target_value,
-                    "bonus_dice": actor_bonus_dice,
-                    "penalty_dice": actor_penalty_dice,
-                    "outcome": evaluate_d100_roll(
-                        dice_result.roll.total,
-                        actor_target_value,
-                    ),
-                }
+            rule = session.investigation_rule
+            actor_roll = dice_result.roll.for_investigation(rule, actor_target_value).model_copy(
+                update={"bonus_dice": actor_bonus_dice, "penalty_dice": actor_penalty_dice}
             )
-            opponent_roll = dice_result.opposed_roll.model_copy(
-                update={
-                    "target": opponent_target_value,
-                    "bonus_dice": opponent_bonus_dice,
-                    "penalty_dice": opponent_penalty_dice,
-                    "outcome": evaluate_d100_roll(
-                        dice_result.opposed_roll.total,
-                        opponent_target_value,
-                    ),
-                }
+            opponent_roll = dice_result.opposed_roll.for_investigation(rule, opponent_target_value).model_copy(
+                update={"bonus_dice": opponent_bonus_dice, "penalty_dice": opponent_penalty_dice}
             )
-            resolution = evaluate_opposed_rolls(actor_roll, opponent_roll)
+            resolution = evaluate_opposed_rolls(actor_roll, opponent_roll, rule=rule)
             success = resolution == OpposedCheckResolution.ACTOR_WIN
             normalized_dice_result = dice_result.model_copy(
                 update={
@@ -7914,7 +7916,7 @@ class SessionService:
                     "cannot be pushed; narrative and state consequences still "
                     "require Keeper review."
                 )
-            same_success_level = actor_roll.outcome == opponent_roll.outcome
+            same_success_level = opposed_success_rank(actor_roll, rule) == opposed_success_rank(opponent_roll, rule)
             both_succeeded = actor_roll.outcome not in {
                 RollOutcome.FAILURE,
                 RollOutcome.FUMBLE,
@@ -7928,6 +7930,7 @@ class SessionService:
                     session=session,
                     actor_id=request.actor_id,
                     check_kind=DiceCheckKind.OPPOSED,
+                    investigation_rule=rule,
                     check_label=actor_check_label,
                     target_value=actor_target_value,
                     dice_result=normalized_dice_result,
@@ -8153,6 +8156,14 @@ class SessionService:
             )
             if dice_result.opposed_roll is None or dice_result.opposed_resolution is None:
                 raise ValueError("opposed check execution did not return a secondary roll")
+            rule = session.investigation_rule
+            actor_roll = dice_result.roll
+            opponent_roll = dice_result.opposed_roll
+            resolution = dice_result.opposed_resolution
+            if rule == InvestigationRule.WIDE:
+                actor_roll = actor_roll.for_investigation(rule, request.actor_target_value)
+                opponent_roll = opponent_roll.for_investigation(rule, request.opponent_target_value)
+                resolution = evaluate_opposed_rolls(actor_roll, opponent_roll, rule=rule)
             return InvestigatorOpposedCheckResponse(
                 message=self._message("opposed_check_recorded", effective_language),
                 session_id=session.session_id,
@@ -8163,10 +8174,10 @@ class SessionService:
                 actor_target_value=request.actor_target_value,
                 opponent_label=opponent_label,
                 opponent_target_value=request.opponent_target_value,
-                roll=dice_result.roll,
-                opponent_roll=dice_result.opposed_roll,
-                resolution=dice_result.opposed_resolution,
-                success=dice_result.opposed_resolution == OpposedCheckResolution.ACTOR_WIN,
+                roll=actor_roll,
+                opponent_roll=opponent_roll,
+                resolution=resolution,
+                success=resolution == OpposedCheckResolution.ACTOR_WIN,
             )
         except ValueError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
@@ -32511,6 +32522,7 @@ class SessionService:
         development_check_succeeded: bool | None = None,
         development_skill_results: list[tuple[str, int, bool]] | None = None,
         receipt_text_override: str | None = None,
+        investigation_rule: InvestigationRule = InvestigationRule.STANDARD,
     ) -> tuple[SessionEvent, AuthoritativeAction]:
         outcome_label = self._rule_check_outcome_label(
             dice_result.roll.outcome.value,
@@ -32550,6 +32562,12 @@ class SessionService:
             "keeper_review_required_for_consequence": True,
             "fail_forward_required": not dice_result.success,
         }
+        if investigation_rule == InvestigationRule.WIDE:
+            structured_action["investigation_rule"] = investigation_rule.value
+            receipt_text += " " + investigation_roll_note(
+                investigation_rule, dice_result.roll.total, language=language.value,
+                opponent_total=dice_result.opposed_roll.total if dice_result.opposed_roll else None,
+            ) + ("。" if language == LanguagePreference.ZH_CN else ".")
         if structured_action_updates:
             duplicate_fields = set(structured_action).intersection(structured_action_updates)
             if duplicate_fields:

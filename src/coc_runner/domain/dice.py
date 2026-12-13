@@ -10,6 +10,11 @@ from pydantic import BaseModel, Field
 from coc_runner.compat import StrEnum
 
 
+class InvestigationRule(StrEnum):
+    STANDARD = "standard"
+    WIDE = "wide_criticals"
+
+
 class RollOutcome(StrEnum):
     CRITICAL_SUCCESS = "critical_success"
     EXTREME_SUCCESS = "extreme_success"
@@ -70,6 +75,12 @@ class D100Roll(BaseModel):
     penalty_dice: int = Field(default=0, ge=0)
     outcome: RollOutcome
 
+    def for_investigation(self, rule: InvestigationRule, target: int) -> D100Roll:
+        """Grade the selected natural result, never roll or select dice again."""
+        return self.model_copy(update={
+            "target": target, "outcome": evaluate_d100_roll(self.total, target, rule=rule),
+        })
+
 
 def d100_success_thresholds(target: int) -> tuple[int, int, int]:
     """Return regular, hard, and extreme targets used by the dice engine."""
@@ -78,14 +89,17 @@ def d100_success_thresholds(target: int) -> tuple[int, int, int]:
     return target, max(1, target // 2), max(1, target // 5)
 
 
-def evaluate_d100_roll(total: int, target: int) -> RollOutcome:
+def evaluate_d100_roll(
+    total: int, target: int, *, rule: InvestigationRule = InvestigationRule.STANDARD,
+) -> RollOutcome:
     if not 1 <= total <= 100:
         raise ValueError("d100 total must be between 1 and 100")
     normal, hard, extreme = d100_success_thresholds(target)
 
-    if total == 1:
+    wide = InvestigationRule(rule) == InvestigationRule.WIDE
+    if total == 1 or (wide and total <= 5):
         return RollOutcome.CRITICAL_SUCCESS
-    if total == 100 or (total >= 96 and target < 50):
+    if total == 100 or (total >= 96 and (wide or target < 50)):
         return RollOutcome.FUMBLE
     if total <= extreme:
         return RollOutcome.EXTREME_SUCCESS
@@ -96,9 +110,32 @@ def evaluate_d100_roll(total: int, target: int) -> RollOutcome:
     return RollOutcome.FAILURE
 
 
+def evaluate_luck_adjustment(total: int, target: int, *, rule: InvestigationRule) -> RollOutcome:
+    """Luck buys the numerical threshold, not a natural critical under the optional rule."""
+    outcome = evaluate_d100_roll(total, target)
+    if rule == InvestigationRule.WIDE and outcome == RollOutcome.CRITICAL_SUCCESS:
+        return RollOutcome.EXTREME_SUCCESS
+    return outcome
+
+
+def opposed_success_rank(roll: D100Roll, rule: InvestigationRule) -> int:
+    if rule == InvestigationRule.WIDE and roll.total == 1:
+        return 6
+    return {
+        RollOutcome.CRITICAL_SUCCESS: 5,
+        RollOutcome.EXTREME_SUCCESS: 4,
+        RollOutcome.HARD_SUCCESS: 3,
+        RollOutcome.SUCCESS: 2,
+        RollOutcome.FAILURE: 1,
+        RollOutcome.FUMBLE: 0,
+    }[roll.outcome]
+
+
 def evaluate_opposed_rolls(
     actor_roll: D100Roll,
     opponent_roll: D100Roll,
+    *,
+    rule: InvestigationRule = InvestigationRule.STANDARD,
 ) -> OpposedCheckResolution:
     actor_failed = actor_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
     opponent_failed = opponent_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
@@ -109,16 +146,8 @@ def evaluate_opposed_rolls(
     if opponent_failed:
         return OpposedCheckResolution.ACTOR_WIN
 
-    outcome_priority = {
-        RollOutcome.CRITICAL_SUCCESS: 5,
-        RollOutcome.EXTREME_SUCCESS: 4,
-        RollOutcome.HARD_SUCCESS: 3,
-        RollOutcome.SUCCESS: 2,
-        RollOutcome.FAILURE: 1,
-        RollOutcome.FUMBLE: 0,
-    }
-    actor_priority = outcome_priority[actor_roll.outcome]
-    opponent_priority = outcome_priority[opponent_roll.outcome]
+    actor_priority = opposed_success_rank(actor_roll, rule)
+    opponent_priority = opposed_success_rank(opponent_roll, rule)
     if actor_priority > opponent_priority:
         return OpposedCheckResolution.ACTOR_WIN
     if opponent_priority > actor_priority:

@@ -26,7 +26,10 @@ from coc_runner.api.routes.playtest_setup import (
     _render_starting_inventory_confirmation, _render_starting_inventory_input,
     _render_starting_weapon_input,
 )
-from coc_runner.api.web_campaign_settings import render_campaign_settings_form
+from coc_runner.api.web_campaign_settings import (
+    CAMPAIGN_FORM_FIELDS, WIDE_LABEL, investigation_rule_label, render_campaign_settings_form,
+)
+from coc_runner.domain.dice import InvestigationRule
 from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_scenario_npc_profile import (
@@ -149,13 +152,13 @@ async def read_authoring_form(
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
     allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time", "suggested_opening_date",
-               "travel_estimates_text",
+               "travel_estimates_text", "suggested_investigation_rule",
                "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
     if follow_up_source is None:
         allowed.update({"start_request_id", "keeper_name", "playtest_group", "starting_inventory_confirmed",
-                        "campaign_settings_version", "campaign_era", "financial_reference", "campaign_era_review_confirmed"})
+                        *CAMPAIGN_FORM_FIELDS})
         allowed.update(f"investigator_{index}_{field}" for index in range(1, 5) for field in ("name", "profile", "source_id", "luck", "inventory", "weapon_profile"))
     else:
         allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed",
@@ -210,6 +213,7 @@ def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
 def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload: dict[str, Any] = {key: form.get(key, "") for key in ("title", "hook", "keeper_truth")}
     payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
+    payload["suggested_investigation_rule"] = form.get("suggested_investigation_rule") or None
     payload["suggested_opening_time"] = form.get("suggested_opening_time", "").strip() or None
     payload["suggested_opening_date"] = form.get("suggested_opening_date", "").strip() or None
     payload["travel_estimates"] = parse_travel_estimates(form.get("travel_estimates_text", ""))
@@ -342,6 +346,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
     values = {key: getattr(draft, key) for key in ("title", "hook", "keeper_truth")}
     if draft.suggested_campaign_era is not None:
         values["suggested_campaign_era"] = draft.suggested_campaign_era.value
+    if draft.suggested_investigation_rule is not None:
+        values["suggested_investigation_rule"] = draft.suggested_investigation_rule.value
     if draft.suggested_opening_time is not None:
         values["suggested_opening_time"] = draft.suggested_opening_time
     if draft.suggested_opening_date is not None:
@@ -425,6 +431,10 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     suggestion = draft.suggested_campaign_era if draft is not None else None
     era_notice = (f'<p>剧本建议时代：{escape(CAMPAIGN_ERA_LABELS[suggestion])}。以开团时确认的时代为准。</p>'
                   if suggestion is not None else '')
+    rule_notice = ""
+    if draft is not None and draft.suggested_investigation_rule is not None:
+        rule_notice = (f'<p>剧本建议的调查检定：{investigation_rule_label(draft.suggested_investigation_rule)}'
+                       '以本团实际约定为准。</p>')
     opening_time = draft.suggested_opening_time if draft is not None else None
     opening_notice = (f'<p>剧本建议开场时刻：第 1 日 {escape(opening_time)}。以 Keeper 设置的游戏内时钟为准。</p>'
                       if opening_time is not None else '')
@@ -438,7 +448,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
                               "；".join(f"{titles[key]}：{method}" for key, method in clue.source_pairs)
                               for clue in draft.clues}
     pieces = [f'<section class="surface"><h2>{escape(scenario.title)} · 主持手册</h2><p>{escape(scenario.hook)}</p>'
-              + era_notice + opening_notice
+              + era_notice + rule_notice + opening_notice
               + '<p>这是 Keeper 私有手册。未发现线索、真相、NPC 动机和结局不得直接发给玩家。'
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
               '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
@@ -537,6 +547,9 @@ def render_editor(
     prefix = (f'/app/sessions/{quote(follow_up_source.session_id, safe="")}/keeper/follow-up/scenario'
               if follow_up_source is not None else "/app/scenarios")
     era_value = values.get("suggested_campaign_era", "")
+    suggested_rule = values.get("suggested_investigation_rule", "")
+    rule_hint = (f'<p class="helper">剧本建议的调查检定：{investigation_rule_label(InvestigationRule(suggested_rule))}'
+                 '建议不会替主持人更改本团约定。</p>' if suggested_rule in InvestigationRule else '')
     suggested_era = CampaignEra(era_value) if era_value in CampaignEra else None
     suggested_label = CAMPAIGN_ERA_LABELS[suggested_era] if suggested_era is not None else None
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
@@ -733,7 +746,7 @@ def render_editor(
                 if suggested_label else '')
     party_html = ('<h2 id="authoring-party" tabindex="-1">主持人与队伍</h2>' + field("keeper_name", "主持人姓名", limit=80)
                   + field("playtest_group", "团名 / 分组（可空）", limit=80)
-                  + era_hint + render_campaign_settings_form(campaign_values) + ''.join(party)
+                  + era_hint + rule_hint + render_campaign_settings_form(campaign_values) + ''.join(party)
                   + _render_starting_inventory_confirmation(setup_values))
     request_identity = f'<input type="hidden" name="start_request_id" value="{escape(values.get("start_request_id", ""), quote=True)}" />'
     confirmation = '我已审阅本剧本的公开内容、隐藏真相、NPC 动机、私有日程和预备查访、核心线索备用路径，确认用此剧本创建独立的新团。'
@@ -752,7 +765,8 @@ def render_editor(
         )
         party_html = ('<h2 id="authoring-party" tabindex="-1">沿用队伍与人物卡</h2>'
                       '<p>人物当前资源、成长后技能、物品与各自私密案件记忆沿用原团；不会重建人物卡或替玩家行动。</p>'
-                      + era_hint
+                      + f'<p>沿用前案的调查检定约定：{investigation_rule_label(follow_up_source.investigation_rule)}</p>'
+                      + era_hint + rule_hint
                       + render_follow_up_roster(follow_up_source, imported_cards=cards, form_values=values)
                       + render_follow_up_time_notice(follow_up_source)
                       + '<label class="checkbox-line"><input type="checkbox" name="carryover_confirmed" value="true" '
@@ -822,6 +836,10 @@ def render_editor(
             + ''.join(f'<option value="{era.value}"{" selected" if era == suggested_era else ""}>{escape(label)}</option>'
                       for era, label in CAMPAIGN_ERA_LABELS.items())
             + '</select></label><p class="helper">建议随剧本和私有草稿保存。导入或重新打开时可预填新团时代；实际时代须在开团时核对。</p>'
+            + '<label>剧本建议的调查检定（可选）<select name="suggested_investigation_rule"><option value="">不指定</option>'
+            + ''.join(f'<option value="{rule.value}"{" selected" if rule == suggested_rule else ""}>{label}</option>'
+                      for rule, label in ((InvestigationRule.STANDARD, "标准"), (InvestigationRule.WIDE, WIDE_LABEL)))
+            + '</select></label><p class="helper">只保存建议。新团若要改变标准判定，请在「主持人与队伍」中另行确认；续场沿用前案。</p>'
             + '<label>第 1 日开场时刻（可选）<input type="time" name="suggested_opening_time" step="60" value="'
             + escape(values.get("suggested_opening_time", ""), quote=True) + '" /></label>'
             + '<label>第 1 日开场日期（可选）<input type="date" name="suggested_opening_date" value="'
@@ -853,6 +871,7 @@ def error_copy(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
                  "suggested_campaign_era": "剧本建议时代", "suggested_opening_time": "剧本建议开场时刻",
+                 "suggested_investigation_rule": "剧本建议的调查检定",
                  "suggested_opening_date": "剧本建议开场日期",
                  "travel_estimates": "路程参考",
                  "investigator_tracks": "个人计量",

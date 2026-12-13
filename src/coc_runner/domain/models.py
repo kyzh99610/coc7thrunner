@@ -60,6 +60,7 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.clue_discovery import ClueContactChannel, ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
+    InvestigationRule,
     AttackDefenseMode,
     AttackResolution,
     D100Roll,
@@ -4514,6 +4515,12 @@ class SessionState(BaseModel):
             raise ValueError("同一模组 NPC 查访方案不能重复登记。")
         return records
 
+    @property
+    def investigation_rule(self) -> InvestigationRule:
+        if self.campaign_settings is None:
+            return InvestigationRule.STANDARD
+        return self.campaign_settings.confirmed_investigation_rule
+
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
         # Restored copies get a new session ID but keep their original events.
@@ -4544,6 +4551,8 @@ class SessionState(BaseModel):
                     != record.record_id):
                 raise ValueError("查访约定缺少对应的人物、方案或现场对话记录。")
         for task in self.npc_investigations:
+            if task.investigation_rule != self.investigation_rule:
+                raise ValueError("NPC 查访检定与本团的检定约定不一致。")
             key = task.source_plan_id
             if key is None:
                 check_independent_investigation(self.scenario.npc_investigation_plans, task, task.scene_id)

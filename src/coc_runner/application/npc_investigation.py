@@ -114,6 +114,7 @@ def _start(
         raise ValueError("关联线索须在此场景已有可查路径。请核对地点，或选择不关联线索。")
     days, minute = divmod(clock.minute_of_day + spec.duration_minutes, 1440)
     task = NpcInvestigation(**spec.model_dump(include=set(NpcInvestigationSpec.model_fields)),
+                            investigation_rule=session.investigation_rule,
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
@@ -132,6 +133,7 @@ def roll_npc_investigation(
     if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
         raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.dice_modifier), penalty_dice=max(0, -task.dice_modifier))
+    roll = roll.for_investigation(task.investigation_rule, task.skill_value)
     event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
                                                "resolution_event_id": event.event_id})

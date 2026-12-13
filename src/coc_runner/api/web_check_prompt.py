@@ -4,7 +4,7 @@ from html import escape
 from typing import Any
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
-from coc_runner.domain.check_difficulty import difficulty_label
+from coc_runner.domain.check_difficulty import difficulty_label, investigation_roll_note
 from coc_runner.domain.models import CharacterAttributes
 
 ATTRIBUTE_LABELS = {
@@ -195,10 +195,15 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
 
 
 def required_difficulty_copy(structured: dict[str, Any]) -> str:
+    note = investigation_roll_note(
+        structured.get("investigation_rule"), (structured.get("roll") or {}).get("total"),
+        opponent_total=(structured.get("opponent_roll") or {}).get("total"),
+    )
+    rule = f"；{note}" if note else ""
     if "difficulty" not in structured or "required_target" not in structured:
-        return ""
+        return rule
     result = "达到要求" if structured.get("success") else "未达到要求"
     cost = ((structured.get('chase_action_context') or {}).get('action_point_cost')
             if structured.get('chase_action_consumed') else None)
-    return (f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}'
+    return (f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}' + rule
             + (f'；本次操作消耗 {int(cost)} AP，叙事后果由 Keeper 确认' if cost is not None else ''))

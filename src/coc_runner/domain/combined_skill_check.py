@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.dice import RollOutcome, evaluate_d100_roll
+from coc_runner.domain.dice import InvestigationRule, RollOutcome, evaluate_d100_roll
 
 
 COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE = (
@@ -56,12 +56,13 @@ def evaluate_combined_skill_check(
     mode: CombinedSkillCheckResolutionMode,
     skills: Sequence[tuple[str, int]],
     roll_total: int,
+    rule: InvestigationRule = InvestigationRule.STANDARD,
 ) -> CombinedSkillCheckResult:
     normalized = _validate_combined_skills(skills)
     if not 1 <= roll_total <= 100:
         raise ValueError("combined skill check roll must be between 1 and 100")
     skill_results = tuple(
-        _evaluate_skill(skill_name, skill_value, roll_total=roll_total)
+        _evaluate_skill(skill_name, skill_value, roll_total=roll_total, rule=rule)
         for skill_name, skill_value in normalized
     )
     if mode == CombinedSkillCheckResolutionMode.ANY_SUCCESS:
@@ -99,8 +100,9 @@ def _evaluate_skill(
     skill_value: int,
     *,
     roll_total: int,
+    rule: InvestigationRule,
 ) -> CombinedSkillCheckSkillResult:
-    outcome = evaluate_d100_roll(roll_total, skill_value)
+    outcome = evaluate_d100_roll(roll_total, skill_value, rule=rule)
     return CombinedSkillCheckSkillResult(
         skill_name=skill_name,
         skill_value=skill_value,

@@ -292,7 +292,8 @@ from coc_runner.api.routes.playtest_setup import (
     _render_starting_weapon_input,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
-from coc_runner.api.web_campaign_settings import render_campaign_settings, render_campaign_settings_form
+from coc_runner.api.web_campaign_settings import CAMPAIGN_FORM_FIELDS, render_campaign_settings, render_campaign_settings_form
+from coc_runner.application.push_check_workflow import push_allowed_for_result
 from coc_runner.api.web_setup_scenario_picker import render_setup_scenario_picker
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.routes.setup_seat_card import router as setup_seat_card_router
@@ -994,7 +995,7 @@ def _saved_gameplay_receipt(
                  "opponent_label", "opponent_target_value", "roll", "opponent_roll", "resolution"}
             )
             return {"kind": f"{check_kind}_check", "payload": {
-                **{key: structured.get(key) for key in keys}, "historical_receipt": True,
+                **{key: structured.get(key) for key in keys | {"investigation_rule"}}, "historical_receipt": True,
                 "message": "这次检定已保存。",
             }}
         return {"kind": f"{check_kind}_check", "payload": {
@@ -1004,7 +1005,7 @@ def _saved_gameplay_receipt(
             f"{check_kind}_name": structured.get("check_label"),
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
-            **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed')
+            **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed', 'investigation_rule')
                if key in structured},
         }}
     elif kind in {"luck_spend", "pushed_check", "push_check_request"}:
@@ -1019,7 +1020,7 @@ def _saved_gameplay_receipt(
         keys = {
             "luck_spend": {"check_label", "original_roll_total", "effective_roll_total",
                            "effective_outcome", "luck_spent", "previous_luck", "current_luck"},
-            "pushed_check": {"check_label", "target_value", "roll", "success", "push_failure_consequence"},
+            "pushed_check": {"check_label", "target_value", "roll", "success", "push_failure_consequence", "investigation_rule"},
             "push_check_request": {"check_label", "justification"},
         }[kind]
         return {"kind": kind, "payload": {
@@ -23126,9 +23127,7 @@ def _push_check_workflow_payloads(
         if receipt_id not in requested_receipt_ids
         and receipt_id not in (finalized_receipt_ids or set())
         and receipt_id not in luck_resolved_receipt_ids
-        and not bool(receipt["structured_action"].get("success"))
-        and not bool(receipt["structured_action"].get("pushed"))
-        and receipt["structured_action"].get("check_kind") in {"skill", "attribute"}
+        and push_allowed_for_result(receipt["structured_action"])
     ]
     pending_requests: list[dict[str, Any]] = []
     pending_authorizations: list[dict[str, Any]] = []
@@ -23397,6 +23396,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"一次掷骰：{roll.get('total') or '—'}",
                 *skill_lines,
                 f"聚合成功：{_bool_label(payload.get('success'))}",
+                required_difficulty_copy(payload).lstrip('；'),
                 "叙事与线索后果由 Keeper 裁定；当前处理进度以本轮状态卡为准。",
             ],
         )
@@ -23418,6 +23418,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"调查员：{payload.get('actor_check_label') or '—'} {payload.get('actor_target_value') or '—'} · {roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"对手：{payload.get('opponent_label') or '—'} {payload.get('opponent_target_value') or '—'} · {opponent_roll.get('total') or '—'} / {_roll_outcome_label(opponent_roll.get('outcome'))}",
                 f"结果：{resolution_label}",
+                required_difficulty_copy(payload).lstrip('；'),
                 "同成功等级先比较技能/属性值；仍相同由 Keeper 决定是否重新发起。对抗检定不能孤注一掷。",
                 "叙事、线索与状态后果由 Keeper 裁定；当前处理进度以本轮状态卡为准。",
             ],
@@ -23442,6 +23443,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 *history_lines,
                 f"检定：{payload.get('check_label') or '—'} / {payload.get('target_value')}",
                 f"重掷：{roll.get('total')} / {_roll_outcome_label(roll.get('outcome'))}",
+                required_difficulty_copy(payload).lstrip('；'),
                 f"成功：{_bool_label(payload.get('success'))}",
                 f"当时锁定的失败后果：{payload.get('push_failure_consequence') or '—'}",
                 "这条回执不再次消费授权，也不自动实施失败后果；当前裁定以 Keeper 的正式记录为准。",
@@ -29533,7 +29535,7 @@ async def web_app_create_session(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
-    raw_form = await _read_form_payload(request)
+    raw_form = await _read_form_payload(request, unique=CAMPAIGN_FORM_FIELDS)
     session_loop_store = _read_experimental_autonomous_session_loop_store(request)
     demo_boot_enabled = _is_demo_boot_enabled(raw_form.get("demo_boot"))
     live_beta_enabled = demo_boot_enabled and _is_live_playthrough_beta_enabled(
