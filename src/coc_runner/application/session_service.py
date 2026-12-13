@@ -281,6 +281,7 @@ from coc_runner.domain.character_state_adjustment import (
 )
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.dice import (
+    D100Roll,
     AttackDefenseMode,
     AttackResolution,
     HitLocation,
@@ -1713,6 +1714,8 @@ class SessionService:
                             "Continued Keeper-confirmed campaign time; no time elapsed automatically."),
                 )
                 if session.canonical_state.world_time_state.clock_configured:
+                    if source.companion_care:
+                        session.companion_care = source.companion_care.model_copy(deep=True)
                     session.inherited_companion_relief_days = {
                         npc_id: source.canonical_state.world_time_state.game_day for npc_id in spent_relief(source)
                     }
@@ -32762,6 +32765,13 @@ class SessionService:
             language_preference=language,
             created_at=current_time,
         )
+        if (companion and session.companion_care
+                and receipt_action_type in {DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT}):
+            session.companion_care.offer_decision(
+                companion["npc_id"], companion["name"], skill=check_label, source=structured_action["companion_choice"],
+                evidence_id=authoritative_action.action_id, roll=D100Roll.model_validate(companion["roll"]),
+                elapsed=session.canonical_state.world_time_state.elapsed_minutes_total,
+            )
         if structured_action.get("companion_choice") in {"delegate", "relief"}:
             authoritative_action.structured_action.update(
                 development_mark_eligible=False, development_mark_added=False,

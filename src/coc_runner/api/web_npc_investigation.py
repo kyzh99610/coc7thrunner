@@ -6,6 +6,8 @@ from typing import Any
 from urllib.parse import quote
 
 from coc_runner.domain.canonical_state import WorldTimeState
+from coc_runner.api.web_companion_care import render_companion_care
+from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
@@ -68,7 +70,7 @@ def _prepared_cards(
     plans: list[NpcInvestigationPlan], tasks: list[NpcInvestigation], *, prefix: str, hidden: str,
     can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
-    promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]],
+    promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
 ) -> str:
     if not plans:
         return ""
@@ -79,6 +81,8 @@ def _prepared_cards(
         blocker = investigation_promise_blocker(plan, promise)
         if plan.plan_id in used:
             label = "本场已登记"
+        elif plan.npc_id in recovering:
+            label = "同伴休息中或伤势待裁定"
         elif blocker:
             label = blocker
         elif not can_start:
@@ -215,9 +219,12 @@ def render_keeper_npc_investigations(
                 if row.get("investigation_plan_id")}
     notes = {row["npc_id"]: row.get("keeper_notes") or [] for row in scenario.get("npcs") or []}
     pending_npcs = {task.npc_id for task in tasks if task.status == "pending"}
+    care = CompanionCare.model_validate(snapshot["companion_care"]) if snapshot.get("companion_care") else None
+    recovering = {key for key, condition in care.conditions.items()
+                  if not clock or condition.unavailable(clock.elapsed_minutes_total)} if care else set()
     placed = {npc: f'{name} · {scenes[runtime[npc]["active_scene_id"]]["title"]}' for npc, name in npcs.items()
               if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
-              and runtime[npc].get("combat_status") != "defeated"}
+              and runtime[npc].get("combat_status") != "defeated" and npc not in recovering}
     labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消", "withheld": "仅留私档"}
     outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                 "success": "普通成功", "failure": "失败", "fumble": "大失败"}
@@ -228,7 +235,10 @@ def render_keeper_npc_investigations(
         plan = plans_by_id.get(task.source_plan_id or "")
         promise = promises.get(task.source_plan_id or "")
         blocker = investigation_promise_blocker(plan, promise) if plan and task.status in {"pending", "rolled"} else None
-        if blocker:
+        if task.npc_id in recovering and task.status in {"pending", "rolled"}:
+            blocker = "同伴休息中或伤势待裁定"
+            label = "伤势暂停 · " + label
+        elif blocker:
             label = "约定暂停 · " + label
         current = values if values.get("task_id") == task.task_id else {}
         clue = clues.get(task.clue_id) if task.clue_id else None
@@ -272,7 +282,9 @@ def render_keeper_npc_investigations(
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
     prepared = _prepared_cards(plans, tasks, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
-                               promises=promises, notes=notes)
-    return ('<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
+                               promises=promises, notes=notes, recovering=recovering)
+    suggestion = (scenario.get("authoring_source") or {}).get("suggested_companion_rest") or ""
+    panel = render_companion_care(care, suggestion, clock, prefix=prefix, hidden=hidden, active=active)
+    return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
             + prepared + start + "".join(cards) + '</section>')

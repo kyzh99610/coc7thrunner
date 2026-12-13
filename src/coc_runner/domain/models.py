@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
+from coc_runner.domain.companion_care import CareChoice, CompanionCare, CompanionRestRule
 from coc_runner.domain.scenario_investigator_tracks import (
     MAX_INVESTIGATOR_TRACKS, InvestigatorTrackView, TrackKey, TrackValue,
 )
@@ -4387,6 +4388,7 @@ class SessionState(BaseModel):
     )
     # A continued case has its own action history but may start on the same game day.
     inherited_companion_relief_days: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    companion_care: CompanionCare | None = Field(default=None, exclude_if=lambda value: value is None)
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
@@ -8588,6 +8590,17 @@ class KeeperNpcInvestigationDecisionRequest(KeeperLiveControlRequest):
 
     expected_state_version: int = Field(ge=1, strict=True)
     confirmed: bool = Field(strict=True)
+
+
+class KeeperCompanionRuleRequest(KeeperNpcInvestigationDecisionRequest):
+    rule: CompanionRestRule | Literal["off"]
+
+
+class KeeperCompanionCareRequest(KeeperNpcInvestigationDecisionRequest):
+    npc_id: str = Field(min_length=1, max_length=160)
+    evidence_id: str | None = Field(default=None, min_length=1, max_length=160)
+    choice: CareChoice
+    reason: str = Field(default="", max_length=300)
 
 
 class KeeperNpcInvestigationReasonRequest(KeeperNpcInvestigationDecisionRequest):

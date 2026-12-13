@@ -143,6 +143,10 @@ def available_npc_for_investigation(session: SessionState, npc_id: str) -> NpcRu
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     if runtime is None or not any(npc.npc_id == npc_id for npc in session.scenario.npcs):
         raise LookupError("找不到本局已登记的 NPC。")
+    if session.companion_care and (condition := session.companion_care.conditions.get(npc_id)):
+        clock = session.canonical_state.world_time_state
+        if not clock.clock_configured or condition.unavailable(clock.elapsed_minutes_total):
+            raise ValueError("同伴正在休息或等待主持人裁定伤势，暂不能查访或回报。")
     combat, chase = session.combat_context, session.chase_context
     if (runtime.combat_status is not None and runtime.combat_status.value == "defeated"
             or combat is not None and combat.status == CombatStatus.ACTIVE

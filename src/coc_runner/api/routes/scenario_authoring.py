@@ -30,6 +30,7 @@ from coc_runner.api.web_campaign_settings import (
     CAMPAIGN_FORM_FIELDS, WIDE_LABEL, investigation_rule_label, render_campaign_settings_form,
 )
 from coc_runner.domain.dice import InvestigationRule
+from coc_runner.api.web_companion_care import REST_LABELS, rest_rule_options
 from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_scenario_npc_profile import (
@@ -152,7 +153,7 @@ async def read_authoring_form(
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("表单含重复字段，未创建任何游戏。")
     allowed = {"title", "hook", "keeper_truth", "suggested_campaign_era", "suggested_opening_time", "suggested_opening_date",
-               "travel_estimates_text", "suggested_investigation_rule",
+               "travel_estimates_text", "suggested_investigation_rule", "suggested_companion_rest",
                "authoring_confirmed", "workcopy_id", "workcopy_revision"}
     if editing:
         allowed.add("add_row")
@@ -214,6 +215,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
     payload: dict[str, Any] = {key: form.get(key, "") for key in ("title", "hook", "keeper_truth")}
     payload["suggested_campaign_era"] = form.get("suggested_campaign_era") or None
     payload["suggested_investigation_rule"] = form.get("suggested_investigation_rule") or None
+    payload["suggested_companion_rest"] = form.get("suggested_companion_rest") or None
     payload["suggested_opening_time"] = form.get("suggested_opening_time", "").strip() or None
     payload["suggested_opening_date"] = form.get("suggested_opening_date", "").strip() or None
     payload["travel_estimates"] = parse_travel_estimates(form.get("travel_estimates_text", ""))
@@ -348,6 +350,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         values["suggested_campaign_era"] = draft.suggested_campaign_era.value
     if draft.suggested_investigation_rule is not None:
         values["suggested_investigation_rule"] = draft.suggested_investigation_rule.value
+    if draft.suggested_companion_rest is not None:
+        values["suggested_companion_rest"] = draft.suggested_companion_rest.value
     if draft.suggested_opening_time is not None:
         values["suggested_opening_time"] = draft.suggested_opening_time
     if draft.suggested_opening_date is not None:
@@ -435,6 +439,9 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     if draft is not None and draft.suggested_investigation_rule is not None:
         rule_notice = (f'<p>剧本建议的调查检定：{investigation_rule_label(draft.suggested_investigation_rule)}'
                        '以本团实际约定为准。</p>')
+    if draft and draft.suggested_companion_rest:
+        rule_notice += (f'<p>同伴轻伤：{REST_LABELS[draft.suggested_companion_rest]}。休息两小时。'
+                        '设置时钟后，在主持台「NPC 与对话」确认启用。</p>')
     opening_time = draft.suggested_opening_time if draft is not None else None
     opening_notice = (f'<p>剧本建议开场时刻：第 1 日 {escape(opening_time)}。以 Keeper 设置的游戏内时钟为准。</p>'
                       if opening_time is not None else '')
@@ -840,6 +847,9 @@ def render_editor(
             + ''.join(f'<option value="{rule.value}"{" selected" if rule == suggested_rule else ""}>{label}</option>'
                       for rule, label in ((InvestigationRule.STANDARD, "标准"), (InvestigationRule.WIDE, WIDE_LABEL)))
             + '</select></label><p class="helper">只保存建议。新团若要改变标准判定，请在「主持人与队伍」中另行确认；续场沿用前案。</p>'
+            + '<label>同伴轻伤后休息两小时（可选）<select name="suggested_companion_rest"><option value="">不指定</option>'
+            + rest_rule_options(values.get("suggested_companion_rest", ""))
+            + '</select></label><p class="helper">只保存模组建议。开始后在主持台「NPC 与对话」确认，调查中的同伴大失败才会提示裁定。</p>'
             + '<label>第 1 日开场时刻（可选）<input type="time" name="suggested_opening_time" step="60" value="'
             + escape(values.get("suggested_opening_time", ""), quote=True) + '" /></label>'
             + '<label>第 1 日开场日期（可选）<input type="date" name="suggested_opening_date" value="'
@@ -872,6 +882,7 @@ def error_copy(exc: Exception) -> str:
         names = {"title": "剧本标题", "hook": "公开开场", "keeper_truth": "隐藏真相", "scenes": "场景", "clues": "线索",
                  "suggested_campaign_era": "剧本建议时代", "suggested_opening_time": "剧本建议开场时刻",
                  "suggested_investigation_rule": "剧本建议的调查检定",
+                 "suggested_companion_rest": "同伴轻伤后休息",
                  "suggested_opening_date": "剧本建议开场日期",
                  "travel_estimates": "路程参考",
                  "investigator_tracks": "个人计量",

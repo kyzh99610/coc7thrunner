@@ -9,11 +9,13 @@ from coc_runner.api.dependencies import get_session_service
 from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
+    review_companion_care,
     start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
+    KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest,
 )
@@ -25,6 +27,7 @@ PREFIX = "/app/sessions/{session_id}/keeper/npc-investigation"
 BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
 STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes", "clue_id"},
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
+               "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
                "report": {"delivery", "narration", "share_linked_clue"}}
 
 
@@ -50,7 +53,10 @@ async def _read_form(request: Request, step: str) -> dict[str, str]:
 def _execute(service: SessionService, session_id: str, task_id: str, step: str, fields: dict[str, str]) -> None:
     common = dict(operator_id=fields.get("operator_id", ""), expected_state_version=int(fields.get("expected_state_version", "0")),
                   confirmed=fields.get("confirmed") == "true")
-    if step == "start":
+    if step in {"care", "rest-rule"}:
+        model = KeeperCompanionCareRequest if step == "care" else KeeperCompanionRuleRequest
+        review_companion_care(service, session_id, model.model_validate({**fields, **common}))
+    elif step == "start":
         start_npc_investigation(service, session_id, KeeperNpcInvestigationStartRequest.model_validate({
             **fields, **common, "skill_value": int(fields.get("skill_value", "0")),
             "dice_modifier": int(fields.get("dice_modifier", "0")), "duration_minutes": int(fields.get("duration_minutes", "0")),
@@ -78,7 +84,7 @@ async def _submit(request: Request, service: SessionService, session_id: str, ta
         fields = await _read_form(request, step)
         await run_in_threadpool(_execute, service, session_id, task_id, step, fields)
         response = _demo_loop_redirect(f'/app/sessions/{quote(session_id, safe="")}/keeper', result=f"npc-investigation-{step}",
-                                       fragment="keeper-npc-investigation")
+                                       fragment="keeper-companion-care" if step in {"care", "rest-rule"} else "keeper-npc-investigation")
     except (ValueError, PermissionError, LookupError, ConflictError) as exc:
         response = await run_in_threadpool(_render_app_keeper_from_service, service=service, session_id=session_id,
             detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
@@ -90,6 +96,16 @@ async def _submit(request: Request, service: SessionService, session_id: str, ta
 @router.post(PREFIX + "/start")
 async def start_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
     return await _submit(request, service, session_id, "", "start")
+
+
+@router.post(PREFIX + "/rest-rule")
+async def rest_rule_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
+    return await _submit(request, service, session_id, "", "rest-rule")
+
+
+@router.post(PREFIX + "/care")
+async def care_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
+    return await _submit(request, service, session_id, "", "care")
 
 
 @router.post(PREFIX + "/{task_id}/{step}")

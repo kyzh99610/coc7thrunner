@@ -538,6 +538,7 @@ from coc_runner.api.web_timed_plot import (
     render_keeper_clock_plan, render_keeper_timed_plot, render_next_timed_plot_advance,
     render_timed_plot_notice, timed_plot_due_count,
 )
+from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_investigation import (
     npc_investigation_attention, render_keeper_npc_investigations, render_npc_investigation_notice,
 )
@@ -764,6 +765,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
     "keeper-clock-plan-discarded": "已放弃剩余计划，时钟保持原样。",
     "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
+    "npc-investigation-rest-rule": "已更新同伴的调查伤势约定，既往骰点不追溯。",
+    "npc-investigation-care": "已记录同伴伤势裁定，仅主持人可见。未推进时钟或移动人物。",
     "npc-investigation-prepared": "已按模组方案登记 NPC 查访，从当前游戏时刻开始计时。",
     "npc-investigation-roll": "已结算 NPC 调查，骰点仅 Keeper 可见。请决定如何回报。",
     "npc-investigation-cancel": "已取消 NPC 调查，未掷骰或回报。",
@@ -22279,6 +22282,7 @@ def _render_keeper_workspace_page(
         keeper_head_actions.insert(1, ("打开主持手册", "/app/scenario-scaffold#scenario-run-sheet", "secondary"))
     due_timed_plot_count = timed_plot_due_count(snapshot)
     npc_investigation_count = npc_investigation_attention(snapshot)
+    companion_pending = pending_care_count(snapshot)
     tool_defaults = keeper_tool_defaults(
         snapshot,
         pending_checks=bool(
@@ -22333,7 +22337,7 @@ def _render_keeper_workspace_page(
             render_keeper_notebooks(session_id, snapshot),
             render_keeper_notebook_shares(session_id, snapshot),
         )), expanded=tool_defaults["npcs"] or npc_conversation_working_copy is not None
-                     or bool(npc_investigation_values) or npc_investigation_count > 0),
+                     or bool(npc_investigation_values) or npc_investigation_count > 0 or companion_pending > 0),
         render_keeper_tool_group("party", "队伍、物品与共享", "出席、角色调整、物品交接、采购与线索共享。", "".join((
             _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
             render_keeper_investigator_tracks(session_id, snapshot, operator_id=_keeper_operator_id(snapshot)),
@@ -22372,6 +22376,8 @@ def _render_keeper_workspace_page(
         )
         + render_npc_schedule_notice(snapshot)
         + render_timed_plot_notice(due_timed_plot_count)
+        + (f'<aside class="surface" role="status">{companion_pending} 位同伴大失败，'
+           '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
         + render_npc_investigation_notice(npc_investigation_count)
         + (
             '<div class="local-safety-banner">'

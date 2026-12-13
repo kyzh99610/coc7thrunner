@@ -4,9 +4,12 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from coc_runner.domain.dice import roll_d100
+from coc_runner.domain.companion_care import CompanionCare
+from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ActionEffects, ActorType, AuditActionType, AuthoritativeActionSource, ClueProgressState, ClueStateEffect,
+    KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
@@ -50,6 +53,48 @@ def _private_event(session: SessionState, language: LanguagePreference, kind: st
                          text=text, structured_payload={"type": kind})
     session.timeline.append(event)
     return event
+
+
+def review_companion_care(
+    service: SessionService, session_id: str, request: KeeperCompanionRuleRequest | KeeperCompanionCareRequest,
+) -> None:
+    session, language, expected = _context(service, session_id, request)
+    clock = session.canonical_state.world_time_state
+    if not clock.clock_configured:
+        raise ValueError("请先确认团内时钟。")
+    elapsed = clock.elapsed_minutes_total
+    care = session.companion_care
+    if isinstance(request, KeeperCompanionRuleRequest):
+        if care and not care.can_change_rule(elapsed):
+            raise ConflictError("仍有同伴等待裁定、带伤或休息中，请先处理。")
+        if request.rule == (care.rule if care else "off"):
+            raise ValueError("同伴休息规则没有改变。")
+        session.companion_care = None if request.rule == "off" else CompanionCare(rule=request.rule)
+        kind = "keeper_companion_rest_rule"
+        text = ("关闭同伴调查伤势记录。" if not session.companion_care else
+                f"从下一次调查开始，累计 {request.rule.threshold} 次同伴轻伤后休息两小时。")
+        subject = session_id
+    else:
+        if care is None:
+            raise ConflictError("本局未启用同伴休息规则。")
+        updated = care.decide(request.npc_id, elapsed=elapsed, evidence_id=request.evidence_id,
+                              choice=request.choice, reason=request.reason)
+        kind = "keeper_companion_care"
+        label = {"mark": "记一次轻伤", "rest": "重摔休息", "waive": "不记伤", "clear": "解除伤势与休息"}
+        text = f"{updated.name}：{label[request.choice]}。当前轻伤 {updated.marks}/{care.rule.threshold}。"
+        if updated.remaining(elapsed):
+            text += "从当前团内时刻起休息两小时。"
+        if request.reason:
+            text += f" 主持人说明：{request.reason}"
+        subject = request.npc_id
+    event = _private_event(session, language, kind, text)
+    event.structured_payload.update(request.model_dump(mode="json", exclude={"operator_id", "confirmed", "language_preference"}))
+    service._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+                              subject_id=subject, current_time=event.created_at,
+                              details={"control_type": kind, "event_id": event.event_id})
+    session.state_version += 1
+    session.updated_at = event.created_at
+    service._save_session(session, expected_version=expected, reason=kind, language=language)
 
 
 def _save(
@@ -134,6 +179,12 @@ def roll_npc_investigation(
         raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.dice_modifier), penalty_dice=max(0, -task.dice_modifier))
     roll = roll.for_investigation(task.investigation_rule, task.skill_value)
+    if session.companion_care:
+        name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
+        session.companion_care.offer_decision(
+            task.npc_id, name, elapsed=clock.elapsed_minutes_total, source="independent",
+            evidence_id=task.task_id, skill=task.skill, roll=roll,
+        )
     event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
                                                "resolution_event_id": event.event_id})

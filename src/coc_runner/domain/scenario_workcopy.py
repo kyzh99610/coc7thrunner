@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, m
 
 from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.dice import InvestigationRule
+from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.scenario_authoring import normalize_clue_handout
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES_TEXT
 from coc_runner.domain.scenario_authoring_limits import (
@@ -49,6 +50,7 @@ def workcopy_field_limits() -> dict[str, int]:
     limits = {"title": 120, "hook": 1200, "keeper_truth": 4000,
               "suggested_campaign_era": max(map(len, CampaignEra)), "suggested_opening_time": 5, "suggested_opening_date": 10,
               "suggested_investigation_rule": max(map(len, InvestigationRule)),
+              "suggested_companion_rest": max(map(len, CompanionRestRule)),
               "travel_estimates_text": MAX_TRAVEL_ESTIMATES_TEXT}
     field_limits = {"title": 120, "name": 80, "role": 200, "objective": 400,
                     "primary_method": 400, "alternate_method": 400, "motive": 600,
@@ -104,6 +106,8 @@ class ScenarioWorkCopy(BaseModel):
             raise ValueError("剧本建议时代无效；请选择受支持的时代或留空。")
         if (rule := self.fields.get("suggested_investigation_rule")) and rule not in InvestigationRule:
             raise ValueError("剧本建议的调查检定约定无效。")
+        if (rest := self.fields.get("suggested_companion_rest")) and rest not in CompanionRestRule:
+            raise ValueError("剧本建议的同伴休息规则无效。")
         if len(self.model_dump_json().encode("utf-8")) > MAX_WORKCOPY_BYTES:
             raise ValueError("剧本草稿过大，请缩短内容后重试。")
         for kind, maximum in ROW_LIMITS.items():
