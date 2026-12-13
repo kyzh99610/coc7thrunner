@@ -18,7 +18,7 @@ _PAGE_NAMES = frozenset({
 # Do not authorize new investigator routes implicitly on the network listener.
 _FORM_NAMES = frozenset({
     "action", "action/withdraw", "action-workcopy", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
-    "requested-check", "opposed-check", "san-check", "clue-share-requests", "notebook",
+    "requested-check", "companion-relief", "opposed-check", "san-check", "clue-share-requests", "notebook",
     "luck-spends", "push-check-requests", "development/luck", "development/skill", "chase/action",
     "chase/quarry-action", "chase/firearm-attack", "chase/melee-attack", "firearm-aim",
     "firearm-reload", "npc-melee-attack", "npc-firearm-attack", "npc-defense",

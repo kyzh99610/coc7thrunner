@@ -9,15 +9,68 @@ from coc_runner.domain.canonical_state import CanonicalVisibilityScope
 from coc_runner.domain.chase import ChaseStatus
 from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, meets_difficulty
 from coc_runner.domain.combat import CombatStatus
-from coc_runner.domain.dice import D100Roll, InvestigationRule, opposed_success_rank
+from coc_runner.domain.dice import D100Roll, InvestigationRule, RollOutcome, opposed_success_rank
 from coc_runner.domain.investigator_location import present_investigators_at_scene
-from coc_runner.domain.models import AuthoritativeAction, CompanionCheckSpec, SessionState, VisibilityScope
+from coc_runner.domain.models import (
+    COMPANION_RELIEF_RECEIPT, DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    AuthoritativeAction, CompanionCheckSpec, SessionState, VisibilityScope,
+)
 from coc_runner.domain.npc_investigation import available_npc_for_investigation
 
 
 class CompanionOffer(CompanionCheckSpec):
     npc_name: str
     scene_id: str
+
+
+class ReliefOffer(CompanionOffer):
+    game_day: int
+
+
+def relief_day(session: SessionState) -> int | None:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    return clock.game_day if clock and clock.clock_configured else None
+
+
+def spent_relief(session: SessionState) -> set[str]:
+    day = relief_day(session)
+    if day is None:
+        return set()
+    spent = {npc for npc, used in session.inherited_companion_relief_days.items() if used == day}
+    for action in session.authoritative_actions:
+        payload = action.structured_action
+        if (payload.get("type") == COMPANION_RELIEF_RECEIPT and payload.get("relief_day") == day
+                and action.invalidated_by_rollback_version is None):
+            spent.add(payload["companion_result"]["npc_id"])
+    return spent
+
+
+def lock_relief(
+    session: SessionState, source: AuthoritativeAction, spec: CompanionCheckSpec, first: CompanionOffer | None,
+) -> ReliefOffer:
+    day = relief_day(session)
+    if day is None:
+        raise ValueError("relief_clock_required")
+    if spec.allow_delegation or (first and first.npc_id == spec.npc_id):
+        raise ValueError("relief_distinct_required")
+    if spec.npc_id in spent_relief(session):
+        raise ValueError("relief_already_used")
+    return ReliefOffer(**lock_companion(session, source, spec).model_dump(), game_day=day)
+
+
+def can_receive_relief(receipt: AuthoritativeAction) -> bool:
+    payload = receipt.structured_action
+    partner = payload.get("companion_result") or {}
+    return (
+        receipt.invalidated_by_rollback_version is None
+        and payload.get("type") == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+        and payload.get("check_kind") == "skill" and payload.get("success") is False
+        and not payload.get("pushed") and not payload.get("chase_action_context")
+        and not payload.get("combat_action_context")
+        and (payload.get("roll") or {}).get("outcome") != RollOutcome.FUMBLE
+        and (partner.get("roll") or {}).get("outcome") != RollOutcome.FUMBLE
+        and bool(payload.get("check_prompt_action_id"))
+    )
 
 
 def companion_candidates(session: SessionState, source: AuthoritativeAction) -> dict[str, str]:

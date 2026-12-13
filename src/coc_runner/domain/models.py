@@ -139,6 +139,7 @@ from coc_runner.domain.scenario_epilogue import PersonalEpilogues, PersonalEpilo
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
+COMPANION_RELIEF_RECEIPT = "deterministic_companion_relief_receipt"
 KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE = (
     "keeper_combined_skill_check_prompt"
 )
@@ -4384,6 +4385,8 @@ class SessionState(BaseModel):
     npc_investigations: list[NpcInvestigation] = Field(
         default_factory=list, max_length=MAX_NPC_INVESTIGATIONS, exclude_if=lambda value: not value,
     )
+    # A continued case has its own action history but may start on the same game day.
+    inherited_companion_relief_days: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
@@ -4952,6 +4955,7 @@ class KeeperCheckPromptRequest(BaseModel):
     check_kind: Literal["skill", "attribute"]
     check_name: str = Field(min_length=1, max_length=80)
     companion: CompanionCheckSpec | None = None
+    relief: CompanionCheckSpec | None = None
     difficulty: CheckDifficulty = CheckDifficulty.REGULAR
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
@@ -5487,6 +5491,20 @@ class InvestigatorPushedCheckExecutionResponse(BaseModel):
     success: bool
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction
+
+
+class InvestigatorCompanionReliefRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    actor_id: str = Field(min_length=1, max_length=80)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    confirmed: bool
+
+    @model_validator(mode="after")
+    def require_confirmation(self) -> "InvestigatorCompanionReliefRequest":
+        if not self.confirmed:
+            raise ValueError("relief_confirmation_required")
+        return self
 
 
 class InvestigatorLuckSpendRequest(BaseModel):

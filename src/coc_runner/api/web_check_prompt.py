@@ -4,7 +4,7 @@ from html import escape
 from typing import Any
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
-from coc_runner.domain.check_difficulty import difficulty_label, investigation_roll_note
+from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
 from coc_runner.domain.models import CharacterAttributes, CompanionCheckSpec
 
 ATTRIBUTE_LABELS = {
@@ -14,29 +14,50 @@ ATTRIBUTE_LABELS = {
 }
 
 COMPANION_FIELDS = ("companion_npc_id", "companion_value", "companion_modifier",
-                    "allow_delegation", "companion_confirmed")
+                    "allow_delegation", "companion_confirmed", "relief_npc_id", "relief_value",
+                    "relief_modifier", "relief_confirmed")
 
 
-def parse_companion_spec(form: dict[str, str]) -> CompanionCheckSpec | None:
-    if not any(form.get(key) for key in COMPANION_FIELDS):
+def parse_companion_spec(form: dict[str, str], *, relief: bool = False) -> CompanionCheckSpec | None:
+    prefix = "relief_" if relief else "companion_"
+    delegation = "false" if relief else form.get("allow_delegation", "false")
+    if not any(form.get(key) for key in COMPANION_FIELDS if key.startswith(prefix)) and delegation == "false":
         return None
-    if form.get("companion_confirmed") != "true" or form.get("allow_delegation", "false") not in {"true", "false"}:
-        raise ValueError("companion_confirmation_required")
+    error = "relief_confirmation_required" if relief else "companion_confirmation_required"
+    if form.get(prefix + "confirmed") != "true" or delegation not in {"true", "false"}:
+        raise ValueError(error)
     try:
         return CompanionCheckSpec(
-            npc_id=form.get("companion_npc_id", ""), skill_value=int(form.get("companion_value", "")),
-            dice_modifier=int(form.get("companion_modifier") or 0),
-            allow_delegation=form.get("allow_delegation") == "true", confirmed=True,
+            npc_id=form.get(prefix + "npc_id", ""), skill_value=int(form.get(prefix + "value", "")),
+            dice_modifier=int(form.get(prefix + "modifier") or 0),
+            allow_delegation=delegation == "true", confirmed=True,
         )
     except ValueError:
-        raise ValueError("companion_confirmation_required") from None
+        raise ValueError(error) from None
 
 
-def _companion_options(candidates: dict[str, str]) -> str:
+def _companion_options(candidates: dict[str, str], turn: dict[str, Any]) -> str:
     if not candidates:
         return ""
     options = "".join(f'<option value="{escape(key, quote=True)}">{escape(name)}</option>'
                       for key, name in candidates.items())
+    spent = set(turn.get("relief_spent") or [])
+    day = turn.get("relief_day")
+    reserves = "".join(f'<option value="{escape(key, quote=True)}">{escape(name)}</option>'
+                       for key, name in candidates.items() if key not in spent)
+    if not day:
+        fallback = '<p class="helper">若模组允许失败后补位，请先在团内时钟确认日期。</p>'
+    elif not reserves:
+        fallback = f'<p class="helper">第 {int(day)} 天：在场候补均已补位。</p>'
+    else:
+        fallback = f'''<details><summary>失败后允许另一名同伴补位（第 {int(day)} 天）</summary>
+          <p>仅在模组允许时指定。候补不能同时参加首掷；每天一次，实际掷骰时才消耗。大失败、跨日或已选其他补救时不可用。</p>
+          <label>候补 NPC<select name="relief_npc_id"><option value="">不开放补位</option>{reserves}</select></label>
+          <label>候补的同项技能值<input type="number" name="relief_value" min="1" max="99"></label>
+          <label>候补奖惩骰（奖励为正，惩罚为负）<input type="number" name="relief_modifier" min="-2" max="2" placeholder="0"></label>
+          <label class="checkbox-row"><input type="checkbox" name="relief_confirmed" value="true">
+            确认规则允许、候补愿意帮忙，补位结果与技能值沿用本次行动的可见范围。</label>
+        </details>'''
     return f'''<details><summary>允许同伴协助调查（可选）</summary>
       <p>仅限普通技能。必须亲自完成的事请留空。这里只列出在场、空闲且所有能看到这次行动的人都认识的同伴。</p>
       <label>同行 NPC<select name="companion_npc_id"><option value="">独自检定</option>{options}</select></label>
@@ -46,7 +67,7 @@ def _companion_options(candidates: dict[str, str]) -> str:
         <option value="-1">1 颗惩罚骰</option><option value="-2">2 颗惩罚骰</option></select></label>
       <label class="checkbox-row"><input type="checkbox" name="allow_delegation" value="true">也允许同伴代掷（必须本人开口时不选）</label>
       <label class="checkbox-row"><input type="checkbox" name="companion_confirmed" value="true">确认同伴愿意帮忙，允许一起掷。掷骰结果和技能值随本次行动一同展示。</label>
-    </details>'''
+    </details>{fallback}'''
 
 
 def _companion_choice(payload: dict[str, Any]) -> str:
@@ -140,7 +161,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
                 <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
                 <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label>
               {f'<label>本次操作预留 AP（由 Keeper 裁定）<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
-              {_companion_options(source.get("companion_candidates") or {})}
+              {_companion_options(source.get("companion_candidates") or {}, turn)}
               <button type="submit">锁定检定并交给调查员</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
             '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
@@ -248,6 +269,32 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
     return '<div id="investigator-requested-checks">' + ''.join(parts) + '</div>'
 
 
+def render_relief_choices(session_id: str, viewer_id: str, view: dict[str, Any]) -> str:
+    turn = view.get("player_turn_status") or {}
+    choices = turn.get("relief_choices") or {}
+    if not choices or view.get("active_check_block_reason"):
+        return ""
+    path = f"/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/companion-relief"
+    forms: list[str] = []
+    for receipt in turn.get("rule_check_receipts") or []:
+        offer = choices.get(receipt["action_id"])
+        if not offer or receipt["actor_id"] != viewer_id:
+            continue
+        payload = receipt["structured_action"]
+        name = escape(offer["npc_name"])
+        threshold = difficulty_target(offer["skill_value"], payload["difficulty"])
+        forms.append(f'''<form class="list-card form-stack" method="post" action="{path}">
+          <h4>{escape(payload["check_label"])}未达标 · {name}可以补位</h4>
+          <p>第 {int(offer["game_day"])} 天 · {difficulty_label(payload["difficulty"])}，同伴技能 {int(offer["skill_value"])}，
+             通过阈值 {threshold}，奖惩骰 {int(offer["dice_modifier"]):+d}。只掷同伴的骰，不记个人成长。</p>
+          <p>无论成败都消耗这名同伴今天唯一一次补位。本次检定不能再花幸运或孤注一掷，后果仍由主持人裁定。</p>
+          <input type="hidden" name="expected_state_version" value="{int(view['state_version'])}">
+          <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt["action_id"], quote=True)}">
+          <button class="button-button" name="confirmed" value="true" type="submit">请{name}补位一次</button>
+        </form>''')
+    return '<section id="investigator-companion-relief">' + "".join(forms) + '</section>' if forms else ""
+
+
 def required_difficulty_copy(structured: dict[str, Any]) -> str:
     partner = structured.get("companion_result") or {}
     other = partner.get("roll") or {}
@@ -262,6 +309,9 @@ def required_difficulty_copy(structured: dict[str, Any]) -> str:
     result = "达到要求" if structured.get("success") else "未达到要求"
     if partner:
         level = difficulty_label(structured["difficulty"])
+        if structured.get("companion_choice") == "relief":
+            return (f'；第 {int(structured["relief_day"])} 天 · {partner["name"]}补位 · {level} ≤ '
+                    f'{int(structured["required_target"])}，{result}；今日补位已用' + rule)
         if not together:
             return f'；{partner["name"]}代掷 · {level} ≤ {int(structured["required_target"])}，{result}；本人未掷骰' + rule
         best = {"companion": "同伴较好", "investigator": "本人较好", "tie": "双方同级"}[partner["best"]]

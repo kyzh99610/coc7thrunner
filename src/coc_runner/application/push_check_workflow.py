@@ -6,6 +6,7 @@ from typing import Any
 from coc_runner.domain.dice import InvestigationRule, RollOutcome
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
+    COMPANION_RELIEF_RECEIPT,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -28,7 +29,7 @@ def pushable_rule_check_receipts(
     closed_receipt_ids = {
         _linked_action_id(action, "rule_check_receipt_action_id")
         for action in action_list
-        if _is_push_request(action) or _is_luck_spend_receipt(action)
+        if _is_push_request(action) or _is_final_adjustment(action)
     }
     return tuple(
         action
@@ -96,13 +97,13 @@ def require_pushable_rule_check_receipt(
     if not _is_pushable_rule_check_receipt(receipt):
         raise ValueError("push_check_receipt_not_eligible")
     if any(
-        (_is_push_request(action) or _is_luck_spend_receipt(action))
+        (_is_push_request(action) or _is_final_adjustment(action))
         and _linked_action_id(action, "rule_check_receipt_action_id")
         == receipt_action_id
         for action in action_list
     ):
         if any(
-            _is_luck_spend_receipt(action)
+            _is_final_adjustment(action)
             and _linked_action_id(action, "rule_check_receipt_action_id")
             == receipt_action_id
             for action in action_list
@@ -186,7 +187,7 @@ def effective_rule_check_receipt(
     replacement_receipts = [
         action
         for action in actions
-        if (_is_pushed_rule_check_receipt(action) or _is_luck_spend_receipt(action))
+        if (_is_pushed_rule_check_receipt(action) or _is_final_adjustment(action))
         and _linked_action_id(action, "rule_check_receipt_action_id")
         == initial_receipt.action_id
     ]
@@ -300,12 +301,12 @@ def _is_pushed_rule_check_receipt(action: AuthoritativeAction) -> bool:
     )
 
 
-def _is_luck_spend_receipt(action: AuthoritativeAction) -> bool:
+def _is_final_adjustment(action: AuthoritativeAction) -> bool:
     return (
         action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
         and action.actor_type == ActorType.INVESTIGATOR
         and action.structured_action.get("type")
-        == DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE
+        in {DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT}
         and bool(_linked_action_id(action, "rule_check_receipt_action_id"))
     )
 

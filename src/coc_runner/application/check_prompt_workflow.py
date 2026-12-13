@@ -1,14 +1,63 @@
 from __future__ import annotations
 
-from coc_runner.application.player_turn_resolution import inspect_player_turn, action_resolved_player_action_ids
+from coc_runner.application.player_turn_resolution import (
+    PlayerTurnBatch, inspect_player_turn, action_resolved_player_action_ids,
+    finalized_rule_check_receipt_ids, pending_draft_rule_check_receipt_ids,
+)
+from coc_runner.domain.companion_check import (
+    ReliefOffer, can_receive_relief, companion_candidates, relief_day, spent_relief,
+)
+from coc_runner.domain.investigator_activity import active_check_block_reason
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import AuthoritativeAction, SessionState
+from coc_runner.domain.models import (
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE, AuthoritativeAction, AuthoritativeActionSource,
+    SessionState, SessionStatus,
+)
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.chase import ChaseStatus
 
 
 CHECK_PROMPT = "keeper_ordinary_check_prompt"
 CHECK_CANCEL = "keeper_ordinary_check_cancel"
+
+
+def relief_options(
+    session: SessionState, batch: PlayerTurnBatch, *, actor_id: str,
+) -> dict[str, ReliefOffer]:
+    """Only a still-open original failure may use its own Keeper-authorized fallback."""
+    day = relief_day(session)
+    if day is None or session.status != SessionStatus.ACTIVE:
+        return {}
+    failures = [r for r in batch.rule_check_receipts if r.actor_id == actor_id and can_receive_relief(r)]
+    if not failures:
+        return {}
+    blocked = finalized_rule_check_receipt_ids(session) | pending_draft_rule_check_receipt_ids(session)
+    pushes = {a.structured_action.get("rule_check_receipt_action_id") for a in session.authoritative_actions
+              if a.structured_action.get("type") == INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE}
+    spent = spent_relief(session)
+    prompts = {a.action_id: a.structured_action for a in session.authoritative_actions
+               if a.invalidated_by_rollback_version is None
+               and a.source_type == AuthoritativeActionSource.MANUAL_OPERATOR and a.actor_id == session.keeper_id
+               and a.structured_action.get("type") == CHECK_PROMPT and "relief_offer" in a.structured_action}
+    sources = {a.action_id: a for a in batch.source_actions}
+    options: dict[str, ReliefOffer] = {}
+    for receipt in failures:
+        if receipt.action_id in blocked or receipt.action_id in pushes or active_check_block_reason(session, receipt.actor_id):
+            continue
+        payload = receipt.structured_action
+        prompt = prompts.get(payload["check_prompt_action_id"])
+        source = sources.get(payload["source_player_action_id"])
+        if (not prompt or not source or prompt["target_actor_id"] != receipt.actor_id
+                or prompt["source_player_action_id"] != source.action_id or prompt["check_kind"] != "skill"
+                or prompt["check_name"] != payload["check_label"] or prompt["difficulty"] != payload["difficulty"]):
+            continue
+        offer = ReliefOffer.model_validate(prompt["relief_offer"])
+        if (offer.game_day != day or offer.scene_id != session.current_scene.scene_id
+                or offer.npc_id in spent or offer.npc_id == (payload.get("companion_result") or {}).get("npc_id")
+                or companion_candidates(session, source).get(offer.npc_id) != offer.npc_name):
+            continue
+        options[receipt.action_id] = offer
+    return options
 
 
 def unresolved_chase_check_sources(session: SessionState) -> frozenset[str]:

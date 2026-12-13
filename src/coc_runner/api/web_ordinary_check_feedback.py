@@ -4,6 +4,10 @@ from coc_runner.domain.errors import ConflictError
 
 
 _FAILURE_COPY = {
+    "relief_confirmation_required": "请选择候补并核对技能值、奖惩骰与补位授权；不允许补位时请清空这组选项。",
+    "relief_clock_required": "补位按团内日期计次，请先确认团内时钟。",
+    "relief_distinct_required": "补位须另选一名未参加首掷的同伴。",
+    "relief_already_used": "这名同伴今天已补位，请另选候补或取消补位选项。",
     "companion_skill_only": "协助仅适用于非战斗、非追逐的普通技能检定。请改选技能或清空同伴选项。",
     "companion_confirmation_required": "请选择同伴、填写技能值（1–99），并确认对方愿意帮忙；无需协助请清空同伴选项。",
     "companion_unavailable": "请核对同伴与调查员是否在场、同伴是否空闲，以及行动的读者是否都认识对方。",

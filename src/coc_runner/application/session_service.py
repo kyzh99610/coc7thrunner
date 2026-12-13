@@ -67,7 +67,8 @@ from coc_runner.application.npc_schedule import register_npc_schedule, cancel_np
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_investigation import validate_promise_assignment
 from coc_runner.domain.companion_check import (
-    CompanionOffer, chosen_companion, companion_result, lock_companion, task_resolution_payload,
+    CompanionOffer, chosen_companion, companion_result, lock_companion, lock_relief,
+    spent_relief, task_resolution_payload,
 )
 from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
@@ -119,7 +120,7 @@ from coc_runner.domain.notebook_communication import (
 )
 
 from coc_runner.application.check_prompt_workflow import (
-    CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, require_check_prompt, unresolved_combat_check_sources,
+    CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, relief_options, require_check_prompt, unresolved_combat_check_sources,
 )
 from coc_runner.domain.combat_investigation import (
     combat_action_context, is_active_combat_participant, ordinary_combat_action_slot,
@@ -154,7 +155,9 @@ from coc_runner.domain.chase_participation import (
 from coc_runner.domain.check_difficulty import (
     CheckDifficulty, difficulty_target, difficulty_label, investigation_roll_note, meets_difficulty,
 )
-from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
+from coc_runner.domain.models import (
+    COMPANION_RELIEF_RECEIPT, InvestigatorCompanionReliefRequest, KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest,
+)
 
 import re
 from dataclasses import dataclass, replace
@@ -930,6 +933,7 @@ _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
 _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
     {
         PLAYER_DECLARATION_WITHDRAWAL,
+        COMPANION_RELIEF_RECEIPT,
         DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -1709,6 +1713,9 @@ class SessionService:
                             "Continued Keeper-confirmed campaign time; no time elapsed automatically."),
                 )
                 if session.canonical_state.world_time_state.clock_configured:
+                    session.inherited_companion_relief_days = {
+                        npc_id: source.canonical_state.world_time_state.game_day for npc_id in spent_relief(source)
+                    }
                     elapsed = session.canonical_state.world_time_state.elapsed_minutes_total
                     for newcomer in request.new_participants:
                         state = session.character_states[newcomer.actor_id]
@@ -4612,10 +4619,11 @@ class SessionService:
         label = name if request.check_kind == "skill" else self._attribute_check_label(name)
         threshold = difficulty_target(value, request.difficulty)
         offer = None
+        if (request.companion or request.relief) and (request.check_kind != "skill" or combat_slot or chase_slot):
+            raise ValueError("companion_skill_only")
         if request.companion is not None:
-            if request.check_kind != "skill" or combat_slot or chase_slot:
-                raise ValueError("companion_skill_only")
             offer = lock_companion(session, source, request.companion)
+        relief = lock_relief(session, source, request.relief, offer) if request.relief else None
         now = datetime.now(timezone.utc)
         text = (f"Keeper 请求 {participant.display_name} 进行{difficulty_label(request.difficulty)}{label}检定，"
                 f"能力值 {value}，通过阈值 {threshold}；参数已锁定，由调查员执行一次。"
@@ -4632,6 +4640,10 @@ class SessionService:
                 modes = "solo, together or delegate" if offer.allow_delegation else "solo or together"
                 text += (f" Companion {offer.npc_name}: {label} {offer.skill_value}, threshold {partner_target}, "
                          f"dice {offer.dice_modifier:+d}. Choose {modes}.")
+        if relief:
+            text += (f" 第 {relief.game_day} 天若未达标且无人掷出大失败，可另请{relief.npc_name}补位一次。"
+                     if language == LanguagePreference.ZH_CN else
+                     f" Day {relief.game_day}: {relief.npc_name} may assist once after a non-fumble failure.")
         if session.investigation_rule == InvestigationRule.WIDE:
             text += (" 本团自然 01–05 必成，96–100 必败，优先于阈值。"
                      if language == LanguagePreference.ZH_CN else
@@ -4646,6 +4658,7 @@ class SessionService:
                 "check_name": name, "check_label": label, "target_value": value,
                 "difficulty": request.difficulty.value, "required_target": threshold,
                 **({"companion_offer": offer.model_dump(mode="json")} if offer else {}),
+                **({"relief_offer": relief.model_dump(mode="json")} if relief else {}),
                 **({"investigation_rule": session.investigation_rule.value}
                    if session.investigation_rule == InvestigationRule.WIDE else {}),
                 "bonus_dice": request.bonus_dice, "penalty_dice": request.penalty_dice,
@@ -5965,7 +5978,59 @@ class SessionService:
                 )
             ) from exc
 
+    def perform_companion_relief(
+        self, session_id: str, request: InvestigatorCompanionReliefRequest,
+    ) -> AuthoritativeAction:
+        with self._ordinary_check_lock:
+            session = self._load_session(session_id, language=self._resolve_language(None))
+            language = session.language_preference
+            expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+            self._require_no_active_development_phase(session, language)
+            batch = inspect_player_turn(session)
+            receipt_id = request.rule_check_receipt_action_id
+            offer = relief_options(session, batch, actor_id=request.actor_id).get(receipt_id)
+            if offer is None:
+                raise ConflictError("companion_relief_unavailable")
+            original = next(r for r in batch.rule_check_receipts if r.action_id == receipt_id)
+            payload = original.structured_action
+            difficulty = CheckDifficulty(payload["difficulty"])
+            metadata = {
+                "check_prompt_action_id": payload["check_prompt_action_id"],
+                "difficulty": difficulty.value, "required_target": difficulty_target(offer.skill_value, difficulty),
+                "companion_choice": "relief", "relief_day": offer.game_day,
+            }
+            if initial_partner := payload.get("companion_result"):
+                metadata["initial_companion_id"] = initial_partner["npc_id"]
+            result = self._execute_dice_check(
+                session_id=session_id, actor_id=offer.npc_id, check_kind=DiceCheckKind.SKILL,
+                label=payload["check_label"], target_value=offer.skill_value, language=language,
+                bonus_dice=max(offer.dice_modifier, 0), penalty_dice=max(-offer.dice_modifier, 0),
+            )
+            result = self._investigation_result(result, metadata, offer.skill_value, session.investigation_rule)
+            metadata["companion_result"] = companion_result(
+                offer, result.roll, None, difficulty=difficulty, rule=session.investigation_rule,
+            ).model_dump(mode="json")
+            now = datetime.now(timezone.utc)
+            _, action = self._record_investigator_rule_check_receipt(
+                session=session, actor_id=request.actor_id, check_kind=DiceCheckKind.SKILL,
+                check_label=payload["check_label"], target_value=offer.skill_value, dice_result=result,
+                source_player_action_id=payload["source_player_action_id"], visibility_scope=original.visibility_scope,
+                visible_to=list(original.visible_to), language=language, current_time=now,
+                receipt_action_type=COMPANION_RELIEF_RECEIPT, rule_check_receipt_action_id=receipt_id,
+                structured_action_updates=metadata, investigation_rule=session.investigation_rule,
+            )
+            session.state_version += 1
+            session.updated_at = now
+            self._save_session(session, expected_version=expected, reason="companion_relief_recorded", language=language)
+            return action
+
     def spend_investigator_luck(
+        self, session_id: str, request: InvestigatorLuckSpendRequest,
+    ) -> InvestigatorLuckSpendResponse:
+        with self._ordinary_check_lock:
+            return self._spend_investigator_luck(session_id, request)
+
+    def _spend_investigator_luck(
         self,
         session_id: str,
         request: InvestigatorLuckSpendRequest,
@@ -6194,6 +6259,12 @@ class SessionService:
             ) from exc
 
     def request_investigator_pushed_check(
+        self, session_id: str, request: InvestigatorPushCheckRequest,
+    ) -> InvestigatorPushCheckRequestResponse:
+        with self._ordinary_check_lock:
+            return self._request_investigator_pushed_check(session_id, request)
+
+    def _request_investigator_pushed_check(
         self,
         session_id: str,
         request: InvestigatorPushCheckRequest,
@@ -29198,7 +29269,8 @@ class SessionService:
                     self._message("keeper_npc_social_receipt_not_current", effective_language)
                 )
             receipt_payload = task_resolution_payload(receipt)
-            if (receipt_payload.get("companion_result") or {}).get("npc_id") == npc_id:
+            if npc_id in {(receipt_payload.get("companion_result") or {}).get("npc_id"),
+                          receipt_payload.get("initial_companion_id")}:
                 raise ValueError("同伴不能同时作为本次交涉的对象。")
             if receipt_payload.get("check_kind") != "skill":
                 raise ValueError(
@@ -32587,7 +32659,12 @@ class SessionService:
             partner_label = self._rule_check_outcome_label(other["outcome"], language=language)
             partner = f'{companion["name"]} {other["total"]}/{other["target"]} ({partner_label})'
             own = f"{dice_result.roll.total}/{target_value} ({outcome_label})"
-            if language == LanguagePreference.ZH_CN:
+            if receipt_action_type == COMPANION_RELIEF_RECEIPT:
+                day = structured_action_updates["relief_day"]
+                receipt_text = (f"{check_label} · 第 {day} 天同伴补位：{partner}。今日次数已用，后果由 Keeper 裁定。"
+                                if language == LanguagePreference.ZH_CN else
+                                f"{check_label} · Day {day} fallback: {partner}. Daily use spent. Keeper reviews consequences.")
+            elif language == LanguagePreference.ZH_CN:
                 receipt_text = (f"{check_label} · 同伴代掷：{partner}。调查员未掷骰。"
                                 if companion["investigator_met"] is None else
                                 f"{check_label} · 一起掷：本人 {own}，同伴 {partner}，同伴阈值 {companion['required_target']}。")
@@ -32685,7 +32762,7 @@ class SessionService:
             language_preference=language,
             created_at=current_time,
         )
-        if structured_action.get("companion_choice") == "delegate":
+        if structured_action.get("companion_choice") in {"delegate", "relief"}:
             authoritative_action.structured_action.update(
                 development_mark_eligible=False, development_mark_added=False,
                 development_mark_reason="delegated_to_companion",

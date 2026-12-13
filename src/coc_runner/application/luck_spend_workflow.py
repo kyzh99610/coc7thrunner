@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
+    COMPANION_RELIEF_RECEIPT,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -121,6 +122,7 @@ def _closed_rule_check_receipt_ids(
         for action in actions
         if (
             _is_luck_spend_receipt(action)
+            or action.structured_action.get("type") == COMPANION_RELIEF_RECEIPT
             or _is_push_request(action)
             or _is_pushed_rule_check_receipt(action)
         )

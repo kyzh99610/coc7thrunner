@@ -178,15 +178,15 @@ from coc_runner.domain.models import (
     KeeperNpcDialogueResolutionRequest,
 )
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
-from coc_runner.application.check_prompt_workflow import unresolved_chase_check_sources
+from coc_runner.application.check_prompt_workflow import relief_options, unresolved_chase_check_sources
 from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest, KeeperChaseObstaclePlacementRequest
 from coc_runner.domain.chase_quarry import KeeperQuarryChaseActionRequest, InvestigatorQuarryChaseActionRequest
 from coc_runner.api.web_chase_course import chase_obstacle_summary, render_keeper_chase_course
 from coc_runner.api.web_chase_quarry import render_keeper_quarry_turn, render_investigator_quarry_turn, quarry_form_parameters
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
-from coc_runner.domain.companion_check import companion_candidates
+from coc_runner.domain.companion_check import companion_candidates, relief_day, spent_relief
 from coc_runner.api.web_check_prompt import (
-    COMPANION_FIELDS, parse_companion_spec,
+    COMPANION_FIELDS, parse_companion_spec, render_relief_choices,
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
     no_roll_action_cost_copy,
 )
@@ -551,6 +551,7 @@ from coc_runner.domain.models import (
     CloseDevelopmentPhaseRequest,
     CreateCheckpointRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    COMPANION_RELIEF_RECEIPT,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
@@ -585,6 +586,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcAutomaticFireSweepResponseRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorFirearmReloadRequest,
+    InvestigatorCompanionReliefRequest,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckRecoveryRequest,
     InvestigatorPushCheckRequest,
@@ -986,7 +988,7 @@ def _saved_gameplay_receipt(
     elif kind == "rule_check":
         check_kind = structured.get("check_kind")
         if (action.get("source_type") != "human_player" or action.get("actor_id") != actor_id
-                or structured.get("type") != DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+                or structured.get("type") not in {DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT}
                 or check_kind not in {"skill", "attribute", "combined_skill", "opposed"}):
             return None
         if check_kind in {"combined_skill", "opposed"}:
@@ -1008,7 +1010,7 @@ def _saved_gameplay_receipt(
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
             **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed',
-                                               'investigation_rule', 'companion_choice', 'companion_result')
+                                               'investigation_rule', 'companion_choice', 'companion_result', 'relief_day')
                if key in structured},
         }}
     elif kind in {"luck_spend", "pushed_check", "push_check_request"}:
@@ -1649,8 +1651,16 @@ def _player_turn_status_payload(
             p.model_dump(mode="json") for p in pending_check_prompts(session)
             if visible_to_viewer(p)
         ],
-        **({"pending_check_source_ids": sorted(pending_check_source_ids(session))}
-           if viewer_id is None else {}),
+        **({
+            "pending_check_source_ids": sorted(pending_check_source_ids(session)),
+            "relief_day": relief_day(session),
+            "relief_spent": sorted(spent_relief(session)),
+        } if viewer_id is None else {
+            "relief_choices": {
+                rid: offer.model_dump(mode="json", include={"npc_name", "skill_value", "game_day", "dice_modifier"})
+                for rid, offer in relief_options(session, batch, actor_id=viewer_id).items()
+            },
+        }),
         "pending_actions": [
             {
                 "action_id": action.action_id,
@@ -15721,7 +15731,8 @@ def _render_keeper_npc_social_resolution_controls(
         target_forms: list[str] = []
         for npc, runtime in eligible_npcs:
             npc_id = str(npc.get("npc_id") or "")
-            if npc_id == (structured.get("companion_result") or {}).get("npc_id"):
+            if npc_id in {(structured.get("companion_result") or {}).get("npc_id"),
+                          structured.get("initial_companion_id")}:
                 continue
             npc_name = str(npc.get("name") or npc_id)
             stance = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
@@ -23105,12 +23116,12 @@ def _push_check_workflow_payloads(
         str(action["structured_action"].get("rule_check_receipt_action_id") or "")
         for action in requests.values()
     }
-    luck_resolved_receipt_ids = {
+    adjusted_receipt_ids = {
         str(action["structured_action"].get("rule_check_receipt_action_id") or "")
         for action in actions_by_id.values()
         if isinstance(action.get("structured_action"), dict)
         and action["structured_action"].get("type")
-        == DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE
+        in {DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT}
     }
 
     def receipt_payload(action: dict[str, Any]) -> dict[str, Any]:
@@ -23134,7 +23145,7 @@ def _push_check_workflow_payloads(
         for receipt_id, receipt in rule_receipts.items()
         if receipt_id not in requested_receipt_ids
         and receipt_id not in (finalized_receipt_ids or set())
-        and receipt_id not in luck_resolved_receipt_ids
+        and receipt_id not in adjusted_receipt_ids
         and push_allowed_for_result(receipt["structured_action"])
     ]
     pending_requests: list[dict[str, Any]] = []
@@ -23284,6 +23295,7 @@ def _luck_spend_workflow_payloads(
             INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
             DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
             DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+            COMPANION_RELIEF_RECEIPT,
         }:
             continue
         receipt_id = str(structured.get("rule_check_receipt_action_id") or "")
@@ -26755,6 +26767,8 @@ def _render_investigator_workspace_page(
         for prompt in (view.get("player_turn_status") or {}).get("ordinary_check_prompts") or []
     ):
         requested_checks.append(("查看并执行指定检定", "#investigator-requested-checks"))
+    if (view.get("player_turn_status") or {}).get("relief_choices"):
+        requested_checks.append(("查看同伴补位", "#investigator-companion-relief"))
     clue_share_workflow = _clue_share_workflow_payloads(
         visible_authoritative_actions
     )
@@ -27006,6 +27020,7 @@ def _render_investigator_workspace_page(
                   ) if (own_character_state.get('sanity_condition') or {}).get('phase') != 'bout' else '<p class="helper">发作期间不再扣 SAN，请等待 Keeper 明确结束发作。</p>'}
                 </article>
               </div>
+              {render_relief_choices(session_id, viewer_id, view)}
               {_render_investigator_luck_spend_controls(
                   session_id=session_id,
                   viewer_id=viewer_id,
@@ -37865,6 +37880,7 @@ async def web_app_keeper_check_prompt(
             source_player_action_id=str(form.get("source_player_action_id") or ""),
             check_kind=kind, check_name=name, difficulty=str(form.get("difficulty") or "regular"),
             companion=parse_companion_spec(form),
+            relief=parse_companion_spec(form, relief=True),
             bonus_dice=bonus, penalty_dice=penalty, expected_state_version=form.get("expected_state_version"),
             chase_action_point_cost=int(form.get('chase_action_point_cost') or 1),
         ))
@@ -37911,9 +37927,9 @@ async def web_app_investigator_requested_check(
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         payload = prompt.structured_action
-        if payload.get("companion_offer"):
+        if payload.get("companion_offer") or payload.get("relief_offer"):
             _require_investigator_self_role(request, session_id, viewer_id)
-        elif "companion_choice" in form:
+        if not payload.get("companion_offer") and "companion_choice" in form:
             raise ValueError("companion_not_offered")
         if (payload.get('chase_action_context') and session.chase_context is not None
                 and session.chase_context.quarry_id == viewer_id):
@@ -38170,6 +38186,41 @@ async def web_app_investigator_attribute_check(
             viewer_id=viewer_id,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/companion-relief",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_companion_relief(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        _require_investigator_self_role(request, session_id, viewer_id)
+        form = await _read_form_payload(request, reject_duplicates=True)
+        if (set(form) != {"expected_state_version", "rule_check_receipt_action_id", "confirmed"}
+                or form["confirmed"] != "true"):
+            raise ValueError("relief_confirmation_required")
+        _guard_fog_harbor_demo_write(
+            request=request, session=service.get_keeper_workspace(session_id)[0],
+            expected_state_version=form["expected_state_version"],
+        )
+        action = service.perform_companion_relief(session_id, InvestigatorCompanionReliefRequest(
+            actor_id=viewer_id, rule_check_receipt_action_id=form["rule_check_receipt_action_id"],
+            expected_state_version=int(form["expected_state_version"]), confirmed=True,
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded",
+            fragment="investigator-turn-status", receipt_action_id=action.action_id,
+        )
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id, status_code=_exception_status_code(exc),
+            detail={"message": "未能补位。请刷新并检查团内日期、同伴是否在场、今日次数以及本次检定是否仍可补救。"},
         )
 
 
