@@ -5,13 +5,65 @@ from typing import Any
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.check_difficulty import difficulty_label, investigation_roll_note
-from coc_runner.domain.models import CharacterAttributes
+from coc_runner.domain.models import CharacterAttributes, CompanionCheckSpec
 
 ATTRIBUTE_LABELS = {
     "strength": "力量", "constitution": "体质", "size": "体型",
     "dexterity": "敏捷", "appearance": "外貌", "intelligence": "智力",
     "power": "意志", "education": "教育",
 }
+
+COMPANION_FIELDS = ("companion_npc_id", "companion_value", "companion_modifier",
+                    "allow_delegation", "companion_confirmed")
+
+
+def parse_companion_spec(form: dict[str, str]) -> CompanionCheckSpec | None:
+    if not any(form.get(key) for key in COMPANION_FIELDS):
+        return None
+    if form.get("companion_confirmed") != "true" or form.get("allow_delegation", "false") not in {"true", "false"}:
+        raise ValueError("companion_confirmation_required")
+    try:
+        return CompanionCheckSpec(
+            npc_id=form.get("companion_npc_id", ""), skill_value=int(form.get("companion_value", "")),
+            dice_modifier=int(form.get("companion_modifier") or 0),
+            allow_delegation=form.get("allow_delegation") == "true", confirmed=True,
+        )
+    except ValueError:
+        raise ValueError("companion_confirmation_required") from None
+
+
+def _companion_options(candidates: dict[str, str]) -> str:
+    if not candidates:
+        return ""
+    options = "".join(f'<option value="{escape(key, quote=True)}">{escape(name)}</option>'
+                      for key, name in candidates.items())
+    return f'''<details><summary>允许同伴协助调查（可选）</summary>
+      <p>仅限普通技能。必须亲自完成的事请留空。这里只列出在场、空闲且所有能看到这次行动的人都认识的同伴。</p>
+      <label>同行 NPC<select name="companion_npc_id"><option value="">独自检定</option>{options}</select></label>
+      <label>同伴的同项技能值<input type="number" name="companion_value" min="1" max="99"></label>
+      <label>同伴的奖惩骰<select name="companion_modifier"><option value="">无调整</option>
+        <option value="1">1 颗奖励骰</option><option value="2">2 颗奖励骰</option>
+        <option value="-1">1 颗惩罚骰</option><option value="-2">2 颗惩罚骰</option></select></label>
+      <label class="checkbox-row"><input type="checkbox" name="allow_delegation" value="true">也允许同伴代掷（必须本人开口时不选）</label>
+      <label class="checkbox-row"><input type="checkbox" name="companion_confirmed" value="true">确认同伴愿意帮忙，允许一起掷。掷骰结果和技能值随本次行动一同展示。</label>
+    </details>'''
+
+
+def _companion_choice(payload: dict[str, Any]) -> str:
+    offer = payload.get("companion_offer")
+    if not offer:
+        return ""
+    delegate = ('<label class="checkbox-row"><input type="radio" name="companion_choice" value="delegate" required>'
+                '<span><strong>交给同伴代掷</strong><br>只掷同伴的骰。不能花幸运或孤注一掷，不记个人成长。</span></label>'
+                if offer.get("allow_delegation") else "")
+    return f'''<fieldset><legend>这次怎么查？</legend>
+      <label class="checkbox-row"><input type="radio" name="companion_choice" value="solo" required><strong>独自掷</strong></label>
+      <label class="checkbox-row"><input type="radio" name="companion_choice" value="together" required>
+        <span><strong>和{escape(offer["npc_name"])}一起掷</strong><br>各掷一次，取较好的成功等级，任一人达标即可。</span></label>
+      {delegate}
+      <p class="helper">一起掷时，双方的大成功与大失败分别裁定。成长、幸运和孤注一掷只看自己的骰，同伴不陪掷第二次。</p>
+    </fieldset>'''
+
 
 def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> str:
     turn = snapshot.get("player_turn_status") or {}
@@ -88,6 +140,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
                 <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
                 <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label>
               {f'<label>本次操作预留 AP（由 Keeper 裁定）<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
+              {_companion_options(source.get("companion_candidates") or {})}
               <button type="submit">锁定检定并交给调查员</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
             '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
@@ -189,20 +242,34 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
           <form method="post" action="{url}">
             <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
             <input type="hidden" name="check_prompt_action_id" value="{escape(prompt["action_id"], quote=True)}">
-            <button type="submit"{disabled}>执行指定检定</button>
+            {_companion_choice(payload)}
+            <button class="button-button" type="submit"{disabled}>执行指定检定</button>
           </form></article>''')
     return '<div id="investigator-requested-checks">' + ''.join(parts) + '</div>'
 
 
 def required_difficulty_copy(structured: dict[str, Any]) -> str:
+    partner = structured.get("companion_result") or {}
+    other = partner.get("roll") or {}
+    together = structured.get("companion_choice") == "together"
     note = investigation_roll_note(
         structured.get("investigation_rule"), (structured.get("roll") or {}).get("total"),
-        opponent_total=(structured.get("opponent_roll") or {}).get("total"),
+        opponent_total=other.get("total") if together else (structured.get("opponent_roll") or {}).get("total"),
     )
     rule = f"；{note}" if note else ""
     if "difficulty" not in structured or "required_target" not in structured:
         return rule
     result = "达到要求" if structured.get("success") else "未达到要求"
+    if partner:
+        level = difficulty_label(structured["difficulty"])
+        if not together:
+            return f'；{partner["name"]}代掷 · {level} ≤ {int(structured["required_target"])}，{result}；本人未掷骰' + rule
+        best = {"companion": "同伴较好", "investigator": "本人较好", "tie": "双方同级"}[partner["best"]]
+        grade = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
+                 "success": "成功", "failure": "失败", "fumble": "大失败"}[other["outcome"]]
+        return (f'；一起掷 · {level}，本人阈值 {structured["required_target"]}；'
+                f'{partner["name"]} {other["total"]}/{other["target"]}（{grade}，阈值 {partner["required_target"]}）；'
+                f'原骰{best}，本次调查{result}。双方特殊后果分别裁定' + rule)
     cost = ((structured.get('chase_action_context') or {}).get('action_point_cost')
             if structured.get('chase_action_consumed') else None)
     return (f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}' + rule

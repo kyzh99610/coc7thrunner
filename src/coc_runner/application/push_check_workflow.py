@@ -236,6 +236,7 @@ def _is_pushable_rule_check_receipt(action: AuthoritativeAction) -> bool:
 def push_allowed_for_result(payload: dict[str, Any]) -> bool:
     return (
         payload.get("check_kind") in {"skill", "attribute"}
+        and payload.get("companion_choice") != "delegate"
         and not (payload.get("investigation_rule") == InvestigationRule.WIDE
                  and (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE)
         and not bool(payload.get("success"))

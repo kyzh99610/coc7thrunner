@@ -66,6 +66,9 @@ from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_investigation import validate_promise_assignment
+from coc_runner.domain.companion_check import (
+    CompanionOffer, chosen_companion, companion_result, lock_companion, task_resolution_payload,
+)
 from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
 from coc_runner.domain.npc_attitude import plan_npc_attitude
@@ -4608,12 +4611,27 @@ class SessionService:
             require_no_unresolved_chase_task(session)
         label = name if request.check_kind == "skill" else self._attribute_check_label(name)
         threshold = difficulty_target(value, request.difficulty)
+        offer = None
+        if request.companion is not None:
+            if request.check_kind != "skill" or combat_slot or chase_slot:
+                raise ValueError("companion_skill_only")
+            offer = lock_companion(session, source, request.companion)
         now = datetime.now(timezone.utc)
         text = (f"Keeper 请求 {participant.display_name} 进行{difficulty_label(request.difficulty)}{label}检定，"
                 f"能力值 {value}，通过阈值 {threshold}；参数已锁定，由调查员执行一次。"
                 if language == LanguagePreference.ZH_CN else
                 f"Keeper requests {participant.display_name}: {request.difficulty.value} {label}, "
                 f"score {value}, threshold {threshold}. Parameters locked; investigator rolls once.")
+        if offer:
+            partner_target = difficulty_target(offer.skill_value, request.difficulty)
+            if language == LanguagePreference.ZH_CN:
+                modes = "独自掷、一起掷或交给同伴" if offer.allow_delegation else "独自掷或一起掷"
+                text += (f" 同伴 {offer.npc_name} · {label} {offer.skill_value}，阈值 {partner_target}，"
+                         f"奖惩骰 {offer.dice_modifier:+d}。由你选择{modes}。")
+            else:
+                modes = "solo, together or delegate" if offer.allow_delegation else "solo or together"
+                text += (f" Companion {offer.npc_name}: {label} {offer.skill_value}, threshold {partner_target}, "
+                         f"dice {offer.dice_modifier:+d}. Choose {modes}.")
         if session.investigation_rule == InvestigationRule.WIDE:
             text += (" 本团自然 01–05 必成，96–100 必败，优先于阈值。"
                      if language == LanguagePreference.ZH_CN else
@@ -4627,6 +4645,7 @@ class SessionService:
                 "source_player_action_id": source.action_id, "check_kind": request.check_kind,
                 "check_name": name, "check_label": label, "target_value": value,
                 "difficulty": request.difficulty.value, "required_target": threshold,
+                **({"companion_offer": offer.model_dump(mode="json")} if offer else {}),
                 **({"investigation_rule": session.investigation_rule.value}
                    if session.investigation_rule == InvestigationRule.WIDE else {}),
                 "bonus_dice": request.bonus_dice, "penalty_dice": request.penalty_dice,
@@ -4702,16 +4721,18 @@ class SessionService:
     def _ordinary_check_parameters(
         self, session: SessionState, request: InvestigatorSkillCheckRequest | InvestigatorAttributeCheckRequest,
         *, kind: str, name: str, value: int,
-    ) -> tuple[int, dict[str, Any]]:
+    ) -> tuple[dict[str, Any], CompanionOffer | None]:
         require_active_investigator_check(session, request.actor_id)
         prompt = require_check_prompt(
             session, actor_id=request.actor_id, prompt_id=request.check_prompt_action_id,
             source_id=request.source_player_action_id, check_kind=kind, check_name=name,
             bonus_dice=request.bonus_dice, penalty_dice=request.penalty_dice, pushed=request.pushed,
         )
+        choice = request.companion_choice if isinstance(request, InvestigatorSkillCheckRequest) else None
+        companion = chosen_companion(session, prompt, choice)
         if prompt is None:
             reject_unbound_combat_check(session, request.actor_id)
-            return value, {}
+            return {}, None
         if session.status != SessionStatus.ACTIVE or request.expected_state_version is None:
             raise ValueError("check_prompt_active_version_required")
         payload = prompt.structured_action
@@ -4731,8 +4752,40 @@ class SessionService:
             combat_metadata.update(chase_action_context=payload['chase_action_context'], chase_action_consumed=True)
         elif is_positioned_chase_participant(session, request.actor_id) or is_positioned_chase_quarry(session, request.actor_id):
             raise ConflictError("此检定未预留当前追逐 AP，请由 Keeper 取消旧请求后重新指定。")
-        return value, {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
-                       "required_target": payload["required_target"], **combat_metadata}
+        return {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
+                "required_target": payload["required_target"], **combat_metadata,
+                **({"companion_choice": choice} if choice else {})}, companion
+
+    def _roll_investigation_skill(
+        self, session: SessionState, request: InvestigatorSkillCheckRequest, skill: str, value: int,
+        metadata: dict[str, Any], companion: CompanionOffer | None, language: LanguagePreference,
+    ) -> tuple[DiceExecutionResult, bool]:
+        """Keep the investigator's natural roll separate from the outcome of the task."""
+        def roll(actor: str, score: int, bonus: int, penalty: int) -> DiceExecutionResult:
+            result = self._execute_dice_check(
+                session_id=session.session_id, actor_id=actor, check_kind=DiceCheckKind.SKILL,
+                label=skill, target_value=score, language=language, bonus_dice=bonus,
+                penalty_dice=penalty, pushed=request.pushed,
+            )
+            return self._investigation_result(result, metadata, score, session.investigation_rule)
+
+        own = None
+        if request.companion_choice != "delegate":
+            own = roll(request.actor_id, value, request.bonus_dice, request.penalty_dice)
+        if companion is None:
+            assert own is not None
+            return own, own.success
+        partner = roll(companion.npc_id, companion.skill_value,
+                       max(0, companion.dice_modifier), max(0, -companion.dice_modifier))
+        outcome = companion_result(
+            companion, partner.roll, own.roll if own else None,
+            difficulty=CheckDifficulty(metadata["difficulty"]), rule=session.investigation_rule,
+        )
+        metadata["companion_result"] = outcome.model_dump(mode="json")
+        if own is None:
+            metadata["required_target"] = outcome.required_target
+            return partner, False
+        return own.model_copy(update={"success": outcome.succeeded}), own.success
 
     @staticmethod
     def _investigation_result(
@@ -4837,21 +4890,14 @@ class SessionService:
                 )
 
             skill_value = int(skill_scores[normalized_skill_name])
-            skill_value, check_metadata = self._ordinary_check_parameters(
+            check_metadata, companion = self._ordinary_check_parameters(
                 session, request, kind="skill", name=normalized_skill_name, value=skill_value,
             )
-            dice_result = self._execute_dice_check(
-                session_id=session.session_id,
-                actor_id=request.actor_id,
-                check_kind=DiceCheckKind.SKILL,
-                label=normalized_skill_name,
-                target_value=skill_value,
-                language=effective_language,
-                bonus_dice=request.bonus_dice,
-                penalty_dice=request.penalty_dice,
-                pushed=request.pushed,
+            dice_result, own_success = self._roll_investigation_skill(
+                session, request, normalized_skill_name, skill_value, check_metadata, companion, effective_language,
             )
-            dice_result = self._investigation_result(dice_result, check_metadata, skill_value, session.investigation_rule)
+            if request.companion_choice == "delegate":
+                skill_value = dice_result.roll.target
             authoritative_event, authoritative_action = (
                 self._record_investigator_rule_check_receipt(
                     session=session,
@@ -4860,6 +4906,7 @@ class SessionService:
                     check_kind=DiceCheckKind.SKILL,
                     check_label=normalized_skill_name,
                     target_value=skill_value,
+                    development_check_succeeded=own_success,
                     structured_action_updates=check_metadata,
                     dice_result=dice_result,
                     source_player_action_id=request.source_player_action_id,
@@ -5835,7 +5882,7 @@ class SessionService:
                 )
 
             attribute_value = int(attribute_scores[normalized_attribute_name])
-            attribute_value, check_metadata = self._ordinary_check_parameters(
+            check_metadata, _ = self._ordinary_check_parameters(
                 session, request, kind="attribute", name=normalized_attribute_name, value=attribute_value,
             )
             dice_result = self._execute_dice_check(
@@ -21896,7 +21943,8 @@ class SessionService:
                     )
                 )
             receipt_payload = receipt.structured_action
-            if str(receipt_payload.get("check_kind") or "") != DiceCheckKind.SKILL.value:
+            if (str(receipt_payload.get("check_kind") or "") != DiceCheckKind.SKILL.value
+                    or receipt_payload.get("companion_result")):
                 raise ValueError(
                     self._message(
                         "keeper_group_skill_check_skill_required",
@@ -25544,7 +25592,7 @@ class SessionService:
                         effective_language,
                     )
                 )
-            receipt_payload = receipt.structured_action if receipt is not None else {}
+            receipt_payload = task_resolution_payload(receipt) if receipt is not None else {}
             check_kind = str(receipt_payload.get("check_kind") or "no_check")
             if receipt is not None and check_kind not in {
                 DiceCheckKind.SKILL.value,
@@ -29149,7 +29197,9 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_npc_social_receipt_not_current", effective_language)
                 )
-            receipt_payload = receipt.structured_action
+            receipt_payload = task_resolution_payload(receipt)
+            if (receipt_payload.get("companion_result") or {}).get("npc_id") == npc_id:
+                raise ValueError("同伴不能同时作为本次交涉的对象。")
             if receipt_payload.get("check_kind") != "skill":
                 raise ValueError(
                     self._message("keeper_npc_social_skill_required", effective_language)
@@ -32531,7 +32581,23 @@ class SessionService:
         pushed_label = (
             "孤注一掷" if language == LanguagePreference.ZH_CN else "Pushed "
         ) if dice_result.pushed else ""
-        if receipt_text_override is not None:
+        companion = (structured_action_updates or {}).get("companion_result")
+        if companion:
+            other = companion["roll"]
+            partner_label = self._rule_check_outcome_label(other["outcome"], language=language)
+            partner = f'{companion["name"]} {other["total"]}/{other["target"]} ({partner_label})'
+            own = f"{dice_result.roll.total}/{target_value} ({outcome_label})"
+            if language == LanguagePreference.ZH_CN:
+                receipt_text = (f"{check_label} · 同伴代掷：{partner}。调查员未掷骰。"
+                                if companion["investigator_met"] is None else
+                                f"{check_label} · 一起掷：本人 {own}，同伴 {partner}，同伴阈值 {companion['required_target']}。")
+                receipt_text += "每颗骰的特殊后果分别交给 Keeper 裁定。"
+            else:
+                receipt_text = (f"{check_label} · Delegated: {partner}. Investigator did not roll. "
+                                if companion["investigator_met"] is None else
+                                f"{check_label} · Together: investigator {own}, companion {partner}, threshold {companion['required_target']}. ")
+                receipt_text += "Keeper reviews each die's consequences separately."
+        elif receipt_text_override is not None:
             receipt_text = receipt_text_override
         elif language == LanguagePreference.ZH_CN:
             receipt_text = (
@@ -32566,7 +32632,8 @@ class SessionService:
             structured_action["investigation_rule"] = investigation_rule.value
             receipt_text += " " + investigation_roll_note(
                 investigation_rule, dice_result.roll.total, language=language.value,
-                opponent_total=dice_result.opposed_roll.total if dice_result.opposed_roll else None,
+                opponent_total=(companion["roll"]["total"] if companion and companion["investigator_met"] is not None
+                                else dice_result.opposed_roll.total if dice_result.opposed_roll else None),
             ) + ("。" if language == LanguagePreference.ZH_CN else ".")
         if structured_action_updates:
             duplicate_fields = set(structured_action).intersection(structured_action_updates)
@@ -32580,7 +32647,11 @@ class SessionService:
             label = difficulty_label(structured_action["difficulty"], language.value)
             threshold = structured_action["required_target"]
             task_result = ("达到要求" if dice_result.success else "未达到要求") if language == LanguagePreference.ZH_CN else ("met" if dice_result.success else "not met")
-            receipt_text += f" [{label}: {threshold}; {task_result}]"
+            if companion and companion["investigator_met"] is not None:
+                receipt_text += (f" [{label} · 本人阈值 {threshold}；本次调查{task_result}]" if language == LanguagePreference.ZH_CN
+                                 else f" [{label} · personal threshold {threshold}; joint task {task_result}]")
+            else:
+                receipt_text += f" [{label}: {threshold}; {task_result}]"
         if source_player_action_id is not None:
             structured_action["source_player_action_id"] = source_player_action_id
         if rule_check_receipt_action_id is not None:
@@ -32614,7 +32685,12 @@ class SessionService:
             language_preference=language,
             created_at=current_time,
         )
-        if check_kind == DiceCheckKind.SKILL:
+        if structured_action.get("companion_choice") == "delegate":
+            authoritative_action.structured_action.update(
+                development_mark_eligible=False, development_mark_added=False,
+                development_mark_reason="delegated_to_companion",
+            )
+        elif check_kind == DiceCheckKind.SKILL:
             development_mark_eligible, development_mark_added, development_mark_reason = (
                 self._record_skill_development_mark(
                     session=session,

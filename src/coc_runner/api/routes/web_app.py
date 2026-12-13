@@ -184,7 +184,9 @@ from coc_runner.domain.chase_quarry import KeeperQuarryChaseActionRequest, Inves
 from coc_runner.api.web_chase_course import chase_obstacle_summary, render_keeper_chase_course
 from coc_runner.api.web_chase_quarry import render_keeper_quarry_turn, render_investigator_quarry_turn, quarry_form_parameters
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
+from coc_runner.domain.companion_check import companion_candidates
 from coc_runner.api.web_check_prompt import (
+    COMPANION_FIELDS, parse_companion_spec,
     render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
     no_roll_action_cost_copy,
 )
@@ -1005,7 +1007,8 @@ def _saved_gameplay_receipt(
             f"{check_kind}_name": structured.get("check_label"),
             f"{check_kind}_value": structured.get("target_value"),
             "roll": structured.get("roll"), "success": structured.get("success"),
-            **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed', 'investigation_rule')
+            **{key: structured[key] for key in ('difficulty', 'required_target', 'chase_action_context', 'chase_action_consumed',
+                                               'investigation_rule', 'companion_choice', 'companion_result')
                if key in structured},
         }}
     elif kind in {"luck_spend", "pushed_check", "push_check_request"}:
@@ -1655,7 +1658,8 @@ def _player_turn_status_payload(
                 "text": action.text,
                 "created_at": action.created_at.isoformat(),
                 "visibility_scope": action.visibility_scope.value,
-                **({"visible_to": list(action.visible_to)} if viewer_id is None else {}),
+                **({"visible_to": list(action.visible_to), "companion_candidates": companion_candidates(session, action)}
+                   if viewer_id is None else {}),
                 **npc_conversation_reference_payload(action.structured_action),
                 **clue_reference_payload(action.structured_action),
                 **archived_clue_reference_payload(action.structured_action),
@@ -14748,7 +14752,8 @@ def _render_keeper_group_skill_check_controls(
         if not isinstance(receipt, dict):
             continue
         structured = receipt.get("structured_action") or {}
-        if not isinstance(structured, dict) or structured.get("check_kind") != "skill":
+        if (not isinstance(structured, dict) or structured.get("check_kind") != "skill"
+                or structured.get("companion_result")):
             continue
         source_action_id = str(structured.get("source_player_action_id") or "")
         source_action = pending_action_by_id.get(source_action_id)
@@ -14926,7 +14931,8 @@ def _render_keeper_narration_controls(
                 f"{escape(str(effective_total))}/"
                 f"{escape(str(structured.get('target_value') or '—'))} · "
                 f"{escape(_roll_outcome_label(effective_outcome))}。"
-                "检定数值不会被这段叙事改写。</span>"
+                + (escape(required_difficulty_copy(structured).lstrip('；')) + "。" if structured.get("companion_result") else "")
+                + "检定数值不会被这段叙事改写。</span>"
             )
         draft_pending = action_id in pending_draft_source_ids
         disabled = " disabled" if draft_pending else ""
@@ -15715,6 +15721,8 @@ def _render_keeper_npc_social_resolution_controls(
         target_forms: list[str] = []
         for npc, runtime in eligible_npcs:
             npc_id = str(npc.get("npc_id") or "")
+            if npc_id == (structured.get("companion_result") or {}).get("npc_id"):
+                continue
             npc_name = str(npc.get("name") or npc_id)
             stance = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
             if check_mode == NpcSocialCheckMode.INSIGHT:
@@ -23292,6 +23300,7 @@ def _luck_spend_workflow_payloads(
             or structured.get("type")
             != DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
             or structured.get("check_kind") not in {"skill", "attribute"}
+            or structured.get("companion_choice") == "delegate"
             or bool(structured.get("success"))
             or bool(structured.get("pushed"))
         ):
@@ -23369,7 +23378,8 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 str(payload.get("message") or ""),
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
-                f"成功：{_bool_label(payload.get('success'))}",
+                f"本次调查成功：{_bool_label(payload.get('success'))}" if payload.get("companion_result")
+                else f"成功：{_bool_label(payload.get('success'))}",
                 required_difficulty_copy(payload).lstrip('；'),
             ],
         )
@@ -37844,8 +37854,8 @@ async def web_app_investigator_luck_recovery(
 async def web_app_keeper_check_prompt(
     session_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
     try:
+        form = await _read_form_payload(request, reject_duplicates=True)
         session, _, _, _ = service.get_keeper_workspace(session_id)
         _guard_fog_harbor_demo_write(request=request, session=session, expected_state_version=form.get("expected_state_version"))
         kind, name = str(form.get("check_selection") or "").split(":", 1)
@@ -37854,6 +37864,7 @@ async def web_app_keeper_check_prompt(
             operator_id=str(form.get("operator_id") or ""), target_actor_id=str(form.get("target_actor_id") or ""),
             source_player_action_id=str(form.get("source_player_action_id") or ""),
             check_kind=kind, check_name=name, difficulty=str(form.get("difficulty") or "regular"),
+            companion=parse_companion_spec(form),
             bonus_dice=bonus, penalty_dice=penalty, expected_state_version=form.get("expected_state_version"),
             chase_action_point_cost=int(form.get('chase_action_point_cost') or 1),
         ))
@@ -37883,8 +37894,11 @@ async def web_app_keeper_check_prompt_cancel(
 async def web_app_investigator_requested_check(
     session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await _read_form_payload(request, reject_duplicates=True)
+        if any(key in form for key in COMPANION_FIELDS):
+            raise ValueError("check_prompt_parameters_locked")
         session, _, _, _ = service.get_keeper_workspace(session_id)
         # The Keeper request names an exact source; do not infer one from actor order.
         expected_version = _parse_optional_state_version(form.get("expected_state_version"))
@@ -37897,6 +37911,10 @@ async def web_app_investigator_requested_check(
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         payload = prompt.structured_action
+        if payload.get("companion_offer"):
+            _require_investigator_self_role(request, session_id, viewer_id)
+        elif "companion_choice" in form:
+            raise ValueError("companion_not_offered")
         if (payload.get('chase_action_context') and session.chase_context is not None
                 and session.chase_context.quarry_id == viewer_id):
             _require_investigator_self_role(request, session_id, viewer_id)
@@ -37906,7 +37924,7 @@ async def web_app_investigator_requested_check(
                       bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
         if payload["check_kind"] == "skill":
             response = service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
-                skill_name=payload["check_name"], **params))
+                skill_name=payload["check_name"], companion_choice=form.get("companion_choice"), **params))
         else:
             response = service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
                 attribute_name=payload["check_name"], **params))
@@ -37916,7 +37934,10 @@ async def web_app_investigator_requested_check(
         )
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
-            detail={"message": "未掷骰：请求已变化或不可执行，请刷新并联系 Keeper。"}, status_code=_exception_status_code(exc))
+            detail={"message": "未掷骰：请求已变化或不可执行，请刷新并联系 Keeper。"
+                    + (" 如同伴已离开或在忙，可以选择独自掷或请 Keeper 重新指定。"
+                       if "companion_choice" in form else "")},
+            status_code=_exception_status_code(exc))
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/skill-check", response_class=HTMLResponse)

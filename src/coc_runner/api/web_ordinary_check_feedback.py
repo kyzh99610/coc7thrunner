@@ -4,6 +4,9 @@ from coc_runner.domain.errors import ConflictError
 
 
 _FAILURE_COPY = {
+    "companion_skill_only": "协助仅适用于非战斗、非追逐的普通技能检定。请改选技能或清空同伴选项。",
+    "companion_confirmation_required": "请选择同伴、填写技能值（1–99），并确认对方愿意帮忙；无需协助请清空同伴选项。",
+    "companion_unavailable": "请核对同伴与调查员是否在场、同伴是否空闲，以及行动的读者是否都认识对方。",
     "check_prompt_session_not_active": "请先开始或继续本局，再请求或取消检定。",
     "check_prompt_source_not_pending": "这条声明已处理，或不属于所选调查员。请重新核对行动和角色。",
     "check_prompt_source_already_in_use": "该声明已有检定记录或待审草稿；请先处理原裁定，不要重复创建请求。",

@@ -90,6 +90,7 @@ def _build_luck_spend_opportunity(
     payload = action.structured_action
     if (
         payload.get("check_kind") not in {"skill", "attribute"}
+        or payload.get("companion_choice") == "delegate"
         or bool(payload.get("success"))
         or bool(payload.get("pushed"))
     ):

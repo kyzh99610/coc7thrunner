@@ -4929,6 +4929,21 @@ class PlayerActionResponse(BaseModel):
     draft_action: DraftAction | None = None
 
 
+class CompanionCheckSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    npc_id: str = Field(min_length=1, max_length=160)
+    skill_value: int = Field(strict=True, ge=1, le=99)
+    dice_modifier: int = Field(default=0, strict=True, ge=-2, le=2)
+    allow_delegation: bool = Field(default=False, strict=True)
+    confirmed: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def require_consent(self) -> "CompanionCheckSpec":
+        if not self.confirmed:
+            raise ValueError("companion_confirmation_required")
+        return self
+
+
 class KeeperCheckPromptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator_id: str
@@ -4936,6 +4951,7 @@ class KeeperCheckPromptRequest(BaseModel):
     source_player_action_id: str = Field(min_length=1, max_length=120)
     check_kind: Literal["skill", "attribute"]
     check_name: str = Field(min_length=1, max_length=80)
+    companion: CompanionCheckSpec | None = None
     difficulty: CheckDifficulty = CheckDifficulty.REGULAR
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
@@ -4959,6 +4975,7 @@ class KeeperCheckPromptCancelRequest(BaseModel):
 class InvestigatorSkillCheckRequest(BaseModel):
     actor_id: str
     skill_name: str = Field(min_length=1, max_length=80)
+    companion_choice: Literal["solo", "together", "delegate"] | None = None
     check_prompt_action_id: str | None = Field(default=None, min_length=1, max_length=120)
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
