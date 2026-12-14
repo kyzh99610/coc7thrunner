@@ -631,7 +631,8 @@ def render_editor(
                         controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
                                         '从开局起向全桌公开名称与数值（默认仅 Keeper 可见）</label>')
                     elif item in {"maximum", "initial"}:
-                        controls.append(f'<label>{LABELS[item]}<input type="number" name="{name}" '
+                        value_label = "全桌共用初始值" if kind == "shared" and item == "initial" else LABELS[item]
+                        controls.append(f'<label>{value_label}<input type="number" name="{name}" '
                                         f'min="{int(item == "maximum")}" max="{MAX_INVESTIGATOR_TRACK_VALUE}" '
                                         f'value="{escape(values.get(name, ""), quote=True)}" /></label>')
                     else:

@@ -68,6 +68,9 @@ def test_dual_track_editor_import_copy_and_export(client: TestClient) -> None:
         "scenario_file": ("shared.json", draft.model_dump_json(), "application/json"),
     })
     assert form.status_code == 200 and "按全桌计量分支" in form.text
+    assert '每人初始值<input type="number" name="track_1_initial"' in form.text
+    for key in (1, 2):
+        assert f'全桌共用初始值<input type="number" name="shared_{key}_initial"' in form.text
     fields = EditorForm(form.text).values
     assert fields["shared_2_public"] == "true" and not fields.get("shared_1_public")
     assert parse_draft(fields) == draft
