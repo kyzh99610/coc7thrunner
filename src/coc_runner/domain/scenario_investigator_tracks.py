@@ -12,7 +12,7 @@ TrackKey = Annotated[int, Field(ge=1, le=MAX_INVESTIGATOR_TRACKS, strict=True)]
 TrackValue = Annotated[int, Field(ge=0, le=MAX_INVESTIGATOR_TRACK_VALUE, strict=True)]
 
 
-class ScenarioInvestigatorTrack(BaseModel):
+class ScenarioTrack(BaseModel):
     """An authored, case-local counter; changing it never executes a rule."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
@@ -30,8 +30,19 @@ class ScenarioInvestigatorTrack(BaseModel):
         return self
 
 
+class ScenarioInvestigatorTrack(ScenarioTrack):
+    """Each investigator starts with a separate value."""
+
+
+class ScenarioSharedTrack(ScenarioTrack):
+    """One value across the table. Disclosure is an explicit module authoring decision."""
+
+    maximum: int = Field(ge=1, le=MAX_INVESTIGATOR_TRACK_VALUE, strict=True)
+    public: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+
+
 class InvestigatorTrackView(BaseModel):
-    """Only the assigned investigator sees their own value and its player-facing label."""
+    """Only player-facing fields of an already scoped track."""
 
     key: TrackKey
     title: str
@@ -40,7 +51,7 @@ class InvestigatorTrackView(BaseModel):
 
 
 def investigator_track_views(
-    specs: Sequence[ScenarioInvestigatorTrack], values: Mapping[int, int],
+    specs: Sequence[ScenarioTrack], values: Mapping[int, int],
 ) -> list[InvestigatorTrackView]:
     return [InvestigatorTrackView(key=spec.key, title=spec.title, value=values.get(spec.key, spec.initial),
                                   maximum=spec.maximum) for spec in specs]

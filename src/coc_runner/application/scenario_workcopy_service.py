@@ -38,9 +38,12 @@ class ScenarioWorkCopyService:
         if not re.fullmatch(r"[0-9a-f]{32}", draft_id) or revision < 0:
             raise ValueError("草稿标识或版本无效，请重新打开编写台。")
         allowed = workcopy_field_limits()
-        # A long module may have 128 events. Empty optional controls should not consume its writing budget.
+        # These optional writing fields have no non-empty defaults. Preserve empty row IDs via *_order.
+        optional_notes = ("_keeper_note", "_additional_sources", "_player_handout")
         content = ScenarioWorkCopy(fields={
             key: value for key, value in form.items() if key in allowed
-            and (value or not (key.startswith("timed_") and key.endswith(TIMED_BRANCH_FIELDS)))
+            and (value or not key.endswith(optional_notes) and not (
+                key.startswith("timed_") and key.endswith(TIMED_BRANCH_FIELDS)
+            ))
         })
         return self.repository.save(self._owner(token), draft_id, revision, content)

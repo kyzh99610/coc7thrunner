@@ -3,7 +3,7 @@
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS
 
 ROW_LIMITS = {"scene": 32, "clue": 64, "npc": 32, "ending": 16, "schedule": 128, "timed": 128, "search": 64,
-              "result": 32, "track": MAX_INVESTIGATOR_TRACKS}
+              "result": 32, "track": MAX_INVESTIGATOR_TRACKS, "shared": MAX_INVESTIGATOR_TRACKS}
 MAX_CONTENT_BYTES = 256 * 1024
 MAX_TIMED_EVENT_REFERENCES_TEXT = 640
 MAX_OUTCOME_REFERENCES_TEXT = 160

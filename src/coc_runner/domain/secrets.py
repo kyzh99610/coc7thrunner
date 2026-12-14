@@ -928,6 +928,10 @@ def filter_session_for_viewer(
         ),
         own_private_state=own_private_state,
         own_character_state=own_character_state,
+        public_shared_tracks=investigator_track_views(
+            [spec for spec in session.scenario.authoring_source.shared_tracks if spec.public],
+            session.shared_track_values,
+        ) if session.scenario.authoring_source else [],
         own_investigator_tracks=investigator_track_views(
             session.scenario.authoring_source.investigator_tracks,
             session.investigator_track_values.get(viewer_id, {}),

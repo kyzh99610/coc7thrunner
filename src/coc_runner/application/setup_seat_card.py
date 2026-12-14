@@ -50,7 +50,7 @@ def untouched_setup_seats(session: SessionState) -> tuple[SessionParticipant, ..
         or session.authoritative_actions or session.draft_actions or session.reviewed_actions
         or session.rollback_invalidation_history or len(session.timeline) != 1
         or session.timeline[0].event_type != EventType.SESSION_STARTED
-        or session.investigator_notebooks or session.investigator_track_values
+        or session.investigator_notebooks or session.investigator_track_values or session.shared_track_values
     ):
         return ()
     eligible = []

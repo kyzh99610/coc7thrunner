@@ -99,6 +99,9 @@ def long_payload(*, at_limit: bool = False) -> dict:
         payload["investigator_tracks"] = [{
             "key": key, "title": f"个人计量{key}", "maximum": 12, "initial": 2,
         } for key in range(1, ROW_LIMITS["track"] + 1)]
+        payload["shared_tracks"] = [{
+            "key": key, "title": f"全桌计量{key}", "maximum": 100, "initial": 60,
+        } for key in range(1, ROW_LIMITS["shared"] + 1)]
     for ending in payload["endings"]:
         ending["required_clues"] = list(range(1, counts["clue"] + 1))
         if at_limit:
@@ -134,7 +137,7 @@ def test_empty_editor_is_small_and_addition_retains_incomplete_text_without_writ
         for key, value in values.items():
             if key != f"{kind}_order":
                 assert after[key] == value, key
-        new_key = 3 if kind == "scene" else 1 if kind in {"search", "result", "track"} else 2
+        new_key = 3 if kind == "scene" else 1 if kind in {"search", "result", "track", "shared"} else 2
         assert f'id="authoring-{kind}-{new_key}" open' in response.text
         assert "<script>不执行</script>" not in response.text
         assert response.headers["cache-control"] == "no-store"

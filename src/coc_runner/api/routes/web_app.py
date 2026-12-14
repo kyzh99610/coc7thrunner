@@ -72,7 +72,9 @@ from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, is_keeper_declaration_author,
 )
 from coc_runner.api.web_player_declaration import render_declaration_withdrawal, render_pending_declaration_conflict
-from coc_runner.api.web_investigator_tracks import render_keeper_investigator_tracks, render_own_investigator_tracks
+from coc_runner.api.web_investigator_tracks import (
+    render_keeper_investigator_tracks, render_keeper_shared_tracks, render_own_investigator_tracks,
+)
 from coc_runner.api.web_investigator_live import (
     investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
@@ -609,6 +611,7 @@ from coc_runner.domain.models import (
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperInvestigatorTrackRequest,
+    KeeperSharedTrackRequest,
     KeeperInventoryAdjustmentRequest,
     KeeperFollowUpSessionRequest,
     KeeperScenarioResolutionRequest,
@@ -783,6 +786,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-investigators-moved": "所选调查员的位置已保存；留守调查员与主持人全桌场景没有移动。",
     "keeper-scene-focused": "已切换主持分组；调查员的位置和待裁定声明保持不变。",
     "keeper-investigator-track-recorded": "已登记个人计量，只有该调查员看到新数值；未自动执行规则。",
+    "keeper-shared-track-recorded": "已登记全桌计量。请核对待发布的事件提示；没有自动发布剧情。",
     "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
 }
 
@@ -14479,6 +14483,7 @@ def _render_keeper_world_time_controls(
         {form_html}
       </article>
       {pressure_html}
+      {render_keeper_shared_tracks(session_id, snapshot, operator_id=operator_id)}
       {render_keeper_npc_schedule(session_id, snapshot, values=schedule_values, movement_blocker=blocked_reason)}
       {render_keeper_timed_plot(session_id, snapshot, operator_id=operator_id, values=timed_plot_values)}
     """
@@ -22354,7 +22359,7 @@ def _render_keeper_workspace_page(
         render_keeper_tool_group("chase", "追逐", "设置追逐、处理移动与障碍。", _render_keeper_chase_controls(
             session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id,
         ), expanded=tool_defaults["chase"]),
-        render_keeper_tool_group("time", "时间与成长", "确认游戏内时间与阶段成长；不会自动推进。", "".join((
+        render_keeper_tool_group("time", "时间与成长", "确认游戏内时间、全桌计量与阶段成长；不会自动推进。", "".join((
             _render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot, schedule_values=npc_schedule_values,
                                                timed_plot_values=timed_plot_values),
             _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
@@ -36754,6 +36759,34 @@ async def web_app_keeper_resolve_clue_discovery(
                     )
                 },
             },
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/shared-track", response_class=HTMLResponse)
+async def web_app_keeper_set_shared_track(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        try:
+            form = await _read_form_payload(request, reject_duplicates=True)
+            if form.get("public") not in {"true", "false"}:
+                raise ValueError("missing scope")
+            payload = KeeperSharedTrackRequest.model_validate({
+                **form,
+                "expected_state_version": int(form.get("expected_state_version") or "0"),
+                "track_key": int(form.get("track_key") or "0"),
+                "value": int(form.get("value") or "-1"),
+                "public": form["public"] == "true", "confirmed": form.get("confirmed") == "true",
+            })
+        except ValueError as exc:
+            raise ValueError("请核对全桌计量、公开范围、数值、原因及确认勾选。") from exc
+        service.set_keeper_shared_track(session_id, payload)
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-shared-track-recorded", fragment="keeper-shared-tracks",
+        )
+    except (LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
         )
 
 

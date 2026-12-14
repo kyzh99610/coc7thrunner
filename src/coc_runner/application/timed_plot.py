@@ -84,6 +84,9 @@ def resolve_timed_plot(
     if request.expected_track_value is not None and not (personal and entry.track_branch):
         raise ValueError("只有分支事件的个人发布需要核对计量。")
     readings = dict(entry.track_at_delivery)
+    shared = entry.shared_at_delivery
+    if request.expected_shared_value is not None and not (narrated and entry.shared_branch):
+        raise ValueError("只有发布全桌计量分支时才需要核对全桌数值。")
     visible_to: list[str] = []
     scope = VisibilityScope.KP_ONLY
     recorded_time = None
@@ -91,6 +94,9 @@ def resolve_timed_plot(
         clock = session.canonical_state.world_time_state if session.canonical_state else None
         if clock is None or not timed_plot_is_due(clock, entry):
             raise ValueError("此事件尚未到点；如已不适用，可以提前跳过。")
+        shared = entry.shared_reading(session)
+        if request.expected_shared_value != shared:
+            raise ConflictError("请重新核对本事件采用的全桌计量和主持提示，再确认发布。")
         recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
                                           calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
         scope = VisibilityScope.PUBLIC
@@ -129,7 +135,7 @@ def resolve_timed_plot(
             status = "pending"
     resolved = TimedPlotEntry.model_validate({
         **entry.model_dump(), "status": status, "resolution_event_id": event.event_id if status != "pending" else None,
-        "personal_receipts": receipts, "track_at_delivery": readings,
+        "personal_receipts": receipts, "track_at_delivery": readings, "shared_at_delivery": shared,
     })
     session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
     session.timeline.append(event)

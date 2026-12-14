@@ -8,7 +8,7 @@ from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.game_calendar import CalendarDate
-from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack
+from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack, ScenarioSharedTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
@@ -18,7 +18,7 @@ from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinc
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
-from coc_runner.domain.timed_plot import TimedPlotPlan, TimedTrackBranch
+from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
 
 if TYPE_CHECKING:
@@ -232,13 +232,14 @@ class AuthoredTimedPlot(AuthoringFields):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
+    shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def compile(self, prefix: str) -> TimedPlotPlan:
         return TimedPlotPlan(
             plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
             clock_checkpoint=self.clock_checkpoint, individual_narration=self.individual_narration,
-            track_branch=self.track_branch,
+            track_branch=self.track_branch, shared_branch=self.shared_branch,
         )
 
 
@@ -282,6 +283,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
     investigator_tracks: list[ScenarioInvestigatorTrack] = Field(
         default_factory=list, max_length=MAX_INVESTIGATOR_TRACKS, exclude_if=lambda value: not value,
     )
+    shared_tracks: list[ScenarioSharedTrack] = Field(
+        default_factory=list, max_length=ROW_LIMITS["shared"], exclude_if=lambda value: not value,
+    )
     scenes: list[AuthoredScene] = Field(min_length=2, max_length=ROW_LIMITS["scene"])
     clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
@@ -298,7 +302,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
     @model_validator(mode="after")
     def validate_references(self) -> Self:
         for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot,
-                        self.npc_investigation_plans, self.keeper_outcomes, self.investigator_tracks):
+                        self.npc_investigation_plans, self.keeper_outcomes, self.investigator_tracks, self.shared_tracks):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
                 raise ValueError("同类条目的序号不能重复。")
@@ -320,6 +324,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 if not plan.individual_narration:
                     raise ValueError(f"固定事件 {plan.key} 使用个人计量分支，必须勾选逐人私下发布。")
                 plan.track_branch.track(self.investigator_tracks)
+            if plan.shared_branch:
+                plan.shared_branch.track(self.shared_tracks)
         validate_npc_schedule_templates(
             [plan.compile("authoring") for plan in self.npc_schedule],
             scene_ids={f"authoring.scene.{key}" for key in scenes},

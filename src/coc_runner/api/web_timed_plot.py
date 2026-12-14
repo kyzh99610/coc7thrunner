@@ -31,22 +31,28 @@ def event_recorded_time_label(value: object, fallback: str) -> str:
     )
 
 
-def _branch_fields(values: Mapping[str, str], prefix: str, track_keys: list[int]) -> str:
+def _branch_fields(values: Mapping[str, str], prefix: str, track_keys: list[int], *, shared: bool = False) -> str:
+    label = "全桌计量" if shared else "个人计量"
+    kind = "shared" if shared else "track"
+    if shared:
+        prefix += "shared_"
     selected = values.get(prefix + "track_key", "")
     has_values = selected or any(values.get(prefix + field) for field in ("threshold", "below_note", "reached_note"))
     if not track_keys and not has_values:
-        return '<p class="helper">需要按每个人的情况分支？先在「个人计量」中增加一项。</p>'
+        return ""
+    hint = ("按首次发布时的全桌数值提示，逐人发布也共用这一数值。" if shared
+            else "请勾选逐人私下发布。按每人发布时的数值提示。")
     options = "".join(
         f'<option value="{key}" {"selected" if str(key) == selected else ""}>'
-        f'计量 {key} · {escape(values.get(f"track_{key}_title") or "待填写")}</option>'
+        f'{label} {key} · {escape(values.get(f"{kind}_{key}_title") or "待填写")}</option>'
         for key in track_keys
     )
     opened = " open" if has_values else ""
     return f"""
       <details class="list-card"{opened}>
-        <summary>按个人计量分支 · 仅 Keeper（可选）</summary>
-        <p class="helper">请勾选逐人私下发布。按每人发布时的数值提示，不自动发消息、不改变计量。取消分支请清空这四项。</p>
-        <label>个人计量<select name="{prefix}track_key"><option value="">不分支</option>{options}</select></label>
+        <summary>按{label}分支 · 仅 Keeper（可选）</summary>
+        <p class="helper">{hint}不自动发消息、不改变计量。取消分支请清空这四项。</p>
+        <label>{label}<select name="{prefix}track_key"><option value="">不分支</option>{options}</select></label>
         <label>分支阈值<input type="number" name="{prefix}threshold" min="1" max="{MAX_INVESTIGATOR_TRACK_VALUE}"
           value="{escape(values.get(prefix + 'threshold', ''), quote=True)}" /></label>
         <label>低于阈值时的主持提示<textarea name="{prefix}below_note" rows="2" maxlength="400">{escape(values.get(prefix + 'below_note', ''))}</textarea></label>
@@ -56,7 +62,7 @@ def _branch_fields(values: Mapping[str, str], prefix: str, track_keys: list[int]
 
 
 def render_timed_plot_fields(
-    values: Mapping[str, str], number: int, *, scene_keys: list[int], track_keys: list[int],
+    values: Mapping[str, str], number: int, *, scene_keys: list[int], track_keys: list[int], shared_keys: list[int],
 ) -> str:
     prefix = f"timed_{number}_"
     selected = values.get(prefix + "scene", "")
@@ -81,7 +87,10 @@ def render_timed_plot_fields(
             '逐人私下发布：每次只发给一名在场真人。选定地点时，接收者也须在该处。</label>'
             f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
             f'maxlength="600" rows="3">{note}</textarea></label>'
-            + _branch_fields(values, prefix, track_keys))
+            '<p class="helper">要按数值分支，请先增加<a href="#authoring-track">个人计量</a>或'
+            '<a href="#authoring-shared">全桌计量</a>，再回到此处填写提示。</p>'
+            + _branch_fields(values, prefix, track_keys)
+            + _branch_fields(values, prefix, shared_keys, shared=True))
 
 
 def _when(plan: TimedPlotPlan, day_one: str | None = None) -> str:
@@ -113,13 +122,20 @@ def _checkpoint_note(plan: TimedPlotPlan) -> str:
 
 
 def _branch_guide(plan: TimedPlotPlan, scenario: ScenarioScaffold) -> str:
-    branch = plan.track_branch
-    if not branch or not scenario.authoring_source:
+    source = scenario.authoring_source
+    if not source:
         return ""
-    title = escape(branch.track(scenario.authoring_source.investigator_tracks).title)
-    return (f'<p>仅 Keeper · 按私发时的{title}分支</p><ul>'
-            f'<li>低于 {branch.threshold}：{escape(branch.below_note)}</li>'
-            f'<li>达到 {branch.threshold} 或以上：{escape(branch.reached_note)}</li></ul>')
+    parts = []
+    for branch, specs, when in (
+        (plan.shared_branch, source.shared_tracks, "首次发布时的全桌计量"),
+        (plan.track_branch, source.investigator_tracks, "私发时的个人计量"),
+    ):
+        if branch:
+            title = escape(branch.track(specs).title)
+            parts.append(f'<p>仅 Keeper · 按{when}「{title}」分支</p><ul>'
+                         f'<li>低于 {branch.threshold}：{escape(branch.below_note)}</li>'
+                         f'<li>达到 {branch.threshold} 或以上：{escape(branch.reached_note)}</li></ul>')
+    return "".join(parts)
 
 
 def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
@@ -321,9 +337,9 @@ def render_keeper_timed_plot(
         return intro + '<p>确认本案起始时钟后载入事件。</p></section>'
     scenes = {scene["scene_id"]: scene["title"] for scene in scenario.get("scenes", [])}
     controls_allowed = snapshot.get("status") in {"active", "paused"}
-    session = SessionState.model_validate(snapshot) if controls_allowed and any(
-        (entry.scene_id is not None or entry.individual_narration) and timed_plot_is_due(clock, entry)
-        for entry in entries
+    session = SessionState.model_validate(snapshot) if any(
+        entry.shared_branch or (controls_allowed and (entry.scene_id is not None or entry.individual_narration)
+                                and timed_plot_is_due(clock, entry)) for entry in entries
     ) else None
     names = {participant["actor_id"]: participant["display_name"] for participant in snapshot.get("participants", [])}
     required_by: dict[str, list[str]] = {}
@@ -365,6 +381,22 @@ def render_keeper_timed_plot(
             witnesses = present_investigators_at_scene(session, entry.scene_id)
             audience_html = ('<p>当前接收者：' + escape("、".join(names.get(actor, actor) for actor in witnesses)) + '</p>'
                              if witnesses else '<p>当前无人可接收现场叙事。请暂留待处理，或确认跳过。</p>')
+        shared_field = ""
+        if entry.shared_branch and session and (due or entry.shared_at_delivery is not None):
+            source = session.scenario.authoring_source
+            spec = entry.shared_branch.track(source.shared_tracks if source else ())
+            reading = entry.shared_reading(session)
+            if reading is not None:
+                label_time = "首次发布时" if entry.shared_at_delivery is not None else "当前"
+                comparison = "达到" if reading >= entry.shared_branch.threshold else "低于"
+                audience_html += (f'<p>仅 Keeper · {label_time}全桌计量「{escape(spec.title)}」{reading}'
+                                  f'（{comparison}阈值 {entry.shared_branch.threshold}）：'
+                                  f'{escape(entry.shared_branch.note_for(reading))}</p>')
+                if entry.shared_at_delivery is None:
+                    audience_html += '<p><a href="#keeper-shared-tracks">核对全桌计量</a> · 以首次发布为准，不自动发出提示。</p>'
+                elif due:
+                    audience_html += '<p class="helper">余下接收者沿用首次发布时的全桌数值。</p>'
+                shared_field = f'<input type="hidden" name="expected_shared_value" value="{reading}" />'
         if controls_allowed and entry.status == "pending":
             for decision, heading, confirmation, button in (
                 ("narrate", "玩家可见的叙事", "我已核对现场与接收范围，确认发布此文字", "发布事件叙事"),
@@ -372,9 +404,10 @@ def render_keeper_timed_plot(
             ):
                 if decision == "narrate" and not due:
                     continue
+                fields = hidden + shared_field if decision == "narrate" else hidden
                 if decision == "narrate" and entry.track_branch:
                     if session is not None:
-                        forms.append(_branch_forms(session, entry, witnesses or [], names, action, hidden,
+                        forms.append(_branch_forms(session, entry, witnesses or [], names, action, fields,
                                                    values if current else {}))
                     continue
                 draft = values.get("text", "") if current and values.get("decision") == decision else ""
@@ -395,7 +428,7 @@ def render_keeper_timed_plot(
                         "仅 Keeper：不再发布给其余调查员的理由",
                         "我确认关闭余下发布，保留已送达的私密叙事", "关闭其余发布",
                     )
-                forms.append(f'<form method="post" action="{action}" class="form-stack">{hidden}'
+                forms.append(f'<form method="post" action="{action}" class="form-stack">{fields}'
                              f'<input type="hidden" name="decision" value="{decision}" />'
                              f'{recipient_field}'
                              f'<label>{heading}<textarea name="text" maxlength="1200" rows="3" required>{escape(draft)}</textarea></label>'

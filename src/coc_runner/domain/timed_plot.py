@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from coc_runner.domain.scenario_investigator_tracks import (
-    MAX_INVESTIGATOR_TRACK_VALUE, ScenarioInvestigatorTrack, TrackKey, TrackValue,
+    MAX_INVESTIGATOR_TRACK_VALUE, ScenarioInvestigatorTrack, ScenarioSharedTrack, ScenarioTrack, TrackKey, TrackValue,
 )
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, MINUTES_PER_DAY
 
@@ -25,11 +25,12 @@ RecipientId = Annotated[str, Field(min_length=1, max_length=80)]
 ReceiptId = Annotated[str, Field(min_length=1, max_length=160)]
 
 
-class TimedTrackBranch(BaseModel):
+class _TrackBranch(BaseModel):
     """Keeper prompts only. Neither branch is a player-facing message or an automatic effect."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
 
+    label: ClassVar[str]
     track_key: TrackKey
     threshold: int = Field(ge=1, le=MAX_INVESTIGATOR_TRACK_VALUE, strict=True)
     below_note: str = Field(min_length=1, max_length=400)
@@ -40,21 +41,29 @@ class TimedTrackBranch(BaseModel):
     def normalize_line_endings(cls, value: object) -> object:
         return value.replace("\r\n", "\n").replace("\r", "\n") if isinstance(value, str) else value
 
-    def track(self, specs: Sequence[ScenarioInvestigatorTrack]) -> ScenarioInvestigatorTrack:
+    def track(self, specs: Sequence[ScenarioTrack]) -> ScenarioTrack:
         spec = next((item for item in specs if item.key == self.track_key), None)
         if spec is None:
-            raise ValueError("固定事件分支引用了未填写的个人计量。")
+            raise ValueError(f"固定事件分支引用了未填写的{self.label}。")
         if self.threshold > spec.maximum:
-            raise ValueError("固定事件分支的阈值不能超过个人计量上限。")
+            raise ValueError(f"固定事件分支的阈值不能超过{self.label}上限。")
         return spec
+
+    def note_for(self, value: int) -> str:
+        return self.reached_note if value >= self.threshold else self.below_note
+
+
+class TimedTrackBranch(_TrackBranch):
+    label = "个人计量"
 
     def current_value(self, session: SessionState, actor: str) -> int:
         source = session.scenario.authoring_source
         spec = self.track(source.investigator_tracks if source else ())
         return session.investigator_track_values.get(actor, {}).get(spec.key, spec.initial)
 
-    def note_for(self, value: int) -> str:
-        return self.reached_note if value >= self.threshold else self.below_note
+
+class TimedSharedBranch(_TrackBranch):
+    label = "全桌计量"
 
 
 class TimedPlotPlan(BaseModel):
@@ -69,6 +78,7 @@ class TimedPlotPlan(BaseModel):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
+    shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def private_branch(self) -> Self:
@@ -77,8 +87,16 @@ class TimedPlotPlan(BaseModel):
         return self
 
 
+def branch_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[TimedTrackBranch | None, TimedSharedBranch | None, bool, str | None]]:
+    return {
+        plan.plan_id: (plan.track_branch, plan.shared_branch, plan.individual_narration, plan.scene_id)
+        for plan in plans if plan.track_branch or plan.shared_branch
+    }
+
+
 def validate_timed_plot_plans(
     plans: list[TimedPlotPlan], *, scene_ids: set[str], tracks: Sequence[ScenarioInvestigatorTrack],
+    shared_tracks: Sequence[ScenarioSharedTrack] = (),
 ) -> None:
     if len({plan.plan_id for plan in plans}) != len(plans):
         raise ValueError("固定事件编号不能重复。")
@@ -87,6 +105,8 @@ def validate_timed_plot_plans(
     for plan in plans:
         if plan.track_branch:
             plan.track_branch.track(tracks)
+        if plan.shared_branch:
+            plan.shared_branch.track(shared_tracks)
 
 
 class TimedPlotEntry(TimedPlotPlan):
@@ -101,6 +121,15 @@ class TimedPlotEntry(TimedPlotPlan):
     track_at_delivery: dict[RecipientId, TrackValue] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value,
     )
+    shared_at_delivery: TrackValue | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def shared_reading(self, session: SessionState) -> int | None:
+        # A single event can be delivered to different seats over several saves.
+        if not self.shared_branch or self.shared_at_delivery is not None:
+            return self.shared_at_delivery
+        source = session.scenario.authoring_source
+        track = self.shared_branch.track(source.shared_tracks if source else ())
+        return session.shared_track_values.get(track.key, track.initial)
 
     @model_validator(mode="after")
     def consistent_receipt(self) -> Self:
@@ -108,6 +137,9 @@ class TimedPlotEntry(TimedPlotPlan):
             raise ValueError("固定事件的处理状态与回执不一致。")
         if set(self.track_at_delivery) != (set(self.personal_receipts) if self.track_branch else set()):
             raise ValueError("固定事件的发布时计量与个人回执不一致。")
+        delivered = self.status == "narrated" or bool(self.personal_receipts)
+        if (self.shared_at_delivery is not None) != (self.shared_branch is not None and delivered):
+            raise ValueError("固定事件的全桌计量与发布记录不一致。")
         receipts = set(self.personal_receipts.values())
         if (len(receipts) != len(self.personal_receipts) or (receipts and not self.individual_narration)
                 or (self.individual_narration and self.status == "narrated" and self.resolution_event_id not in receipts)

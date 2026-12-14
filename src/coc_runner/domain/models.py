@@ -125,7 +125,7 @@ from coc_runner.domain.npc_schedule import (
 )
 from coc_runner.domain.timed_plot import (
     MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
-    validate_timed_plot_plans,
+    branch_scopes, validate_timed_plot_plans,
 )
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
@@ -3611,6 +3611,7 @@ class ScenarioScaffold(BaseModel):
         validate_timed_plot_plans(
             self.timed_plot, scene_ids=scene_id_set,
             tracks=self.authoring_source.investigator_tracks if self.authoring_source else (),
+            shared_tracks=self.authoring_source.shared_tracks if self.authoring_source else (),
         )
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
         for npc in self.npcs:
@@ -4398,6 +4399,9 @@ class SessionState(BaseModel):
     investigator_track_values: dict[str, dict[int, TrackValue]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value,
     )
+    shared_track_values: dict[int, TrackValue] = Field(
+        default_factory=dict, max_length=MAX_INVESTIGATOR_TRACKS, exclude_if=lambda value: not value,
+    )
     notebook_share_requests: list[NotebookShareRecord] = Field(
         default_factory=list, max_length=128, exclude_if=lambda value: not value
     )
@@ -4469,7 +4473,12 @@ class SessionState(BaseModel):
         return records
 
     @model_validator(mode="after")
-    def validate_investigator_track_values(self) -> Self:
+    def validate_track_values(self) -> Self:
+        if self.shared_track_values:
+            source = self.scenario.authoring_source
+            limits = {spec.key: spec.maximum for spec in source.shared_tracks} if source else {}
+            if any(key not in limits or value > limits[key] for key, value in self.shared_track_values.items()):
+                raise ValueError("全桌计量包含不存在的条目或越界数值。")
         if self.investigator_track_values:
             source = self.scenario.authoring_source
             allowed = {spec.key: spec.maximum for spec in source.investigator_tracks} if source else {}
@@ -4500,12 +4509,15 @@ class SessionState(BaseModel):
     @model_validator(mode="after")
     def validate_personal_timed_plot_receipts(self) -> Self:
         if self.timed_plot:
-            branches = {plan.plan_id: plan.track_branch for plan in self.scenario.timed_plot if plan.track_branch}
-            if branches != {entry.plan_id: entry.track_branch for entry in self.timed_plot if entry.track_branch}:
-                raise ValueError("个人计量分支与本案固定事件不一致。")
+            if branch_scopes(self.scenario.timed_plot) != branch_scopes(self.timed_plot):
+                raise ValueError("计量分支或接收范围与本案固定事件不一致。")
+            source = self.scenario.authoring_source
             for entry in self.timed_plot:
+                if entry.shared_branch and entry.shared_at_delivery is not None:
+                    shared = entry.shared_branch.track(source.shared_tracks if source else ())
+                    if entry.shared_at_delivery > shared.maximum:
+                        raise ValueError("固定事件发布时的全桌计量超过上限。")
                 if entry.track_branch:
-                    source = self.scenario.authoring_source
                     track = entry.track_branch.track(source.investigator_tracks if source else ())
                     if any(value > track.maximum for value in entry.track_at_delivery.values()):
                         raise ValueError("固定事件的发布时计量超过上限。")
@@ -4783,6 +4795,9 @@ class InvestigatorView(BaseModel):
     own_private_state: CharacterSecrets | None = None
     own_character_state: SessionCharacterState | None = None
     own_investigator_tracks: list[InvestigatorTrackView] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
+    public_shared_tracks: list[InvestigatorTrackView] = Field(
         default_factory=list, exclude_if=lambda value: not value,
     )
     own_san_int_opportunities: list[SanIntOpportunity] = Field(
@@ -8033,6 +8048,17 @@ class KeeperClockPlanRequest(KeeperLiveControlRequest):
         return self
 
 
+class KeeperSharedTrackRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    track_key: TrackKey
+    value: TrackValue
+    reason: str = Field(min_length=1, max_length=300)
+    public: bool = Field(strict=True)
+    confirmed: bool = Field(strict=True)
+
+
 class KeeperInvestigatorTrackRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -8578,6 +8604,7 @@ class KeeperTimedPlotRequest(KeeperLiveControlRequest):
     confirmed: bool = Field(strict=True)
     recipient_actor_id: RecipientId | None = None
     expected_track_value: TrackValue | None = None
+    expected_shared_value: TrackValue | None = None
 
 
 class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):

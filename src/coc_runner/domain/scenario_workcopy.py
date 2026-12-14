@@ -29,6 +29,7 @@ NPC_COMBAT_LIMITS = {field: 12 for field in NPC_COMBAT_FIELDS} | {
     "firearm_attacks": 20, "firearm_auto_skill_name": 80, "firearm_source": 160,
 }
 TIMED_BRANCH_FIELDS = ("track_key", "threshold", "below_note", "reached_note")
+TIMED_SHARED_FIELDS = tuple("shared_" + name for name in TIMED_BRANCH_FIELDS)
 ROW_FIELDS = {
     "scene": ("title", "summary", "objective", "keeper_notes", "entry_policy", "required_clues",
               "alternative_clue_routes", "known_at_start"),
@@ -37,13 +38,14 @@ ROW_FIELDS = {
     "npc": ("name", "role", "motive", "boundary", "initial_scene", "initial_attitude", *NPC_COMBAT_FIELDS),
     "schedule": ("title", "npc", "expected_origin_scene", "target_scene", "game_day", "hour", "minute", "keeper_note"),
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note", "clock_checkpoint", "individual_narration",
-              *TIMED_BRANCH_FIELDS),
+              *TIMED_BRANCH_FIELDS, *TIMED_SHARED_FIELDS),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier",
                "duration_minutes", "requires_witnessed_promise"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
     "track": ("title", "maximum", "initial", "keeper_note"),
+    "shared": ("title", "maximum", "initial", "keeper_note", "public"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -73,9 +75,10 @@ def workcopy_field_limits() -> dict[str, int]:
                     "hour": 2, "minute": 2, "keeper_note": 600, "scene": 5, "clue": 2, "assignment": 600,
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4,
                     "maximum": 3, "initial": 3, "clock_checkpoint": 5, "individual_narration": 5,
-                    "track_key": 1, "threshold": 3, "below_note": 400, "reached_note": 400,
+                    "track_key": 1, "threshold": 3, "below_note": 400, "reached_note": 400, "public": 5,
                     "requires_witnessed_promise": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
+    field_limits.update({"shared_" + field: field_limits[field] for field in TIMED_BRANCH_FIELDS})
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = max(64, len(",".join(map(str, range(1, ROW_LIMITS[kind] + 1)))))
         for index in range(1, ROW_LIMITS[kind] + 1):

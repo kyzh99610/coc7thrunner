@@ -53,7 +53,9 @@ from coc_runner.domain.scenario_authoring_limits import (
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
 from coc_runner.domain.scenario_handouts import authored_clue_handouts
-from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, TIMED_BRANCH_FIELDS, ScenarioWorkCopy
+from coc_runner.domain.scenario_workcopy import (
+    NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, TIMED_BRANCH_FIELDS, TIMED_SHARED_FIELDS, ScenarioWorkCopy,
+)
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES, MAX_TRAVEL_ESTIMATES_TEXT
 
@@ -64,7 +66,8 @@ MAX_FORM_FIELDS = 128 + sum(len(fields) * ROW_LIMITS[kind] for kind, fields in R
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 LABELS = {
-    "track_branch": "个人计量分支", "track_key": "个人计量", "threshold": "分支阈值",
+    "track_branch": "个人计量分支", "shared_branch": "全桌计量分支", "track_key": "计量编号", "threshold": "分支阈值",
+    "public": "全桌公开",
     "below_note": "未达提示", "reached_note": "达到提示",
     **PROFILE_LABELS,
     "title": "标题", "summary": "初次到达时可读给玩家的描述", "objective": "该场景的调查目标",
@@ -94,7 +97,7 @@ LABELS = {
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
                   "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans",
-                  "result": "keeper_outcomes", "track": "investigator_tracks"}
+                  "result": "keeper_outcomes", "track": "investigator_tracks", "shared": "shared_tracks"}
 
 
 def parse_number_routes(value: str, *, label: str, limit: int) -> list[list[int]]:
@@ -194,7 +197,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
     present = [key for key in range(1, ROW_LIMITS[kind] + 1)
                if any(f"{kind}_{key}_{field}" in values for field in ROW_FIELDS[kind])]
     numbers = [*order, *(key for key in present if key not in order)]
-    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result", "track"} else 1
+    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result", "track", "shared"} else 1
     for key in range(1, minimum + 1):
         if len(numbers) < minimum and key not in numbers:
             numbers.append(key)
@@ -204,7 +207,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
     if kind not in ROW_FIELDS:
-        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果或个人计量。")
+        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果或计量。")
     numbers = editor_row_keys(kind, values)
     number = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
     if number is None:
@@ -234,12 +237,17 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 defaults |= {"difficulty", "dice_modifier", "duration_minutes"}
             if not profile and not any(value for field, value in row.items() if field not in defaults):
                 continue
-            if kind == "track":
+            if kind in {"track", "shared"}:
+                if kind == "shared":
+                    if row["public"] not in {"", "true"}:
+                        raise ValueError(f"全桌计量 {number} 的公开选项无效。")
+                    row["public"] = row["public"] == "true"
                 try:
                     row["maximum"] = int(row["maximum"])
                     row["initial"] = int(row["initial"] or 0)
                 except ValueError as exc:
-                    raise ValueError(f"个人计量 {number} 请填写整数上限与初值。") from exc
+                    label = "全桌计量" if kind == "shared" else "个人计量"
+                    raise ValueError(f"{label} {number} 请填写整数上限与初值。") from exc
             if kind == "schedule":
                 try:
                     for field in ("npc", "target_scene", "game_day", "hour", "minute"):
@@ -248,14 +256,16 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"日程 {number} 请填写完整的人物、地点与整数时间。") from exc
             if kind == "timed":
-                branch = {key: row.pop(key) for key in TIMED_BRANCH_FIELDS}
-                if any(branch.values()):
+                for attr, prefix, label in (("track_branch", "", "个人计量"), ("shared_branch", "shared_", "全桌计量")):
+                    branch = {key: row.pop(prefix + key) for key in TIMED_BRANCH_FIELDS}
+                    if not any(branch.values()):
+                        continue
                     try:
                         for field in ("track_key", "threshold"):
                             branch[field] = int(branch[field])
                     except ValueError as exc:
-                        raise ValueError(f"固定事件 {number} 请选定个人计量并填写整数阈值。") from exc
-                    row["track_branch"] = branch
+                        raise ValueError(f"固定事件 {number} 请选定{label}并填写整数阈值。") from exc
+                    row[attr] = branch
                 for field, label in (("clock_checkpoint", "到点停留"), ("individual_narration", "个人发布")):
                     if row[field] not in {"", "true"}:
                         raise ValueError(f"固定事件 {number} 的{label}选项无效。")
@@ -375,9 +385,10 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
             for field in ROW_FIELDS[kind]:
                 if field in NPC_COMBAT_FIELDS:
                     continue
-                if kind == "timed" and field in TIMED_BRANCH_FIELDS:
-                    if row.track_branch:
-                        values[f"timed_{row.key}_{field}"] = str(getattr(row.track_branch, field))
+                if kind == "timed" and (field in TIMED_BRANCH_FIELDS or field in TIMED_SHARED_FIELDS):
+                    branch = row.shared_branch if field in TIMED_SHARED_FIELDS else row.track_branch
+                    if branch:
+                        values[f"timed_{row.key}_{field}"] = str(getattr(branch, field.removeprefix("shared_")))
                     continue
                 value = getattr(row, field)
                 if field == "additional_sources":
@@ -386,7 +397,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     continue
                 if field in {
                     "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations", "known_at_start",
-                    "clock_checkpoint", "individual_narration", "requires_witnessed_promise",
+                    "clock_checkpoint", "individual_narration", "requires_witnessed_promise", "public",
                 }:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
@@ -479,6 +490,13 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
                        + (f'<p>仅 Keeper：{escape(track.keeper_note)}</p>' if track.keeper_note else '')
                        + '</li>' for track in scenario.authoring_source.investigator_tracks)
         pieces.append('<section class="surface"><h3>个人计量</h3><p>逐人记录，只向本人显示数值，不自动执行规则。</p>'
+                      f'<ul>{rows}</ul></section>')
+    if scenario.authoring_source is not None and scenario.authoring_source.shared_tracks:
+        rows = ''.join(f'<li><strong>{escape(track.title)}</strong> · 初值 {track.initial} / {track.maximum} · '
+                       + ("全桌公开" if track.public else "仅 Keeper")
+                       + (f'<p>主持提示：{escape(track.keeper_note)}</p>' if track.keeper_note else '')
+                       + '</li>' for track in scenario.authoring_source.shared_tracks)
+        pieces.append('<section class="surface"><h3>全桌计量</h3><p>每项只记一次，整桌共用。提示和登记原因不公开。</p>'
                       f'<ul>{rows}</ul></section>')
     for scene in scenario.scenes:
         clues = [clue for clue in scenario.clues if clue.clue_id in scene.linked_clue_ids]
@@ -589,7 +607,8 @@ def render_editor(
 
     for kind, fields in ROW_FIELDS.items():
         label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程",
-                 "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果", "track": "个人计量"}[kind]
+                 "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果", "track": "个人计量",
+                 "shared": "全桌计量"}[kind]
         rows = []
         numbers = safe_row_keys(kind)
         order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
@@ -598,7 +617,7 @@ def render_editor(
                         if kind == "schedule" else [])
             if kind == "timed":
                 controls.append(render_timed_plot_fields(values, number, scene_keys=safe_row_keys("scene"),
-                                                         track_keys=safe_row_keys("track")))
+                                                         track_keys=safe_row_keys("track"), shared_keys=safe_row_keys("shared")))
             if kind == "search":
                 controls.append(render_npc_investigation_fields(values, number, npc_keys=safe_row_keys("npc"),
                     scene_keys=safe_row_keys("scene"), clue_keys=safe_row_keys("clue")))
@@ -606,14 +625,19 @@ def render_editor(
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
-                if kind == "track":
-                    if item in {"maximum", "initial"}:
+                if kind in {"track", "shared"}:
+                    if item == "public":
+                        checked = " checked" if values.get(name) == "true" else ""
+                        controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
+                                        '从开局起向全桌公开名称与数值（默认仅 Keeper 可见）</label>')
+                    elif item in {"maximum", "initial"}:
                         controls.append(f'<label>{LABELS[item]}<input type="number" name="{name}" '
                                         f'min="{int(item == "maximum")}" max="{MAX_INVESTIGATOR_TRACK_VALUE}" '
                                         f'value="{escape(values.get(name, ""), quote=True)}" /></label>')
                     else:
                         notes = item == "keeper_note"
-                        controls.append(field(name, "仅 Keeper：计量提示" if notes else "调查员可见名称",
+                        title_label = "全桌计量名称" if kind == "shared" else "调查员可见名称"
+                        controls.append(field(name, "仅 Keeper：计量提示" if notes else title_label,
                                               large=notes, limit=600 if notes else 60))
                 elif kind == "result" and item == "scene":
                     options = {"": "选择已填写的场景", **{
@@ -841,7 +865,7 @@ def render_editor(
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"),
                        ("search", "NPC 查访方案"), ("result", "重大结果"), ("track", "个人计量"),
-                       ("ending", "结局"), ("party", "队伍与开团")))
+                       ("shared", "全桌计量"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
@@ -900,7 +924,7 @@ def error_copy(exc: Exception) -> str:
                  "suggested_companion_rest": "同伴轻伤后休息",
                  "suggested_opening_date": "剧本建议开场日期",
                  "travel_estimates": "路程参考",
-                 "investigator_tracks": "个人计量",
+                 "investigator_tracks": "个人计量", "shared_tracks": "全桌计量",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:
