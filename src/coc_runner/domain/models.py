@@ -13,7 +13,7 @@ from coc_runner.compat import StrEnum
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.companion_care import CareChoice, CompanionCare, CompanionRestRule
 from coc_runner.domain.scenario_investigator_tracks import (
-    MAX_INVESTIGATOR_TRACKS, InvestigatorTrackView, TrackKey, TrackValue,
+    MAX_INVESTIGATOR_TRACKS, InvestigatorTrackView, NarrationTrackSettlement, TrackKey, TrackValue,
 )
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.automatic_fire import (
@@ -7594,6 +7594,7 @@ class KeeperNarrationRequest(BaseModel):
     npc_outcome: KeeperNarrationNpcOutcome | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    track_settlement: NarrationTrackSettlement | None = Field(default=None, exclude_if=lambda value: value is None)
     language_preference: LanguagePreference | None = None
 
     @field_validator("narration_text", "recipient_actor_id")
@@ -7618,6 +7619,8 @@ class KeeperNarrationRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
+        if self.track_settlement is not None and (not self.source_player_action_ids or self.beat_outcome_report):
+            raise ValueError("计量结算必须关联本次裁定的玩家声明，不能随独立叙事或异地回报登记。")
         if bool(self.confirmed_beat_id) != self.beat_outcome_confirmed:
             raise ValueError("选择剧情节点后必须单独确认实际结果；不能只勾选确认而未选择节点。")
         if self.beat_outcome_report is not None:

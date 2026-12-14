@@ -19,6 +19,8 @@ class KeeperCombatNoRollActionRequest(KeeperNarrationRequest):
 
     @model_validator(mode="after")
     def only_resolve_timed_action(self) -> "KeeperCombatNoRollActionRequest":
+        if self.track_settlement is not None:
+            raise ValueError("无骰战斗操作不能同时登记剧本计量。")
         if self.npc_outcome is not None or self.confirmed_beat_id is not None:
             raise ValueError("无骰战斗操作只结算声明和完整行动；NPC 状态与重大剧情结果请分别确认。")
         return self

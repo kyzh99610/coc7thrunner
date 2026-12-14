@@ -71,6 +71,8 @@ from coc_runner.domain.companion_check import (
     spent_relief, task_resolution_payload,
 )
 from coc_runner.application.timed_plot import load_module_timed_plot
+from coc_runner.domain.scenario_investigator_tracks import NarrationTrackSettlement
+from coc_runner.domain.track_settlement import TrackUpdate, plan_narration_tracks, plan_track_update
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
 from coc_runner.domain.npc_attitude import plan_npc_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
@@ -21769,6 +21771,7 @@ class SessionService:
             _validated_beat_outcome=request.confirmed_beat_id is not None,
             _validated_npc_outcome=bool(npc_effects),
             _no_roll_request=_no_roll_request,
+            _track_settlement=request.track_settlement,
         )
         if source_player_action_ids:
             response.message = (
@@ -21786,6 +21789,8 @@ class SessionService:
             response.message += f" 已确认剧情结果：{beat.title}。"
         if npc_effects:
             response.message += " NPC 状态已与本次叙事同步保存。"
+        if request.track_settlement:
+            response.message += f" 同步登记了 {len(request.track_settlement.changes)} 项剧本计量。"
         if isinstance(_no_roll_request, KeeperChaseNoRollActionRequest):
             response.message += f" 无需掷骰，本次操作已消耗 {_no_roll_request.chase_action_point_cost} AP；行动位仍由调查员本人结束。"
         elif isinstance(_no_roll_request, KeeperCombatNoRollActionRequest):
@@ -23803,6 +23808,7 @@ class SessionService:
         _validated_beat_outcome: bool = False,
         _validated_npc_outcome: bool = False,
         _no_roll_request: NoRollActionRequest | None = None,
+        _track_settlement: NarrationTrackSettlement | None = None,
     ) -> PlayerActionResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -23850,6 +23856,8 @@ class SessionService:
                 raise ValueError("无骰操作记录只能由 Keeper 专用确认流程生成。")
             if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
                 raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
+            if "track_settlement" in request.structured_action:
+                raise ValueError("剧本计量只能通过主持人的专用表单登记。")
             if (
                 {*PRIVATE_BEAT_OUTCOME_KEYS, *PRESSURE_OUTCOME_KEYS}
                 & request.structured_action.keys()
@@ -23889,6 +23897,13 @@ class SessionService:
                 language=effective_language,
             )
             source_ids = extract_source_player_action_ids(request.structured_action)
+            track_updates: list[TrackUpdate] = []
+            if _track_settlement is not None and (
+                not _validated_player_resolution or not source_ids or actor_id != session.keeper_id
+                or request.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
+                or _no_roll_request is not None
+            ):
+                raise ValueError("请通过正式叙事选定玩家声明并核对计量。")
             if _no_roll_request is not None:
                 if (not _validated_player_resolution or actor_id != session.keeper_id
                         or request.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
@@ -23907,6 +23922,12 @@ class SessionService:
                     for source_id in source_ids
                     if source_id in sources_by_id
                 ]
+                if _track_settlement is not None:
+                    if len(source_actions) != len(source_ids):
+                        raise ConflictError("声明已变化，请刷新后重新核对计量。")
+                    track_updates = plan_narration_tracks(
+                        session, _track_settlement, source_actions, request.visibility_scope,
+                    )
                 investigator_ids = {
                     participant.actor_id
                     for participant in session.participants
@@ -23966,7 +23987,7 @@ class SessionService:
 
             turn_baseline = (
                 capture_private_narration_baseline(session, authoritative_action, view_for_actor)
-                if _validated_player_resolution and _no_roll_request is None else None
+                if _validated_player_resolution and _no_roll_request is None and not track_updates else None
             )
             authoritative_event = self._apply_authoritative_action(
                 session=session,
@@ -23980,6 +24001,12 @@ class SessionService:
             )
             if turn_baseline is not None:
                 record_private_narration_rebase(session, authoritative_action, turn_baseline, view_for_actor)
+            if _track_settlement is not None:
+                for update in track_updates:
+                    self._record_track_update(
+                        session, update, reason=_track_settlement.keeper_reason, now=current_time,
+                        language=effective_language, narration=authoritative_action,
+                    )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -26486,35 +26513,55 @@ class SessionService:
             reason="keeper_sanity_period_started", language=language,
         )
 
+    def _record_track_update(
+        self, session: SessionState, update: TrackUpdate, *, reason: str, now: datetime,
+        language: LanguagePreference, narration: AuthoritativeAction | None = None,
+    ) -> None:
+        personal = update.actor_id is not None
+        public = update.scope == "public"
+        if update.actor_id is not None:
+            session.investigator_track_values.setdefault(update.actor_id, {})[update.key] = update.after
+            scope = VisibilityScope.INVESTIGATOR_PRIVATE
+            prefix = "Keeper 调整了你的"
+        else:
+            session.shared_track_values[update.key] = update.after
+            scope = VisibilityScope.PUBLIC if public else VisibilityScope.KP_ONLY
+            prefix = "全桌计量"
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+            visibility_scope=scope, visible_to=[update.actor_id] if update.actor_id else [],
+            text=f"{prefix}「{update.title}」：{update.before} → {update.after} / {update.maximum}。",
+            created_at=now, language_preference=language,
+        )
+        session.timeline.append(event)
+        details: dict[str, Any] = {
+            "control_type": "investigator_track" if personal else "shared_track", "track_key": update.key,
+            "before": update.before, "after": update.after, "keeper_reason": reason,
+        }
+        if not personal:
+            details["public"] = public
+        if narration is not None:
+            # Keep the link and the reason out of the action and all player-visible events.
+            details.update(
+                narration_action_id=narration.action_id, track_event_id=event.event_id,
+                source_player_action_ids=list(extract_source_player_action_ids(narration.structured_action)),
+            )
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+            subject_id=update.actor_id or event.event_id, current_time=now, details=details,
+        )
+
     def set_keeper_shared_track(self, session_id: str, request: KeeperSharedTrackRequest) -> None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
             raise ValueError("请在已开始的团里核对全桌计量，并确认登记。")
-        source = session.scenario.authoring_source
-        spec = next((row for row in source.shared_tracks if row.key == request.track_key), None) if source else None
-        if spec is None or request.value > spec.maximum:
-            raise ValueError("剧本没有该全桌计量，或数值超出上限。")
-        if spec.public != request.public:
-            raise ValueError("计量的公开范围与本案不符，请刷新后核对。")
-        previous = session.shared_track_values.get(spec.key, spec.initial)
-        if previous == request.value:
-            raise ValueError("数值没有变化，未记录。")
-        session.shared_track_values[spec.key] = request.value
+        update = plan_track_update(
+            session, actor_id=None, scope="public" if request.public else "keeper",
+            key=request.track_key, value=request.value,
+        )
         now = datetime.now(timezone.utc)
-        event = SessionEvent(
-            event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
-            visibility_scope=VisibilityScope.PUBLIC if spec.public else VisibilityScope.KP_ONLY,
-            text=f"全桌计量「{spec.title}」：{previous} → {request.value} / {spec.maximum}。",
-            created_at=now, language_preference=language,
-        )
-        session.timeline.append(event)
-        self._append_audit_log(
-            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id, subject_id=event.event_id,
-            current_time=now, details={"control_type": "shared_track", "track_key": spec.key,
-                                       "before": previous, "after": request.value, "public": spec.public,
-                                       "keeper_reason": request.reason},
-        )
+        self._record_track_update(session, update, reason=request.reason, now=now, language=language)
         session.state_version += 1
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="keeper_shared_track", language=language)
@@ -26528,29 +26575,11 @@ class SessionService:
         )
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
             raise ValueError("本局尚未开始，不能调整个人计量。")
-        if not any(actor.actor_id == request.actor_id and actor.kind == ParticipantKind.HUMAN
-                   for actor in session.participants):
-            raise ValueError("请选择本局中的一名真人调查员。")
-        source = session.scenario.authoring_source
-        spec = next((item for item in source.investigator_tracks if item.key == request.track_key), None) if source else None
-        if spec is None or request.value > spec.maximum:
-            raise ValueError("剧本没有该个人计量，或数值超出此项上限。")
-        previous = session.investigator_track_values.get(request.actor_id, {}).get(spec.key, spec.initial)
-        if previous == request.value:
-            raise ValueError("数值没有变化，未记录。")
-        session.investigator_track_values.setdefault(request.actor_id, {})[spec.key] = request.value
-        now = datetime.now(timezone.utc)
-        session.timeline.append(SessionEvent(
-            event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
-            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
-            text=f"Keeper 调整了你的「{spec.title}」：{previous} → {request.value} / {spec.maximum}。",
-            created_at=now, language_preference=language,
-        ))
-        self._append_audit_log(
-            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id, subject_id=request.actor_id,
-            current_time=now, details={"control_type": "investigator_track", "track_key": spec.key,
-                                       "before": previous, "after": request.value, "keeper_reason": request.reason},
+        update = plan_track_update(
+            session, actor_id=request.actor_id, scope="personal", key=request.track_key, value=request.value,
         )
+        now = datetime.now(timezone.utc)
+        self._record_track_update(session, update, reason=request.reason, now=now, language=language)
         session.state_version += 1
         session.updated_at = now
         self._save_session(session, expected_version=expected_version, reason="keeper_investigator_track", language=language)

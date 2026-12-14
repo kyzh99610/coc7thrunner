@@ -9,6 +9,8 @@ from urllib.parse import parse_qsl
 from fastapi import Request
 from pydantic import ValidationError
 
+from coc_runner.api.web_narration_tracks import MAX_TRACK_FIELDS, TRACK_FIELDS
+
 
 _SOURCE_PREFIX = "resolve_player_action__"
 _TEXT_FIELDS = {
@@ -16,6 +18,7 @@ _TEXT_FIELDS = {
     "beat_outcome_override_reason": 2048,
     "beat_report_note": 2048,
     "npc_outcome_stance": 512,
+    "track_reason": 1024,
 }
 _FORM_FIELDS = {
     *_TEXT_FIELDS, "operator_id", "expected_state_version", "visibility_scope",
@@ -45,7 +48,7 @@ def keeper_narration_validation_message(exc: ValidationError) -> str:
         "narration_text": "裁定正文", "npc_outcome": "NPC 结果", "stance": "NPC 状态文字",
         "beat_outcome_override_reason": "剧情结果例外说明", "visibility_scope": "叙事可见范围",
         "recipient_actor_id": "私语目标", "recipient_actor_ids": "小组接收者",
-        "receiver_actor_id": "回报接收者", "keeper_note": "回报核实经过",
+        "receiver_actor_id": "回报接收者", "keeper_note": "回报核实经过", "keeper_reason": "计量登记原因",
         "source_player_action_ids": "来源声明", "operator_id": "主持人身份",
     }
     messages: list[str] = []
@@ -80,7 +83,11 @@ async def read_keeper_narration_form(request: Request) -> dict[str, str]:
             raise ValueError("输入超出副本保留上限，未执行裁定；请返回原页面检查文字。")
         body.extend(chunk)
     try:
-        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=48)
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict",
+                         max_num_fields=48 + MAX_TRACK_FIELDS)
+        track_fields = sum(key.startswith(TRACK_FIELDS) for key, _ in pairs)
+        if track_fields > MAX_TRACK_FIELDS or len(pairs) - track_fields > 48:
+            raise ValueError("too many fields")
     except (ValueError, UnicodeError) as exc:
         raise ValueError("表单编码或字段数量无效，未执行裁定；请返回原页面检查文字。") from exc
     form: dict[str, str] = {}
@@ -89,7 +96,7 @@ async def read_keeper_narration_form(request: Request) -> dict[str, str]:
             raise ValueError("表单存在重复字段，无法确定原选择；未执行裁定。请返回原页面检查文字。")
         if (
             len(key) > 256 or len(value) > _TEXT_FIELDS.get(key, 256)
-            or not (key in _FORM_FIELDS or key.startswith((_SOURCE_PREFIX, "narration_recipient__")))
+            or not (key in _FORM_FIELDS or key.startswith((_SOURCE_PREFIX, "narration_recipient__", *TRACK_FIELDS)))
         ):
             raise ValueError("输入超出副本保留上限或包含未知字段，未执行裁定；请返回原页面检查文字。")
         form[key] = value
@@ -105,6 +112,7 @@ class KeeperNarrationWorkingCopy:
     npc_outcome_stance: str
     source_ids: tuple[str, ...]
     beat_report_note: str = ""
+    track_reason: str = ""
 
     @classmethod
     def from_form(cls, form: Mapping[str, str]) -> KeeperNarrationWorkingCopy | None:
@@ -115,6 +123,7 @@ class KeeperNarrationWorkingCopy:
             beat_outcome_override_reason=form.get("beat_outcome_override_reason", ""),
             npc_outcome_stance=form.get("npc_outcome_stance", ""),
             beat_report_note=form.get("beat_report_note", ""),
+            track_reason=form.get("track_reason", ""),
             source_ids=tuple(key.removeprefix(_SOURCE_PREFIX) for key, value in form.items()
                              if key.startswith(_SOURCE_PREFIX) and value == "true"),
         )
@@ -148,6 +157,7 @@ def render_keeper_narration_working_copy(
             ("narration_text", "未提交的裁定正文", 6),
             ("beat_outcome_override_reason", "未提交的剧情结果例外说明", 3),
             ("beat_report_note", "未提交的回报核实经过（仅 Keeper）", 3),
+            ("track_reason", "未提交的计量登记原因（仅主持人）", 2),
             ("npc_outcome_stance", "未提交的 NPC 状态文字", 2),
         )
         if getattr(copy, name)
@@ -200,6 +210,10 @@ KEEPER_NARRATION_COPY_SCRIPT = r"""
     // Carry prose only: never revive recipients, source selections, or approval.
     for (const input of form.elements) {
       if (input.type === 'checkbox' || input.type === 'radio') input.checked = false;
+      if (input.name?.startsWith('track_delta__')) {
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+      }
       if (input.tagName === 'SELECT') input.value = '';
     }
     for (const source of fields) form.elements.namedItem(source.dataset.narrationCopyField).value = source.value;

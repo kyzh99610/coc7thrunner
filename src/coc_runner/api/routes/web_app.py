@@ -75,6 +75,9 @@ from coc_runner.api.web_player_declaration import render_declaration_withdrawal,
 from coc_runner.api.web_investigator_tracks import (
     render_keeper_investigator_tracks, render_keeper_shared_tracks, render_own_investigator_tracks,
 )
+from coc_runner.api.web_narration_tracks import (
+    TRACK_PREVIEW_SCRIPT, keeper_track_receipt, parse_track_settlement, render_narration_tracks,
+)
 from coc_runner.api.web_investigator_live import (
     investigator_live_revision,
     INVESTIGATOR_LIVE_SCRIPT, render_investigator_live_controls, render_unsubmitted_live_action,
@@ -14892,6 +14895,7 @@ def _render_keeper_narration_controls(
         narration_session = SessionState.model_validate(snapshot)
         beat_outcome_fields = render_keeper_beat_outcome_fields(narration_session)
         npc_outcome_fields = render_keeper_npc_outcome_fields(narration_session)
+        track_fields = render_narration_tracks(narration_session)
         if narration_session.investigator_scenes:
             scene_title_by_actor = {
                 participant.actor_id: investigator_scene(narration_session, participant.actor_id).title
@@ -14900,6 +14904,7 @@ def _render_keeper_narration_controls(
     except ValidationError:
         beat_outcome_fields = ""
         npc_outcome_fields = ""
+        track_fields = ""
     participants = [
         participant
         for participant in snapshot.get("participants") or []
@@ -15031,6 +15036,7 @@ def _render_keeper_narration_controls(
             </label>
             <label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" /> 若所选声明原本只供局部小组或个人查看，或重大结果仅有部分调查员在场，我明确确认可将这段叙事传给原接收范围以外的调查员</label>
             {npc_outcome_fields}
+            {track_fields}
             <label class="checkbox-row"><input type="checkbox" name="narration_confirmed" value="true" required /> 我确认这段文字现在就作为正式叙事写入本局历史</label>
             <button class="button-button secondary" type="submit">记录 Keeper 叙事</button>
           </form>
@@ -15039,7 +15045,7 @@ def _render_keeper_narration_controls(
       <article id="keeper-manual-narration" class="list-card">
         <div class="list-head"><h3>Keeper 正式叙事</h3><span class="tag">无 AI 也可继续</span></div>
         <p class="helper">这是人类 Keeper 直接确认的 authoritative narration，不经过 AI 草稿审查。可公开给全桌、私语一名调查员、告知指定小组，或仅作为 Keeper 记录。</p>
-        <p class="meta-line">未选择重大剧情结果或确认 NPC 同步时，这里只记录文字。NPC 同步仅更新所选人物的状态、介绍范围与在场位置，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck 或 review。需要数值变化时请使用对应规则控件。</p>
+        <p class="meta-line">未确认重大剧情结果、NPC 同步或剧本计量时，这里只记录文字。NPC 同步仅更新所选人物的状态、介绍范围与在场位置，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck 或 review。需要数值变化时请使用对应规则控件。</p>
         <p class="meta-line">公开叙事可一次裁定多名调查员；私语只能裁定接收者自己的单条声明；小组裁定必须包含全部所选声明的作者。跨组传播局部声明必须单独确认；只传播 Keeper 审阅后的结果，不自动公开原声明全文。Keeper-only 记录不能关闭玩家声明。</p>
         {controls}
       </article>
@@ -16987,6 +16993,7 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             lines=[
                 str(payload.get("message") or ""),
                 f"可见范围：{audience}",
+                *payload.get("track_receipt", []),
                 no_roll_action_cost_copy(structured),
                 f"state_version：{payload.get('state_version') or '—'}",
                 (
@@ -22808,7 +22815,8 @@ def _render_keeper_workspace_page(
         title=f"Session {session_id} Keeper Workspace",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        page_script=KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT + KEEPER_NARRATION_COPY_SCRIPT + KEEPER_ENDING_COPY_SCRIPT,
+        page_script=(KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT
+                     + KEEPER_NARRATION_COPY_SCRIPT + TRACK_PREVIEW_SCRIPT + KEEPER_ENDING_COPY_SCRIPT),
     )
 
 
@@ -28381,6 +28389,8 @@ def _render_app_keeper_from_service(
             [action.model_dump(mode="json") for action in keeper_view.visible_authoritative_actions],
             action_id=receipt_action_id, kind="keeper_narration", state_version=session.state_version,
         )
+        if action_result is not None:
+            action_result["payload"]["track_receipt"] = keeper_track_receipt(session, receipt_action_id)
         if action_result is None:
             notice = "这条回执已不在当前可见的正式记录中；页面没有重新执行操作，请以当前状态为准。"
     if receipt_review_audit_id is not None:
@@ -36613,6 +36623,7 @@ async def web_app_keeper_narration(
                 ),
                 confirmed_beat_id=_normalize_form_text(form.get("confirmed_beat_id")) or None,
                 beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
+                track_settlement=parse_track_settlement(form),
                 beat_outcome_report=(
                     KeeperOutcomeReportRequest(
                         receiver_actor_id=_normalize_form_text(form.get("beat_report_receiver")) or "",
