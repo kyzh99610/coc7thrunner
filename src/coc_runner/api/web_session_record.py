@@ -18,7 +18,7 @@ def record_notice(record: SessionRecord) -> str:
 
 def _entry_references(entry: RecordEntry) -> list[tuple[str, list[str]]]:
     blocks: list[tuple[str, list[str]]] = []
-    if clue := entry.clue_reference:
+    for clue in entry.clue_reference.materials if entry.clue_reference else ():
         lines = [clue.title, f"{CLUE_STATUS_LABELS[clue.status]} · 材料更新时间：{clue.last_updated_at.isoformat()}", clue.text]
         if clue.text_is_excerpt:
             lines.append("正文过长，只保留提交时的前段节选；不补写省略内容。")

@@ -4925,6 +4925,9 @@ class KeeperFollowUpSessionResponse(BaseModel):
     keeper_view: InvestigatorView
 
 
+MAX_ACTION_CLUES = 4
+
+
 class PlayerActionRequest(BaseModel):
     actor_id: str
     action_text: str = Field(min_length=1, max_length=1200)
@@ -4934,6 +4937,9 @@ class PlayerActionRequest(BaseModel):
     )
     clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None
+    )
+    comparison_clue_ids: list[Annotated[str, Field(min_length=1, max_length=120, strict=True)]] = Field(
+        default_factory=list, max_length=MAX_ACTION_CLUES - 1, exclude_if=lambda value: not value,
     )
     archived_clue_key: str | None = Field(
         default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
@@ -4949,6 +4955,15 @@ class PlayerActionRequest(BaseModel):
     visible_to: list[str] = Field(default_factory=list)
     rationale_summary: str | None = None
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_clue_comparison(self) -> Self:
+        if self.comparison_clue_ids:
+            if not self.clue_id or self.expected_state_version is None:
+                raise ValueError("请先选定主要线索，并核对当前版本后再对照。")
+            if len({self.clue_id, *self.comparison_clue_ids}) != 1 + len(self.comparison_clue_ids):
+                raise ValueError("请用不同的材料进行对照，不能重复引用同一条线索。")
+        return self
 
 
 class PlayerActionResponse(BaseModel):

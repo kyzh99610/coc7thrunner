@@ -28,7 +28,11 @@ if (scenario.startsWith("travel_")) {
   trigger.attrs["data-adopt-private-action"] = "true";
   if (!scenario.startsWith("travel_private")) trigger.attrs["data-adopt-travel-destination"] = "inn";
   const controls = { travel_destination_scene_id: travel, private_action: privateChoice };
-  target.form = { elements: { namedItem: name => controls[name] } };
+  target.form = {
+    elements: { namedItem: name => controls[name] },
+    querySelectorAll: selector => selector === "[data-compare-clue]" && scenario === "travel_comparison"
+      ? [{value:"second-evidence"}] : [],
+  };
   if (scenario === "travel_unknown") travel.options = [];
   if (scenario === "travel_existing") travel.value = "my-other-destination";
   if (scenario === "travel_reference") controls.clue_id = {value:"known-clue"};

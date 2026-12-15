@@ -216,7 +216,7 @@ def test_places_escape_titles_summaries_and_drafts_and_keep_empty_state() -> Non
 
 @pytest.mark.parametrize("scenario", [
     "append", "duplicate", "maxlength", "replace", "missing_target",
-    "travel_ready", "travel_unknown", "travel_existing", "travel_reference", "travel_length",
+    "travel_ready", "travel_unknown", "travel_existing", "travel_reference", "travel_comparison", "travel_length",
     "travel_private_ready", "travel_private_existing", "travel_private_no_privacy",
 ])
 def test_shipped_text_adoption_keeps_travel_intent_local_and_preserves_existing_input(scenario: str) -> None:

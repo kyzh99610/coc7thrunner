@@ -8,7 +8,7 @@ from urllib.parse import quote, urlencode
 from coc_runner.api.web_clue_reference import render_clue_action_reference
 from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_timed_plot import event_recorded_time_label
-from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, clue_reference_payload
+from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, read_clue_reference
 from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
@@ -103,10 +103,12 @@ def render_investigator_history(
     needle = query.casefold()
 
     def searchable_text(event: dict[str, Any]) -> str:
-        reference = clue_reference_payload(event.get("structured_payload") or {}).get("clue_reference") or {}
+        reference = read_clue_reference(event.get("structured_payload") or {})
+        materials = reference.materials if reference else ()
         archived = archived_clue_reference_payload(event.get("structured_payload") or {}).get("archived_clue_reference") or {}
         return "\n".join(str(value or "") for value in (
-            event.get("text"), reference.get("title"), reference.get("text"),
+            event.get("text"),
+            *(field for quote in materials for field in (quote.title, quote.text)),
             archived.get("title"), archived.get("text"), archived.get("source_scenario_title"),
         )).casefold()
 

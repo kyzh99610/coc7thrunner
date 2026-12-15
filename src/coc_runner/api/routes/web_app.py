@@ -158,7 +158,9 @@ from coc_runner.api.web_npc_conversation import (
 )
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
 from coc_runner.domain.clue_action_reference import clue_reference_payload
-from coc_runner.api.web_clue_reference import render_clue_action_selector, render_clue_action_reference
+from coc_runner.api.web_clue_reference import (
+    CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
+)
 from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts
 from coc_runner.api.web_archived_clue_reference import (
@@ -14902,6 +14904,7 @@ def _render_keeper_narration_controls(
                 for participant in narration_session.participants
             }
     except ValidationError:
+        narration_session = None
         beat_outcome_fields = ""
         npc_outcome_fields = ""
         track_fields = ""
@@ -14975,7 +14978,7 @@ def _render_keeper_narration_controls(
               {render_npc_conversation_action_reference(action)}
               {'<span class="helper">私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。</span>' if action.get('visibility_scope') == VisibilityScope.INVESTIGATOR_PRIVATE.value else ''}</span>
             </label>
-            {render_clue_action_reference(action)}
+            {render_keeper_clue_review(action, narration_session)}
             {render_archived_clue_reference(action)}
             """
         )
@@ -27140,6 +27143,7 @@ def _render_investigator_workspace_page(
         ),
         body_html=render_investigator_live_controls(session_id, viewer_id) + workcopy + body,
         page_script=(INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT + ARCHIVED_CLUE_PICKER_SCRIPT
+                     + CLUE_COMPARISON_SCRIPT
                      + (INVESTIGATOR_ACTION_WORKCOPY_SCRIPT if workcopy else "")),
     )
 
@@ -32998,12 +33002,18 @@ async def web_app_investigator_action(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    try:
+        form = await _read_form_payload(request, reject_duplicates=True)
+    except ValueError:
+        return HTMLResponse("声明表单包含重复字段或编码无效，未执行。请返回核对材料与可见范围。",
+                            status_code=400, headers={"Cache-Control": "no-store"})
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
     archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
     travel_destination_scene_id = _normalize_form_text(form.get("travel_destination_scene_id")) or None
+    has_material = bool(clue_id or conversation_record_id or archived_clue_key or
+                        any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
     demo_session = False
     try:
@@ -33034,6 +33044,7 @@ async def web_app_investigator_action(
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
                 clue_id=clue_id,
+                comparison_clue_ids=comparison_clue_ids(form, clue_id),
                 archived_clue_key=archived_clue_key,
                 travel_destination_scene_id=travel_destination_scene_id,
                 **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
@@ -33051,14 +33062,14 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
-        if demo_session and travel_destination_scene_id is None and conversation_record_id is None and clue_id is None and archived_clue_key is None and form.get("keep_action_draft") != "true" and private_choice is None:
+        if demo_session and not travel_destination_scene_id and not has_material and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
                 error=_demo_loop_error_code(exc),
                 fragment="investigator-free-action",
             )
         detail = extract_error_detail(exc)
-        if demo_session and travel_destination_scene_id is None and conversation_record_id is None and clue_id is None and archived_clue_key is None:
+        if demo_session and not travel_destination_scene_id and not has_material:
             code = _demo_loop_error_code(exc)
             _, friendly_detail = _demo_loop_feedback(None, code)
             detail = friendly_detail or detail
@@ -33071,7 +33082,7 @@ async def web_app_investigator_action(
             detail=detail,
             status_code=_exception_status_code(exc),
             action_draft_text=action_text,
-            action_draft_private=travel_destination_scene_id is not None or private_choice not in {None, "false"},
+            action_draft_private=has_material or travel_destination_scene_id is not None or private_choice not in {None, "false"},
         )
 
 

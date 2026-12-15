@@ -10,7 +10,7 @@ from coc_runner.domain.npc_conversation import (
     project_common_npc_conversations,
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
-from coc_runner.domain.clue_action_reference import clue_reference_payload
+from coc_runner.domain.clue_action_reference import clue_reference_payload, read_clue_reference
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
 
@@ -41,9 +41,10 @@ def build_turn_clue_memory(
                if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
     query = source.text.casefold()
     terms = _search_terms(source.text)
-    reference = clue_reference_payload(source.structured_action).get("clue_reference") or {}
+    reference = read_clue_reference(source.structured_action)
+    priority = {quote.clue_id: rank for rank, quote in enumerate(reversed(reference.materials), 1)} if reference else {}
 
-    def relevance(clue: ScenarioClue) -> tuple[bool, bool, int, float, str]:
+    def relevance(clue: ScenarioClue) -> tuple[int, bool, int, float, str]:
         title_terms = _search_terms(clue.title)
         body_terms = _search_terms(clue.text)
         score = sum(min(6, len(term)) * (3 if term in title_terms else 1)
@@ -51,7 +52,7 @@ def build_turn_clue_memory(
         updated = clue.last_updated_at
         if updated.tzinfo is None:
             updated = updated.replace(tzinfo=timezone.utc)
-        return clue.clue_id == reference.get("clue_id"), clue.title.casefold() in query, score, updated.timestamp(), clue.clue_id
+        return priority.get(clue.clue_id, 0), clue.title.casefold() in query, score, updated.timestamp(), clue.clue_id
 
     labels = {
         ClueProgressState.DISCOVERED: "已发现",
@@ -73,9 +74,11 @@ def build_turn_clue_reference_memory(source: AuthoritativeAction) -> dict[str, A
     if not payload:
         return {}
     reference = payload["clue_reference"]
-    text, excerpt = _clue_excerpt(reference["text"], _search_terms(source.text))
-    return {"clue_reference": {**reference, "text": text,
-                              "text_is_excerpt": excerpt or reference["text_is_excerpt"]}}
+    terms = _search_terms(source.text)
+    for quote in (reference, *reference.get("comparison_clues", ())):
+        quote["text"], excerpt = _clue_excerpt(quote["text"], terms)
+        quote["text_is_excerpt"] = excerpt or quote["text_is_excerpt"]
+    return payload
 
 
 def build_turn_archived_clue_reference_memory(source: AuthoritativeAction) -> dict[str, Any]:

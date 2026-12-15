@@ -328,6 +328,22 @@ const cases = {
     await publicDraft.node("drafts").children[0].children[1].fire("click");
     assert.equal(form.children[2].checked, true, "restoring public text never widens a chosen private audience");
   },
+  async comparison_retention() {
+    const env = setup(), form = env.text().form;
+    const extra = new Node();
+    Object.assign(extra, {name:"comparison_clue_2", value:"only-known-here", type:"select-one", form,
+                          selectedOptions:[{textContent:"夜班手记"}]});
+    extra.setAttribute("data-compare-clue", "");
+    form.append(extra);
+    env.text().value = "根据两张班表推测，时间不对。";
+    await env.tick(5000);
+    await env.node("apply").fire("click");
+    const card = env.node("drafts").children[0];
+    await card.children.find(node => node.textContent === "填回未提交文字").fire("click");
+    assert.equal(env.text().form.elements.namedItem("private_action").checked, true);
+    assert.equal(env.text().form.elements.namedItem("comparison_clue_2"), null);
+    assert.ok(env.requests.every(request => request.options.method === "GET"));
+  },
   async private_travel_retention() {
     const env = setup();
     const form = env.text().form;

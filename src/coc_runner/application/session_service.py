@@ -4286,7 +4286,7 @@ class SessionService:
                     raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
-            if "clue_reference" in request.structured_action:
+            if {"clue_reference", "comparison_clues", "comparison_clue_ids"} & request.structured_action.keys():
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
             if "archived_clue_reference" in request.structured_action:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
@@ -4365,6 +4365,7 @@ class SessionService:
                     clue_reference, candidates = clue_action_reference(
                         session.scenario.clues, clue_id=request.clue_id,
                         actor_id=request.actor_id, candidate_witness_ids=candidates,
+                        comparison_clue_ids=request.comparison_clue_ids,
                     )
                     references["clue_reference"] = clue_reference.model_dump(mode="json")
                 if request.archived_clue_key is not None:
