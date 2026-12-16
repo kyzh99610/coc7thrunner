@@ -1,12 +1,28 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Any
 from urllib.parse import quote
 
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import SessionState, SessionStatus
+from coc_runner.domain.npc_attitude import PriorAttitude, prior_attitude_options
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
+
+
+def _carry_form(session: SessionState, url: str, actor: str, name: str, option: PriorAttitude) -> str:
+    return f"""
+      <form method="post" action="{url}" class="form-stack keeper-prior-attitude">
+        <input type="hidden" name="operator_id" value="{escape(session.keeper_id)}" />
+        <input type="hidden" name="expected_state_version" value="{session.state_version}" />
+        <input type="hidden" name="source_session_id" value="{escape(option.source_session_id)}" />
+        <input type="hidden" name="investigator_id" value="{escape(actor)}" />
+        <div><strong>{escape(name)}</strong>
+          <p class="helper">《{escape(option.scenario_title)}》结案时</p>
+          <p>{escape(option.stance)}</p></div>
+        <label class="checkbox-row"><input type="checkbox" name="carry_confirmed" value="true" required />
+          我已核对双方身份，只延续这段交情。</label>
+        <button class="button-button secondary" type="submit">沿用前案交情 · {escape(name)}</button>
+      </form>"""
 
 
 def keeper_attitude_controls(session: SessionState) -> dict[str, str]:
@@ -14,6 +30,7 @@ def keeper_attitude_controls(session: SessionState) -> dict[str, str]:
     if session.canonical_state is None:
         return {}
     attitudes = session.personal_npc_attitudes()
+    prior = prior_attitude_options(session)
     focus = session.current_scene.scene_id
     present = set(present_investigators_at_scene(session, focus))
     editable = session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}
@@ -43,15 +60,22 @@ def keeper_attitude_controls(session: SessionState) -> dict[str, str]:
             if onsite or actor in current:
                 hint = "" if onsite else "（仅可恢复一般态度）"
                 options.append(f'<option value="{escape(actor)}">{escape(name)}{hint}</option>')
-        if not history.get(npc_id) and not (editable and options):
+        candidates = prior.get(npc_id, {})
+        if not history.get(npc_id) and not (editable and options) and not candidates:
             continue
+        url = f'/app/sessions/{quote(session.session_id, safe="")}/keeper/npcs/{quote(npc_id, safe="")}/personal-attitude'
+        carry = ""
+        if candidates:
+            carry = (
+                '<p class="helper">不选就沿用本案态度。确认不会安排登场；再见面时，仅当事人能看到对自己的态度。</p>'
+                + "".join(_carry_form(session, url, actor, names[actor], option) for actor, option in candidates.items())
+            )
         past = (
             '<details><summary>交往依据 · 仅主持人</summary><ol>'
             + "".join(history[npc_id]) + '</ol></details>'
         ) if npc_id in history else ""
         form = ""
         if editable and options:
-            url = f'/app/sessions/{quote(session.session_id, safe="")}/keeper/npcs/{quote(npc_id, safe="")}/personal-attitude'
             reset = (
                 '<label class="checkbox-row"><input type="checkbox" name="reset_to_general" value="true" />'
                 '解除所选调查员的例外，恢复一般态度（上栏留空）</label>'
@@ -71,8 +95,9 @@ def keeper_attitude_controls(session: SessionState) -> dict[str, str]:
                 <button class="button-button secondary" type="submit">确认个人态度</button>
               </form>"""
         summary = '<ul>' + "".join(rows) + '</ul>' if rows else '<p>目前都沿用一般态度。</p>'
+        hint = f" · 可续 {len(candidates)} 段旧交" if candidates else ""
         controls[npc_id] = (
             '<details class="keeper-personal-attitudes" style="overflow-wrap:anywhere">'
-            f'<summary>分别对待 · {len(current)} 人有不同态度</summary>{summary}{past}{form}</details>'
+            f'<summary>分别对待 · {len(current)} 人有不同态度{hint}</summary>{summary}{past}{carry}{form}</details>'
         )
     return controls

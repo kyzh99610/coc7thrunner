@@ -8758,6 +8758,28 @@ a {
   flex-wrap: wrap;
   gap: 6px;
 }
+.keeper-personal-attitudes {
+  margin-block: 10px;
+}
+.keeper-personal-attitudes > summary {
+  color: var(--accent-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.keeper-personal-attitudes > * + * {
+  margin-top: 10px;
+}
+.keeper-personal-attitudes .keeper-prior-attitude {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.keeper-prior-attitude button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .list-card p {
   margin: 0;
   line-height: 1.55;

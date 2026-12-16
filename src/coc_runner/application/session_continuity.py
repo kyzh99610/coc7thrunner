@@ -313,6 +313,8 @@ def build_campaign_world_memory(
         beat.beat_id: beat.title for beat in source_session.scenario.beats
     }
     npc_memories: list[CampaignNpcMemory] = []
+    personal_stances = source_session.personal_npc_attitudes()
+    participant_ids = [participant.actor_id for participant in source_session.participants]
     retained_npc_ids = {
         memory.source_npc_id
         for archive in source_session.campaign_world_memory_history
@@ -375,6 +377,7 @@ def build_campaign_world_memory(
             if runtime is not None and runtime.active_scene_id is not None
             else None
         )
+        known_ids = campaign_npc_archive_audience(evidence, participant_ids)
         npc_memories.append(
             CampaignNpcMemory(
                 source_npc_id=npc.npc_id,
@@ -386,10 +389,11 @@ def build_campaign_world_memory(
                 ),
                 final_stance=_campaign_memory_excerpt(final_stance, limit=120),
                 known_to_investigators=known_to_investigators,
-                known_to_actor_ids=campaign_npc_archive_audience(
-                    runtime if npc_runtime_evidence is None else npc_runtime_evidence.get(npc.npc_id),
-                    [participant.actor_id for participant in source_session.participants],
-                ),
+                known_to_actor_ids=known_ids,
+                keeper_personal_stances={
+                    actor: stance for actor, stance in personal_stances.get(npc.npc_id, {}).items()
+                    if actor in (known_ids or ())
+                },
                 keeper_npc_definition=npc.model_copy(deep=True),
                 keeper_combat_runtime=(
                     evidence.model_copy(deep=True)

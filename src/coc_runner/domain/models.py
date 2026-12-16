@@ -1694,6 +1694,9 @@ class CampaignNpcMemory(BaseModel):
     known_to_actor_ids: list[str] | None = Field(
         default=None, max_length=8, exclude_if=lambda value: value is None
     )
+    keeper_personal_stances: dict[str, Annotated[str, Field(max_length=120, pattern=r"\S")]] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value,
+    )
     keeper_npc_definition: ScenarioNPC | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -1731,6 +1734,8 @@ class CampaignNpcMemory(BaseModel):
 
     @model_validator(mode="after")
     def validate_hit_points(self) -> "CampaignNpcMemory":
+        if not self.keeper_personal_stances.keys() <= set(self.known_to_actor_ids or ()):
+            raise ValueError("前案个人态度必须有明确的原知情调查员。")
         if self.known_to_actor_ids is not None:
             actor_ids = self.known_to_actor_ids
             if (
@@ -8763,6 +8768,15 @@ class KeeperNpcInvestigationResponse(BaseModel):
     session_id: str
     state_version: int
     task: NpcInvestigation
+
+
+class KeeperCarryNpcAttitudeRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    investigator_id: str = Field(min_length=1, max_length=80)
+    source_session_id: str = Field(min_length=9, max_length=80, pattern=r"^session-[A-Za-z0-9._-]+$")
+    carry_confirmed: bool = Field(strict=True)
 
 
 class KeeperPersonalNpcAttitudeRequest(KeeperLiveControlRequest):

@@ -74,7 +74,7 @@ from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.scenario_investigator_tracks import NarrationTrackSettlement
 from coc_runner.domain.track_settlement import TrackUpdate, plan_narration_tracks, plan_track_update
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
-from coc_runner.domain.npc_attitude import plan_npc_attitude, plan_personal_attitude
+from coc_runner.domain.npc_attitude import plan_npc_attitude, plan_personal_attitude, plan_prior_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
 from coc_runner.application.npc_profile_revision import revise_keeper_npc_profile
 from coc_runner.domain.npc_profile_revision import KeeperNpcProfileRequest
@@ -546,6 +546,7 @@ from coc_runner.domain.models import (
     KeeperNpcRelocationResponse,
     KeeperNpcAttitudeRequest,
     KeeperNpcAttitudeResponse,
+    KeeperCarryNpcAttitudeRequest,
     KeeperPersonalNpcAttitudeRequest,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
@@ -28823,16 +28824,24 @@ class SessionService:
         )
 
     def adjust_personal_npc_attitude(
-        self, session_id: str, npc_id: str, request: KeeperPersonalNpcAttitudeRequest,
+        self, session_id: str, npc_id: str, request: KeeperPersonalNpcAttitudeRequest | KeeperCarryNpcAttitudeRequest,
     ) -> None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
-        if not request.confirmed:
-            raise ValueError("请确认只调整此人对所选调查员的态度。")
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
-        change = plan_personal_attitude(
-            session, npc_id=npc_id, investigator_id=request.investigator_id,
-            stance=request.stance, reason=request.reason,
-        )
+        if isinstance(request, KeeperCarryNpcAttitudeRequest):
+            if not request.carry_confirmed:
+                raise ValueError("请先核对双方身份，确认沿用此人的前案交情。")
+            change = plan_prior_attitude(
+                session, npc_id=npc_id, investigator_id=request.investigator_id,
+                source_session_id=request.source_session_id,
+            )
+        else:
+            if not request.confirmed:
+                raise ValueError("请确认只调整此人对所选调查员的态度。")
+            change = plan_personal_attitude(
+                session, npc_id=npc_id, investigator_id=request.investigator_id,
+                stance=request.stance, reason=request.reason,
+            )
         now = datetime.now(timezone.utc)
         self._record_personal_npc_attitude(session, change, language=language, current_time=now)
         session.state_version += 1

@@ -631,6 +631,7 @@ from coc_runner.domain.models import (
     KeeperNpcCreateRequest,
     KeeperNpcRelocationRequest,
     KeeperNpcAttitudeRequest,
+    KeeperCarryNpcAttitudeRequest,
     KeeperPersonalNpcAttitudeRequest,
     KeeperCampaignNpcRecallRequest,
     KeeperNpcConversationRequest,
@@ -16142,7 +16143,7 @@ def _render_keeper_npc_state_controls(
             """
         cards.append(
             f"""
-            <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
+            <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}" id="keeper-npc-card-{escape(npc_id, quote=True)}">
               <div class="list-head"><h4>{escape(name)}</h4><span>{visibility_badge}{presence_badge}</span></div>
               <p>{escape(role)} · 当前态度：<strong>{escape(stance)}</strong></p>
               {snapshot.get("personal_attitude_controls", {}).get(npc_id, "")}
@@ -21603,6 +21604,11 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
               </form>
             """
 
+        if identity_matches and snapshot.get("personal_attitude_controls", {}).get(npc_id):
+            action_html += (
+                f'<a class="button-link ghost" href="#keeper-npc-card-{escape(npc_id, quote=True)}">'
+                '核对交情与个人态度</a>'
+            )
         cards.append(
             f"""
             <article class="list-card keeper-campaign-npc-reentry">
@@ -37545,15 +37551,23 @@ async def web_app_keeper_personal_npc_attitude(
 ) -> Response:
     try:
         form = await _read_form_payload(request, reject_duplicates=True)
-        service.adjust_personal_npc_attitude(session_id, npc_id, KeeperPersonalNpcAttitudeRequest(
-            operator_id=form.get("operator_id", ""),
-            expected_state_version=int(form.get("expected_state_version") or 0),
-            investigator_id=form.get("investigator_id", ""),
-            stance=_normalize_form_text(form.get("stance")) or None,
-            reason=form.get("reason", ""),
-            confirmed=form.get("confirmed") == "true",
-            reset_to_general=form.get("reset_to_general") == "true",
-        ))
+        change: KeeperCarryNpcAttitudeRequest | KeeperPersonalNpcAttitudeRequest
+        version = int(form.get("expected_state_version") or 0)
+        if "source_session_id" in form or "carry_confirmed" in form:
+            change = KeeperCarryNpcAttitudeRequest.model_validate({
+                **form, "expected_state_version": version, "carry_confirmed": form.get("carry_confirmed") == "true",
+            })
+        else:
+            change = KeeperPersonalNpcAttitudeRequest(
+                operator_id=form.get("operator_id", ""),
+                expected_state_version=version,
+                investigator_id=form.get("investigator_id", ""),
+                stance=_normalize_form_text(form.get("stance")) or None,
+                reason=form.get("reason", ""),
+                confirmed=form.get("confirmed") == "true",
+                reset_to_general=form.get("reset_to_general") == "true",
+            )
+        service.adjust_personal_npc_attitude(session_id, npc_id, change)
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="keeper-personal-attitude-recorded",
             fragment="keeper-npc-state-control",
