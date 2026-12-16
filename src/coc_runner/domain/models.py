@@ -109,6 +109,7 @@ from coc_runner.domain.opposed_check import OpposedCheckReferenceKind
 from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
+    PersonalNpcAttitude,
 )
 from coc_runner.domain.npc_health import NpcHealthRulingKind
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
@@ -4032,6 +4033,7 @@ class SessionEvent(BaseModel):
     visible_to: list[str] = Field(default_factory=list)
     text: str = Field(min_length=1)
     structured_payload: dict[str, Any] = Field(default_factory=dict)
+    personal_npc_attitude: PersonalNpcAttitude | None = Field(default=None, exclude_if=lambda value: value is None)
     rules_grounding: "RuleGroundingSummary | None" = None
     is_authoritative: bool = True
     hallucination_flag: bool = False
@@ -4475,6 +4477,52 @@ class SessionState(BaseModel):
                     raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
             earlier[record.record_id] = record
         return records
+
+    def personal_npc_attitudes(self) -> dict[str, dict[str, str]]:
+        """Replay only private Keeper receipts, never player-supplied structured actions."""
+        current: dict[str, dict[str, str]] = {}
+        for event in self.timeline:
+            change = event.personal_npc_attitude
+            if change is None:
+                continue
+            if (event.actor_type != ActorType.KEEPER or event.actor_id != self.keeper_id
+                    or event.visibility_scope != VisibilityScope.KP_ONLY or event.visible_to
+                    or event.event_type != EventType.MANUAL_ACTION or not event.is_authoritative
+                    or not any(npc.npc_id == change.npc_id for npc in self.scenario.npcs)
+                    or not any(p.actor_id == change.investigator_id for p in self.participants)):
+                raise ValueError("个人态度记录必须来自主持人且仅限本案人物。")
+            people = current.setdefault(change.npc_id, {})
+            if change.previous != people.get(change.investigator_id) or change.previous == change.stance:
+                raise ValueError("个人态度变更与上一条交往记录不符。")
+            if change.stance is None:
+                del people[change.investigator_id]
+                if not people:
+                    del current[change.npc_id]
+            else:
+                people[change.investigator_id] = change.stance
+        return current
+
+    @model_validator(mode="after")
+    def validate_personal_npc_attitudes(self) -> Self:
+        # Rollback restores a historical timeline but deliberately retains the whole audit trail.
+        rolled_back = any(entry.action == AuditActionType.ROLLBACK for entry in self.audit_log)
+        active_events = {event.event_id for event in self.timeline} if rolled_back else set()
+        recorded = [
+            (entry.details.get("event_id"), entry.subject_id, entry.details.get("investigator_id"),
+             entry.details.get("stance"))
+            for entry in self.audit_log
+            if entry.action == AuditActionType.KEEPER_LIVE_CONTROL and entry.actor_id == self.keeper_id
+            and entry.details.get("control_type") == "keeper_personal_npc_attitude"
+            and (not rolled_back or entry.details.get("event_id") in active_events)
+        ]
+        changes = [
+            (event.event_id, change.npc_id, change.investigator_id, change.stance)
+            for event in self.timeline if (change := event.personal_npc_attitude) is not None
+        ]
+        if recorded != changes:
+            raise ValueError("个人态度与主持人确认的交往记录不一致。")
+        self.personal_npc_attitudes()
+        return self
 
     @model_validator(mode="after")
     def validate_case_tie_keys(self) -> Self:
@@ -8717,6 +8765,23 @@ class KeeperNpcInvestigationResponse(BaseModel):
     task: NpcInvestigation
 
 
+class KeeperPersonalNpcAttitudeRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_state_version: int = Field(ge=1, strict=True)
+    investigator_id: str = Field(min_length=1, max_length=80)
+    stance: str | None = Field(default=None, min_length=1, max_length=120)
+    reason: str = Field(min_length=1, max_length=300)
+    reset_to_general: bool = Field(default=False, strict=True)
+    confirmed: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def require_one_change(self) -> Self:
+        if self.reset_to_general != (self.stance is None):
+            raise ValueError("请填写对本人的态度，或留空并勾选恢复一般态度。")
+        return self
+
+
 class KeeperNpcAttitudeRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -8950,10 +9015,13 @@ class KeeperCampaignThreadContinuationResponse(BaseModel):
 
 
 class KeeperNpcSocialResolutionRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+
     expected_state_version: int = Field(ge=1)
     source_player_action_id: str = Field(min_length=1, max_length=120)
     rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
     outcome: NpcSocialOutcomeKind
+    stance_scope: Literal["personal", "general"] | None = None
     stance: str = Field(min_length=1, max_length=120)
     public_response: str = Field(min_length=1, max_length=600)
     resolution_confirmed: bool
@@ -8987,6 +9055,8 @@ class KeeperNpcSocialResolutionResponse(BaseModel):
     effective_outcome: str
     success: bool
     outcome: NpcSocialOutcomeKind
+    stance_scope: Literal["personal", "general"]
+    effective_stance: str
     npc_state: NpcRuntimeState
     authoritative_event: SessionEvent
 

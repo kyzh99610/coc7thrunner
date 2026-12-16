@@ -74,7 +74,7 @@ from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.scenario_investigator_tracks import NarrationTrackSettlement
 from coc_runner.domain.track_settlement import TrackUpdate, plan_narration_tracks, plan_track_update
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
-from coc_runner.domain.npc_attitude import plan_npc_attitude
+from coc_runner.domain.npc_attitude import plan_npc_attitude, plan_personal_attitude
 from coc_runner.application.npc_health import record_keeper_npc_health
 from coc_runner.application.npc_profile_revision import revise_keeper_npc_profile
 from coc_runner.domain.npc_profile_revision import KeeperNpcProfileRequest
@@ -546,6 +546,7 @@ from coc_runner.domain.models import (
     KeeperNpcRelocationResponse,
     KeeperNpcAttitudeRequest,
     KeeperNpcAttitudeResponse,
+    KeeperPersonalNpcAttitudeRequest,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
@@ -852,6 +853,7 @@ from coc_runner.domain.npc_social import (
     NPC_SOCIAL_HOUSE_RULE_REFERENCE,
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
+    PersonalNpcAttitude,
     classify_npc_social_skill,
     npc_social_outcome_allowed,
 )
@@ -28801,6 +28803,42 @@ class SessionService:
             npc_id=npc_id, npc_state=plan.runtime, language_preference=language,
         )
 
+    def _record_personal_npc_attitude(
+        self, session: SessionState, change: PersonalNpcAttitude, *, language: LanguagePreference, current_time: datetime,
+    ) -> None:
+        npc = next(n for n in session.scenario.npcs if n.npc_id == change.npc_id)
+        actor = next(p for p in session.participants if p.actor_id == change.investigator_id)
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.KP_ONLY, personal_npc_attitude=change,
+            structured_payload={"type": "keeper_personal_npc_attitude"},
+            text=f"{npc.name} 对 {actor.display_name}：{change.stance or '恢复一般态度'}。",
+            language_preference=language, created_at=current_time,
+        ))
+        self._append_audit_log(
+            session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+            subject_id=change.npc_id, current_time=current_time,
+            details={"control_type": "keeper_personal_npc_attitude", "investigator_id": change.investigator_id,
+                     "event_id": session.timeline[-1].event_id, "stance": change.stance},
+        )
+
+    def adjust_personal_npc_attitude(
+        self, session_id: str, npc_id: str, request: KeeperPersonalNpcAttitudeRequest,
+    ) -> None:
+        session, language, _ = self._load_keeper_live_control_context(session_id, request)
+        if not request.confirmed:
+            raise ValueError("请确认只调整此人对所选调查员的态度。")
+        expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
+        change = plan_personal_attitude(
+            session, npc_id=npc_id, investigator_id=request.investigator_id,
+            stance=request.stance, reason=request.reason,
+        )
+        now = datetime.now(timezone.utc)
+        self._record_personal_npc_attitude(session, change, language=language, current_time=now)
+        session.state_version += 1
+        session.updated_at = now
+        self._save_session(session, expected_version=expected, reason="keeper_personal_npc_attitude", language=language)
+
     def adjust_keeper_npc_attitude(
         self, session_id: str, npc_id: str, request: KeeperNpcAttitudeRequest,
     ) -> KeeperNpcAttitudeResponse:
@@ -29400,16 +29438,21 @@ class SessionService:
                 raise ValueError(
                     self._message("keeper_npc_social_focus_required", effective_language)
                 )
-            if (
-                check_mode == NpcSocialCheckMode.INSIGHT
-                and request.stance != npc_runtime.stance
-            ):
+            audience = npc_interaction_audience(session, source_action, npc_runtime)
+            personal = session.personal_npc_attitudes().get(npc_id, {}).get(source_action.actor_id)
+            # Legacy table-wide forms may still set the general stance. Never promote a private exchange.
+            restricted = audience["visibility_scope"] != VisibilityScope.PUBLIC or personal is not None
+            if restricted and request.stance_scope == "general":
+                raise ValueError("这次交涉只能记录对本人的态度。请在人物状态中单独确认一般态度。")
+            individual = restricted or request.stance_scope == "personal"
+            previous_stance = personal or npc_runtime.stance
+            if check_mode == NpcSocialCheckMode.INSIGHT and request.stance != previous_stance:
                 raise ValueError(
                     self._message("keeper_npc_social_insight_stance_change", effective_language)
                 )
             if (
                 request.outcome == NpcSocialOutcomeKind.NO_CHANGE
-                and request.stance != npc_runtime.stance
+                and request.stance != previous_stance
             ):
                 raise ValueError(
                     self._message("keeper_npc_social_no_change_stance_change", effective_language)
@@ -29436,7 +29479,15 @@ class SessionService:
                     self._message("keeper_npc_social_receipt_invalid", effective_language)
                 )
             success = bool(receipt_payload.get("success"))
-            previous_stance = npc_runtime.stance
+            if individual and request.stance != previous_stance:
+                change = plan_personal_attitude(
+                    session, npc_id=npc_id, investigator_id=source_action.actor_id,
+                    stance=request.stance, reason=request.public_response,
+                )
+                self._record_personal_npc_attitude(
+                    session, change, language=effective_language, current_time=current_time,
+                )
+            stance_scope = "personal" if individual else "general"
             event_text = (
                 f"{participant.display_name} 与 {npc.name} 的互动由 Keeper 裁定："
                 f"{request.public_response}"
@@ -29471,6 +29522,7 @@ class SessionService:
                     "success": success,
                     "outcome": request.outcome.value,
                     "previous_stance": previous_stance,
+                    "stance_scope": stance_scope,
                     "stance": request.stance,
                     "public_response": request.public_response,
                     "keeper_decided": True,
@@ -29485,7 +29537,7 @@ class SessionService:
                     ],
                 },
                 effects=ActionEffects(
-                    npc_state_effects=[
+                    npc_state_effects=[] if individual else [
                         NpcStateEffect(
                             npc_id=npc.npc_id,
                             stance=request.stance,
@@ -29511,7 +29563,6 @@ class SessionService:
                 current_time=current_time,
             )
             updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
-            audience = npc_interaction_audience(session, source_action, updated_runtime)
             authoritative_event.visibility_scope = audience["visibility_scope"]
             authoritative_event.visible_to = audience["visible_to"]
             authoritative_event.text = event_text
@@ -29534,8 +29585,7 @@ class SessionService:
                 "effective_outcome": effective_outcome,
                 "success": success,
                 "outcome": request.outcome.value,
-                "previous_stance": previous_stance,
-                "stance": updated_runtime.stance,
+                **({} if individual else {"previous_stance": previous_stance, "stance": updated_runtime.stance}),
                 "public_response": request.public_response,
                 "keeper_decided": True,
                 "automatic_social_outcome_applied": False,
@@ -29555,7 +29605,8 @@ class SessionService:
                     "check_mode": check_mode.value,
                     "outcome": request.outcome.value,
                     "previous_stance": previous_stance,
-                    "stance": updated_runtime.stance,
+                    "stance_scope": stance_scope,
+                    "stance": request.stance,
                 },
             )
             session.state_version += 1
@@ -29625,6 +29676,8 @@ class SessionService:
             effective_outcome=effective_outcome,
             success=success,
             outcome=request.outcome,
+            stance_scope=stance_scope,
+            effective_stance=request.stance,
             npc_state=updated_runtime.model_copy(deep=True),
             authoritative_event=authoritative_event,
         )

@@ -163,6 +163,7 @@ from coc_runner.api.web_clue_reference import (
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
+from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts
 from coc_runner.api.web_archived_clue_reference import (
     ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, archived_handout_text,
@@ -630,6 +631,7 @@ from coc_runner.domain.models import (
     KeeperNpcCreateRequest,
     KeeperNpcRelocationRequest,
     KeeperNpcAttitudeRequest,
+    KeeperPersonalNpcAttitudeRequest,
     KeeperCampaignNpcRecallRequest,
     KeeperNpcConversationRequest,
     KeeperNpcConversationFollowUpRequest,
@@ -766,6 +768,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "keeper-campaign-npc-recalled": "前案人物已由 Keeper 带回；原伤势与装备保持不变，仍需另行安排出场。",
     "keeper-npc-health-recorded": "NPC 生命值裁定已保存；刷新不会重复应用，其他人物、弹药与知情范围未改变。",
     "keeper-npc-attitude-recorded": "NPC 态度已保存；所在地、身份范围与人物健康未改变。",
+    "keeper-personal-attitude-recorded": "个人态度已更新。该人物的一般态度与其他调查员的交往记录不变。",
     "keeper-npc-relocated": "NPC 地点安排已保存；调查员位置与主持视角未改变。",
     "npc-schedule-registered": "NPC 日程已登记；不会自动移动人物，到点后仍需逐项确认。",
     "npc-schedule-cancelled": "NPC 日程已取消，人物没有移动，原记录保留。",
@@ -15749,11 +15752,16 @@ def _render_keeper_npc_social_resolution_controls(
         target_forms: list[str] = []
         for npc, runtime in eligible_npcs:
             npc_id = str(npc.get("npc_id") or "")
+            if runtime.get("visibility_scope") == "shared_subset" and actor_id not in runtime.get("visible_to", []):
+                continue
             if npc_id in {(structured.get("companion_result") or {}).get("npc_id"),
                           structured.get("initial_companion_id")}:
                 continue
             npc_name = str(npc.get("name") or npc_id)
-            stance = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
+            general = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
+            personal = snapshot.get("personal_npc_attitudes", {}).get(npc_id, {}).get(actor_id)
+            stance = personal or general
+            history = f"此前对本人：{escape(personal)}" if personal else "此前沿用一般态度"
             if check_mode == NpcSocialCheckMode.INSIGHT:
                 stance_control = (
                     f'<input type="hidden" name="stance" value="{escape(stance, quote=True)}" />'
@@ -15762,7 +15770,7 @@ def _render_keeper_npc_social_resolution_controls(
                 mode_copy = "洞察"
             else:
                 stance_control = f"""
-                  <label>裁定后的公开态度 / stance
+                  <label>裁定后只对 {escape(actor_name)} 的态度
                     <input type="text" name="stance" value="{escape(stance, quote=True)}" maxlength="120" required />
                   </label>
                 """
@@ -15774,12 +15782,14 @@ def _render_keeper_npc_social_resolution_controls(
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
                   <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
                   <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt_action_id, quote=True)}" />
+                  <input type="hidden" name="stance_scope" value="personal" />
                   <div class="list-head"><h5>目标：{escape(npc_name)}</h5><span class="tag">{escape(mode_copy)}</span></div>
+                  <p class="helper">一般态度：{escape(general)} · {history}。个人态度只给当事人看，不改变一般态度。</p>
                   <label>Keeper 裁定
                     <select name="outcome" required>{_npc_social_outcome_options(check_mode)}</select>
                   </label>
                   {stance_control}
-                  <label>NPC 可见反应（分队时仅当时同地点成员可见）
+                  <label>NPC 可见反应（只给原声明范围内认识此人的听众）
                     <textarea name="public_response" maxlength="600" rows="3" placeholder="只写 NPC 此刻可见、可听的回应；不要写动机、秘密或私密标签。" required></textarea>
                   </label>
                   <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认结合最终检定回执裁定 NPC 反应，并关闭这条玩家声明</label>
@@ -15807,7 +15817,7 @@ def _render_keeper_npc_social_resolution_controls(
         cards_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定 NPC 互动。</p>'
     else:
         cards_html = "".join(cards) or (
-            '<p class="empty">当前没有可裁定的公开社交声明。调查员先声明行动并完成取悦、话术、恐吓、说服或心理学检定后，这里会出现最终回执。</p>'
+            '<p class="empty">当前没有可裁定的社交声明。调查员先声明行动并完成取悦、话术、恐吓、说服或心理学检定后，这里会出现最终回执。</p>'
         )
     return f"""
       <article id="keeper-npc-social-resolution" class="list-card">
@@ -16135,6 +16145,7 @@ def _render_keeper_npc_state_controls(
             <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
               <div class="list-head"><h4>{escape(name)}</h4><span>{visibility_badge}{presence_badge}</span></div>
               <p>{escape(role)} · 当前态度：<strong>{escape(stance)}</strong></p>
+              {snapshot.get("personal_attitude_controls", {}).get(npc_id, "")}
               {location_copy}
               {f'<p class="meta-line">已知调查员：{escape("、".join(known_to))}。其他调查员尚不知道此 NPC。</p>' if locally_known else ''}
               <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
@@ -17143,7 +17154,8 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"{payload.get('effective_roll_total') or '—'} · "
                 f"{_roll_outcome_label(payload.get('effective_outcome'))}",
                 f"Keeper 裁定：{payload.get('outcome') or '—'}",
-                f"当前态度：{npc_state.get('stance') or '—'}",
+                (f"对本人的态度：{payload['effective_stance']}（不改变一般态度）"
+                 if payload.get("stance_scope") == "personal" else f"当前态度：{npc_state.get('stance') or '—'}"),
                 f"state_version：{payload.get('state_version') or '—'}",
                 "玩家声明已关闭；没有调用 AI，也没有自动公开线索、切换场景或推进游戏内时间。",
             ],
@@ -26374,6 +26386,10 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
         name = str(npc.get("name") or "未命名 NPC")
         role = str(npc.get("role") or "身份尚未确认")
         stance = str(npc.get("stance") or "态度尚不明确")
+        personal = (
+            '<p class="meta-line" style="overflow-wrap:anywhere"><strong>对你的态度</strong> · '
+            f'{escape(npc["personal_stance"])}（仅你与主持人可见）</p>'
+        ) if npc.get("personal_stance") else ""
         presence = "当前场景在场" if npc.get("present_in_scene") else "当前场景不在场"
         last_seen_title = npc.get("last_seen_scene_title")
         last_seen = (
@@ -26420,6 +26436,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
               <div class="list-head"><h4>{escape(name)}</h4><span class="tag">{escape(presence)}</span></div>
               <p>{escape(role)}</p>
               <p class="meta-line">当前可感知态度：{escape(stance)}</p>
+              {personal}
               {last_seen}
               {combat_condition}
               {maneuver_condition}
@@ -28376,6 +28393,8 @@ def _render_app_keeper_from_service(
         )
     snapshot = session.model_dump(mode="json")
     snapshot["personal_epilogue_available"] = service.can_deliver_personal_epilogues(session_id)
+    snapshot["personal_npc_attitudes"] = session.personal_npc_attitudes()
+    snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
@@ -37514,6 +37533,38 @@ async def web_app_keeper_relocate_npc(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/personal-attitude",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_personal_npc_attitude(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    try:
+        form = await _read_form_payload(request, reject_duplicates=True)
+        service.adjust_personal_npc_attitude(session_id, npc_id, KeeperPersonalNpcAttitudeRequest(
+            operator_id=form.get("operator_id", ""),
+            expected_state_version=int(form.get("expected_state_version") or 0),
+            investigator_id=form.get("investigator_id", ""),
+            stance=_normalize_form_text(form.get("stance")) or None,
+            reason=form.get("reason", ""),
+            confirmed=form.get("confirmed") == "true",
+            reset_to_general=form.get("reset_to_general") == "true",
+        ))
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper", result="keeper-personal-attitude-recorded",
+            fragment="keeper-npc-state-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            local_llm_service=local_llm_service, detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc))
+
+
+@router.post(
     "/sessions/{session_id}/keeper/npcs/{npc_id}/attitude",
     response_class=HTMLResponse,
 )
@@ -37667,8 +37718,8 @@ async def web_app_keeper_resolve_npc_social_interaction(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
     try:
+        form = await _read_form_payload(request, reject_duplicates=True)
         response = service.resolve_keeper_npc_social_interaction(
             session_id,
             npc_id,
@@ -37683,6 +37734,7 @@ async def web_app_keeper_resolve_npc_social_interaction(
                     or ""
                 ),
                 outcome=_normalize_form_text(form.get("outcome")) or "",
+                stance_scope=form.get("stance_scope"),
                 stance=_normalize_form_text(form.get("stance")) or "",
                 public_response=(
                     _normalize_form_text(form.get("public_response")) or ""

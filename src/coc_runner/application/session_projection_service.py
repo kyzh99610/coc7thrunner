@@ -2459,6 +2459,7 @@ class SessionProjectionService:
             )
 
         npc_projections: list[CanonicalNpcProjection] = []
+        personal = session.personal_npc_attitudes() if viewer_role == ViewerRole.INVESTIGATOR else {}
         for npc_id, runtime in canonical_state.npc_runtime.items():
             npc = npc_by_id.get(npc_id)
             if npc is None:
@@ -2481,6 +2482,7 @@ class SessionProjectionService:
                     last_seen_scene_title=last_seen.scene_title if last_seen is not None else None,
                     last_seen_at=last_seen.observed_at if last_seen is not None else None,
                     stance="当前地点尚未确认" if remote_npc else runtime.stance,
+                    personal_stance=None if remote_npc else personal.get(npc_id, {}).get(viewer_id or ""),
                     state_tags=(
                         list(runtime.state_tags)
                         if viewer_role == ViewerRole.KEEPER

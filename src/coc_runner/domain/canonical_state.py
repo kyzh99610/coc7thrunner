@@ -895,6 +895,7 @@ class CanonicalNpcProjection(BaseModel):
     last_seen_scene_title: str | None = Field(default=None, exclude_if=lambda value: value is None)
     last_seen_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     stance: str = Field(default="neutral", min_length=1)
+    personal_stance: str | None = Field(default=None, exclude_if=lambda value: value is None)
     state_tags: list[str] = Field(default_factory=list)
     combat_capable: bool = Field(default=False, exclude_if=lambda value: not value)
     max_hit_points: int | None = Field(

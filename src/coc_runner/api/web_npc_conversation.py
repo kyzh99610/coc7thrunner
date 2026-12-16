@@ -185,6 +185,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
     for source in batch.source_actions:
         options: list[str] = []
         eligible_npc_ids: set[str] = set()
+        reminders: list[str] = []
         referenced_npc = (source.structured_action.get("npc_conversation_reference") or {}).get("npc_id")
         for npc in session.scenario.npcs:
             try:
@@ -193,6 +194,9 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 continue
             label = f'{npc.name}（听众：{"、".join(names[actor] for actor in witnesses)}）'
             eligible_npc_ids.add(npc.npc_id)
+            personal = snapshot.get("personal_npc_attitudes", {}).get(npc.npc_id, {}).get(source.actor_id)
+            if personal:
+                reminders.append(f'<li>{escape(npc.name)} 对 {escape(names[source.actor_id])}：{escape(personal)}</li>')
             options.append(f'<option value="{escape(npc.npc_id, quote=True)}" {"selected" if npc.npc_id == referenced_npc else ""}>{escape(label)}</option>')
         if not options:
             continue
@@ -201,12 +205,17 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         if source.action_id in batch.pending_draft_source_ids:
             response_form = '<p class="helper">这条声明已有待审 AI 草稿；请先审阅或退回草稿。</p>'
         else:
+            reminder = (
+                '<aside class="helper" style="overflow-wrap:anywhere">交往提醒 · 不会写入回答<ul>'
+                + "".join(reminders) + '</ul></aside>'
+            ) if reminders else ""
             response_form = f"""
               <form class="form-stack npc-dialogue-response-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-dialogue-resolution">
                 <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
                 <input type="hidden" name="expected_state_version" value="{session.state_version}" />
                 <input type="hidden" name="source_player_action_id" value="{escape(source.action_id, quote=True)}" />
                 <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
+                {reminder}
                 <label>回答类型<select name="kind" aria-label="回答类型"><option value="statement">证言（原话仍需核验）</option><option value="promise">约定（等待后续履行）</option></select></label>
                 <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
                 {_promise_selector(snapshot, speakers=eligible_npc_ids)}
