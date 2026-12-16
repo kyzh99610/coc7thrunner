@@ -241,6 +241,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
             if not profile and not any(value for field, value in row.items() if field not in defaults):
                 continue
             if kind == "tie":
+                if row["repeatable"] not in {"", "true"}:
+                    raise ValueError(f"开场关系 {number} 的多人选项无效。")
+                row["repeatable"] = row["repeatable"] == "true"
                 for field in ("track_key", "initial"):
                     if row[field] and not row[field].isdecimal():
                         raise ValueError(f"开场关系 {number} 的个人计量编号和起始值请填写非负整数。")
@@ -405,7 +408,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     continue
                 if field in {
                     "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations", "known_at_start",
-                    "clock_checkpoint", "individual_narration", "requires_witnessed_promise", "public",
+                    "clock_checkpoint", "individual_narration", "requires_witnessed_promise", "public", "repeatable",
                 }:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
@@ -638,7 +641,11 @@ def render_editor(
                     continue
                 name = f"{kind}_{number}_{item}"
                 if kind == "tie":
-                    if item in {"track_key", "initial"}:
+                    if item == "repeatable":
+                        checked = " checked" if values.get(name) == "true" else ""
+                        controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'
+                                        '可多人选择 · 每人都会收到相同的来意和已知情况，个人计量分别记录</label>')
+                    elif item in {"track_key", "initial"}:
                         title = "个人计量编号（可空）" if item == "track_key" else "本人的起始值（可空）"
                         controls.append(field(name, title, limit=1 if item == "track_key" else 3))
                     else:
@@ -931,7 +938,7 @@ def render_editor(
             + '<p>固定事件可选，使用相同的本案起始日。到点只提醒；场景事件只发给在场调查员，全桌消息需在此明确选定。若条件改变，Keeper 可提前跳过；不要把核心线索唯一的获取方式放在限时事件上。</p>'
             + '<p>NPC 查访方案可选。每条只预备一次可选查访，不能代替核心线索的备用路径。开团后仍需实际到场和 Keeper 确认登记。</p>'
             + '<p>个人计量可选，例如「潮引」。每位调查员独立计数，只能看见自己的数值；由 Keeper 核对后调整，不自动掷骰、扣除资源或决定结局。</p>'
-            + '<p>开场关系可选。每份私密交代仅供一名玩家使用，开局时再商定人选。填写个人计量编号和起始值可替代该人的默认初值，影响后续分支，不会发放正式线索。</p>'
+            + '<p>开场关系可选，默认每份限一人。若几位玩家可以有相同的背景（例如同校旧友），可勾选「可多人选择」。有不同秘密时请分开写。开局时商定人选；可指定个人计量起始值，不会发放正式线索。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + f'<button class="button-button secondary" type="submit" formaction="{prefix}/export" formnovalidate>下载可开团剧本</button>'

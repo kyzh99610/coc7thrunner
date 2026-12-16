@@ -84,10 +84,79 @@ def test_editor_preserves_sparse_order_private_notes_and_zero(client: TestClient
 @pytest.mark.parametrize("bad", [
     {"title": " 旧站值班员 "}, {"key": 1}, {"key": 13}, {"key": True}, {"motivation": " "},
     {"track_key": 2}, {"initial": 13}, {"initial": False}, {"initial": None}, {"actor_id": ACTORS[0]},
+    {"repeatable": "true"}, {"repeatable": 1},
 ])
 def test_module_cannot_assign_recipients_or_invalid_initial_values(bad: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         ScenarioAuthoringDraft.model_validate(_data() | {"case_ties": [TIES[0] | bad, TIES[1]]})
+
+
+def test_repeatable_is_a_per_brief_opt_in_preserved_by_editor_and_workcopy(client: TestClient) -> None:
+    original = _draft()
+    assert "repeatable" not in original.model_dump_json()
+    fields = draft_form_values(original)
+    with pytest.raises(ValueError, match="多人选项"):
+        parse_draft(fields | {"tie_5_repeatable": "yes"})
+    draft = parse_draft(fields | {"tie_5_repeatable": "true"})
+    page = client.post("/app/scenarios/import", files={
+        "scenario_file": ("friends.json", draft.model_dump_json(), "application/json"),
+    })
+    assert page.status_code == 200 and "失约的故交 · 可多人选择" in page.text
+    edited = EditorForm(page.text).values
+    assert edited["tie_5_repeatable"] == "true" and "tie_1_repeatable" not in edited
+    saved = client.post("/app/scenarios/workcopies/save", data=edited)
+    assert saved.status_code == 200
+    backup = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"] + "/export")
+    assert parse_draft(ScenarioWorkCopy.model_validate_json(backup.content).fields) == draft
+    del edited["tie_5_repeatable"]
+    assert parse_draft(edited) == original
+
+
+def test_repeated_opening_stays_private_and_tracks_are_independent(client: TestClient) -> None:
+    fields = draft_form_values(_draft()) | {"tie_5_repeatable": "true"}
+    sid = create(client, form_payload(count=4) | fields)
+    path = f"/app/sessions/{sid}/keeper"
+    assert client.get(path).text.count("5. 失约的故交 · 可多人选择</option>") == 4
+    before = state(client, sid)
+    form = _opening(before) | {"case_tie__" + ACTORS[1]: "5"}
+    duplicate = form | {"case_tie__" + ACTORS[3]: "12", "tie_12_repeatable": "true"}
+    assert client.post(path + "/lifecycle", data=duplicate).status_code == 400
+    assert state(client, sid) == before
+    assert client.post(path + "/lifecycle", data=form, follow_redirects=False).status_code == 303
+    opened = state(client, sid)
+    assert opened.case_tie_keys == {ACTORS[0]: 5, ACTORS[1]: 5, ACTORS[2]: 12}
+    assert export_authored_draft(opened.scenario) == parse_draft(fields)
+    assert opened.investigator_track_values == {ACTORS[0]: {1: 3}, ACTORS[1]: {1: 3}}
+    assert client.post(_route(sid), data=_change(opened, value="5"), follow_redirects=False).status_code == 303
+    saved = state(client, sid)
+    assert saved.investigator_track_values == {ACTORS[0]: {1: 5}, ACTORS[1]: {1: 3}}
+    assert SessionState.model_validate_json(saved.model_dump_json()) == saved
+    tampered = saved.model_dump(mode="json")
+    del tampered["scenario"]["authoring_source"]["case_ties"][0]["repeatable"]
+    with pytest.raises(ValidationError, match="仅限一人"):
+        SessionState.model_validate(tampered)
+
+    for index, actor in enumerate(ACTORS):
+        view = client.app.state.session_service.get_session_view(
+            sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR,
+        )
+        content = view.model_dump_json()
+        assert ("失约的故交" in content) == (index < 2)
+        assert ("半点钟声" in content) == (index < 2)
+        assert ("沿岸写生者" in content) == (index == 2)
+        assert "寄件人从未上岸" not in content and "case_tie_keys" not in content
+        assert "repeatable" not in content
+        with _network_client(client.app) as player:
+            _join(player, actor, sid)
+            home = f"/app/sessions/{sid}/investigator/{actor}"
+            page = player.get(home)
+            assert page.status_code == 200
+            assert ("个人开场 · 不向全桌公开" in page.text) == (index != 3)
+            assert ("半点钟声&lt;img src=x&gt;" in page.text) == (index < 2)
+            assert "可多人选择" not in page.text and "寄件人从未上岸" not in page.text
+            public = player.get(home + "/recap/export?format=json&scope=public")
+            assert public.status_code == 200
+            assert "半点钟声" not in public.text and "失约的故交" not in public.text
 
 
 def test_opening_requires_explicit_unique_selections_and_current_cards(client: TestClient) -> None:

@@ -41,7 +41,7 @@ def render_investigator_opening(view: Mapping[str, Any]) -> str:
         brief = CaseTieBrief.model_validate(view["own_case_tie"])
         private = (
             '<article id="investigator-case-tie" class="list-card">'
-            '<span class="pill">仅你与主持人可见</span>'
+            '<span class="pill">个人开场 · 不向全桌公开</span>'
             f'<h3>{escape(brief.title)}</h3>{_brief_content(brief)}'
             '<p class="helper">这是你的出发点，不是已核实的线索。向谁透露、先查什么，由你决定。</p></article>'
         )
@@ -61,10 +61,11 @@ def _initial(tie: ScenarioCaseTie, draft: ScenarioAuthoringDraft) -> str:
 
 def _keeper_card(tie: ScenarioCaseTie, draft: ScenarioAuthoringDraft, *, name: str = "") -> str:
     caption = f"{name} · " if name else f"{tie.key}. "
+    limit = "可多人选择" if tie.repeatable else "限一人"
     private = f'<p class="helper">仅主持人：{escape(tie.keeper_note)}</p>' if tie.keeper_note else ""
     return (
         '<details class="list-card" style="overflow-wrap:anywhere">'
-        f'<summary>{escape(caption + tie.title)}{_initial(tie, draft)}</summary>'
+        f'<summary>{escape(caption + tie.title)} · {limit}{_initial(tie, draft)}</summary>'
         f'{_brief_content(tie)}{private}</details>'
     )
 
@@ -91,7 +92,7 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
         )
         return f'<details id="keeper-case-ties"><summary>开场关系 · 本局交付记录</summary>{rows}</details>'
     choices = "".join(
-        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}</option>'
+        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}{" · 可多人选择" if tie.repeatable else ""}</option>'
         for tie in draft.case_ties
     )
     controls = "".join(
@@ -103,7 +104,7 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
     )
     return (
         '<fieldset id="keeper-case-ties" class="form-stack" style="min-width:0"><legend>开场关系</legend>'
-        '<p>展开核对内容，每份只交给一人。开始后只向本人显示来意与已知情况，不公开主持提示。</p>'
+        '<p>请逐席确认。只有标注「可多人选择」的关系能重复选。每位玩家只收到自己的来意与已知情况，不公开接收名单和主持提示。</p>'
         f'{render_case_tie_options(draft)}{controls}'
         '<label class="checkbox-row"><input type="checkbox" name="case_ties_confirmed" value="true" required />'
         '我已和玩家商定，确认接收人及个人计量起始值。开始后不会重新分配。</label></fieldset>'

@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.case_ties import CaseTieBrief, CaseTieDistribution, TieKey
+from coc_runner.domain.case_ties import CaseTieBrief, CaseTieDistribution, TieKey, resolve_case_tie_keys
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.companion_care import CareChoice, CompanionCare, CompanionRestRule
 from coc_runner.domain.scenario_investigator_tracks import (
@@ -4534,7 +4534,6 @@ class SessionState(BaseModel):
         source = self.scenario.authoring_source
         if not self.case_tie_keys and not (source and source.case_ties):
             return self
-        options = {tie.key: tie for tie in source.case_ties} if source else {}
         humans = {p.actor_id for p in self.participants if p.kind == ParticipantKind.HUMAN}
         receipts = [
             event for event in self.timeline
@@ -4552,12 +4551,9 @@ class SessionState(BaseModel):
                 or receipts[0].visible_to
                 or receipts[0].structured_payload.get("case_tie_keys") != self.case_tie_keys):
             raise ValueError("开场关系与主持人确认的接收记录不一致。")
-        if len(set(self.case_tie_keys.values())) != len(self.case_tie_keys):
-            raise ValueError("开场关系尚未交付或被重复分配。")
-        for actor, key in self.case_tie_keys.items():
-            if actor not in humans or key not in options:
-                raise ValueError("开场关系与本案或接收人不符。")
-            track = options[key].track_key
+        assigned = resolve_case_tie_keys(source.case_ties if source else (), self.case_tie_keys, humans)
+        for actor, tie in assigned.items():
+            track = tie.track_key
             if track is not None and track not in self.investigator_track_values.get(actor, {}):
                 raise ValueError("开场关系对应的个人计量记录缺失。")
         return self
