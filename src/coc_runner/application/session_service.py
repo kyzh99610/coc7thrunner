@@ -30325,6 +30325,20 @@ class SessionService:
             )
             if request.target_status == SessionStatus.COMPLETED and session.pending_clock_plan is not None:
                 raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
+            opening_receipt = {}
+            source = session.scenario.authoring_source
+            humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
+            if current_status == SessionStatus.PLANNED and humans and source and source.case_ties:
+                if request.opening_ties is None or request.expected_state_version is None:
+                    raise ValueError("请在主持台核对本案开场关系，再开始本局。")
+                assigned = request.opening_ties.resolve(source.case_ties, humans, session.investigator_track_values)
+                session.case_tie_keys = {actor: tie.key for actor, tie in assigned.items()}
+                for actor, tie in assigned.items():
+                    if tie.track_key is not None and tie.initial is not None:
+                        session.investigator_track_values.setdefault(actor, {})[tie.track_key] = tie.initial
+                opening_receipt = {"case_tie_keys": dict(session.case_tie_keys)}
+            elif request.opening_ties is not None:
+                raise ValueError("只能在首次开始有开场关系的剧本时分配，不能重新交付。")
             session.status = request.target_status
             if request.target_status == SessionStatus.COMPLETED:
                 session.combat_context = None
@@ -30345,6 +30359,7 @@ class SessionService:
                 details={
                     "from_status": current_status.value,
                     "to_status": request.target_status.value,
+                    **opening_receipt,
                     "result": "updated",
                     "saved_at_version": expected_version + 1,
                 },

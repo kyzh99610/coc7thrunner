@@ -46,6 +46,7 @@ ROW_FIELDS = {
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
     "track": ("title", "maximum", "initial", "keeper_note"),
     "shared": ("title", "maximum", "initial", "keeper_note", "public"),
+    "tie": ("title", "motivation", "prior_knowledge", "keeper_note", "track_key", "initial"),
 }
 MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
 
@@ -78,6 +79,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "track_key": 1, "threshold": 3, "below_note": 400, "reached_note": 400, "public": 5,
                     "requires_witnessed_promise": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
+    field_limits.update(motivation=400, prior_knowledge=600)
     field_limits.update({"shared_" + field: field_limits[field] for field in TIMED_BRANCH_FIELDS})
     for kind, fields in ROW_FIELDS.items():
         limits[f"{kind}_order"] = max(64, len(",".join(map(str, range(1, ROW_LIMITS[kind] + 1)))))

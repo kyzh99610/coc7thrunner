@@ -10,6 +10,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.case_ties import CaseTieBrief, CaseTieDistribution, TieKey
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.companion_care import CareChoice, CompanionCare, CompanionRestRule
 from coc_runner.domain.scenario_investigator_tracks import (
@@ -4396,6 +4397,9 @@ class SessionState(BaseModel):
     investigator_notebooks: dict[str, list[InvestigatorNotebookEntry]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value
     )
+    case_tie_keys: dict[str, TieKey] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value,
+    )
     investigator_track_values: dict[str, dict[int, TrackValue]] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value,
     )
@@ -4471,6 +4475,39 @@ class SessionState(BaseModel):
                     raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
             earlier[record.record_id] = record
         return records
+
+    @model_validator(mode="after")
+    def validate_case_tie_keys(self) -> Self:
+        source = self.scenario.authoring_source
+        if not self.case_tie_keys and not (source and source.case_ties):
+            return self
+        options = {tie.key: tie for tie in source.case_ties} if source else {}
+        humans = {p.actor_id for p in self.participants if p.kind == ParticipantKind.HUMAN}
+        receipts = [
+            event for event in self.timeline
+            if event.event_type == EventType.MANUAL_ACTION and event.actor_type == ActorType.KEEPER
+            and event.structured_payload.get("control_type") == "session_lifecycle"
+            and event.structured_payload.get("from_status") == "planned"
+            and event.structured_payload.get("to_status") == "active"
+        ]
+        if self.status == SessionStatus.PLANNED or not humans:
+            if self.case_tie_keys or any("case_tie_keys" in event.structured_payload for event in receipts):
+                raise ValueError("尚未开局或没有真人调查员，不能预先交付开场关系。")
+            return self
+        if (len(receipts) != 1 or receipts[0].visibility_scope != VisibilityScope.KP_ONLY
+                or not receipts[0].is_authoritative or receipts[0].actor_id != self.keeper_id
+                or receipts[0].visible_to
+                or receipts[0].structured_payload.get("case_tie_keys") != self.case_tie_keys):
+            raise ValueError("开场关系与主持人确认的接收记录不一致。")
+        if len(set(self.case_tie_keys.values())) != len(self.case_tie_keys):
+            raise ValueError("开场关系尚未交付或被重复分配。")
+        for actor, key in self.case_tie_keys.items():
+            if actor not in humans or key not in options:
+                raise ValueError("开场关系与本案或接收人不符。")
+            track = options[key].track_key
+            if track is not None and track not in self.investigator_track_values.get(actor, {}):
+                raise ValueError("开场关系对应的个人计量记录缺失。")
+        return self
 
     @model_validator(mode="after")
     def validate_track_values(self) -> Self:
@@ -4794,6 +4831,7 @@ class InvestigatorView(BaseModel):
     )
     own_private_state: CharacterSecrets | None = None
     own_character_state: SessionCharacterState | None = None
+    own_case_tie: CaseTieBrief | None = Field(default=None, exclude_if=lambda value: value is None)
     own_investigator_tracks: list[InvestigatorTrackView] = Field(
         default_factory=list, exclude_if=lambda value: not value,
     )
@@ -8985,6 +9023,7 @@ class UpdateSessionLifecycleRequest(BaseModel):
     target_status: SessionStatus
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+    opening_ties: CaseTieDistribution | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class KeeperParticipantAttendanceRequest(BaseModel):

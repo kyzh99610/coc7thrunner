@@ -33,6 +33,7 @@ from coc_runner.domain.dice import InvestigationRule
 from coc_runner.api.web_companion_care import REST_LABELS, rest_rule_options
 from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.api.web_clue_handouts import render_clue_handout
+from coc_runner.api.web_case_ties import render_case_tie_options
 from coc_runner.api.web_scenario_npc_profile import (
     PROFILE_LABELS, npc_profile_form_values, parse_npc_profile_fields,
     render_npc_profile_editor, render_npc_profile_summary,
@@ -66,6 +67,7 @@ MAX_FORM_FIELDS = 128 + sum(len(fields) * ROW_LIMITS[kind] for kind, fields in R
 # Same-origin forms need an Origin/Referer proof; never send a referrer externally.
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 LABELS = {
+    "motivation": "为何而来", "prior_knowledge": "本人事先知道的事",
     "track_branch": "个人计量分支", "shared_branch": "全桌计量分支", "track_key": "计量编号", "threshold": "分支阈值",
     "public": "全桌公开",
     "below_note": "未达提示", "reached_note": "达到提示",
@@ -97,7 +99,8 @@ LABELS = {
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
                   "schedule": "npc_schedule", "timed": "timed_plot", "search": "npc_investigation_plans",
-                  "result": "keeper_outcomes", "track": "investigator_tracks", "shared": "shared_tracks"}
+                  "result": "keeper_outcomes", "track": "investigator_tracks", "shared": "shared_tracks",
+                  "tie": "case_ties"}
 
 
 def parse_number_routes(value: str, *, label: str, limit: int) -> list[list[int]]:
@@ -197,7 +200,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
     present = [key for key in range(1, ROW_LIMITS[kind] + 1)
                if any(f"{kind}_{key}_{field}" in values for field in ROW_FIELDS[kind])]
     numbers = [*order, *(key for key in present if key not in order)]
-    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result", "track", "shared"} else 1
+    minimum = 2 if kind == "scene" else 0 if kind in {"search", "result", "track", "shared", "tie"} else 1
     for key in range(1, minimum + 1):
         if len(numbers) < minimum and key not in numbers:
             numbers.append(key)
@@ -207,7 +210,7 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
     if kind not in ROW_FIELDS:
-        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果或计量。")
+        raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果、开场关系或计量。")
     numbers = editor_row_keys(kind, values)
     number = next((key for key in range(1, ROW_LIMITS[kind] + 1) if key not in numbers), None)
     if number is None:
@@ -237,6 +240,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 defaults |= {"difficulty", "dice_modifier", "duration_minutes"}
             if not profile and not any(value for field, value in row.items() if field not in defaults):
                 continue
+            if kind == "tie":
+                for field in ("track_key", "initial"):
+                    if row[field] and not row[field].isdecimal():
+                        raise ValueError(f"开场关系 {number} 的个人计量编号和起始值请填写非负整数。")
+                    row[field] = int(row[field]) if row[field] else None
             if kind in {"track", "shared"}:
                 if kind == "shared":
                     if row["public"] not in {"", "true"}:
@@ -485,8 +493,12 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
               '检定由规则引擎结算，场景切换、线索揭示和结局仍需 Keeper 明确确认。'
               '可前往不等于已公开。满足进入条件后，仍由 Keeper 在主持台确认整队或分队移动；'
               '取得私有线索不会把隐藏地点交给其他玩家。临时绕路可使用明确的未开放场景确认。</p></section>']
+    if scenario.authoring_source is not None and scenario.authoring_source.case_ties:
+        pieces.append('<section class="surface"><h3>开场关系 · 备选交代</h3>'
+                      '<p>开始本局时按玩家意愿分配。未分配的内容不发出，个人计量沿用默认值。</p>'
+                      + render_case_tie_options(scenario.authoring_source) + '</section>')
     if scenario.authoring_source is not None and scenario.authoring_source.investigator_tracks:
-        rows = ''.join(f'<li><strong>{escape(track.title)}</strong> · 每位调查员从 {track.initial} / {track.maximum} 开始'
+        rows = ''.join(f'<li><strong>{escape(track.title)}</strong> · 每位调查员默认从 {track.initial} / {track.maximum} 开始'
                        + (f'<p>仅 Keeper：{escape(track.keeper_note)}</p>' if track.keeper_note else '')
                        + '</li>' for track in scenario.authoring_source.investigator_tracks)
         pieces.append('<section class="surface"><h3>个人计量</h3><p>逐人记录，只向本人显示数值，不自动执行规则。</p>'
@@ -608,7 +620,7 @@ def render_editor(
     for kind, fields in ROW_FIELDS.items():
         label = {"scene": "场景", "clue": "线索", "npc": "NPC", "ending": "结局", "schedule": "NPC 日程",
                  "timed": "固定事件", "search": "NPC 查访方案", "result": "重大结果", "track": "个人计量",
-                 "shared": "全桌计量"}[kind]
+                 "shared": "全桌计量", "tie": "开场关系"}[kind]
         rows = []
         numbers = safe_row_keys(kind)
         order_fields.append(f'<input type="hidden" name="{kind}_order" value="{",".join(map(str, numbers))}" />')
@@ -625,6 +637,19 @@ def render_editor(
                 if item in NPC_COMBAT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
+                if kind == "tie":
+                    if item in {"track_key", "initial"}:
+                        title = "个人计量编号（可空）" if item == "track_key" else "本人的起始值（可空）"
+                        controls.append(field(name, title, limit=1 if item == "track_key" else 3))
+                    else:
+                        copy, limit = {
+                            "title": ("关系名称，如「失约的旧友」", 80),
+                            "motivation": ("为何而来（交给本人）", 400),
+                            "prior_knowledge": ("本人事先知道的事（可空）", 600),
+                            "keeper_note": ("仅主持人：后续如何回应（可空）", 600),
+                        }[item]
+                        controls.append(field(name, copy, large=item != "title", limit=limit))
+                    continue
                 if kind in {"track", "shared"}:
                     if item == "public":
                         checked = " checked" if values.get(name) == "true" else ""
@@ -866,7 +891,7 @@ def render_editor(
             + ''.join(f'<a class="button-link secondary" href="#authoring-{kind}">{label}</a>' for kind, label in
                       (("scene", "场景"), ("clue", "线索"), ("npc", "NPC"), ("schedule", "NPC 日程"), ("timed", "固定事件"),
                        ("search", "NPC 查访方案"), ("result", "重大结果"), ("track", "个人计量"),
-                       ("shared", "全桌计量"), ("ending", "结局"), ("party", "队伍与开团")))
+                       ("shared", "全桌计量"), ("tie", "开场关系"), ("ending", "结局"), ("party", "队伍与开团")))
             + f'</nav><form class="form-stack" action="{prefix}/preview" method="post">'
             + request_identity
             + f'<input type="hidden" name="workcopy_id" value="{escape(values.get("workcopy_id", uuid4().hex), quote=True)}" />'
@@ -906,6 +931,7 @@ def render_editor(
             + '<p>固定事件可选，使用相同的本案起始日。到点只提醒；场景事件只发给在场调查员，全桌消息需在此明确选定。若条件改变，Keeper 可提前跳过；不要把核心线索唯一的获取方式放在限时事件上。</p>'
             + '<p>NPC 查访方案可选。每条只预备一次可选查访，不能代替核心线索的备用路径。开团后仍需实际到场和 Keeper 确认登记。</p>'
             + '<p>个人计量可选，例如「潮引」。每位调查员独立计数，只能看见自己的数值；由 Keeper 核对后调整，不自动掷骰、扣除资源或决定结局。</p>'
+            + '<p>开场关系可选。每份私密交代仅供一名玩家使用，开局时再商定人选。填写个人计量编号和起始值可替代该人的默认初值，影响后续分支，不会发放正式线索。</p>'
             + ''.join(groups)
             + '<button class="button-button secondary" type="submit" formnovalidate>预览 / 更新主持手册（不保存、不调用 AI）</button>'
             + f'<button class="button-button secondary" type="submit" formaction="{prefix}/export" formnovalidate>下载可开团剧本</button>'
@@ -925,7 +951,7 @@ def error_copy(exc: Exception) -> str:
                  "suggested_companion_rest": "同伴轻伤后休息",
                  "suggested_opening_date": "剧本建议开场日期",
                  "travel_estimates": "路程参考",
-                 "investigator_tracks": "个人计量", "shared_tracks": "全桌计量",
+                 "investigator_tracks": "个人计量", "shared_tracks": "全桌计量", "case_ties": "开场关系",
                  "npcs": "NPC", "endings": "结局", "npc_schedule": "NPC 日程", "timed_plot": "固定事件", "npc_investigation_plans": "NPC 查访方案"}
         lines = []
         for error in exc.errors(include_input=False)[:6]:

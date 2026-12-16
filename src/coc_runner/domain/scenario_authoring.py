@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from coc_runner.domain.campaign_settings import CampaignEra
+from coc_runner.domain.case_ties import ScenarioCaseTie, validate_case_ties
 from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.game_calendar import CalendarDate
@@ -286,6 +287,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
     shared_tracks: list[ScenarioSharedTrack] = Field(
         default_factory=list, max_length=ROW_LIMITS["shared"], exclude_if=lambda value: not value,
     )
+    case_ties: list[ScenarioCaseTie] = Field(
+        default_factory=list, max_length=ROW_LIMITS["tie"], exclude_if=lambda value: not value,
+    )
     scenes: list[AuthoredScene] = Field(min_length=2, max_length=ROW_LIMITS["scene"])
     clues: list[AuthoredClue] = Field(min_length=1, max_length=ROW_LIMITS["clue"])
     npcs: list[AuthoredNPC] = Field(default_factory=list, max_length=ROW_LIMITS["npc"])
@@ -302,10 +306,12 @@ class ScenarioAuthoringDraft(AuthoringFields):
     @model_validator(mode="after")
     def validate_references(self) -> Self:
         for entries in (self.scenes, self.clues, self.npcs, self.endings, self.npc_schedule, self.timed_plot,
-                        self.npc_investigation_plans, self.keeper_outcomes, self.investigator_tracks, self.shared_tracks):
+                        self.npc_investigation_plans, self.keeper_outcomes, self.investigator_tracks, self.shared_tracks,
+                        self.case_ties):
             keys = [entry.key for entry in entries]
             if len(set(keys)) != len(keys):
                 raise ValueError("同类条目的序号不能重复。")
+        validate_case_ties(self.case_ties, self.investigator_tracks)
         scenes = {entry.key for entry in self.scenes}
         validate_travel_estimates(self.travel_estimates, scene_keys=scenes)
         clues = {entry.key for entry in self.clues}

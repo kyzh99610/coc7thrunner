@@ -162,6 +162,7 @@ from coc_runner.api.web_clue_reference import (
     CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout
+from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts
 from coc_runner.api.web_archived_clue_reference import (
     ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, archived_handout_text,
@@ -17723,6 +17724,8 @@ def _render_keeper_follow_up_session_controls(
 
 def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     operator_id = _keeper_operator_id(snapshot)
+    ties = render_keeper_ties(snapshot)
+    planned = snapshot.get("status") == SessionStatus.PLANNED.value
     card_link = (f'<p><a href="/app/sessions/{escape(quote(session_id, safe=""), quote=True)}/keeper/setup-cards">'
                  '开团前换入正式人物卡</a></p>' if snapshot.get("status") == SessionStatus.PLANNED.value else '')
     clock_plan_notice = render_clock_plan_completion_notice(snapshot)
@@ -17735,6 +17738,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="target_status" value="{escape(target_status)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+          {ties if planned else ''}
           <button class="button-button {'ghost' if target_status != SessionStatus.COMPLETED.value else 'danger'}" type="submit">{escape(label)}</button>
         </form>
         """
@@ -17759,6 +17763,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
           }
           {clock_plan_notice if not structured_resolution_required else ''}
           {card_link}
+          {ties if not planned else ''}
           <div class="inline-form-grid">
             {target_forms or '<p class="empty">当前状态没有可继续的生命周期切换。</p>'}
           </div>
@@ -26832,6 +26837,7 @@ def _render_investigator_workspace_page(
         + render_campaign_settings(view.get("campaign_settings"))
         + completed_notice
         + _render_investigator_attendance_status(session_id=session_id, viewer_id=viewer_id, view=view)
+        + render_investigator_opening(view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
         + _render_own_personal_endings(view.get("own_personal_endings") or [])
         + _notice_block(notice)
@@ -33431,7 +33437,11 @@ async def web_app_keeper_lifecycle(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
+    try:
+        form = await _read_form_payload(request, reject_duplicates=True)
+    except ValueError:
+        return HTMLResponse("开局或会话控制字段重复或无效，未执行。请刷新后核对。",
+                            status_code=400, headers={"Cache-Control": "no-store"})
     demo_session = False
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
@@ -33446,6 +33456,7 @@ async def web_app_keeper_lifecycle(
             UpdateSessionLifecycleRequest(
                 operator_id=form.get("operator_id", ""),
                 target_status=form.get("target_status", ""),
+                opening_ties=parse_opening_ties(form),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),

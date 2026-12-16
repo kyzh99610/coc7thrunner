@@ -1,9 +1,11 @@
 """Shared bounds for authored modules, incomplete workcopies and their editor."""
 
+from coc_runner.domain.case_ties import MAX_CASE_TIES
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS
 
 ROW_LIMITS = {"scene": 32, "clue": 64, "npc": 32, "ending": 16, "schedule": 128, "timed": 128, "search": 64,
-              "result": 32, "track": MAX_INVESTIGATOR_TRACKS, "shared": MAX_INVESTIGATOR_TRACKS}
+              "result": 32, "track": MAX_INVESTIGATOR_TRACKS, "shared": MAX_INVESTIGATOR_TRACKS,
+              "tie": MAX_CASE_TIES}
 MAX_CONTENT_BYTES = 256 * 1024
 MAX_TIMED_EVENT_REFERENCES_TEXT = 640
 MAX_OUTCOME_REFERENCES_TEXT = 160

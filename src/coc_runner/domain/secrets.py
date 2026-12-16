@@ -819,6 +819,11 @@ def filter_session_for_viewer(
         # Older saves have no recorded witnesses; retain their location-based policy.
         return not session.investigator_scenes or viewer_id in investigators_at_scene(session)
 
+    own_tie = None
+    if viewer_role == ViewerRole.INVESTIGATOR and viewer_id in human_actor_ids and session.scenario.authoring_source:
+        key = session.case_tie_keys.get(viewer_id)
+        own_tie = next((tie.brief() for tie in session.scenario.authoring_source.case_ties if tie.key == key), None)
+
     return InvestigatorView(
         session_id=session.session_id,
         session_status=session.status,
@@ -928,6 +933,7 @@ def filter_session_for_viewer(
         ),
         own_private_state=own_private_state,
         own_character_state=own_character_state,
+        own_case_tie=own_tie,
         public_shared_tracks=investigator_track_views(
             [spec for spec in session.scenario.authoring_source.shared_tracks if spec.public],
             session.shared_track_values,
