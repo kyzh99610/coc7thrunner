@@ -243,7 +243,7 @@ def _human_target(client: TestClient, before_start: Callable[[str], None] | None
         before_start(sid)
     service.start_chase_context(sid, StartChaseRequest(operator_id=KEEPER_ID,
         expected_state_version=_state(client, sid).state_version, rules_profile='positioned_coc7',
-        quarry_id='investigator-2', quarry_movement_rate=7, quarry_dexterity=50,
+        quarry_id='investigator-2', quarry_movement_rate=8, quarry_dexterity=50,
         pursuer_actor_ids=['investigator-1'], starting_lead=3, escape_threshold=10))
     service.dice_execution_backend = RecordingDiceBackend(30)
     service.perform_investigator_chase_action(sid, InvestigatorChaseActionRequest(actor_id='investigator-1',

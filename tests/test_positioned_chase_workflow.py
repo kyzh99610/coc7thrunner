@@ -31,7 +31,7 @@ from coc_runner.domain.models import (
     StartChaseRequest,
 )
 from tests.helpers import make_participant, make_scenario
-from tests.test_session_import import KEEPER_ID, _get_snapshot
+from tests.test_session_import import KEEPER_ID, _get_snapshot, _import_snapshot
 
 
 def _roll(total: int, outcome: RollOutcome) -> D100Roll:
@@ -134,7 +134,7 @@ def _start_positioned_chase(
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id="npc.runner",
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             quarry_dexterity=quarry_dexterity,
             quarry_speed_check_adjustment=quarry_speed_check_adjustment,
             pursuer_actor_ids=[
@@ -165,6 +165,32 @@ def _speed_check(
             expected_state_version=version,
         ),
     )
+
+
+def test_restore_mid_setup_keeps_opening_mov_until_the_next_chase(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The two investigators used to have MOV 8 and 7. One already rolled before the upgrade.
+    _fixed_rolls(monkeypatch, iter([_roll(40, RollOutcome.SUCCESS), _roll(40, RollOutcome.SUCCESS)]))
+    with monkeypatch.context() as old:
+        old.setattr("coc_runner.domain.models.compute_movement_rate", lambda **stats: 8 if stats["strength"] == 70 else 7)
+        sid, version = _start_active_session(client)
+        started = _start_positioned_chase(client, sid, version)
+        _speed_check(client, sid, "investigator-1", started.state_version)
+        snapshot = _get_snapshot(client, sid)
+
+    restored_id = _import_snapshot(client, snapshot)["new_session_id"]
+    restored = _get_snapshot(client, restored_id)
+    assert restored["chase_context"] == snapshot["chase_context"]
+    assert [p["character"]["movement_rate"] for p in restored["participants"]] == [9, 8]
+    result = _speed_check(client, restored_id, "investigator-2", restored["state_version"])
+    assert [p.adjusted_movement_rate for p in result.chase_context.pursuers] == [8, 7]
+    assert result.chase_context.speed_check_history[-1].base_movement_rate == 7
+    closed = client.app.state.session_service.decide_chase_outcome(restored_id, KeeperChaseDecisionRequest(
+        operator_id=KEEPER_ID, expected_state_version=result.state_version, decision=KeeperChaseDecision.ABORT,
+    ))
+    fresh = _start_positioned_chase(client, restored_id, closed.state_version)
+    assert [p.movement_rate for p in fresh.chase_context.pursuers] == [9, 8]
 
 
 def test_speed_checks_assign_adjusted_mov_positions_actions_and_dex_order(
@@ -199,8 +225,8 @@ def test_speed_checks_assign_adjusted_mov_positions_actions_and_dex_order(
     assert first.chase_context.status == ChaseStatus.SETUP
     assert second.chase_context.status == ChaseStatus.ACTIVE
     pursuers = {entry.actor_id: entry for entry in second.chase_context.pursuers}
-    assert pursuers["investigator-1"].adjusted_movement_rate == 9
-    assert pursuers["investigator-2"].adjusted_movement_rate == 7
+    assert pursuers["investigator-1"].adjusted_movement_rate == 10
+    assert pursuers["investigator-2"].adjusted_movement_rate == 8
     assert pursuers["investigator-1"].position == 2
     assert pursuers["investigator-2"].position == 0
     assert pursuers["investigator-1"].movement_actions_per_round == 3
@@ -840,6 +866,9 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     assert 'name="starting_lead" type="number" min="1" max="19" value="2"' in keeper_before.text
     assert "追逐检定不能孤注一掷" in keeper_before.text
     assert "STR/DEX/SIZ/MOV" in keeper_before.text
+    assert "林舟 · 卡面 MOV 9" in keeper_before.text
+    assert "周岚 · 卡面 MOV 8" in keeper_before.text
+    assert 'name="quarry_movement_rate" type="number" min="1" max="12" value="8"' in keeper_before.text
 
     started = client.post(
         f"/app/sessions/{session_id}/keeper/chase/start",
@@ -848,7 +877,7 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
             "expected_state_version": str(version),
             "rules_profile": ChaseRulesProfile.POSITIONED_COC7.value,
             "quarry_id": "npc.runner",
-            "quarry_movement_rate": "7",
+            "quarry_movement_rate": "8",
             "quarry_dexterity": "50",
             "quarry_speed_check_adjustment": "0",
             "starting_lead": "3",
@@ -897,7 +926,7 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     )
     assert first_speed.status_code == 200
     assert "追逐速度检定" in first_speed.text
-    assert "MOV：8 → 9" in first_speed.text
+    assert "MOV：9 → 10" in first_speed.text
 
     second_speed = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-2/chase/action",
@@ -936,7 +965,7 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     assert "SECRET_POSITIONED_CHASE_TRUTH" not in moved.text
 
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "调整后 MOV 9" in keeper_after.text
+    assert "调整后 MOV 10" in keeper_after.text
     assert "位置 3" in keeper_after.text
     assert "行动点 0/3" in keeper_after.text
     assert "第七章追逐" in keeper_after.text

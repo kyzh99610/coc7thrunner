@@ -21,12 +21,22 @@ from coc_runner.domain.dice import RollOutcome
 from coc_runner.domain.models import ChaseContext
 
 
-def test_movement_rate_uses_physical_comparison_and_age_without_randomness() -> None:
-    assert compute_movement_rate(strength=70, dexterity=75, size=55, age=25) == 8
-    assert compute_movement_rate(strength=50, dexterity=60, size=55, age=25) == 7
-    assert compute_movement_rate(strength=40, dexterity=45, size=60, age=25) == 6
-    assert compute_movement_rate(strength=70, dexterity=75, size=55, age=40) == 7
-    assert compute_movement_rate(strength=70, dexterity=75, size=55, age=80) == 3
+@pytest.mark.parametrize(("strength", "dexterity", "expected"), [
+    (45, 50, 7), (50, 55, 8), (55, 50, 8), (55, 55, 8),
+    (55, 70, 8), (70, 55, 8), (40, 70, 8), (70, 40, 8), (70, 75, 9),
+])
+def test_movement_rate_only_adjusts_when_both_values_are_strictly_on_one_side(
+    strength: int, dexterity: int, expected: int,
+) -> None:
+    assert compute_movement_rate(strength=strength, dexterity=dexterity, size=55, age=25) == expected
+
+
+@pytest.mark.parametrize(("age", "penalty"), [
+    (15, 0), (39, 0), (40, 1), (49, 1), (50, 2), (60, 3), (70, 4), (80, 5), (89, 5),
+])
+def test_movement_age_reduction_applies_after_physical_comparison(age: int, penalty: int) -> None:
+    for score, base in ((45, 7), (55, 8), (65, 9)):
+        assert compute_movement_rate(strength=score, dexterity=score, size=55, age=age) == base - penalty
 
 
 @pytest.mark.parametrize(

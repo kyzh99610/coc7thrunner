@@ -205,7 +205,7 @@ def test_chase_roll_movement_and_end_turn_receipts_survive_later_turns(
     calls = _use_fixed_san_roll(client, monkeypatch, total=10, loss=0)
     if positioned:
         _start_positioned_chase(client, sid, version)
-        forms = [("investigator-1", {"action_type": "speed_check"}, "基础 MOV → 调整后 MOV：8 → 9"),
+        forms = [("investigator-1", {"action_type": "speed_check"}, "基础 MOV → 调整后 MOV：9 → 10"),
                  ("investigator-2", {"action_type": "speed_check"}, "CON 速度检定：10"),
                  ("investigator-1", {"action_type": "move", "positions_to_move": "1", "skill_name": "跳跃"}, "行动点消耗："),
                  ("investigator-1", {"action_type": "end_turn", "positions_to_move": "0"}, "主动放弃行动点：")]

@@ -218,7 +218,7 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
         "mp": 12,
         "san": 60,
         "luck": 52,
-        "movement_rate": 7,
+        "movement_rate": 8,
         "damage_bonus": "0",
     }
     assert preview.skill_point_budget.status == SkillPointBudgetStatus.WITHIN_BUDGET

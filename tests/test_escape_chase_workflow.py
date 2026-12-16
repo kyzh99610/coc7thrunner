@@ -125,6 +125,21 @@ def test_old_save_remains_pursuit_and_escape_rejects_positioned(client: TestClie
         ChaseContext.model_validate(forged)
 
 
+def test_explicit_slower_pursuer_does_not_catch_a_faster_investigator_on_one_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid = _prepare(client)
+    service = client.app.state.session_service
+    started = service.start_chase_context(sid, _request(client, sid, starting_lead=1, quarry_movement_rate=7))
+    assert started.chase_context.quarry_movement_rate == 7
+    assert started.chase_context.pursuers[0].movement_rate == 8
+    _fixed_rolls(monkeypatch, iter([_roll(90, RollOutcome.FAILURE)]))
+    result = _act(client, sid)
+    assert result.gap_after == 1
+    assert result.chase_context.status == ChaseStatus.ACTIVE
+    assert result.chase_context.outcome_candidate is None
+
+
 @pytest.mark.parametrize("outcome,lead,candidate,decision,final_label", [
     (RollOutcome.SUCCESS, 9, "escaped", "confirm_escaped", "调查员已脱身"),
     (RollOutcome.FAILURE, 1, "caught", "confirm_caught", "调查员被追上"),
@@ -136,7 +151,7 @@ def test_escape_boundaries_wait_for_keeper_without_damage_or_teleport(
     sid = _prepare(client)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    started = service.start_chase_context(sid, _request(client, sid, starting_lead=lead))
+    started = service.start_chase_context(sid, _request(client, sid, starting_lead=lead, quarry_movement_rate=8))
     assert started.chase_context.stage_history[0].public_goal == "摆脱追兵"
     _fixed_rolls(monkeypatch, iter([_roll(30 if outcome == RollOutcome.SUCCESS else 90, outcome)]))
     result = _act(client, sid)

@@ -6,6 +6,8 @@ from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import RollOutcome
 
 
+STANDARD_MOVEMENT_RATE = 8
+
 COC7_CHASE_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1.pdf：第七章追逐（PDF p115-125）；"
     "附录追逐规则摘要（PDF p364）"
@@ -193,7 +195,7 @@ def compute_movement_rate(
     size: int,
     age: int,
 ) -> int:
-    """Return a compact CoC-style movement rating without external rule text."""
+    """Base investigator MOV before chase adjustments (chapter 3, sheet AF10)."""
     for label, value in {
         "strength": strength,
         "dexterity": dexterity,
@@ -204,12 +206,11 @@ def compute_movement_rate(
     if not 15 <= age <= 99:
         raise ValueError("age must be between 15 and 99")
 
+    base_rate = STANDARD_MOVEMENT_RATE
     if strength > size and dexterity > size:
-        base_rate = 8
+        base_rate += 1
     elif strength < size and dexterity < size:
-        base_rate = 6
-    else:
-        base_rate = 7
+        base_rate -= 1
 
     age_penalty = 0 if age < 40 else min(5, 1 + (age - 40) // 10)
     return max(1, base_rate - age_penalty)

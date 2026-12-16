@@ -159,7 +159,7 @@ def _prepare_active_chase(
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id=NPC_ID,
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             quarry_dexterity=50,
             pursuer_actor_ids=["investigator-1", "investigator-2"],
             starting_lead=starting_lead,
@@ -631,7 +631,7 @@ def test_investigator_quarry_never_exposes_chase_firearm_path(
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id="investigator-2",
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             quarry_dexterity=50,
             pursuer_actor_ids=["investigator-1"],
             starting_lead=2,

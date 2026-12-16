@@ -105,7 +105,7 @@ def _start_chase(client: TestClient, session_id: str, version: int):
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id="npc.runner",
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             pursuer_actor_ids=["investigator-1", "investigator-2"],
             starting_lead=5,
             escape_threshold=8,
@@ -127,7 +127,7 @@ def test_keeper_starts_public_safe_chase_with_derived_movement_rates(
     assert response.chase_context.quarry_name == "携箱逃客"
     assert response.chase_context.current_gap == 5
     assert response.chase_context.status == ChaseStatus.ACTIVE
-    assert [entry.movement_rate for entry in response.chase_context.pursuers] == [8, 7]
+    assert [entry.movement_rate for entry in response.chase_context.pursuers] == [9, 8]
     keeper_view = client.get(
         f"/sessions/{session_id}/state",
         params={"viewer_role": "keeper"},

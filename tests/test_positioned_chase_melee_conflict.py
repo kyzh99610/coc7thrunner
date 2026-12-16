@@ -147,7 +147,7 @@ def _reach_quarry_with_one_action(client: TestClient) -> tuple[str, int]:
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id=NPC_ID,
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             quarry_dexterity=50,
             pursuer_actor_ids=["investigator-1", "investigator-2"],
             starting_lead=2,
@@ -432,7 +432,7 @@ def test_investigator_quarry_never_exposes_npc_melee_path(
         StartChaseRequest(
             operator_id=KEEPER_ID,
             quarry_id="investigator-2",
-            quarry_movement_rate=7,
+            quarry_movement_rate=8,
             quarry_dexterity=50,
             pursuer_actor_ids=["investigator-1"],
             starting_lead=1,

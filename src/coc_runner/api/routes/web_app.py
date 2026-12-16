@@ -482,6 +482,7 @@ from coc_runner.domain.chase import (
     COC7_CHASE_RANGED_SHEET_REFERENCE,
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
+    STANDARD_MOVEMENT_RATE,
     ChaseActionType,
     ChaseDifficulty,
     ChaseDirection,
@@ -19959,10 +19960,12 @@ def _render_keeper_chase_controls(
                      or snapshot.get("current_scene") or {}).get("scene_id") or "")
             == str((snapshot.get("current_scene") or {}).get("scene_id") or "")
         ):
+            rate = (participant.get("character") or {}).get("movement_rate")
+            hint = f" · 卡面 MOV {rate}" if isinstance(rate, int) else ""
             candidate_options.append(
                 (
                     str(participant["actor_id"]),
-                    f"调查员：{participant.get('display_name') or participant['actor_id']}",
+                    f"调查员：{participant.get('display_name') or participant['actor_id']}{hint}",
                 )
             )
     option_html = "".join(
@@ -20006,7 +20009,8 @@ def _render_keeper_chase_controls(
           <p class="helper">脱身模式中，上方选择的是追兵，只能使用同场景、身份已公开且仍能行动的 NPC；系统不会公开隐藏身份。</p>
           <input type="hidden" name="participant_selection" value="explicit" />
           <fieldset><legend>参与调查员（只勾选已决定参与的人）</legend>{investigator_choices}</fieldset>
-          <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
+          <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="{STANDARD_MOVEMENT_RATE}" required /></label>
+          <p class="helper">默认是普通人的移动力。切换目标不会改写此值，请按人物卡或现场裁定填写。追逐开始后沿用开局记录。</p>
           <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
           <label>逃脱边界<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
           <label>安全轮数上限<input name="max_rounds" type="number" min="1" max="20" value="6" required /></label>
