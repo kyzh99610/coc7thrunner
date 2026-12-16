@@ -908,6 +908,7 @@ from coc_runner.domain.scenario_pressure import (
     CLOCK_ELAPSED_KEY, CLOCK_START_KEY, OUTCOME_OVERRIDE_KEY, PRESSURE_OUTCOME_KEYS,
     scenario_pressure,
 )
+from coc_runner.domain.simultaneous_narration import SimultaneousNarration, plan_simultaneous_narration
 from coc_runner.domain.narration_npc_outcome import (
     NARRATION_NPC_OUTCOME_KEY, is_initial_local_npc_introduction, is_keeper_npc_outcome,
     is_remote_npc_reminder,
@@ -21615,15 +21616,9 @@ class SessionService:
         with self._ordinary_check_lock:
             return self.record_keeper_narration(session_id, request, _no_roll_request=request)
 
-    def record_keeper_narration(
-        self,
-        session_id: str,
-        request: KeeperNarrationRequest,
-        *,
-        _no_roll_request: NoRollActionRequest | None = None,
-    ) -> PlayerActionResponse:
-        error_language = self._resolve_language(request.language_preference)
-        session = self._load_session(session_id, language=error_language)
+    def _prepare_keeper_narration(
+        self, session: SessionState, request: KeeperNarrationRequest,
+    ) -> ManualActionRequest:
         effective_language = self._resolve_language(
             request.language_preference,
             session.language_preference,
@@ -21757,23 +21752,37 @@ class SessionService:
             npc_effects.append(narration_npc_effect(session, request.npc_outcome, request.visibility_scope, visible_to))
             structured_action[NARRATION_NPC_OUTCOME_KEY] = True
 
+        return ManualActionRequest(
+            operator_id=request.operator_id,
+            expected_state_version=request.expected_state_version,
+            actor_id=session.keeper_id,
+            actor_type=ActorType.KEEPER,
+            action_text=request.narration_text,
+            structured_action=structured_action,
+            effects=ActionEffects(npc_state_effects=npc_effects) if npc_effects else None,
+            visibility_scope=request.visibility_scope,
+            visible_to=visible_to,
+            language_preference=effective_language,
+        )
+
+    def record_keeper_narration(
+        self,
+        session_id: str,
+        request: KeeperNarrationRequest,
+        *,
+        _no_roll_request: NoRollActionRequest | None = None,
+    ) -> PlayerActionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        manual = self._prepare_keeper_narration(session, request)
+        effective_language = self._resolve_language(manual.language_preference)
+        source_player_action_ids = request.source_player_action_ids
         response = self.submit_manual_action(
             session_id,
-            ManualActionRequest(
-                operator_id=request.operator_id,
-                expected_state_version=request.expected_state_version,
-                actor_id=session.keeper_id,
-                actor_type=ActorType.KEEPER,
-                action_text=request.narration_text,
-                structured_action=structured_action,
-                effects=ActionEffects(npc_state_effects=npc_effects) if npc_effects else None,
-                visibility_scope=request.visibility_scope,
-                visible_to=visible_to,
-                language_preference=effective_language,
-            ),
+            manual,
             _validated_player_resolution=True,
             _validated_beat_outcome=request.confirmed_beat_id is not None,
-            _validated_npc_outcome=bool(npc_effects),
+            _validated_npc_outcome=request.npc_outcome is not None,
             _no_roll_request=_no_roll_request,
             _track_settlement=request.track_settlement,
         )
@@ -21791,7 +21800,7 @@ class SessionService:
         if request.confirmed_beat_id is not None:
             beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
             response.message += f" 已确认剧情结果：{beat.title}。"
-        if npc_effects:
+        if request.npc_outcome is not None:
             response.message += " NPC 状态已与本次叙事同步保存。"
         if request.track_settlement:
             response.message += f" 同步登记了 {len(request.track_settlement.changes)} 项剧本计量。"
@@ -21800,6 +21809,44 @@ class SessionService:
         elif isinstance(_no_roll_request, KeeperCombatNoRollActionRequest):
             response.message += " 无需掷骰，本次完整战斗行动已使用；仍由 Keeper 明确推进顺序。"
         return response
+
+    def simultaneous_narration(
+        self, session_id: str, request: SimultaneousNarration, *, publish_confirmed: bool = False,
+    ) -> None:
+        original, language, _ = self._load_keeper_live_control_context(session_id, request)
+        version = self._resolve_mutation_expected_version(original, request.expected_state_version, language=language)
+        pending = inspect_player_turn(original)
+        require_source_checks_finished(original, pending.source_action_ids)
+        blockers = set(collect_scenario_resolution_runtime_blockers(original)) - {"unresolved_player_turn"}
+        if blockers:
+            raise ConflictError("本轮还有未结束的流程，请先在 Keeper 工作区处理，再同时揭晓。")
+        rows = plan_simultaneous_narration(original, pending.source_actions, request)
+        # Neither group's choice may satisfy a prerequisite of the other in the same instant.
+        prepared = [self._prepare_keeper_narration(original, row) for row in rows]
+        session = original.model_copy(deep=True)
+        now = datetime.now(timezone.utc)
+        for manual in prepared:
+            action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
+                visibility_scope=manual.visibility_scope, visible_to=manual.visible_to,
+                text=manual.action_text, structured_action=manual.structured_action,
+                effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None, language_preference=language, created_at=now,
+            )
+            self._apply_authoritative_action(
+                session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+                language=language, current_time=now,
+                forbid_effects_reason="这项结果会触发额外的状态变化，请返回单组裁定，逐项核对后再发送。",
+            )
+        selected = {row.confirmed_beat_id for row in rows if row.confirmed_beat_id}
+        completed = set(session.progress_state.completed_beats) - set(original.progress_state.completed_beats)
+        if completed != selected:
+            raise ConflictError("各组结果会改变其他剧情节点，请分开裁定。")
+        if publish_confirmed is True:
+            session.updated_at = now
+            session.state_version += 1
+            self._save_session(session, expected_version=version, reason="simultaneous_narration", language=language)
 
     def _validate_keeper_beat_outcome(
         self,
@@ -23999,8 +24046,11 @@ class SessionService:
                 event_type=EventType.MANUAL_ACTION,
                 language=effective_language,
                 current_time=current_time,
-                outcome_only=_validated_beat_outcome and bool(
+                forbid_effects_reason=(
+                    "另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。"
+                    if _validated_beat_outcome and
                     {"active_combat", "active_chase"} & set(collect_scenario_resolution_runtime_blockers(session))
+                    else None
                 ),
             )
             if turn_baseline is not None:
@@ -33235,7 +33285,7 @@ class SessionService:
         language: LanguagePreference,
         current_time: datetime,
         scene_reveal_audience: SceneEventAudience | None = None,
-        outcome_only: bool = False,
+        forbid_effects_reason: str | None = None,
     ) -> SessionEvent:
         require_chase_task_roll_before_closure(session, authoritative_action)
         require_source_checks_finished(session, action_resolved_player_action_ids(authoritative_action))
@@ -33281,8 +33331,8 @@ class SessionService:
             session=session,
             authoritative_action=authoritative_action,
         )
-        if outcome_only and authoritative_action.effects != ActionEffects():
-            raise ConflictError("另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。")
+        if forbid_effects_reason and authoritative_action.effects != ActionEffects():
+            raise ConflictError(forbid_effects_reason)
 
         applied_effects: list[AppliedEffectRecord] = []
         for effect in authoritative_action.effects.scene_transitions:
@@ -33378,8 +33428,8 @@ class SessionService:
             language=language,
             scene_reveal_audience=scene_reveal_audience,
         )
-        if outcome_only and applied_effects:
-            raise ConflictError("另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。")
+        if forbid_effects_reason and applied_effects:
+            raise ConflictError(forbid_effects_reason)
         self.canonical_state_service.apply_authoritative_action(
             session=session,
             authoritative_action=authoritative_action,

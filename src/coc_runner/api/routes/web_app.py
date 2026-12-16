@@ -716,6 +716,8 @@ from coc_runner.domain.scenario_resolution import (
     assess_scenario_conclusion,
 )
 from coc_runner.api.web_keeper_beat_outcomes import render_keeper_beat_outcome_fields
+from coc_runner.api.web_simultaneous_narration import read_split_review, render_split_review, split_link
+from coc_runner.domain.simultaneous_narration import narration_groups
 from coc_runner.api.web_keeper_npc_outcome import render_keeper_npc_outcome_fields
 from coc_runner.domain.models import KeeperNarrationNpcOutcome
 from coc_runner.api.web_keeper_scenario_pressure import render_keeper_scenario_pressure
@@ -766,6 +768,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；刷新当前页面不会重复执行，也没有调用 AI。",
+    "split-results-recorded": "各组已同时收到各自的结果。本轮声明已裁定，可以继续行动。",
     "keeper-npc-state-recorded": "NPC 状态已保存；刷新不会重复提交，请以下方当前状态为准。",
     "keeper-campaign-npc-recalled": "前案人物已由 Keeper 带回；原伤势与装备保持不变，仍需另行安排出场。",
     "keeper-npc-health-recorded": "NPC 生命值裁定已保存；刷新不会重复应用，其他人物、弹药与知情范围未改变。",
@@ -20890,6 +20893,7 @@ def _render_keeper_first_turn_human_surface(
     session_id: str,
     snapshot: dict[str, Any],
     keeper_view: dict[str, Any],
+    split_navigation: str = "",
 ) -> str:
     participants = [
         participant
@@ -21277,6 +21281,7 @@ def _render_keeper_first_turn_human_surface(
             <span>正式结果始终由 Keeper 决定</span>
           </article>
         </div>
+        {split_navigation}
         <div class="keeper-first-turn-grid">
           {f'<p class="helper"><a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper/prompts?source=collaboration">审阅玩家交流（{collaboration_count}）</a>线索分享、NPC 转述和笔记摘要在同一待办入口处理；不会自动批准或调用 AI。</p>' if collaboration_count else ''}
           {demo_turn_control}
@@ -22186,6 +22191,7 @@ def _render_rollback_invalidation_history(records: list[dict[str, Any]]) -> str:
 def _render_keeper_workspace_page(
     *,
     session_id: str,
+    split_navigation: str = "",
     follow_up_form_values: Mapping[str, str] | None = None,
     objective_form_values: Mapping[str, str] | None = None,
     environmental_damage_values: Mapping[str, str] | None = None,
@@ -22448,6 +22454,7 @@ def _render_keeper_workspace_page(
             session_id=session_id,
             snapshot=snapshot,
             keeper_view=keeper_view,
+            split_navigation=split_navigation,
         )
         + _render_keeper_campaign_reference(snapshot, expanded=campaign_reference_feedback)
         + (
@@ -28464,6 +28471,7 @@ def _render_app_keeper_from_service(
         )
     response = _render_keeper_workspace_page(
         session_id=session_id,
+        split_navigation=split_link(session),
         follow_up_form_values=follow_up_form_values,
         objective_form_values=objective_form_values,
         environmental_damage_values=environmental_damage_values,
@@ -31967,6 +31975,7 @@ async def web_app_keeper_assistant(
     )
     return _render_keeper_workspace_page(
         session_id=session_id,
+        split_navigation=split_link(session),
         snapshot=session.model_dump(mode="json"),
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32041,6 +32050,7 @@ async def web_app_keeper_narrative_assistant(
     )
     return _render_keeper_workspace_page(
         session_id=session_id,
+        split_navigation=split_link(session),
         snapshot=snapshot,
         keeper_view=keeper_view.model_dump(mode="json"),
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32153,6 +32163,7 @@ def web_app_keeper_prompt_assistant(
     )
     return _render_keeper_workspace_page(
         session_id=session_id,
+        split_navigation=split_link(session),
         snapshot=snapshot,
         keeper_view=keeper_view_snapshot,
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -32234,6 +32245,7 @@ def web_app_keeper_draft_assistant(
     )
     return _render_keeper_workspace_page(
         session_id=session_id,
+        split_navigation=split_link(session),
         snapshot=snapshot,
         keeper_view=keeper_view_snapshot,
         checkpoints=[checkpoint.model_dump(mode="json") for checkpoint in checkpoints],
@@ -36628,6 +36640,76 @@ async def web_app_chase_no_roll_action(
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, detail=extract_error_detail(exc), status_code=_exception_status_code(exc))
+
+
+@router.get("/sessions/{session_id}/keeper/simultaneous-narration", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/keeper/simultaneous-narration", response_class=HTMLResponse)
+async def web_app_simultaneous_narration(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    url = f"/app/sessions/{session_id}/keeper"
+    title = "分队同时揭晓"
+    heading = _page_head(
+        eyebrow="Keeper · 分队裁定", title=title,
+        summary="每人一条亲自提交的声明。分开写，同一刻揭晓。不会转发原声明，也不会自动推进时间或移动调查员。",
+        actions=[("返回单组裁定", f"{url}#keeper-manual-narration", "ghost"),
+                 ("重新核对现场", f"{url}/simultaneous-narration", "ghost")],
+    )
+    snapshot = None
+    status_code = 200
+    detail = ""
+    form: dict[str, str] = {}
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        snapshot = session.model_dump(mode="json")
+        turn = inspect_player_turn(session)
+        groups = narration_groups(session, turn.source_actions)
+        receipts = {}
+        for receipt in turn.rule_check_receipts:
+            info = receipt.structured_action
+            total, outcome = _effective_rule_check_display(info)
+            receipts[str(info.get("source_player_action_id"))] = (
+                f"{info.get('check_label') or '检定'} {total}/{info.get('target_value') or '—'} · "
+                f"{_roll_outcome_label(outcome)}"
+            )
+        preview = None
+        if request.method == "POST":
+            try:
+                form = await _read_form_payload(request, reject_duplicates=True)
+                draft = read_split_review(session, groups, form)
+                if form["intent"] != "edit":
+                    publish = form["intent"] == "publish"
+                    _guard_fog_harbor_demo_write(
+                        request=request, session=session, expected_state_version=draft.expected_state_version,
+                    )
+                    service.simultaneous_narration(session_id, draft, publish_confirmed=publish)
+                    if publish:
+                        return _demo_loop_redirect(url, result="split-results-recorded")
+                    preview = draft
+            except ValueError as exc:
+                status_code = 400
+                message = ("每组请填写 1 至 2000 字的结果。" if isinstance(exc, ValidationError) else
+                           "表单重复或格式不正确，请重新核对。" if str(exc) == "duplicate_form_field" else
+                           extract_error_detail(exc))
+                detail = _detail_block(message, heading="尚未发送")
+        content = render_split_review(
+            session, groups, form, preview, blockers=_SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS, receipts=receipts,
+        )
+    except (ConflictError, LookupError, PermissionError, StoredSessionUnreadable) as exc:
+        status_code = _exception_status_code(exc)
+        content = _detail_block(extract_error_detail(exc), heading="未发送任何结果")
+        if isinstance(exc, ConflictError):
+            # Never silently move stale text onto new recipients or a newer save.
+            for i in range(4):
+                if text := form.get(f"text_{i}"):
+                    content += (f'<label>第 {i + 1} 组旧稿（仅供复制）'
+                                f'<textarea readonly>{escape(text[:2000])}</textarea></label>')
+    response = render_web_app_shell(
+        title=title, sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
+        body_html=heading + detail + content, status_code=status_code,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @router.post(
