@@ -550,7 +550,7 @@ from coc_runner.api.web_timed_plot import (
 )
 from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_investigation import (
-    npc_investigation_attention, render_keeper_npc_investigations, render_npc_investigation_notice,
+    npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
 )
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
@@ -14486,7 +14486,7 @@ def _render_keeper_world_time_controls(
           {render_next_timed_plot_advance(session_id, snapshot, operator_id=operator_id)}
         """
         form_html = (
-            anchor_html + render_clock_checkpoint_hint(snapshot) + manual_advance
+            anchor_html + render_clock_checkpoint_hint(snapshot) + render_investigation_clock_hint(snapshot) + manual_advance
             + render_keeper_clock_plan(session_id, snapshot, operator_id=operator_id)
         )
     return f"""

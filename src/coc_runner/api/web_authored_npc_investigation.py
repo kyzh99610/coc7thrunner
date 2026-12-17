@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from html import escape
 from urllib.parse import quote
 
-from coc_runner.api.web_npc_investigation import BRANCH_LABELS, render_npc_investigation_plan
+from coc_runner.api.web_npc_investigation import BRANCH_LABELS, render_npc_investigation_plan, render_reply_delay
 from coc_runner.domain.models import ScenarioScaffold
 
 
@@ -30,6 +30,12 @@ def render_npc_investigation_fields(
     clues = {str(key): f"线索 {key} · {values.get(f'clue_{key}_title') or '待填写'}" for key in clue_keys}
     previous = {str(key): f"查访 {key} · {values.get(f'search_{key}_title') or '待填写'}"
                 for key in search_keys if key != number}
+    window = "".join(
+        f'<label>{label}出发（本案第几日）<input type="number" name="{prefix}{bound}_day" min="1" max="9999" '
+        f'value="{value(bound + "_day")}" /></label>'
+        f'<label>{label}出发时刻<input type="time" name="{prefix}{bound}_time" value="{value(bound + "_time")}" /></label>'
+        for bound, label in (("earliest", "最早"), ("latest", "最晚"))
+    )
     return (
         f'<label>方案标题<input name="{prefix}title" maxlength="120" value="{value("title")}" /></label>'
         + select("npc", "执行 NPC", {"": "请选择人物", **people})
@@ -49,6 +55,11 @@ def render_npc_investigation_fields(
         + select("difficulty", "难度", {"regular": "常规", "hard": "困难", "extreme": "极难"}, default="regular")
         + select("dice_modifier", "净奖惩骰", {"0": "无", "1": "奖励 1", "2": "奖励 2", "-1": "惩罚 1", "-2": "惩罚 2"}, default="0")
         + f'<label>调查耗时（游戏分钟）<input type="number" name="{prefix}duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" /></label>'
+        + f'<fieldset><legend>出发与回信（可选）</legend>{window}'
+        '<p class="helper">开场当天算第 1 日。可只设一端，日数和时刻成对填写。'
+        '最晚时刻仍能出发，已出发的查访可以继续。</p>'
+        + render_reply_delay(prefix + "reply_delay_minutes", values.get(prefix + "reply_delay_minutes", ""))
+        + '</fieldset>'
     )
 
 

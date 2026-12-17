@@ -95,6 +95,8 @@ LABELS = {
     "core_clue_flag": "线索类型",
     "npc": "涉及的 NPC", "expected_origin_scene": "届时应在的出发地", "target_scene": "目的地",
     "game_day": "本案第几日", "hour": "小时", "minute": "分钟", "keeper_note": "仅 Keeper：日程原因",
+    "earliest_start": "最早出发", "latest_start": "最晚出发", "day": "本案日数", "time": "时刻",
+    "reply_delay_minutes": "回信等待分钟数",
     "maximum": "上限", "initial": "每人初始值",
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
@@ -295,7 +297,16 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
                 row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None
                 row["after_result"] = row["after_result"] or None
+                for bound, label in (("earliest", "最早"), ("latest", "最晚")):
+                    day, time = row.pop(f"{bound}_day"), row.pop(f"{bound}_time")
+                    if day or time:
+                        if not day.isdecimal() or len(day) > 4 or not time:
+                            raise ValueError(f"查访方案 {number} 的{label}出发时间请同时填写本案日数和时刻。")
+                        row[f"{bound}_start"] = {"day": int(day), "time": time}
+                if row["reply_delay_minutes"] and not row["reply_delay_minutes"].isdecimal():
+                    raise ValueError(f"查访方案 {number} 的回信等待时间请填写非负整数分钟。")
                 try:
+                    row["reply_delay_minutes"] = int(row["reply_delay_minutes"] or 0)
                     for field in ("npc", "scene", "skill_value", "duration_minutes"):
                         row[field] = int(row[field])
                     row["clue"] = int(row["clue"]) if row["clue"] else None
@@ -399,6 +410,14 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
         for row in getattr(draft, attribute):
             for field in ROW_FIELDS[kind]:
                 if field in NPC_COMBAT_FIELDS:
+                    continue
+                if kind == "search" and field.startswith(("earliest_", "latest_")):
+                    bound, part = field.split("_")
+                    point = getattr(row, f"{bound}_start")
+                    if point:
+                        values[f"search_{row.key}_{field}"] = str(getattr(point, part))
+                    continue
+                if kind == "search" and field == "reply_delay_minutes" and not row.reply_delay_minutes:
                     continue
                 if kind == "timed" and (field in TIMED_BRANCH_FIELDS or field in TIMED_SHARED_FIELDS):
                     branch = row.shared_branch if field in TIMED_SHARED_FIELDS else row.track_branch
@@ -984,6 +1003,8 @@ def error_copy(exc: Exception) -> str:
             }.get(kind, error["msg"].removeprefix("Value error, "))
             if error["loc"] == ("suggested_opening_time",):
                 message = "请填写 24 小时时刻，如 20:30，或留空。"
+            if error["loc"][:1] == ("npc_investigation_plans",) and error["loc"][-1] == "time":
+                message = "请填写 24 小时时刻，如 20:30。跨午夜时请同时调整本案日数。"
             if error["loc"] == ("suggested_opening_date",):
                 message = "请填写实际存在的公历日期，如 1983-08-26，或留空。"
             message = {

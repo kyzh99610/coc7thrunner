@@ -12,13 +12,39 @@ from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.dice import D100Roll, InvestigationRule, evaluate_d100_roll
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, NpcConversationStatus
+from coc_runner.domain.world_time import MINUTES_PER_DAY, format_world_time
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import SessionState
 
 
 MAX_NPC_INVESTIGATIONS = 128
+MAX_REPLY_DELAY = 7 * MINUTES_PER_DAY
 InvestigationBranch = Literal["met", "missed", "either"]
+
+
+class InvestigationStart(BaseModel):
+    """A minute on the case calendar, not a UTC timestamp or the campaign day number."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    day: int = Field(ge=1, le=9999, strict=True)
+    time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    @property
+    def case_minute(self) -> int:
+        hour, minute = map(int, self.time.split(":"))
+        return (self.day - 1) * MINUTES_PER_DAY + hour * 60 + minute
+
+    def elapsed_at(self, clock: WorldTimeState) -> int:
+        opening = (clock.minute_of_day - clock.elapsed_minutes_total) % MINUTES_PER_DAY
+        return self.case_minute - opening
+
+    def label(self, clock: WorldTimeState | None) -> str:
+        if not clock or not clock.clock_configured:
+            return f"本案第 {self.day} 日 {self.time}"
+        offset = self.elapsed_at(clock) - clock.elapsed_minutes_total
+        days, minute = divmod(clock.minute_of_day + offset, MINUTES_PER_DAY)
+        return format_world_time(game_day=clock.game_day + days, minute_of_day=minute)
 
 
 class NpcInvestigationSpec(BaseModel):
@@ -31,6 +57,7 @@ class NpcInvestigationSpec(BaseModel):
     difficulty: CheckDifficulty
     dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
+    reply_delay_minutes: int = Field(default=0, ge=0, le=MAX_REPLY_DELAY, strict=True, exclude_if=lambda v: not v)
     clue_id: str | None = Field(default=None, min_length=1, max_length=160)
 
 
@@ -43,12 +70,28 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     previous_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
+    earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
+    latest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def paired_condition(self) -> Self:
         if (self.previous_plan_id is None) != (self.after_result is None):
             raise ValueError("请同时选择上一项查访和衔接条件；独立查访则两项都留空。")
+        if self.earliest_start and self.latest_start and self.earliest_start.case_minute > self.latest_start.case_minute:
+            raise ValueError("查访最晚出发时间不能早于最早出发时间。")
         return self
+
+    def start_blocker(self, clock: WorldTimeState | None, *, at_elapsed: int | None = None) -> str | None:
+        if not self.earliest_start and not self.latest_start:
+            return None
+        if not clock or not clock.clock_configured:
+            return "请先确认本案的游戏时钟"
+        elapsed = clock.elapsed_minutes_total if at_elapsed is None else at_elapsed
+        if self.earliest_start and elapsed < self.earliest_start.elapsed_at(clock):
+            return f"尚未开放，最早 {self.earliest_start.label(clock)} 出发"
+        if self.latest_start and elapsed > self.latest_start.elapsed_at(clock):
+            return f"已错过出发时段（最晚 {self.latest_start.label(clock)}），请改走其他调查路径"
+        return None
 
 
 def validate_promise_assignment(
@@ -89,12 +132,15 @@ def check_independent_investigation(
 ) -> None:
     """An improvised task must not silently replace a reserved clue search."""
     for plan in plans:
-        if not (plan.requires_witnessed_promise or plan.previous_plan_id):
+        if not (plan.requires_witnessed_promise or plan.previous_plan_id
+                or plan.earliest_start or plan.latest_start or plan.reply_delay_minutes):
             continue
         if plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
             continue
         if ((plan.clue_id is not None and spec.clue_id == plan.clue_id)
                 or "".join(spec.assignment.split()) == "".join(plan.assignment.split())):
+            if plan.earliest_start or plan.latest_start or plan.reply_delay_minutes:
+                raise ValueError("这项查访或指定线索已有出发或回信时间约定，请按原方案登记。")
             if plan.previous_plan_id:
                 raise ValueError("这项查访或指定线索有前置查访条件，请按原方案登记。")
             raise ValueError("该人物在此地的这项查访或指定线索已有当面约定要求，请按原方案登记。")
@@ -112,6 +158,7 @@ def validate_npc_investigation_plans(
         if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
             raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
         seen = {plan.plan_id}
+        chain = []
         previous = plan.previous_plan_id
         while previous:
             if previous in seen:
@@ -120,7 +167,16 @@ def validate_npc_investigation_plans(
             if not parent or parent.npc_id != plan.npc_id:
                 raise ValueError("上一项查访须是同一位 NPC 在本剧本中的方案。")
             seen.add(previous)
+            chain.append(parent)
             previous = parent.previous_plan_id
+        if plan.latest_start and chain:
+            earliest = 0
+            for parent in reversed(chain):
+                if parent.earliest_start:
+                    earliest = max(earliest, parent.earliest_start.case_minute)
+                earliest += parent.duration_minutes + parent.reply_delay_minutes
+            if earliest > plan.latest_start.case_minute:
+                raise ValueError(f"「{plan.title}」最晚出发时间早于前置查访最早可能取得结果的时间。")
 
 
 class NpcInvestigation(NpcInvestigationSpec):
@@ -136,6 +192,7 @@ class NpcInvestigation(NpcInvestigationSpec):
     roll: D100Roll | None = None
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+    report_elapsed: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
     source_plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$", exclude_if=lambda value: value is None)
     withheld_event_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
 
@@ -146,6 +203,10 @@ class NpcInvestigation(NpcInvestigationSpec):
                 or (self.report_event_id is not None) != (self.status == "reported")
                 or (self.withheld_event_id is not None) != (self.status == "withheld")):
             raise ValueError("NPC 调查的状态与回执不一致。")
+        if (self.report_elapsed is not None) != (self.status == "reported" and self.reply_delay_minutes > 0):
+            raise ValueError("延时查访的回报时间与状态不符。")
+        if self.report_elapsed is not None and self.report_elapsed < self.reply_elapsed:
+            raise ValueError("不能在收到回信前回报查访结果。")
         if self.roll and (self.roll.target != self.skill_value
                           or self.roll.bonus_dice != max(0, self.dice_modifier)
                           or self.roll.penalty_dice != max(0, -self.dice_modifier)
@@ -158,10 +219,41 @@ class NpcInvestigation(NpcInvestigationSpec):
     def succeeded(self) -> bool:
         return self.roll is not None and meets_difficulty(self.roll.outcome, self.difficulty)
 
+    @property
+    def reply_elapsed(self) -> int:
+        return self.start_elapsed + self.duration_minutes + self.reply_delay_minutes
+
+    def reply_label(self) -> str:
+        days, minute = divmod(self.due_minute + self.reply_delay_minutes, MINUTES_PER_DAY)
+        return format_world_time(game_day=self.due_day + days, minute_of_day=minute)
+
+    def awaiting_reply(self, clock: WorldTimeState | None) -> bool:
+        return self.reply_delay_minutes > 0 and (
+            not clock or not clock.clock_configured or clock.elapsed_minutes_total < self.reply_elapsed
+        )
+
+    def validate_timing(self, plan: NpcInvestigationPlan | None, clock: WorldTimeState | None) -> None:
+        if not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
+            return
+        if not clock or not clock.clock_configured or self.start_elapsed > clock.elapsed_minutes_total:
+            raise ValueError("查访出发时间与本场时钟不符。")
+        start = clock.minute_of_day - clock.elapsed_minutes_total + self.start_elapsed
+        offset, minute = divmod(start + self.duration_minutes, MINUTES_PER_DAY)
+        if (self.due_day, self.due_minute) != (clock.game_day + offset, minute):
+            raise ValueError("查访到点时间与本场时钟不符。")
+        if self.roll and self.start_elapsed + self.duration_minutes > clock.elapsed_minutes_total:
+            raise ValueError("不能提前结算查访。")
+        if self.report_elapsed is not None and self.report_elapsed > clock.elapsed_minutes_total:
+            raise ValueError("查访回报时间超出本场时钟。")
+        if self.status == "withheld" and self.awaiting_reply(clock):
+            raise ValueError("收到回信后才能选择仅留私档。")
+        if plan and plan.start_blocker(clock, at_elapsed=self.start_elapsed):
+            raise ValueError("查访出发时间不在原方案指定时段。")
+
 
 def investigation_branch_blocker(
     plan: NpcInvestigationPlan, tasks: Mapping[str, NpcInvestigation],
-    *, plans: Mapping[str, NpcInvestigationPlan] | None = None,
+    *, plans: Mapping[str, NpcInvestigationPlan] | None = None, clock: WorldTimeState | None = None,
 ) -> str | None:
     if not plan.previous_plan_id:
         return None
@@ -170,10 +262,17 @@ def investigation_branch_blocker(
         # For a longer route, distinguish waiting from a path already ruled out upstream.
         if plans:
             step = plans[plan.previous_plan_id]
-            while step.previous_plan_id:
+            for _ in range(len(plans)):
+                if (clock and clock.clock_configured and step.latest_start
+                        and step.latest_start.elapsed_at(clock) < clock.elapsed_minutes_total):
+                    return "更早的查访已错过出发时段，本路线不适用"
+                if not step.previous_plan_id:
+                    break
                 if step.previous_plan_id in tasks:
                     parent = tasks[step.previous_plan_id]
-                    if parent.status == "cancelled" or (parent.roll and investigation_branch_blocker(step, tasks)):
+                    if parent.roll and parent.awaiting_reply(clock):
+                        return "等待更早的查访收到回信"
+                    if parent.status == "cancelled" or (parent.roll and investigation_branch_blocker(step, tasks, clock=clock)):
                         return "更早的查访已取消或未满足分支条件，本路线不适用"
                     break
                 step = plans[step.previous_plan_id]
@@ -182,6 +281,8 @@ def investigation_branch_blocker(
         return "上一项已取消，不算检定失败"
     if previous.roll is None:
         return "等待上一项结算检定"
+    if previous.awaiting_reply(clock):
+        return f"等待上一项回信，预计 {previous.reply_label()}"
     if plan.after_result == "met" and not previous.succeeded:
         return "上一项未达标，本分支不适用"
     if plan.after_result == "missed" and previous.succeeded:
@@ -193,19 +294,19 @@ def validate_investigation_sequence(session: SessionState) -> None:
     """A restored branch needs the actual private roll, not a later report or a matching title."""
     plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
-    if not parents:
-        return
-    events = {event.event_id: event for event in session.timeline}
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    events = {event.event_id: event for event in session.timeline} if parents else {}
     earlier: dict[str, NpcInvestigation] = {}
     for task in session.npc_investigations:
-        if not task.source_plan_id:
+        plan = plans.get(task.source_plan_id or "")
+        task.validate_timing(plan, clock)
+        if not plan:
             continue
-        plan = plans[task.source_plan_id]
-        if blocker := investigation_branch_blocker(plan, earlier):
+        if blocker := investigation_branch_blocker(plan, earlier, clock=clock):
             raise ValueError(f"前置查访不符：{blocker}。")
         if plan.previous_plan_id:
             parent = earlier[plan.previous_plan_id]
-            if task.start_elapsed < parent.start_elapsed + parent.duration_minutes:
+            if task.start_elapsed < parent.reply_elapsed:
                 raise ValueError("后续查访不能早于前置查访到点。")
         if plan.plan_id in parents and task.roll:
             event = events.get(task.resolution_event_id or "")

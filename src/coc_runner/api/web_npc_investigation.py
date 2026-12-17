@@ -11,10 +11,10 @@ from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    MAX_NPC_INVESTIGATIONS, MAX_REPLY_DELAY, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
     investigation_branch_blocker, investigation_promise_blocker, npc_investigation_is_due,
 )
-from coc_runner.domain.world_time import format_world_time
+from coc_runner.domain.world_time import MINUTES_PER_DAY, format_elapsed_minutes, format_world_time
 
 
 BRANCH_LABELS = {"met": "达到难度后", "missed": "未达到难度后", "either": "检定结算后，不限成败"}
@@ -29,7 +29,7 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("npc_investigations"):
         return 0
     clock = _clock(snapshot)
-    return sum(task.status == "rolled" or npc_investigation_is_due(clock, task)
+    return sum((task.status == "rolled" and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
                for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
 
 
@@ -38,6 +38,47 @@ def render_npc_investigation_notice(count: int) -> str:
         return ""
     return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对结算或回报。 '
             '<a href="#keeper-npc-investigation">核对分头调查</a></p></aside>')
+
+
+def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
+    """Surface the nearest decision before the Keeper advances the shared clock."""
+    clock = _clock(snapshot)
+    if not clock or not clock.clock_configured or snapshot.get("status") not in {"active", "paused"}:
+        return ""
+    plans = [NpcInvestigationPlan.model_validate(row)
+             for row in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []]
+    tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
+    registered = {task.source_plan_id: task for task in tasks if task.source_plan_id}
+    names = {p.plan_id: p.title for p in plans}
+    now = clock.elapsed_minutes_total
+    points: list[tuple[int, str, str, str]] = []
+    for plan in plans:
+        if plan.plan_id in registered or investigation_branch_blocker(plan, registered, clock=clock):
+            continue
+        target = f"npc-plan-{plan.plan_id}"
+        if plan.earliest_start and plan.earliest_start != plan.latest_start and plan.earliest_start.elapsed_at(clock) > now:
+            points.append((plan.earliest_start.elapsed_at(clock), target, plan.title, "最早出发"))
+        if plan.latest_start and plan.latest_start.elapsed_at(clock) >= now:
+            label = "仅此时可出发" if plan.earliest_start == plan.latest_start else "最晚出发"
+            points.append((plan.latest_start.elapsed_at(clock), target, plan.title, label))
+    for task in tasks:
+        title = names.get(task.source_plan_id or "", "临场查访")
+        if task.status == "pending":
+            points.append((task.start_elapsed + task.duration_minutes, task.task_id, title, "办完，待结算"))
+        elif task.status == "rolled" and task.reply_delay_minutes:
+            points.append((task.reply_elapsed, task.task_id, title, "收到回信"))
+    due = sum(at <= now for at, *_ in points)
+    hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访已到点或即将截止</a>，'
+            '请先核对。</p>' if due else "")
+    nearest = min((at for at, *_ in points if at > now), default=None)
+    if nearest is None:
+        return hint
+    days, minute = divmod(clock.minute_of_day + nearest - now, MINUTES_PER_DAY)
+    when = format_world_time(game_day=clock.game_day + days, minute_of_day=minute)
+    links = "、".join(f'<a href="#{anchor}">{escape(title)} · {label}</a>'
+                     for at, anchor, title, label in points if at == nearest)
+    return (hint + f'<p class="helper">查访提醒 · {when}（还差 {format_elapsed_minutes(nearest - now)}）：'
+            f'{links}。仅提醒，不会自动停表。</p>')
 
 
 def _options(values: Mapping[str, str], selected: str) -> str:
@@ -52,20 +93,25 @@ def _confirm(label: str) -> str:
 def _check_parameters(spec: NpcInvestigationSpec) -> str:
     note = (investigation_roll_note(spec.investigation_rule, spec.roll.total if spec.roll else None)
             if isinstance(spec, NpcInvestigation) else "")
-    return (f'{spec.duration_minutes} 分钟 · {escape(spec.skill)} {spec.skill_value} · '
+    delay = f' · 办完后等回信 {format_elapsed_minutes(spec.reply_delay_minutes)}' if spec.reply_delay_minutes else ""
+    return (f'{spec.duration_minutes} 分钟{delay} · {escape(spec.skill)} {spec.skill_value} · '
             f'{difficulty_label(spec.difficulty)}（阈值 {difficulty_target(spec.skill_value, spec.difficulty)}） · '
             f'净奖惩骰 {spec.dice_modifier:+}' + (f' · {note}' if note else ''))
 
 
 def render_npc_investigation_plan(
     plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None, titles: Mapping[str, str],
+    clock: WorldTimeState | None = None,
 ) -> str:
     condition = '<p>须当面约定：本人须在本场向调查员明确答应此事。好感与社交检定不能代替约定。</p>' if plan.requires_witnessed_promise else ""
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])
         route = f'<p><strong>接续「{prior}」</strong> · {BRANCH_LABELS[plan.after_result]}</p>'
-    return (f'{route}<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
+    bounds = [f"{label} {point.label(clock)}" for label, point in
+              (("最早", plan.earliest_start), ("最晚", plan.latest_start)) if point]
+    window = f'<p>出发时段：{"，".join(bounds)}（含当分钟）</p>' if bounds else ""
+    return (f'{route}{window}<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
             f'<p>关联线索：{escape(clue or "无，按实际情况回报")}</p>'
             f'<p>仅 Keeper：{escape(plan.assignment)}</p>{condition}')
 
@@ -77,7 +123,7 @@ def _promise_link(record: NpcConversationRecord) -> str:
 
 def _prepared_cards(
     plans: Mapping[str, NpcInvestigationPlan], used: Mapping[str, NpcInvestigation], *, prefix: str, hidden: str,
-    can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
+    clock: WorldTimeState | None, can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
     promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
 ) -> str:
@@ -87,7 +133,8 @@ def _prepared_cards(
     cards = []
     for plan in plans.values():
         promise = promises.get(plan.plan_id)
-        blocker = investigation_branch_blocker(plan, used, plans=plans) or investigation_promise_blocker(plan, promise)
+        blocker = (plan.start_blocker(clock) or investigation_branch_blocker(plan, used, plans=plans, clock=clock)
+                   or investigation_promise_blocker(plan, promise))
         if plan.plan_id in used:
             label = "本场已登记"
         elif plan.npc_id in recovering:
@@ -112,7 +159,7 @@ def _prepared_cards(
         )
         detail = render_npc_investigation_plan(
             plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
-            clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles,
+            clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles, clock=clock,
         )
         if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
             detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">核对人物位置与行程</a></p>'
@@ -145,6 +192,13 @@ def _close_form(action: str, hidden: str, current: Mapping[str, str], *, withhol
             + _confirm(confirm) + f'<button type="submit" class="button-button secondary">{button}</button></form></details>')
 
 
+def render_reply_delay(field: str, value: str) -> str:
+    return (f'<label>办完后等回信（游戏分钟，可空）<input type="number" name="{escape(field)}" min="0" '
+            f'max="{MAX_REPLY_DELAY}" value="{escape(value)}" placeholder="0" /></label>'
+            '<p class="helper">如寄信后等 18 小时，填 1080。按办完时刻算，等待期间同伴可另办事。'
+            '收到回信后再由主持人选择是否转述。</p>')
+
+
 def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[str, str], values: Mapping[str, str]) -> str:
     def value(key: str, default: str = "") -> str:
         return escape(values.get(key, default), quote=True)
@@ -159,7 +213,8 @@ def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[st
         f'<label>难度<select name="difficulty">{_options({"regular": "常规", "hard": "困难", "extreme": "极难"}, values.get("difficulty", "regular"))}</select></label>'
         f'<label>净奖惩骰<select name="dice_modifier">{_options({"0": "无", "1": "奖励 1", "2": "奖励 2", "-1": "惩罚 1", "-2": "惩罚 2"}, values.get("dice_modifier", "0"))}</select></label>'
         f'<label>调查耗时（游戏分钟）<input type="number" name="duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" required /></label>'
-        f'<label>关联现有线索<select name="clue_id">{_options({"": "不关联，只记录叙事", **clues}, values.get("clue_id", ""))}</select></label>'
+        + render_reply_delay("reply_delay_minutes", values.get("reply_delay_minutes", ""))
+        + f'<label>关联现有线索<select name="clue_id">{_options({"": "不关联，只记录叙事", **clues}, values.get("clue_id", ""))}</select></label>'
         '<p>关联线索须在 NPC 当前场景已有查访路径。登记不会改变时钟、人物位置或玩家行动。</p>'
         + _confirm("我确认 NPC 按自己的动机执行这项查访，并核对了地点与检定条件")
         + '<button type="submit" class="button-button secondary">登记 NPC 调查</button></form></details>'
@@ -245,6 +300,9 @@ def render_keeper_npc_investigations(
     for task in reversed(tasks):
         due = npc_investigation_is_due(clock, task)
         label = labels.get(task.status, "已到点，待结算" if due else "调查中")
+        waiting = task.status == "rolled" and task.awaiting_reply(clock)
+        if task.status == "rolled" and task.reply_delay_minutes:
+            label = "等待回信" if waiting else "回信已到，待核对"
         plan = plans_by_id.get(task.source_plan_id or "")
         promise = promises.get(task.source_plan_id or "")
         blocker = investigation_promise_blocker(plan, promise) if plan and task.status in {"pending", "rolled"} else None
@@ -257,9 +315,16 @@ def render_keeper_npc_investigations(
         clue = clues.get(task.clue_id) if task.clue_id else None
         action = f"{prefix}/{task.task_id}"
         at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
+        if task.status == "rolled" and task.reply_delay_minutes:
+            at = task.reply_label()
         place = scenes.get(task.scene_id, {}).get("title", "原调查地点")
         task_info = (f'<p>{escape(place)} · {_check_parameters(task)}</p>'
                      f'<p>仅 Keeper：{escape(task.assignment)}</p>')
+        if task.reply_delay_minutes and task.status != "cancelled":
+            task_info += f'<p>预计回信：{task.reply_label()}。</p>'
+            if waiting and clock:
+                left = format_elapsed_minutes(task.reply_elapsed - clock.elapsed_minutes_total)
+                task_info += f'<p>还需 {left}。可另行安排同伴；依赖这封回信的查访暂不能开始。</p>'
         if promise:
             task_info += _promise_link(promise)
         if blocker:
@@ -267,11 +332,12 @@ def render_keeper_npc_investigations(
         if task.roll:
             task_info += (f'<p>骰点 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
                           f'{"达到难度" if task.succeeded else "未达到难度"}</p>')
-            if plan:
+            if plan and not waiting:
                 next_steps = [
                     f'<a href="#npc-plan-{quote(step.plan_id, safe="")}">{escape(step.title)}</a>'
                     for step in plans if step.previous_plan_id == plan.plan_id
-                    and step.plan_id not in registered and not investigation_branch_blocker(step, registered)
+                    and step.plan_id not in registered and not investigation_branch_blocker(step, registered, clock=clock)
+                    and not step.start_blocker(clock)
                 ]
                 if next_steps:
                     task_info += ('<p>后续方向：' + "、".join(next_steps)
@@ -282,14 +348,15 @@ def render_keeper_npc_investigations(
                               + _confirm("我确认 NPC 实际完成这段查访，现在只结算一次检定，不公开结果")
                               + '<button type="submit" class="button-button secondary">结算 NPC 调查检定</button></form>')
             task_info += _close_form(action, hidden, current)
-        if active and task.status == "rolled":
+        if active and task.status == "rolled" and not waiting:
             if not blocker:
                 task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), current, clue)
             task_info += _close_form(action, hidden, current, withhold=True)
         opened = "open" if current or (active and (due or task.status == "rolled")) else ""
         title = plan.title if plan else None
         name = npcs.get(task.npc_id, "NPC") + (f" · {title}" if title else "")
-        cards.append(f'<details class="list-card" {opened}><summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')
+        cards.append(f'<details class="list-card" id="{task.task_id}" {opened}>'
+                     f'<summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')
     start = ""
     can_start = bool(active and clock and clock.clock_configured and len(tasks) < MAX_NPC_INVESTIGATIONS)
     if can_start and placed:
@@ -302,7 +369,7 @@ def render_keeper_npc_investigations(
         start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
     elif active:
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
-    prepared = _prepared_cards(plans_by_id, registered, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
+    prepared = _prepared_cards(plans_by_id, registered, clock=clock, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
                                promises=promises, notes=notes, recovering=recovering)
     suggestion = (scenario.get("authoring_source") or {}).get("suggested_companion_rest") or ""

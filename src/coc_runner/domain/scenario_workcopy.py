@@ -40,7 +40,8 @@ ROW_FIELDS = {
     "timed": ("title", "scene", "game_day", "hour", "minute", "keeper_note", "clock_checkpoint", "individual_narration",
               *TIMED_BRANCH_FIELDS, *TIMED_SHARED_FIELDS),
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier",
-               "duration_minutes", "requires_witnessed_promise", "previous_search", "after_result"),
+               "duration_minutes", "requires_witnessed_promise", "previous_search", "after_result",
+               "earliest_day", "earliest_time", "latest_day", "latest_time", "reply_delay_minutes"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
     "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events", "required_outcomes", "alternative_outcome_routes", "excluded_outcomes"),
@@ -77,7 +78,8 @@ def workcopy_field_limits() -> dict[str, int]:
                     "skill": 80, "skill_value": 2, "difficulty": 7, "dice_modifier": 2, "duration_minutes": 4,
                     "maximum": 3, "initial": 3, "clock_checkpoint": 5, "individual_narration": 5,
                     "track_key": 1, "threshold": 3, "below_note": 400, "reached_note": 400, "public": 5,
-                    "requires_witnessed_promise": 5, "previous_search": len(str(ROW_LIMITS["search"])), "after_result": 6}
+                    "requires_witnessed_promise": 5, "previous_search": len(str(ROW_LIMITS["search"])), "after_result": 6,
+                    "earliest_day": 4, "earliest_time": 5, "latest_day": 4, "latest_time": 5, "reply_delay_minutes": 5}
     field_limits.update(NPC_COMBAT_LIMITS)
     field_limits.update(motivation=400, prior_knowledge=600, repeatable=4)
     field_limits.update({"shared_" + field: field_limits[field] for field in TIMED_BRANCH_FIELDS})

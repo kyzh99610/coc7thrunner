@@ -25,7 +25,8 @@ from coc_runner.error_details import extract_error_detail
 router = APIRouter()
 PREFIX = "/app/sessions/{session_id}/keeper/npc-investigation"
 BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
-STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes", "clue_id"},
+STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes",
+                         "reply_delay_minutes", "clue_id"},
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
                "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
                "report": {"delivery", "narration", "share_linked_clue"}}
@@ -60,6 +61,7 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
         start_npc_investigation(service, session_id, KeeperNpcInvestigationStartRequest.model_validate({
             **fields, **common, "skill_value": int(fields.get("skill_value", "0")),
             "dice_modifier": int(fields.get("dice_modifier", "0")), "duration_minutes": int(fields.get("duration_minutes", "0")),
+            "reply_delay_minutes": int(fields.get("reply_delay_minutes") or 0),
             "clue_id": fields.get("clue_id") or None,
         }))
     elif step == "prepared":

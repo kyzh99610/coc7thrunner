@@ -131,7 +131,8 @@ def start_prepared_npc_investigation(
     registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
     if plan_id in registered:
         raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
-    if blocker := investigation_branch_blocker(plan, registered):
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if blocker := plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, clock=clock):
         raise ValueError(blocker + "。")
     require_investigation_promise(session, plan_id)
     return _start(service, session, plan, expected=expected, language=language)
@@ -208,11 +209,19 @@ def cancel_npc_investigation(
     return _save(service, session, cancelled, event, kind="keeper_npc_investigation_cancelled", expected=expected, language=language)
 
 
+def _received_result(session: SessionState, task_id: str) -> NpcInvestigation:
+    task = _get_task(session, task_id, status="rolled")
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if task.awaiting_reply(clock):
+        raise ValueError(f"尚在等回信，预计 {task.reply_label()} 才可回报。")
+    return task
+
+
 def withhold_npc_investigation(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
-    task = _get_task(session, task_id, status="rolled")
+    task = _received_result(session, task_id)
     kind = "keeper_npc_investigation_withheld"
     event = _private_event(session, language, kind, f"NPC 查访结果仅留私档：{request.reason}")
     withheld = NpcInvestigation.model_validate({**task.model_dump(), "status": "withheld", "withheld_event_id": event.event_id})
@@ -241,7 +250,8 @@ def report_npc_investigation(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReportRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
-    task = _get_task(session, task_id, status="rolled")
+    task = _received_result(session, task_id)
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
     require_investigation_promise(session, task.source_plan_id)
     runtime = available_npc_for_investigation(session, task.npc_id)
     active = {p.actor_id for p in session.participants if p.actor_id not in session.participant_attendance
@@ -275,5 +285,8 @@ def report_npc_investigation(
         event = service._append_authoritative_fact(session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
                                                      current_time=now)
     event.visibility_scope, event.visible_to, event.structured_payload = VisibilityScope.SHARED_SUBSET, recipients, payload
-    reported = NpcInvestigation.model_validate({**task.model_dump(), "status": "reported", "report_event_id": event.event_id})
+    reported = NpcInvestigation.model_validate({
+        **task.model_dump(), "status": "reported", "report_event_id": event.event_id,
+        "report_elapsed": clock.elapsed_minutes_total if task.reply_delay_minutes and clock else None,
+    })
     return _save(service, session, reported, event, kind=kind, expected=expected, language=language)
