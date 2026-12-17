@@ -1450,6 +1450,36 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 dice_modifier=1,
                 duration_minutes=25,
             ),
+            NpcInvestigationPlan(
+                plan_id="fog_harbor.search.shen_steps",
+                previous_plan_id="fog_harbor.search.shen_ledger",
+                after_result="met",
+                title="沈青沿夜邮路线辨认鞋印",
+                npc_id="npc.fog_harbor.shen",
+                scene_id="scene.fog_harbor_bell_tower",
+                clue_id="clue.fog_harbor_footprints",
+                assignment=(
+                    "核实来客时刻后，沈青愿意按那班夜邮的路线再走一遍。等他到了钟楼广场，"
+                    "让他对照码头石阶和后门门槛的湿痕。他只肯说鞋底的花纹，不肯说那晚自己见了谁。"
+                    "若痕迹不清，调查员仍可问周伯或等水位下降。"
+                ),
+                skill="侦查", skill_value=55, difficulty=CheckDifficulty.REGULAR, duration_minutes=15,
+            ),
+            NpcInvestigationPlan(
+                plan_id="fog_harbor.search.shen_counter",
+                previous_plan_id="fog_harbor.search.shen_ledger",
+                after_result="missed",
+                title="沈青请阿岚核对柜台原册",
+                npc_id="npc.fog_harbor.shen",
+                scene_id="scene.fog_harbor_inn",
+                clue_id="clue.fog_harbor_missing_ledger_page",
+                assignment=(
+                    "压痕难辨。若阿岚还在柜台，沈青用自己的交接便笺换她当面核对那一夜的装订线。"
+                    "阿岚可以指出哪一页被撕走，不必交出其他住客姓名。"
+                    "若她不愿配合，让沈青转述她提到的换班时间，调查员仍可亲查复写纸或另找她谈。"
+                ),
+                skill="说服", skill_value=45, difficulty=CheckDifficulty.REGULAR, duration_minutes=20,
+            ),
         ],
         conclusions=[
             ScenarioConclusion(

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from coc_runner.domain.models import ClueProgressState, SessionStatus, ViewerRole
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.main import create_app
+from tests.test_authored_npc_investigation import start as start_prepared
 from tests.test_authored_npc_schedule import state
 from tests.test_fog_harbor_multi_investigator_round import _create_session, _start, _submit
 from tests.test_fog_harbor_opening_routes import CAVE, INN, MECHANISM, MESSAGE, _resolve as _discover, _source
@@ -100,6 +101,53 @@ def _share_with_party(client: TestClient, sid: str, keeper: str, actors: list[st
     assert shared.investigator_scenes == scoped.investigator_scenes
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_shen_can_follow_the_mail_route_or_salvage_the_ledger(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, found: bool,
+) -> None:
+    calls = _fix_roll(monkeypatch, total_at_most=32 if found else None)
+    sid, keeper, actors = _create_session(client, "林澈", "顾闻")
+    _start(client, sid, keeper)
+    _move_party(client, sid, keeper, INN)
+    _register_and_roll(client, sid, keeper, success=found, calls=calls)
+    rolled = state(client, sid)
+    allowed, blocked = (1, 2) if found else (2, 1)
+    plan = rolled.scenario.npc_investigation_plans[allowed]
+    assert start_prepared(client, rolled, blocked).status_code == 400
+    if found:
+        assert start_prepared(client, rolled, allowed).status_code == 400
+        assert client.post(f"/sessions/{sid}/keeper/npcs/{SHEN}/location", json={
+            "operator_id": keeper, "expected_state_version": rolled.state_version,
+            "target_scene_id": plan.scene_id, "reason": "沈青抵达钟楼广场。", "relocation_confirmed": True,
+        }).status_code == 201
+    assert start_prepared(client, state(client, sid), allowed).status_code == 303
+    follow_up = state(client, sid)
+    assert follow_up.investigator_scenes == rolled.investigator_scenes
+    assert follow_up.npc_investigations[0].status == "rolled"
+    second = follow_up.npc_investigations[1]
+    assert (second.skill, second.duration_minutes) == (("侦查", 15) if found else ("说服", 20))
+    path = f"/app/sessions/{sid}/keeper/npc-investigation/{second.task_id}"
+    assert client.post(path + "/roll", data=_fields(follow_up)).status_code == 400
+    new_calls = _fix_roll(monkeypatch, total_at_most=20)
+    _advance(client, sid, minutes=second.duration_minutes)
+    assert client.post(path + "/roll", data=_fields(state(client, sid)), follow_redirects=False).status_code == 303
+    done = state(client, sid)
+    assert new_calls == [second.skill_value] and done.npc_investigations[1].succeeded
+    assert done.progress_state == rolled.progress_state
+    text = "沈青比对鞋印后，请你留意后门的湿痕。" if found else "阿岚指出原册上有一页被撕掉。"
+    assert client.post(path + "/report", data=_fields(
+        done, delivery="remote" if found else "in_person", narration=text,
+        share_linked_clue="true", **{"recipient__investigator-1": "true"},
+    ), follow_redirects=False).status_code == 303
+    reported = state(client, sid)
+    clue = next(item for item in reported.scenario.clues if item.clue_id == plan.clue_id)
+    assert clue.owner_actor_ids == clue.visible_to == [actors[0]]
+    for actor in actors:
+        view = client.app.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+        assert (text in view.model_dump_json()) == (actor == actors[0])
+        assert plan.assignment not in view.model_dump_json()
+
+
 @pytest.mark.parametrize("branch", ["found", "failed", "skipped"])
 def test_fog_harbor_npc_assist_is_optional_and_scoped_through_the_ending(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, branch: Literal["found", "failed", "skipped"],
@@ -108,7 +156,9 @@ def test_fog_harbor_npc_assist_is_optional_and_scoped_through_the_ending(
     sid, keeper, actors = _create_session(client, "林澈", "顾闻", "许霁", "陆旻")
     _start(client, sid, keeper)
     opening = state(client, sid)
-    plan, = opening.scenario.npc_investigation_plans
+    plan, steps, counter = opening.scenario.npc_investigation_plans
+    assert steps.previous_plan_id == counter.previous_plan_id == PLAN
+    assert (steps.after_result, counter.after_result) == ("met", "missed")
     assert plan.plan_id == PLAN and opening.npc_investigations == []
     shen = opening.canonical_state.npc_runtime[SHEN]
     assert shen.active_scene_id is None and not shen.known_to_investigators
