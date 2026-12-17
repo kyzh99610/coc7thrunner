@@ -131,7 +131,7 @@ from coc_runner.domain.timed_plot import (
 )
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    check_independent_investigation, validate_npc_investigation_plans,
+    check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_CLUE_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
@@ -4680,6 +4680,7 @@ class SessionState(BaseModel):
                     raise ValueError("已登记查访与原方案不一致。")
                 if key in plans and key not in evidence:
                     raise ValueError("已登记查访缺少执行人物的当面约定。")
+        validate_investigation_sequence(self)
         return self
 
     @field_validator("campaign_world_memory_history")

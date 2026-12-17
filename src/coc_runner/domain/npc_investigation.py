@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, Self
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
 
 MAX_NPC_INVESTIGATIONS = 128
+InvestigationBranch = Literal["met", "missed", "either"]
 
 
 class NpcInvestigationSpec(BaseModel):
@@ -39,6 +41,14 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     scene_id: str = Field(min_length=1, max_length=160)
     title: str = Field(min_length=1, max_length=120)
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    previous_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
+    after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def paired_condition(self) -> Self:
+        if (self.previous_plan_id is None) != (self.after_result is None):
+            raise ValueError("请同时选择上一项查访和衔接条件；独立查访则两项都留空。")
+        return self
 
 
 def validate_promise_assignment(
@@ -79,23 +89,38 @@ def check_independent_investigation(
 ) -> None:
     """An improvised task must not silently replace a reserved clue search."""
     for plan in plans:
-        if not plan.requires_witnessed_promise or plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
+        if not (plan.requires_witnessed_promise or plan.previous_plan_id):
+            continue
+        if plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
             continue
         if ((plan.clue_id is not None and spec.clue_id == plan.clue_id)
                 or "".join(spec.assignment.split()) == "".join(plan.assignment.split())):
+            if plan.previous_plan_id:
+                raise ValueError("这项查访或指定线索有前置查访条件，请按原方案登记。")
             raise ValueError("该人物在此地的这项查访或指定线索已有当面约定要求，请按原方案登记。")
 
 
 def validate_npc_investigation_plans(
     plans: list[NpcInvestigationPlan], *, npc_ids: set[str], scene_clue_ids: dict[str, set[str]],
 ) -> None:
-    if len({plan.plan_id for plan in plans}) != len(plans):
+    by_id = {plan.plan_id: plan for plan in plans}
+    if len(by_id) != len(plans):
         raise ValueError("NPC 查访方案编号不能重复。")
     for plan in plans:
         if plan.npc_id not in npc_ids or plan.scene_id not in scene_clue_ids:
             raise ValueError("NPC 查访方案须引用本剧本已登记的人物和场景。")
         if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
             raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
+        seen = {plan.plan_id}
+        previous = plan.previous_plan_id
+        while previous:
+            if previous in seen:
+                raise ValueError("前置查访不能指向自身或形成循环。")
+            parent = by_id.get(previous)
+            if not parent or parent.npc_id != plan.npc_id:
+                raise ValueError("上一项查访须是同一位 NPC 在本剧本中的方案。")
+            seen.add(previous)
+            previous = parent.previous_plan_id
 
 
 class NpcInvestigation(NpcInvestigationSpec):
@@ -132,6 +157,67 @@ class NpcInvestigation(NpcInvestigationSpec):
     @property
     def succeeded(self) -> bool:
         return self.roll is not None and meets_difficulty(self.roll.outcome, self.difficulty)
+
+
+def investigation_branch_blocker(
+    plan: NpcInvestigationPlan, tasks: Mapping[str, NpcInvestigation],
+    *, plans: Mapping[str, NpcInvestigationPlan] | None = None,
+) -> str | None:
+    if not plan.previous_plan_id:
+        return None
+    previous = tasks.get(plan.previous_plan_id)
+    if previous is None:
+        # For a longer route, distinguish waiting from a path already ruled out upstream.
+        if plans:
+            step = plans[plan.previous_plan_id]
+            while step.previous_plan_id:
+                if step.previous_plan_id in tasks:
+                    parent = tasks[step.previous_plan_id]
+                    if parent.status == "cancelled" or (parent.roll and investigation_branch_blocker(step, tasks)):
+                        return "更早的查访已取消或未满足分支条件，本路线不适用"
+                    break
+                step = plans[step.previous_plan_id]
+        return "等待上一项查访"
+    if previous.status == "cancelled":
+        return "上一项已取消，不算检定失败"
+    if previous.roll is None:
+        return "等待上一项结算检定"
+    if plan.after_result == "met" and not previous.succeeded:
+        return "上一项未达标，本分支不适用"
+    if plan.after_result == "missed" and previous.succeeded:
+        return "上一项已达标，本分支不适用"
+    return None
+
+
+def validate_investigation_sequence(session: SessionState) -> None:
+    """A restored branch needs the actual private roll, not a later report or a matching title."""
+    plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
+    parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
+    if not parents:
+        return
+    events = {event.event_id: event for event in session.timeline}
+    earlier: dict[str, NpcInvestigation] = {}
+    for task in session.npc_investigations:
+        if not task.source_plan_id:
+            continue
+        plan = plans[task.source_plan_id]
+        if blocker := investigation_branch_blocker(plan, earlier):
+            raise ValueError(f"前置查访不符：{blocker}。")
+        if plan.previous_plan_id:
+            parent = earlier[plan.previous_plan_id]
+            if task.start_elapsed < parent.start_elapsed + parent.duration_minutes:
+                raise ValueError("后续查访不能早于前置查访到点。")
+        if plan.plan_id in parents and task.roll:
+            event = events.get(task.resolution_event_id or "")
+            if (not event or not event.is_authoritative or event.actor_id != session.keeper_id
+                    or event.actor_type.value != "keeper" or event.visibility_scope.value != "kp_only"
+                    or event.event_type.value != "manual_action"
+                    or event.structured_payload.get("type") != "keeper_npc_investigation_rolled"
+                    or event.structured_payload.get("task_id") != task.task_id
+                    or event.structured_payload.get("source_plan_id") != plan.plan_id
+                    or event.structured_payload.get("roll_total") != task.roll.total):
+                raise ValueError("前置查访缺少匹配的 Keeper 私有检定记录。")
+        earlier[plan.plan_id] = task
 
 
 def npc_investigation_is_due(clock: WorldTimeState | None, task: NpcInvestigation) -> bool:

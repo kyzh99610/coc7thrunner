@@ -17,7 +17,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    available_npc_for_investigation, check_independent_investigation, npc_investigation_is_due,
+    available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     require_investigation_promise,
 )
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
@@ -128,8 +128,11 @@ def start_prepared_npc_investigation(
     plan = next((plan for plan in session.scenario.npc_investigation_plans if plan.plan_id == plan_id), None)
     if plan is None:
         raise LookupError("找不到本局剧本中的 NPC 查访方案。")
-    if any(task.source_plan_id == plan_id for task in session.npc_investigations):
+    registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
+    if plan_id in registered:
         raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
+    if blocker := investigation_branch_blocker(plan, registered):
+        raise ValueError(blocker + "。")
     require_investigation_promise(session, plan_id)
     return _start(service, session, plan, expected=expected, language=language)
 
@@ -186,6 +189,10 @@ def roll_npc_investigation(
             evidence_id=task.task_id, skill=task.skill, roll=roll,
         )
     event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
+    if task.source_plan_id and any(
+        plan.previous_plan_id == task.source_plan_id for plan in session.scenario.npc_investigation_plans
+    ):
+        event.structured_payload.update(task_id=task.task_id, source_plan_id=task.source_plan_id, roll_total=roll.total)
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
                                                "resolution_event_id": event.event_id})
     return _save(service, session, resolved, event, kind="keeper_npc_investigation_rolled", expected=expected, language=language)

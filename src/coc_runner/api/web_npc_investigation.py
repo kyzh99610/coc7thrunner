@@ -12,9 +12,12 @@ from coc_runner.domain.check_difficulty import difficulty_label, difficulty_targ
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    investigation_promise_blocker, npc_investigation_is_due,
+    investigation_branch_blocker, investigation_promise_blocker, npc_investigation_is_due,
 )
 from coc_runner.domain.world_time import format_world_time
+
+
+BRANCH_LABELS = {"met": "达到难度后", "missed": "未达到难度后", "either": "检定结算后，不限成败"}
 
 
 def _clock(snapshot: Mapping[str, Any]) -> WorldTimeState | None:
@@ -54,9 +57,15 @@ def _check_parameters(spec: NpcInvestigationSpec) -> str:
             f'净奖惩骰 {spec.dice_modifier:+}' + (f' · {note}' if note else ''))
 
 
-def render_npc_investigation_plan(plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None) -> str:
+def render_npc_investigation_plan(
+    plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None, titles: Mapping[str, str],
+) -> str:
     condition = '<p>须当面约定：本人须在本场向调查员明确答应此事。好感与社交检定不能代替约定。</p>' if plan.requires_witnessed_promise else ""
-    return (f'<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
+    route = ""
+    if plan.previous_plan_id and plan.after_result:
+        prior = escape(titles[plan.previous_plan_id])
+        route = f'<p><strong>接续「{prior}」</strong> · {BRANCH_LABELS[plan.after_result]}</p>'
+    return (f'{route}<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
             f'<p>关联线索：{escape(clue or "无，按实际情况回报")}</p>'
             f'<p>仅 Keeper：{escape(plan.assignment)}</p>{condition}')
 
@@ -67,18 +76,18 @@ def _promise_link(record: NpcConversationRecord) -> str:
 
 
 def _prepared_cards(
-    plans: list[NpcInvestigationPlan], tasks: list[NpcInvestigation], *, prefix: str, hidden: str,
+    plans: Mapping[str, NpcInvestigationPlan], used: Mapping[str, NpcInvestigation], *, prefix: str, hidden: str,
     can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
     promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
 ) -> str:
     if not plans:
         return ""
-    used = {task.source_plan_id for task in tasks if task.source_plan_id}
+    titles = {key: plan.title for key, plan in plans.items()}
     cards = []
-    for plan in plans:
+    for plan in plans.values():
         promise = promises.get(plan.plan_id)
-        blocker = investigation_promise_blocker(plan, promise)
+        blocker = investigation_branch_blocker(plan, used, plans=plans) or investigation_promise_blocker(plan, promise)
         if plan.plan_id in used:
             label = "本场已登记"
         elif plan.npc_id in recovering:
@@ -103,8 +112,10 @@ def _prepared_cards(
         )
         detail = render_npc_investigation_plan(
             plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
-            clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None,
+            clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles,
         )
+        if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
+            detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">核对人物位置与行程</a></p>'
         if plan.requires_witnessed_promise:
             stance = runtime.get(plan.npc_id, {}).get("stance")
             if stance and stance != "neutral":
@@ -114,9 +125,10 @@ def _prepared_cards(
             detail += (_promise_link(promise) if promise else
                        '<p><a href="#keeper-npc-conversations">回应提问或登记现场约定</a>，选中这项查访。</p>')
         opened = "open" if allowed or values.get("task_id") == plan.plan_id else ""
-        cards.append(f'<details class="list-card" {opened}><summary>{escape(plan.title)} · {label}</summary>{detail}{button}</details>')
+        cards.append(f'<details class="list-card" id="npc-plan-{plan_id}" {opened}>'
+                     f'<summary>{escape(plan.title)} · {escape(label)}</summary>{detail}{button}</details>')
     return ('<h4>模组预备查访</h4><p>方案只作准备，地点、时间和动机仍按本场实际情况核对。'
-            '需要当面约定的查访，请用原方案登记；其他任务可另填临场查访。</p>' + "".join(cards))
+            '有前置查访或当面约定的任务，请用原方案登记；其他任务可另填临场查访。</p>' + "".join(cards))
 
 
 def _close_form(action: str, hidden: str, current: Mapping[str, str], *, withhold: bool = False) -> str:
@@ -214,6 +226,7 @@ def render_keeper_npc_investigations(
     tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
     plans = [NpcInvestigationPlan.model_validate(row) for row in scenario.get("npc_investigation_plans") or []]
     plans_by_id = {plan.plan_id: plan for plan in plans}
+    registered = {task.source_plan_id: task for task in tasks if task.source_plan_id}
     promises = {row["investigation_plan_id"]: NpcConversationRecord.model_validate(row)
                 for row in snapshot.get("npc_conversations") or []
                 if row.get("investigation_plan_id")}
@@ -254,6 +267,15 @@ def render_keeper_npc_investigations(
         if task.roll:
             task_info += (f'<p>骰点 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
                           f'{"达到难度" if task.succeeded else "未达到难度"}</p>')
+            if plan:
+                next_steps = [
+                    f'<a href="#npc-plan-{quote(step.plan_id, safe="")}">{escape(step.title)}</a>'
+                    for step in plans if step.previous_plan_id == plan.plan_id
+                    and step.plan_id not in registered and not investigation_branch_blocker(step, registered)
+                ]
+                if next_steps:
+                    task_info += ('<p>后续方向：' + "、".join(next_steps)
+                                  + '。请核对到场和约定后另行登记，不必先公开本次发现。</p>')
         if active and task.status == "pending":
             if due and not blocker:
                 task_info += (f'<form method="post" action="{action}/roll" class="form-stack">{hidden}'
@@ -280,7 +302,7 @@ def render_keeper_npc_investigations(
         start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
     elif active:
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
-    prepared = _prepared_cards(plans, tasks, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
+    prepared = _prepared_cards(plans_by_id, registered, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
                                promises=promises, notes=notes, recovering=recovering)
     suggestion = (scenario.get("authoring_source") or {}).get("suggested_companion_rest") or ""

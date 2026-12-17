@@ -18,7 +18,7 @@ from coc_runner.domain.scenario_authoring_limits import (
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
-from coc_runner.domain.npc_investigation import NpcInvestigationPlan, validate_npc_investigation_plans
+from coc_runner.domain.npc_investigation import InvestigationBranch, NpcInvestigationPlan, validate_npc_investigation_plans
 from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
 
@@ -257,6 +257,8 @@ class AuthoredNpcInvestigation(AuthoringFields):
     dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    previous_search: int | None = Field(default=None, ge=1, le=ROW_LIMITS["search"], strict=True, exclude_if=lambda v: v is None)
+    after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def compile(self, prefix: str) -> NpcInvestigationPlan:
         return NpcInvestigationPlan(
@@ -265,6 +267,8 @@ class AuthoredNpcInvestigation(AuthoringFields):
             title=self.title, assignment=self.assignment, skill=self.skill, skill_value=self.skill_value,
             difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,
             requires_witnessed_promise=self.requires_witnessed_promise,
+            previous_plan_id=f"{prefix}.search.{self.previous_search}" if self.previous_search else None,
+            after_result=self.after_result,
         )
 
 

@@ -4,12 +4,13 @@ from collections.abc import Mapping
 from html import escape
 from urllib.parse import quote
 
-from coc_runner.api.web_npc_investigation import render_npc_investigation_plan
+from coc_runner.api.web_npc_investigation import BRANCH_LABELS, render_npc_investigation_plan
 from coc_runner.domain.models import ScenarioScaffold
 
 
 def render_npc_investigation_fields(
     values: Mapping[str, str], number: int, *, npc_keys: list[int], scene_keys: list[int], clue_keys: list[int],
+    search_keys: list[int],
 ) -> str:
     prefix = f"search_{number}_"
 
@@ -18,19 +19,27 @@ def render_npc_investigation_fields(
 
     def select(name: str, label: str, choices: Mapping[str, str], *, default: str = "") -> str:
         selected = values.get(prefix + name, default)
-        options = "".join(f'<option value="{key}" {"selected" if key == selected else ""}>{escape(text)}</option>'
+        if selected and selected not in choices:
+            choices = {**choices, selected: f"请重新选择（原值：{selected}）"}
+        options = "".join(f'<option value="{escape(key)}" {"selected" if key == selected else ""}>{escape(text)}</option>'
                           for key, text in choices.items())
         return f'<label>{label}<select name="{prefix}{name}">{options}</select></label>'
 
     people = {str(key): f"NPC {key} · {values.get(f'npc_{key}_name') or '待填写'}" for key in npc_keys}
     places = {str(key): f"场景 {key} · {values.get(f'scene_{key}_title') or '待填写'}" for key in scene_keys}
     clues = {str(key): f"线索 {key} · {values.get(f'clue_{key}_title') or '待填写'}" for key in clue_keys}
+    previous = {str(key): f"查访 {key} · {values.get(f'search_{key}_title') or '待填写'}"
+                for key in search_keys if key != number}
     return (
         f'<label>方案标题<input name="{prefix}title" maxlength="120" value="{value("title")}" /></label>'
         + select("npc", "执行 NPC", {"": "请选择人物", **people})
         + select("scene", "查访场景", {"": "请选择地点", **places})
         + select("clue", "关联线索（可空，须在查访地点已有路径）", {"": "无关联线索", **clues})
         + f'<label>仅 Keeper：查访内容与启动条件<textarea name="{prefix}assignment" rows="3" maxlength="600">{value("assignment")}</textarea></label>'
+        + select("previous_search", "上一项查访（同一位 NPC）", {"": "独立查访", **previous})
+        + select("after_result", "衔接条件", {"": "无前置条件", **BRANCH_LABELS})
+        + '<p class="helper">可让两个方案接续同一项，分别处理达标和未达标。按实际检定难度判断，取消不算失败。'
+        '后续仍需主持人登记，不会自动出发或回报。</p>'
         + f'<label class="checkbox-row"><input type="checkbox" name="{prefix}requires_witnessed_promise" value="true" '
         f'{"checked" if value("requires_witnessed_promise") == "true" else ""} /> 须当面约定后才能查访</label>'
         '<p class="helper">适用于受托帮忙的 NPC。要先在本场记录本人答应这件事的原话；'
@@ -49,10 +58,12 @@ def render_npc_investigation_run_sheet(scenario: ScenarioScaffold, *, session_id
     people = {npc.npc_id: npc.name for npc in scenario.npcs}
     places = {scene.scene_id: scene.title for scene in scenario.scenes}
     clues = {clue.clue_id: clue.title for clue in scenario.clues}
+    titles = {plan.plan_id: plan.title for plan in scenario.npc_investigation_plans}
     cards = "".join(
         f'<article class="list-card"><h4>{escape(plan.title)}</h4>'
         + render_npc_investigation_plan(plan, npc=people[plan.npc_id], place=places[plan.scene_id],
-                                        clue=clues.get(plan.clue_id) if plan.clue_id else None) + '</article>'
+                                        clue=clues.get(plan.clue_id) if plan.clue_id else None,
+                                        titles=titles) + '</article>'
         for plan in scenario.npc_investigation_plans
     )
     link = (f'<p><a href="/app/sessions/{quote(session_id, safe="")}/keeper#keeper-npc-investigation">去主持台核对 NPC 查访</a></p>'

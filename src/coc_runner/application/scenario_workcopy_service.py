@@ -39,10 +39,10 @@ class ScenarioWorkCopyService:
             raise ValueError("草稿标识或版本无效，请重新打开编写台。")
         allowed = workcopy_field_limits()
         # These optional writing fields have no non-empty defaults. Preserve empty row IDs via *_order.
-        optional_notes = ("_keeper_note", "_additional_sources", "_player_handout")
+        optional_fields = ("_keeper_note", "_additional_sources", "_player_handout", "_previous_search", "_after_result")
         content = ScenarioWorkCopy(fields={
             key: value for key, value in form.items() if key in allowed
-            and (value or not key.endswith(optional_notes) and not (
+            and (value or not key.endswith(optional_fields) and not (
                 key.startswith("timed_") and key.endswith(TIMED_BRANCH_FIELDS)
             ))
         })

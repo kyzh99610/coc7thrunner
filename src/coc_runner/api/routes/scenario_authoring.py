@@ -291,6 +291,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if row["requires_witnessed_promise"] not in {"", "true"}:
                     raise ValueError(f"查访方案 {number} 的当面约定选项无效。")
                 row["requires_witnessed_promise"] = row["requires_witnessed_promise"] == "true"
+                if row["previous_search"] and not row["previous_search"].isdecimal():
+                    raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
+                row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None
+                row["after_result"] = row["after_result"] or None
                 try:
                     for field in ("npc", "scene", "skill_value", "duration_minutes"):
                         row[field] = int(row[field])
@@ -635,7 +639,7 @@ def render_editor(
                                                          track_keys=safe_row_keys("track"), shared_keys=safe_row_keys("shared")))
             if kind == "search":
                 controls.append(render_npc_investigation_fields(values, number, npc_keys=safe_row_keys("npc"),
-                    scene_keys=safe_row_keys("scene"), clue_keys=safe_row_keys("clue")))
+                    scene_keys=safe_row_keys("scene"), clue_keys=safe_row_keys("clue"), search_keys=numbers))
             for item in (() if kind in {"schedule", "timed", "search"} else fields):
                 if item in NPC_COMBAT_FIELDS:
                     continue
