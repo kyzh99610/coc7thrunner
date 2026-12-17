@@ -29,7 +29,7 @@ from coc_runner.domain.models import (
     UpdateNPCAttitudeConsequence,
     VisibilityScope,
 )
-from coc_runner.domain.npc_investigation import NpcInvestigationPlan
+from coc_runner.domain.npc_investigation import InvestigationStart, NpcInvestigationPlan
 
 
 def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
@@ -1010,7 +1010,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "失败也给出脚印朝镇内延伸这一核心事实；成功只增加鞋纹、速度或安全位置。"
+                    "失败也给出脚印朝镇内延伸这一核心事实；成功只增加鞋纹、速度或安全位置。",
+                    "若有人打听林守潮的信，可让巡夜邮差沈青在码头收班。首晚六点到七点可请他向对岸查件；"
+                    "等回音时不妨先去旅店。错过末班也能在柜台找信。"
                 ],
             ),
             ScenarioScene(
@@ -1479,6 +1481,23 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "若她不愿配合，让沈青转述她提到的换班时间，调查员仍可亲查复写纸或另找她谈。"
                 ),
                 skill="说服", skill_value=45, difficulty=CheckDifficulty.REGULAR, duration_minutes=20,
+            ),
+            NpcInvestigationPlan(
+                plan_id="fog_harbor.search.shen_mail",
+                title="沈青向对岸查夜邮退件",
+                npc_id="npc.fog_harbor.shen",
+                scene_id="scene.fog_harbor_dock",
+                clue_id="clue.fog_harbor_unsent_message",
+                assignment=(
+                    "沈青把手按在邮袋上：‘只查退件，不拆别人的信。’若他愿意帮忙，让他在交班前"
+                    "从码头值班室拍一封查询电报。对岸一小时后回电，这段时间他可以去旅店。"
+                    "查到退件编号，沈青才从袋底翻出林守潮没寄出去的短信。"
+                    "若没查到，只转述退件往往送回潮线旅店，调查员可去柜台核对。"
+                ),
+                earliest_start=InvestigationStart(day=1, time="18:00"),
+                latest_start=InvestigationStart(day=1, time="19:00"),
+                skill="图书馆使用", skill_value=65, difficulty=CheckDifficulty.REGULAR,
+                duration_minutes=10, reply_delay_minutes=60,
             ),
         ],
         conclusions=[

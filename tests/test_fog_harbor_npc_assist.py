@@ -101,6 +101,44 @@ def _share_with_party(client: TestClient, sid: str, keeper: str, actors: list[st
     assert shared.investigator_scenes == scoped.investigator_scenes
 
 
+def test_night_mail_responds_after_the_shift_and_only_to_chosen_investigator(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _fix_roll(monkeypatch, total_at_most=30)
+    sid, keeper, actors = _create_session(client, "林澈", "顾闻")
+    _start(client, sid, keeper)
+    assert client.post(f"/sessions/{sid}/keeper/narration", json={
+        "operator_id": keeper, "expected_state_version": state(client, sid).state_version,
+        "narration_text": "邮差沈青正在码头收班，愿意打听退件。", "narration_confirmed": True,
+        "npc_outcome": {"npc_id": SHEN, "stance": "只查退件", "present_in_current_scene": True,
+                        "update_confirmed": True},
+    }).status_code == 201
+    assert client.post(f"/sessions/{sid}/keeper/world-time/initialize", json={
+        "operator_id": keeper, "expected_state_version": state(client, sid).state_version,
+        "game_day": 3, "hour": 19, "minute": 0, "reason": "交班前最后一分钟。", "time_position_confirmed": True,
+    }).status_code == 201
+    assert start_prepared(client, state(client, sid), 3).status_code == 303
+    _advance(client, sid, minutes=10)
+    assert _post(client, state(client, sid), "roll").status_code == 303
+    _advance(client, sid, minutes=59)
+    waiting = state(client, sid)
+    fields = {"delivery": "in_person", "recipient__investigator-2": "true",
+              "narration": "沈青凭退件编号翻出了那条短信。", "share_linked_clue": "true"}
+    assert _post(client, waiting, "report", **fields).status_code == 400
+    assert state(client, sid) == waiting
+    _advance(client, sid, minutes=1)
+    ready = state(client, sid)
+    assert next(c for c in ready.scenario.clues if c.clue_id == MESSAGE).status == ClueProgressState.UNDISCOVERED
+    assert _post(client, ready, "report", **fields).status_code == 303
+    reported = state(client, sid)
+    assert next(c for c in reported.scenario.clues if c.clue_id == MESSAGE).owner_actor_ids == [actors[1]]
+    assert calls == [65]
+    for actor in actors:
+        view = client.app.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+        assert (fields["narration"] in view.model_dump_json()) == (actor == actors[1])
+        assert "沈青向对岸查夜邮退件" not in view.model_dump_json()
+
+
 @pytest.mark.parametrize("found", [True, False])
 def test_shen_can_follow_the_mail_route_or_salvage_the_ledger(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, found: bool,
@@ -156,7 +194,8 @@ def test_fog_harbor_npc_assist_is_optional_and_scoped_through_the_ending(
     sid, keeper, actors = _create_session(client, "林澈", "顾闻", "许霁", "陆旻")
     _start(client, sid, keeper)
     opening = state(client, sid)
-    plan, steps, counter = opening.scenario.npc_investigation_plans
+    plan, steps, counter, mail = opening.scenario.npc_investigation_plans
+    assert mail.clue_id == MESSAGE and mail.reply_delay_minutes == 60
     assert steps.previous_plan_id == counter.previous_plan_id == PLAN
     assert (steps.after_result, counter.after_result) == ("met", "missed")
     assert plan.plan_id == PLAN and opening.npc_investigations == []
