@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.companion_care import CompanionCare
@@ -16,10 +17,11 @@ from coc_runner.domain.models import (
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
+from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
-    require_investigation_promise,
+    report_text, require_investigation_promise,
 )
 from coc_runner.domain.npc_scene_travel import require_report_meeting
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
@@ -268,6 +270,14 @@ def report_npc_investigation(
 
     effects, clue = _clue_effects(service, session, task, recipients, share=request.share_linked_clue)
     npc_name = next(npc.name for npc in session.scenario.npcs if npc.npc_id == task.npc_id)
+    narration = request.narration
+    if request.record_statement:
+        if len(session.npc_conversations) >= 512:
+            raise ValueError("本场证言与约定已达上限，可取消勾选，仅回报叙事。")
+        if not runtime.present_in_scene or not runtime.active_scene_id:
+            raise ValueError("请先核对发言人物的位置，或取消勾选，仅回报叙事。")
+        npc_name = conversation_text(npc_name)
+        narration = conversation_text(narration)
     now = datetime.now(timezone.utc)
     if request.meeting_scene_id:
         require_report_meeting(session, runtime=runtime, scene_id=request.meeting_scene_id, recipients=recipients)
@@ -276,15 +286,16 @@ def report_npc_investigation(
             target_scene_id=request.meeting_scene_id, reason="查访后赶来与调查员碰面，已核对路程。",
             relocation_confirmed=request.arrival_confirmed,
         )
-        service._stage_npc_relocation(session, task.npc_id, move, language, now)
+        _, runtime = service._stage_npc_relocation(session, task.npc_id, move, language, now)
     kind = "keeper_npc_investigation_report"
     payload: dict[str, Any] = {"type": kind, "npc_name": npc_name, "delivery": request.delivery}
     if clue is not None:
         payload.update(clue_id=clue.clue_id, clue_title=clue.title)
-    lead = "赶来碰面，带回消息" if request.meeting_scene_id else "回报"
+    if request.record_statement:
+        payload["npc_conversation_record_id"] = f"npc-conversation-{uuid4().hex}"
     action = service._build_authoritative_action(
         source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
-        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=f"{npc_name}{lead}：{request.narration}",
+        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=report_text(npc_name, request.delivery, narration),
         structured_action=payload, effects=ActionEffects(clue_state_effects=effects), effect_contract_origin=EffectContractOrigin.EXPLICIT,
         rules_grounding=None, language_preference=language, created_at=now,
     )
@@ -296,6 +307,13 @@ def report_npc_investigation(
         event = service._append_authoritative_fact(session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
                                                      current_time=now)
     event.visibility_scope, event.visible_to, event.structured_payload = VisibilityScope.SHARED_SUBSET, recipients, payload
+    if request.record_statement:
+        session.npc_conversations.append(NpcConversationRecord(
+            record_id=payload["npc_conversation_record_id"], npc_id=task.npc_id, npc_name=npc_name,
+            kind=NpcConversationKind.STATEMENT, text=narration, source_session_id=session_id,
+            source_scene_id=runtime.active_scene_id, source_event_id=event.event_id,
+            heard_by_actor_ids=recipients, report_delivery=request.delivery, created_at=now,
+        ))
     reported = NpcInvestigation.model_validate({
         **task.model_dump(), "status": "reported", "report_event_id": event.event_id,
         "report_elapsed": clock.elapsed_minutes_total if task.reply_delay_minutes and clock else None,

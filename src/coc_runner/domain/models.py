@@ -117,6 +117,7 @@ from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
     NpcConversationStatus,
+    ReportDelivery,
     VisibleNpcConversation,
     conversation_text,
 )
@@ -4641,7 +4642,8 @@ class SessionState(BaseModel):
     def validate_investigation_promises(self) -> Self:
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
-        if not linked and not self.npc_investigations:
+        has_statements = any(r.report_delivery for r in self.npc_conversations)
+        if not linked and not self.npc_investigations and not has_statements:
             return self
         plans = {p.plan_id: p for p in self.scenario.npc_investigation_plans if p.requires_witnessed_promise}
         evidence = {r.investigation_plan_id: r for r in linked}
@@ -4649,7 +4651,7 @@ class SessionState(BaseModel):
             raise ValueError("同一查访只能关联一条本场约定。")
         events = {event.event_id: event for event in self.timeline} if linked else {}
         origins = {self.session_id}
-        if linked:
+        if linked or has_statements:
             origins.update(event.structured_payload.get("original_session_id") for event in self.timeline
                            if event.event_type == EventType.IMPORT and event.actor_type == ActorType.SYSTEM
                            and isinstance(event.structured_payload.get("original_session_id"), str))
@@ -4680,7 +4682,7 @@ class SessionState(BaseModel):
                     raise ValueError("已登记查访与原方案不一致。")
                 if key in plans and key not in evidence:
                     raise ValueError("已登记查访缺少执行人物的当面约定。")
-        validate_investigation_sequence(self)
+        validate_investigation_sequence(self, origins=origins)
         return self
 
     @field_validator("campaign_world_memory_history")
@@ -8755,15 +8757,18 @@ class KeeperNpcInvestigationReasonRequest(KeeperNpcInvestigationDecisionRequest)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):
-    delivery: Literal["in_person", "remote", "rendezvous"]
+    delivery: ReportDelivery
     meeting_scene_id: str | None = Field(default=None, min_length=1, max_length=160)
     arrival_confirmed: bool = Field(default=False, strict=True)
+    record_statement: bool = Field(default=False, strict=True)
     recipient_actor_ids: list[str] = Field(min_length=1, max_length=4)
     narration: str = Field(min_length=1, max_length=1200)
     share_linked_clue: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_meeting(self) -> Self:
+        if self.record_statement and len(self.narration) > 600:
+            raise ValueError("记为证言时请只填同伴原话，最多 600 字；较长叙述请取消勾选。")
         if self.delivery == "rendezvous":
             if not self.meeting_scene_id or not self.arrival_confirmed:
                 raise ValueError("请指定碰面地点，并单独确认同伴知道去向、已经赶到。")

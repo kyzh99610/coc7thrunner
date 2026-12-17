@@ -290,8 +290,41 @@ def investigation_branch_blocker(
     return None
 
 
-def validate_investigation_sequence(session: SessionState) -> None:
+def report_text(npc_name: str, delivery: str, narration: str) -> str:
+    lead = "赶来碰面，带回消息" if delivery == "rendezvous" else "回报"
+    return f"{npc_name}{lead}：{narration}"
+
+
+def _validate_report_statements(session: SessionState, origins: set[str]) -> None:
+    """A testimony can be carried into another case, but here its audience must match the delivery."""
+    statements = {r.record_id: r for r in session.npc_conversations if r.report_delivery}
+    reports = {t.report_event_id: t for t in session.npc_investigations if t.report_event_id}
+    if not statements and not reports:
+        return
+    for event in session.timeline:
+        task = reports.get(event.event_id)
+        key = event.structured_payload.get("npc_conversation_record_id")
+        if task is None or key is None:
+            continue
+        record = statements.pop(key, None) if isinstance(key, str) else None
+        if (record is None or not record.report_delivery or record.source_session_id not in origins
+                or record.source_event_id != event.event_id or record.npc_id != task.npc_id
+                or record.created_at != event.created_at or record.heard_by_actor_ids != event.visible_to
+                or event.actor_id != session.keeper_id or event.actor_type.value != "keeper"
+                or not event.is_authoritative or event.event_type.value != "manual_action"
+                or event.visibility_scope.value != "shared_subset"
+                or event.structured_payload.get("type") != "keeper_npc_investigation_report"
+                or record.report_delivery != event.structured_payload.get("delivery")
+                or record.npc_name != event.structured_payload.get("npc_name")
+                or event.text != report_text(record.npc_name, record.report_delivery, record.text)):
+            raise ValueError("查访证言与原回报的人物、原话或接收者不符。")
+    if any(r.source_session_id in origins or r.source_event_id in reports for r in statements.values()):
+        raise ValueError("查访证言缺少对应的本场回报。")
+
+
+def validate_investigation_sequence(session: SessionState, *, origins: set[str]) -> None:
     """A restored branch needs the actual private roll, not a later report or a matching title."""
+    _validate_report_statements(session, origins)
     plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
     clock = session.canonical_state.world_time_state if session.canonical_state else None

@@ -29,7 +29,7 @@ STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "diffic
                          "reply_delay_minutes", "clue_id"},
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
                "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
-               "report": {"delivery", "narration", "share_linked_clue", "arrival_confirmed"}}
+               "report": {"delivery", "narration", "share_linked_clue", "arrival_confirmed", "record_statement"}}
 
 
 async def _read_form(request: Request, step: str) -> dict[str, str]:
@@ -78,6 +78,7 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             **common, "delivery": "rendezvous" if meeting else delivery, "narration": fields.get("narration", ""),
             "meeting_scene_id": delivery.removeprefix("rendezvous:") if meeting else None,
             "arrival_confirmed": fields.get("arrival_confirmed") == "true",
+            "record_statement": fields.get("record_statement") == "true",
             "share_linked_clue": fields.get("share_linked_clue") == "true",
             "recipient_actor_ids": [key.removeprefix("recipient__") for key, value in fields.items()
                                     if key.startswith("recipient__") and value == "true"],

@@ -244,7 +244,7 @@ def _report_form(
             scene_id = positions.get(actor, {}).get("scene_id", default_scene)
             label = f'{participant["display_name"]} · {scenes.get(scene_id, "位置待核对")}'
             if npc_scene and npc_scene == scene_id:
-                label += "（同地点）"
+                label += "（同伴当前所在处）"
             elif npc_scene and scene_id in scenes:
                 meetings.setdefault(scene_id, []).append(participant["display_name"])
             labels.append(f'<label class="checkbox-line"><input type="checkbox" name="{escape(field, quote=True)}" '
@@ -280,6 +280,11 @@ def _report_form(
         f'{meeting}'
         f'<fieldset><legend>本次接收者（仅已认识 NPC 的在场玩家）</legend>{"".join(labels)}</fieldset>'
         f'<label>给玩家的回报<textarea name="narration" maxlength="1200" rows="3" required>{escape(values.get("narration", ""))}</textarea></label>'
+        '<label class="checkbox-line"><input type="checkbox" name="record_statement" value="true" '
+        f'{"checked" if values.get("record_statement") == "true" else ""} />'
+        '这是同伴亲口说的原话，给接收者记为待核验证言</label>'
+        '<p class="helper">勾选时只写当面或通话中的原话（最多 600 字）。调查员可据此追问或申请转述。'
+        '仅描述经过、代传消息或递交书信时不要勾选。</p>'
         + share + _confirm("我已核对联络方式、接收者和可交付的内容，只向选中调查员回报")
         + '<button type="submit" class="button-button secondary">确认发送 NPC 回报</button></form>'
     )
@@ -318,6 +323,8 @@ def render_keeper_npc_investigations(
               if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
               and runtime[npc].get("combat_status") != "defeated" and npc not in recovering}
     labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消", "withheld": "仅留私档"}
+    statements = {r["source_event_id"]: r["record_id"] for r in snapshot.get("npc_conversations") or []
+                  if r.get("report_delivery")}
     outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                 "success": "普通成功", "failure": "失败", "fumble": "大失败"}
     cards = []
@@ -351,6 +358,8 @@ def render_keeper_npc_investigations(
                 task_info += f'<p>还需 {left}。可另行安排同伴；依赖这封回信的查访暂不能开始。</p>'
         if promise:
             task_info += _promise_link(promise)
+        if record_id := statements.get(task.report_event_id):
+            task_info += f'<p><a href="#npc-conversation-{escape(record_id, quote=True)}">回看原话与核验记录</a></p>'
         if blocker:
             task_info += f'<p>{escape(blocker)}。不会重掷或自动发出回报。</p>'
         if task.roll:

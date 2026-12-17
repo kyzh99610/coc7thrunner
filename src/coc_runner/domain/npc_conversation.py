@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.canonical_state import CanonicalVisibilityScope, NpcRuntimeState
+
+
+ReportDelivery = Literal["in_person", "remote", "rendezvous"]
 
 
 class NpcConversationKind(StrEnum):
@@ -87,6 +90,7 @@ class VisibleNpcConversation(BaseModel):
     follow_up_notes: list[str] = Field(default_factory=list)
     created_at: datetime
     relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -138,6 +142,7 @@ class NpcConversationRecord(BaseModel):
     source_session_id: str = Field(min_length=1, max_length=80)
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
+    report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
     investigation_plan_id: str | None = Field(
         default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None,
@@ -157,6 +162,9 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.report_delivery and (self.kind != NpcConversationKind.STATEMENT
+                                     or not self.heard_by_actor_ids or self.reply_to_record_id):
+            raise ValueError("查访回报只能记为有接收者的独立证言。")
         if self.investigation_plan_id and (self.kind != NpcConversationKind.PROMISE or not self.heard_by_actor_ids):
             raise ValueError("查访只能关联有现场听众的约定，不能使用证言或私档。")
         if self.reply_to_record_id == self.record_id:
@@ -178,6 +186,8 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
             snapshot = share.snapshot
+            if snapshot.report_delivery != self.report_delivery:
+                raise ValueError("转述不能改变原始查访的联络方式。")
             if snapshot.reply_to_record_id is not None:
                 raise ValueError("转述副本不能夹带原证言关联；接收者需分别获知原记录。")
             if (snapshot.record_id, snapshot.npc_id, snapshot.npc_name, snapshot.kind, snapshot.text,
@@ -219,7 +229,7 @@ def _known_conversation(
             record_id=record.record_id, npc_id=record.npc_id, npc_name=record.npc_name,
             kind=record.kind, text=record.text, source_session_id=record.source_session_id,
             status=record.status, follow_up_notes=[item.note for item in record.follow_ups],
-            created_at=record.created_at,
+            created_at=record.created_at, report_delivery=record.report_delivery,
         ), record.follow_ups[-1].created_at if record.follow_ups else record.created_at
     shares = [share for share in record.shares
               if share.decision == "approved" and actor_id in share.target_actor_ids]
@@ -239,7 +249,7 @@ def project_npc_conversations(
                 record_id=record.record_id, npc_id=record.npc_id, npc_name=record.npc_name,
                 kind=record.kind, text=record.text, source_session_id=record.source_session_id,
                 status=record.status, follow_up_notes=[item.note for item in record.follow_ups],
-                created_at=record.created_at,
+                created_at=record.created_at, report_delivery=record.report_delivery,
             ))
         elif viewer_id is not None and (known := _known_conversation(record, viewer_id)):
             projected.append(known[0])
