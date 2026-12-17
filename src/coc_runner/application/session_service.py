@@ -28784,11 +28784,26 @@ class SessionService:
         session = self._load_session(session_id, language=language)
         language = self._resolve_language(request.language_preference, session.language_preference)
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
-        if not request.relocation_confirmed:
-            raise ValueError("请确认由 Keeper 安排 NPC 地点，不会移动调查员。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
+        current_time = datetime.now(timezone.utc)
+        message, runtime = self._stage_npc_relocation(session, npc_id, request, language, current_time)
+        session.state_version += 1
+        self._save_session(session, expected_version=expected_version, reason="keeper_npc_relocated",
+                           language=language)
+        return KeeperNpcRelocationResponse(
+            message=message, session_id=session_id, state_version=session.state_version,
+            npc_id=npc_id, npc_state=runtime, language_preference=language,
+        )
+
+    def _stage_npc_relocation(
+        self, session: SessionState, npc_id: str, request: KeeperNpcRelocationRequest,
+        language: LanguagePreference, current_time: datetime,
+    ) -> tuple[str, NpcRuntimeState]:
+        """Apply a confirmed move in memory so a meeting and its report can commit together."""
+        if not request.relocation_confirmed:
+            raise ValueError("请确认由 Keeper 安排 NPC 地点，不会移动调查员。")
         plan = plan_npc_relocation(
             session, npc_id=npc_id, target_scene_id=request.target_scene_id,
             departure_note=request.departure_note, arrival_note=request.arrival_note,
@@ -28799,7 +28814,6 @@ class SessionService:
         ) if request.schedule_id is not None else None
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         target = next(scene for scene in session.scenario.scenes if scene.scene_id == request.target_scene_id)
-        current_time = datetime.now(timezone.utc)
         message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
         relocation_event = SessionEvent(
@@ -28841,18 +28855,12 @@ class SessionService:
                      "departure_witnesses": list(plan.departure_witnesses) if request.departure_note else [],
                      "arrival_witnesses": list(plan.arrival_witnesses) if request.arrival_note else []},
         )
-        session.state_version += 1
         session.updated_at = current_time
         if session.status != SessionStatus.PLANNED:
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(
                 session, npc_ids=frozenset({npc_id}),
             )
-        self._save_session(session, expected_version=expected_version, reason="keeper_npc_relocated",
-                           language=language)
-        return KeeperNpcRelocationResponse(
-            message=message, session_id=session_id, state_version=session.state_version,
-            npc_id=npc_id, npc_state=plan.runtime, language_preference=language,
-        )
+        return message, plan.runtime
 
     def _record_personal_npc_attitude(
         self, session: SessionState, change: PersonalNpcAttitude, *, language: LanguagePreference, current_time: datetime,

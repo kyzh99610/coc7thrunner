@@ -75,6 +75,17 @@ def plan_npc_relocation(
     return NpcRelocationPlan(updated, origin, departure, arrival)
 
 
+def require_report_meeting(
+    session: SessionState, *, runtime: NpcRuntimeState, scene_id: str, recipients: list[str],
+) -> None:
+    if not runtime.present_in_scene or not runtime.active_scene_id:
+        raise ValueError("请先确认同伴在场及出发位置，再安排碰面。")
+    if any(item.npc_id == runtime.npc_id and item.status == "pending" for item in session.npc_investigations):
+        raise ValueError("同伴另有查访未结算，暂不能离开。请先处理该查访，或改用已建立的远程联络。")
+    if not set(recipients) <= set(present_investigators_at_scene(session, scene_id)):
+        raise ValueError("接收者须全部在选中的碰面地点。请刷新并核对队伍位置。")
+
+
 def plan_accompanying_npcs(
     session: SessionState,
     *,

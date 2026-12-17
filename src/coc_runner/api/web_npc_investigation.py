@@ -229,6 +229,11 @@ def _report_form(
     attendance = snapshot.get("participant_attendance") or {}
     positions = snapshot.get("investigator_scenes") or {}
     default_scene = (snapshot.get("current_scene") or {}).get("scene_id")
+    scenes = {s["scene_id"]: s["title"] for s in snapshot["scenario"].get("scenes") or []}
+    meetings: dict[str, list[str]] = {}
+    npc_scene = runtime.get("active_scene_id") if runtime.get("present_in_scene") else None
+    busy = any(other["npc_id"] == task.npc_id and other["status"] == "pending"
+               for other in snapshot.get("npc_investigations") or [])
     labels = []
     if runtime.get("known_to_investigators"):
         for participant in snapshot.get("participants") or []:
@@ -236,12 +241,30 @@ def _report_form(
             if (audience is not None and actor not in audience) or attendance.get(actor, {}).get("status") == "absent":
                 continue
             field = f"recipient__{actor}"
-            same = positions.get(actor, {}).get("scene_id", default_scene) == runtime.get("active_scene_id") and runtime.get("active_scene_id")
-            label = participant["display_name"] + (" · 同地点" if same else " · 需远程联络")
+            scene_id = positions.get(actor, {}).get("scene_id", default_scene)
+            label = f'{participant["display_name"]} · {scenes.get(scene_id, "位置待核对")}'
+            if npc_scene and npc_scene == scene_id:
+                label += "（同地点）"
+            elif npc_scene and scene_id in scenes:
+                meetings.setdefault(scene_id, []).append(participant["display_name"])
             labels.append(f'<label class="checkbox-line"><input type="checkbox" name="{escape(field, quote=True)}" '
                           f'value="true" {"checked" if values.get(field) == "true" else ""} />{escape(label)}</label>')
     if not labels:
         return '<p>还没有能接收回报的调查员。请先确认人物已介绍、且有可联系的调查员。</p>'
+    options = {"": "请选择", "in_person": "当面回报", "remote": "已建立远程联络"}
+    meeting = ""
+    if meetings and busy:
+        meeting = '<p class="helper">另有查访未结算，暂不能赶去碰面。</p>'
+    elif meetings:
+        for scene_id, names in meetings.items():
+            options[f"rendezvous:{scene_id}"] = f'赶到{scenes[scene_id]}碰面 · {"、".join(names)}'
+        meeting = (
+            '<p class="helper">同伴可以主动来找调查员。选择碰面后，只勾选该地点的听众。'
+            '其他认识同伴的在场者能见到人，但不会收到谈话内容。</p>'
+            '<label class="checkbox-line"><input type="checkbox" name="arrival_confirmed" value="true" '
+            + ('checked ' if values.get("arrival_confirmed") == "true" else '')
+            + '/>仅碰面时勾选：同伴知道去向且路程已走完，确认移动同伴，不移动调查员、不自动走时</label>'
+        )
     share = ""
     if task.succeeded and clue:
         checked = "checked" if values.get("share_linked_clue") == "true" else ""
@@ -253,7 +276,8 @@ def _report_form(
         fallback = f'<p>未达到本次难度。请回报观察到的方向或付出的代价；原核心线索仍可通过其他路径调查。{suggestion}</p>'
     return (
         f'{fallback}<form method="post" action="{action}/report" class="form-stack">{hidden}'
-        f'<label>回报方式<select name="delivery" required>{_options({"": "请选择", "in_person": "当面回报", "remote": "已建立远程联络"}, values.get("delivery", ""))}</select></label>'
+        f'<label>回报方式<select name="delivery" required>{_options(options, values.get("delivery", ""))}</select></label>'
+        f'{meeting}'
         f'<fieldset><legend>本次接收者（仅已认识 NPC 的在场玩家）</legend>{"".join(labels)}</fieldset>'
         f'<label>给玩家的回报<textarea name="narration" maxlength="1200" rows="3" required>{escape(values.get("narration", ""))}</textarea></label>'
         + share + _confirm("我已核对联络方式、接收者和可交付的内容，只向选中调查员回报")

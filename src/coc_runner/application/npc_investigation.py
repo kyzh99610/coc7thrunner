@@ -12,6 +12,7 @@ from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
+    KeeperNpcRelocationRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
@@ -20,6 +21,7 @@ from coc_runner.domain.npc_investigation import (
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     require_investigation_promise,
 )
+from coc_runner.domain.npc_scene_travel import require_report_meeting
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 
@@ -260,20 +262,29 @@ def report_npc_investigation(
     if (len(set(recipients)) != len(recipients) or not set(recipients) <= active
             or any(not is_npc_known_to_investigator(runtime, actor) for actor in recipients)):
         raise ValueError("请只选择在场参与游戏、且已认识这位 NPC 的不同调查员；回报不会介绍陌生人物。")
-    if request.delivery == "in_person" and (runtime.active_scene_id is None
+    if request.delivery == "in_person" and (not runtime.present_in_scene or runtime.active_scene_id is None
             or not set(recipients) <= set(present_investigators_at_scene(session, runtime.active_scene_id))):
         raise ValueError("当面回报仅限当前与 NPC 同地点的调查员；已建立远程联络时请另选远程回报。")
 
     effects, clue = _clue_effects(service, session, task, recipients, share=request.share_linked_clue)
     npc_name = next(npc.name for npc in session.scenario.npcs if npc.npc_id == task.npc_id)
     now = datetime.now(timezone.utc)
+    if request.meeting_scene_id:
+        require_report_meeting(session, runtime=runtime, scene_id=request.meeting_scene_id, recipients=recipients)
+        move = KeeperNpcRelocationRequest(
+            operator_id=request.operator_id, expected_state_version=expected,
+            target_scene_id=request.meeting_scene_id, reason="查访后赶来与调查员碰面，已核对路程。",
+            relocation_confirmed=request.arrival_confirmed,
+        )
+        service._stage_npc_relocation(session, task.npc_id, move, language, now)
     kind = "keeper_npc_investigation_report"
     payload: dict[str, Any] = {"type": kind, "npc_name": npc_name, "delivery": request.delivery}
     if clue is not None:
         payload.update(clue_id=clue.clue_id, clue_title=clue.title)
+    lead = "赶来碰面，带回消息" if request.meeting_scene_id else "回报"
     action = service._build_authoritative_action(
         source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
-        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=f"{npc_name}回报：{request.narration}",
+        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=f"{npc_name}{lead}：{request.narration}",
         structured_action=payload, effects=ActionEffects(clue_state_effects=effects), effect_contract_origin=EffectContractOrigin.EXPLICIT,
         rules_grounding=None, language_preference=language, created_at=now,
     )

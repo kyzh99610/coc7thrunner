@@ -8755,10 +8755,21 @@ class KeeperNpcInvestigationReasonRequest(KeeperNpcInvestigationDecisionRequest)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):
-    delivery: Literal["in_person", "remote"]
+    delivery: Literal["in_person", "remote", "rendezvous"]
+    meeting_scene_id: str | None = Field(default=None, min_length=1, max_length=160)
+    arrival_confirmed: bool = Field(default=False, strict=True)
     recipient_actor_ids: list[str] = Field(min_length=1, max_length=4)
     narration: str = Field(min_length=1, max_length=1200)
     share_linked_clue: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_meeting(self) -> Self:
+        if self.delivery == "rendezvous":
+            if not self.meeting_scene_id or not self.arrival_confirmed:
+                raise ValueError("请指定碰面地点，并单独确认同伴知道去向、已经赶到。")
+        elif self.meeting_scene_id or self.arrival_confirmed:
+            raise ValueError("只有选择同伴赶来碰面时，才能确认到场。")
+        return self
 
 
 class KeeperNpcInvestigationResponse(BaseModel):
