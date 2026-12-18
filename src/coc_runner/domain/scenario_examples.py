@@ -1499,6 +1499,21 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 skill="图书馆使用", skill_value=65, difficulty=CheckDifficulty.REGULAR,
                 duration_minutes=10, reply_delay_minutes=60,
             ),
+            NpcInvestigationPlan(
+                plan_id="fog_harbor.search.alan_shift",
+                title="阿岚比对换班签条",
+                npc_id="npc.fog_harbor.alan",
+                scene_id="scene.fog_harbor_inn",
+                required_briefing_clue_id="clue.fog_harbor_unsent_message",
+                requires_witnessed_promise=True,
+                clue_id="clue.fog_harbor_missing_ledger_page",
+                assignment=(
+                    "让阿岚看到林守潮请人核对记录的那一行。她怕被追究失职，只肯查时间，不说来客是谁。"
+                    "若她亲口答应，可让她用换班签条对照装订线。查到时，她摊开缺页处的复写纸，"
+                    "指向午夜后才有的第二道签收印。没查到时，她只指出原册藏在哪，调查员仍可亲查。"
+                ),
+                skill="会计", skill_value=55, difficulty=CheckDifficulty.REGULAR, duration_minutes=15,
+            ),
         ],
         conclusions=[
             ScenarioConclusion(

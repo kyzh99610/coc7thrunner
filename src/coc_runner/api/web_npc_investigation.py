@@ -12,7 +12,7 @@ from coc_runner.domain.check_difficulty import difficulty_label, difficulty_targ
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, MAX_REPLY_DELAY, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    investigation_branch_blocker, investigation_promise_blocker, npc_investigation_is_due,
+    investigation_branch_blocker, investigation_briefing, investigation_promise_blocker, npc_investigation_is_due,
 )
 from coc_runner.domain.world_time import MINUTES_PER_DAY, format_elapsed_minutes, format_world_time
 
@@ -101,9 +101,11 @@ def _check_parameters(spec: NpcInvestigationSpec) -> str:
 
 def render_npc_investigation_plan(
     plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None, titles: Mapping[str, str],
-    clock: WorldTimeState | None = None,
+    clock: WorldTimeState | None = None, briefing: str | None = None,
 ) -> str:
     condition = '<p>须当面约定：本人须在本场向调查员明确答应此事。好感与社交检定不能代替约定。</p>' if plan.requires_witnessed_promise else ""
+    if plan.required_briefing_clue_id:
+        condition += f'<p>出发前须向{escape(npc)}当面出示「{escape(briefing or "指定材料")}」。</p>'
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])
@@ -126,6 +128,7 @@ def _prepared_cards(
     clock: WorldTimeState | None, can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
     promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
+    briefings: list[NpcConversationRecord],
 ) -> str:
     if not plans:
         return ""
@@ -133,12 +136,15 @@ def _prepared_cards(
     cards = []
     for plan in plans.values():
         promise = promises.get(plan.plan_id)
+        proof = investigation_briefing(plan, briefings)
         blocker = (plan.start_blocker(clock) or investigation_branch_blocker(plan, used, plans=plans, clock=clock)
                    or investigation_promise_blocker(plan, promise))
         if plan.plan_id in used:
             label = "本场已登记"
         elif plan.npc_id in recovering:
             label = "同伴休息中或伤势待裁定"
+        elif plan.required_briefing_clue_id and not proof:
+            label = "等待当面出示材料"
         elif blocker:
             label = blocker
         elif not can_start:
@@ -160,7 +166,13 @@ def _prepared_cards(
         detail = render_npc_investigation_plan(
             plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
             clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles, clock=clock,
+            briefing=clues.get(plan.required_briefing_clue_id, {}).get("title"),
         )
+        if proof:
+            detail += f'<p><a href="#npc-conversation-{escape(proof.record_id)}">已看过材料 · 核对当面问答</a></p>'
+        elif plan.required_briefing_clue_id:
+            detail += ('<p>请让持有材料的调查员在行动中选择线索和出示对象。'
+                       '<a href="#keeper-npc-conversations">回应时确认对方确实看过</a>；只引用材料不算。</p>')
         if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
             detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">核对人物位置与行程</a></p>'
         if plan.requires_witnessed_promise:
@@ -404,7 +416,9 @@ def render_keeper_npc_investigations(
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
     prepared = _prepared_cards(plans_by_id, registered, clock=clock, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
-                               promises=promises, notes=notes, recovering=recovering)
+                               promises=promises, notes=notes, recovering=recovering,
+                               briefings=[NpcConversationRecord.model_validate(row)
+                                          for row in snapshot.get("npc_conversations") or [] if row.get("briefed_clue_id")])
     suggestion = (scenario.get("authoring_source") or {}).get("suggested_companion_rest") or ""
     panel = render_companion_care(care, suggestion, clock, prefix=prefix, hidden=hidden, active=active)
     return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'

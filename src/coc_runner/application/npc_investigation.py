@@ -21,7 +21,7 @@ from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversat
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
-    report_text, require_investigation_promise,
+    investigation_briefing, report_text, require_investigation_promise,
 )
 from coc_runner.domain.npc_scene_travel import require_report_meeting
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
@@ -161,6 +161,9 @@ def _start(
         check_independent_investigation(session.scenario.npc_investigation_plans, spec, scene.scene_id)
     if plan is not None and plan.scene_id != scene.scene_id:
         raise ValueError("NPC 尚未到达方案指定的查访地点；请先按实际情况安排移动。")
+    proof = investigation_briefing(plan, session.npc_conversations) if plan else None
+    if plan and plan.required_briefing_clue_id and not proof:
+        raise ValueError("请先确认有调查员向这位 NPC 当面出示了指定材料。")
     if spec.clue_id is not None and not (
         spec.clue_id in scene.linked_clue_ids and any(clue.clue_id == spec.clue_id for clue in session.scenario.clues)
     ):
@@ -171,6 +174,10 @@ def _start(
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
+    if proof:
+        event.structured_payload.update(
+            task_id=task.task_id, source_plan_id=task.source_plan_id, briefing_record_id=proof.record_id,
+        )
     return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
 
 

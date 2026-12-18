@@ -194,7 +194,8 @@ def test_fog_harbor_npc_assist_is_optional_and_scoped_through_the_ending(
     sid, keeper, actors = _create_session(client, "林澈", "顾闻", "许霁", "陆旻")
     _start(client, sid, keeper)
     opening = state(client, sid)
-    plan, steps, counter, mail = opening.scenario.npc_investigation_plans
+    plan, steps, counter, mail, shift = opening.scenario.npc_investigation_plans
+    assert shift.required_briefing_clue_id == MESSAGE and shift.requires_witnessed_promise
     assert mail.clue_id == MESSAGE and mail.reply_delay_minutes == 60
     assert steps.previous_plan_id == counter.previous_plan_id == PLAN
     assert (steps.after_result, counter.after_result) == ("met", "missed")

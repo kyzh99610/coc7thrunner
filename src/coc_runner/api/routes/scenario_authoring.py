@@ -293,6 +293,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if row["requires_witnessed_promise"] not in {"", "true"}:
                     raise ValueError(f"查访方案 {number} 的当面约定选项无效。")
                 row["requires_witnessed_promise"] = row["requires_witnessed_promise"] == "true"
+                if row["briefing_clue"] and not row["briefing_clue"].isdecimal():
+                    raise ValueError(f"查访方案 {number} 请核对当面出示的线索编号。")
+                row["briefing_clue"] = int(row["briefing_clue"]) if row["briefing_clue"] else None
                 if row["previous_search"] and not row["previous_search"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
                 row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None

@@ -41,6 +41,8 @@ def render_npc_investigation_fields(
         + select("npc", "执行 NPC", {"": "请选择人物", **people})
         + select("scene", "查访场景", {"": "请选择地点", **places})
         + select("clue", "关联线索（可空，须在查访地点已有路径）", {"": "无关联线索", **clues})
+        + select("briefing_clue", "出发前须向此人出示", {"": "无需出示", **clues})
+        + '<p class="helper">可选其他地点取得的材料。须由调查员当面出示并经 Keeper 确认，不等于 NPC 同意帮忙。</p>'
         + f'<label>仅 Keeper：查访内容与启动条件<textarea name="{prefix}assignment" rows="3" maxlength="600">{value("assignment")}</textarea></label>'
         + select("previous_search", "上一项查访（同一位 NPC）", {"": "独立查访", **previous})
         + select("after_result", "衔接条件", {"": "无前置条件", **BRANCH_LABELS})
@@ -74,6 +76,7 @@ def render_npc_investigation_run_sheet(scenario: ScenarioScaffold, *, session_id
         f'<article class="list-card"><h4>{escape(plan.title)}</h4>'
         + render_npc_investigation_plan(plan, npc=people[plan.npc_id], place=places[plan.scene_id],
                                         clue=clues.get(plan.clue_id) if plan.clue_id else None,
+                                        briefing=clues.get(plan.required_briefing_clue_id or ""),
                                         titles=titles) + '</article>'
         for plan in scenario.npc_investigation_plans
     )

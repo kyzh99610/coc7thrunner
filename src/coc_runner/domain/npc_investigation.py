@@ -68,6 +68,9 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     scene_id: str = Field(min_length=1, max_length=160)
     title: str = Field(min_length=1, max_length=120)
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    required_briefing_clue_id: str | None = Field(
+        default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None,
+    )
     previous_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -127,12 +130,21 @@ def require_investigation_promise(session: SessionState, plan_id: str | None) ->
         raise ValueError(blocker + "。")
 
 
+def investigation_briefing(
+    plan: NpcInvestigationPlan, conversations: list[NpcConversationRecord],
+) -> NpcConversationRecord | None:
+    if not plan.required_briefing_clue_id:
+        return None
+    return next((row for row in reversed(conversations) if row.npc_id == plan.npc_id
+                 and row.briefed_clue_id == plan.required_briefing_clue_id), None)
+
+
 def check_independent_investigation(
     plans: list[NpcInvestigationPlan], spec: NpcInvestigationSpec, scene_id: str,
 ) -> None:
     """An improvised task must not silently replace a reserved clue search."""
     for plan in plans:
-        if not (plan.requires_witnessed_promise or plan.previous_plan_id
+        if not (plan.required_briefing_clue_id or plan.requires_witnessed_promise or plan.previous_plan_id
                 or plan.earliest_start or plan.latest_start or plan.reply_delay_minutes):
             continue
         if plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
@@ -143,6 +155,8 @@ def check_independent_investigation(
                 raise ValueError("这项查访或指定线索已有出发或回信时间约定，请按原方案登记。")
             if plan.previous_plan_id:
                 raise ValueError("这项查访或指定线索有前置查访条件，请按原方案登记。")
+            if plan.required_briefing_clue_id:
+                raise ValueError("这项查访或指定线索须核对当面出示记录，请按原方案登记。")
             raise ValueError("该人物在此地的这项查访或指定线索已有当面约定要求，请按原方案登记。")
 
 
@@ -150,6 +164,7 @@ def validate_npc_investigation_plans(
     plans: list[NpcInvestigationPlan], *, npc_ids: set[str], scene_clue_ids: dict[str, set[str]],
 ) -> None:
     by_id = {plan.plan_id: plan for plan in plans}
+    available = set().union(*scene_clue_ids.values())
     if len(by_id) != len(plans):
         raise ValueError("NPC 查访方案编号不能重复。")
     for plan in plans:
@@ -157,6 +172,8 @@ def validate_npc_investigation_plans(
             raise ValueError("NPC 查访方案须引用本剧本已登记的人物和场景。")
         if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
             raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
+        if plan.required_briefing_clue_id and plan.required_briefing_clue_id not in available:
+            raise ValueError("当面出示的材料须是本案中有调查路径的线索。")
         seen = {plan.plan_id}
         chain = []
         previous = plan.previous_plan_id
@@ -322,10 +339,42 @@ def _validate_report_statements(session: SessionState, origins: set[str]) -> Non
         raise ValueError("查访证言缺少对应的本场回报。")
 
 
+def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigationPlan]) -> None:
+    """Later conversations cannot retroactively satisfy an earlier departure."""
+    required = {p.plan_id for p in plans.values() if p.required_briefing_clue_id}
+    if not required:
+        return
+    departures = {task.task_id: task for task in session.npc_investigations if task.source_plan_id in required}
+    if not departures:
+        return
+    by_event = {r.source_event_id: r for r in session.npc_conversations if r.briefed_clue_id}
+    heard: dict[str, NpcConversationRecord] = {}
+    for event in session.timeline:
+        if event.event_id in by_event:
+            record = by_event[event.event_id]
+            heard[record.record_id] = record
+        payload = event.structured_payload
+        if payload.get("type") != "keeper_npc_investigation_started":
+            continue
+        task = departures.pop(str(payload.get("task_id")), None)
+        if task is None:
+            continue
+        plan = plans[task.source_plan_id]
+        proof = heard.get(str(payload.get("briefing_record_id")))
+        if (not proof or proof.npc_id != plan.npc_id or proof.briefed_clue_id != plan.required_briefing_clue_id
+                or event.actor_id != session.keeper_id or not event.is_authoritative
+                or event.actor_type.value != "keeper" or event.event_type.value != "manual_action"
+                or event.visibility_scope.value != "kp_only" or payload.get("source_plan_id") != plan.plan_id):
+            raise ValueError("查访出发前缺少该人物对应的当面出示记录。")
+    if departures:
+        raise ValueError("需要当面出示的查访缺少出发记录。")
+
+
 def validate_investigation_sequence(session: SessionState, *, origins: set[str]) -> None:
     """A restored branch needs the actual private roll, not a later report or a matching title."""
     _validate_report_statements(session, origins)
     plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
+    _validate_departures(session, plans)
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     events = {event.event_id: event for event in session.timeline} if parents else {}

@@ -259,6 +259,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
     dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    briefing_clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True, exclude_if=lambda v: v is None)
     previous_search: int | None = Field(default=None, ge=1, le=ROW_LIMITS["search"], strict=True, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -272,6 +273,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
             title=self.title, assignment=self.assignment, skill=self.skill, skill_value=self.skill_value,
             difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,
             requires_witnessed_promise=self.requires_witnessed_promise,
+            required_briefing_clue_id=f"{prefix}.clue.{self.briefing_clue}" if self.briefing_clue else None,
             previous_plan_id=f"{prefix}.search.{self.previous_search}" if self.previous_search else None,
             after_result=self.after_result,
             earliest_start=self.earliest_start, latest_start=self.latest_start, reply_delay_minutes=self.reply_delay_minutes,
