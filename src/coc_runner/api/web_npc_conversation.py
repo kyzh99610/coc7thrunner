@@ -4,6 +4,8 @@ from html import escape
 from typing import Any
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.api.web_clue_reference import render_keeper_clue_review
+from coc_runner.domain.clue_action_reference import read_clue_reference
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses
 from coc_runner.domain.npc_conversation import (
@@ -111,6 +113,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     plans = {plan["plan_id"]: plan["title"]
              for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []}
     cards: list[str] = []
+    clues = {row["clue_id"]: row["title"] for row in (snapshot.get("scenario") or {}).get("clues") or []}
     for record in reversed(records):
         witnesses = "、".join(names[actor_id] for actor_id in record.heard_by_actor_ids if actor_id in names)
         audience = f"原听众：{witnesses}" if witnesses else "仅 Keeper 可见（当前无原听众）"
@@ -139,6 +142,10 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
                 f'<p>仅 Keeper：<a href="#keeper-npc-investigation">查访 · {escape(plans[record.investigation_plan_id])}</a>。'
                 '若本人改口，请结束跟进，查访与回报将暂停；再次答应后可改回待追问并说明缘由。</p>'
             )
+        if record.briefed_clue_id:
+            title = escape(clues[record.briefed_clue_id])
+            assignment += (f'<p>仅 Keeper · {escape(witnesses)} 向 {escape(record.npc_name)} 出示了「{title}」。'
+                           '仅限当时版本，不表示相信或同意协助。</p>')
         share_cards: list[str] = []
         for share in reversed(record.shares):
             targets = "、".join(names.get(actor_id, actor_id) for actor_id in share.target_actor_ids)
@@ -185,6 +192,8 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
     names = {actor.actor_id: actor.display_name for actor in session.participants}
     cards: list[str] = []
     for source in batch.source_actions:
+        quote = read_clue_reference(source.structured_action)
+        showing = quote.show_to if quote else None
         options: list[str] = []
         eligible_npc_ids: set[str] = set()
         reminders: list[str] = []
@@ -201,12 +210,25 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 reminders.append(f'<li>{escape(npc.name)} 对 {escape(names[source.actor_id])}：{escape(personal)}</li>')
             options.append(f'<option value="{escape(npc.npc_id, quote=True)}" {"selected" if npc.npc_id == referenced_npc else ""}>{escape(label)}</option>')
         if not options:
+            if showing:
+                cards.append(f'<p>{escape(names[source.actor_id])} 想给 {escape(showing.name)} 看材料，'
+                             '目前无法当面回应。请先在原地会合，或另行裁定这条声明。</p>')
             continue
+        if showing:
+            referenced_npc = showing.npc_id
         if referenced_npc not in eligible_npc_ids and (len(options) > 1 or referenced_npc is not None):
             options.insert(0, '<option value="" selected>请选择实际回应的人物</option>')
         if source.action_id in batch.pending_draft_source_ids:
             response_form = '<p class="helper">这条声明已有待审 AI 草稿；请先审阅或退回草稿。</p>'
         else:
+            show_control = ""
+            if showing and quote:
+                show_control = (
+                    render_keeper_clue_review(source.structured_action, session)
+                    + '<label class="checkbox-row"><input type="checkbox" name="clue_seen" value="true" /> '
+                    f'确认 {escape(showing.name)} 看过「{escape(quote.title)}」'
+                    '（不勾选则只记回答，不视为看过）</label>'
+                )
             reminder = (
                 '<aside class="helper" style="overflow-wrap:anywhere">交往提醒 · 不会写入回答<ul>'
                 + "".join(reminders) + '</ul></aside>'
@@ -218,6 +240,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 <input type="hidden" name="source_player_action_id" value="{escape(source.action_id, quote=True)}" />
                 <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
                 {reminder}
+                {show_control}
                 <label>回答类型<select name="kind" aria-label="回答类型"><option value="statement">证言（原话仍需核验）</option><option value="promise">约定（等待后续履行）</option></select></label>
                 <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
                 {_promise_selector(snapshot, speakers=eligible_npc_ids)}

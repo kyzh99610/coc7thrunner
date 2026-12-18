@@ -4643,7 +4643,8 @@ class SessionState(BaseModel):
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
         has_statements = any(r.report_delivery for r in self.npc_conversations)
-        if not linked and not self.npc_investigations and not has_statements:
+        briefings = [r for r in self.npc_conversations if r.briefed_clue_id]
+        if not linked and not self.npc_investigations and not has_statements and not briefings:
             return self
         plans = {p.plan_id: p for p in self.scenario.npc_investigation_plans if p.requires_witnessed_promise}
         evidence = {r.investigation_plan_id: r for r in linked}
@@ -4651,10 +4652,14 @@ class SessionState(BaseModel):
             raise ValueError("同一查访只能关联一条本场约定。")
         events = {event.event_id: event for event in self.timeline} if linked else {}
         origins = {self.session_id}
-        if linked or has_statements:
+        if linked or has_statements or briefings:
             origins.update(event.structured_payload.get("original_session_id") for event in self.timeline
                            if event.event_type == EventType.IMPORT and event.actor_type == ActorType.SYSTEM
                            and isinstance(event.structured_payload.get("original_session_id"), str))
+        if briefings:
+            from coc_runner.domain.npc_dialogue import validate_clue_briefings
+
+            validate_clue_briefings(self, briefings, origins)
         for key, record in evidence.items():
             event = events.get(record.source_event_id)
             if (key not in plans or plans[key].npc_id != record.npc_id
@@ -5028,6 +5033,9 @@ class PlayerActionRequest(BaseModel):
     clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None
     )
+    show_to_npc_id: str | None = Field(
+        default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda value: value is None,
+    )
     comparison_clue_ids: list[Annotated[str, Field(min_length=1, max_length=120, strict=True)]] = Field(
         default_factory=list, max_length=MAX_ACTION_CLUES - 1, exclude_if=lambda value: not value,
     )
@@ -5048,6 +5056,11 @@ class PlayerActionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
+        if self.show_to_npc_id and (
+            not self.clue_id or self.expected_state_version is None or self.comparison_clue_ids
+            or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id
+        ):
+            raise ValueError("请只选一份本案线索当面出示，不要同时引用其他材料或前往别处。")
         if self.comparison_clue_ids:
             if not self.clue_id or self.expected_state_version is None:
                 raise ValueError("请先选定主要线索，并核对当前版本后再对照。")
@@ -8937,6 +8950,7 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     dialogue_confirmed: bool
+    clue_seen: bool = Field(default=False, strict=True)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
 
     _normalize_text = field_validator("text")(conversation_text)

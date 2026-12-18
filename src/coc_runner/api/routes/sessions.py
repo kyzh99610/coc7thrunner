@@ -576,6 +576,8 @@ def submit_player_action(
     service: SessionService = Depends(get_session_service),
 ) -> PlayerActionResponse:
     try:
+        if request.show_to_npc_id and http_request.app.state.session_role_access.is_protected(session_id):
+            raise PermissionError("请由调查员本人在工作区提交出示请求。")
         if request.travel_destination_scene_id is not None and http_request.app.state.session_role_access.is_protected(session_id):
             raise PermissionError("请由调查员本人在工作区提交前往请求。")
         return service.submit_player_action(session_id, request)

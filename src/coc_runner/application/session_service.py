@@ -107,7 +107,7 @@ from coc_runner.domain.models import (
     KeeperNpcDialogueResolutionRequest,
 )
 from coc_runner.domain.npc_dialogue import (
-    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, npc_dialogue_witnesses,
+    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, clue_recipient, confirmed_briefing, npc_dialogue_witnesses,
 )
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook,
@@ -1606,7 +1606,7 @@ class SessionService:
                 ],
                 continuity=continuity,
                 # Carry what was said, not permission to activate a different case's investigation.
-                npc_conversations=[record.model_copy(deep=True, update={"investigation_plan_id": None})
+                npc_conversations=[record.model_copy(deep=True, update={"investigation_plan_id": None, "briefed_clue_id": None})
                                    for record in source.npc_conversations],
                 investigator_notebooks={
                     actor: [entry.model_copy(deep=True) for entry in entries]
@@ -4290,7 +4290,8 @@ class SessionService:
                     raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
-            if {"clue_reference", "comparison_clues", "comparison_clue_ids"} & request.structured_action.keys():
+            if {"clue_reference", "comparison_clues", "comparison_clue_ids",
+                "show_to_npc_id", "briefed_clue_id", "clue_seen"} & request.structured_action.keys():
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
             if "archived_clue_reference" in request.structured_action:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
@@ -4371,6 +4372,14 @@ class SessionService:
                         actor_id=request.actor_id, candidate_witness_ids=candidates,
                         comparison_clue_ids=request.comparison_clue_ids,
                     )
+                    if request.show_to_npc_id:
+                        if participant.kind != ParticipantKind.HUMAN or clue_reference.text_is_excerpt:
+                            raise ValueError("请由真人调查员选择一份完整的本案材料出示。")
+                        require_active_investigator_action(session, request.actor_id)
+                        if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
+                            raise ConflictError("这名调查员已有待裁定声明；请先处理或撤回。")
+                        clue_reference.show_to = clue_recipient(session, request.actor_id, request.show_to_npc_id)
+                        candidates = [request.actor_id]
                     references["clue_reference"] = clue_reference.model_dump(mode="json")
                 if request.archived_clue_key is not None:
                     archived_reference, candidates = archived_clue_action_reference(
@@ -28264,6 +28273,7 @@ class SessionService:
             )):
                 raise ConflictError("孤注一掷尚未结束；不能先用对话关闭检定。")
         heard_by = npc_dialogue_witnesses(session, source, npc_id)
+        briefed = confirmed_briefing(session, source, npc_id) if request.clue_seen else None
         if request.investigation_plan_id:
             validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
                                         kind=request.kind, witnesses=heard_by)
@@ -28278,12 +28288,13 @@ class SessionService:
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=heard_by,
-            text=f"{npc.name} 回应 · {KIND_LABELS[request.kind]}：{request.text}",
+            text=f"{npc.name} {'已看过出示的材料，' if briefed else ''}回应 · {KIND_LABELS[request.kind]}：{request.text}",
             structured_action={
                 "type": KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
                 "control_type": "resolve_npc_dialogue", "resolves_player_actions": True,
                 "source_player_action_ids": [source.action_id], "source_actor_id": source.actor_id,
                 "npc_id": npc_id, "npc_conversation_record_id": record_id,
+                **({"briefed_clue_id": briefed} if briefed else {}),
                 "rule_check_receipt_action_ids": [receipt.action_id for receipt in receipts],
                 "keeper_decided": True,
             }, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
@@ -28297,6 +28308,7 @@ class SessionService:
             source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
             reply_to_record_id=reply_to_record_id,
+            briefed_clue_id=briefed,
             investigation_plan_id=request.investigation_plan_id,
         ))
         self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,

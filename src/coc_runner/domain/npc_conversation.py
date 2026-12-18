@@ -144,6 +144,9 @@ class NpcConversationRecord(BaseModel):
     source_event_id: str = Field(min_length=1, max_length=80)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
+    briefed_clue_id: str | None = Field(
+        default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None,
+    )
     investigation_plan_id: str | None = Field(
         default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None,
     )
@@ -162,6 +165,8 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.briefed_clue_id and (len(self.heard_by_actor_ids) != 1 or self.report_delivery or self.reply_to_record_id):
+            raise ValueError("出示线索须对应一名调查员的当面问答，不能通过转述或查访回报补记。")
         if self.report_delivery and (self.kind != NpcConversationKind.STATEMENT
                                      or not self.heard_by_actor_ids or self.reply_to_record_id):
             raise ValueError("查访回报只能记为有接收者的独立证言。")

@@ -33,7 +33,14 @@ class ClueQuote(BaseModel):
         return self
 
 
+class ClueRecipient(BaseModel):
+    npc_id: str = Field(min_length=1, max_length=120, strict=True)
+    name: str = Field(min_length=1, max_length=80, strict=True)
+    scene_id: str = Field(min_length=1, max_length=160, strict=True)
+
+
 class ClueActionReference(ClueQuote):
+    show_to: ClueRecipient | None = Field(default=None, exclude_if=lambda value: value is None)
     # Preserve the original single-quote wire format for existing saves and exports.
     comparison_clues: list[ClueQuote] = Field(
         default_factory=list, max_length=MAX_ACTION_CLUES - 1, exclude_if=lambda value: not value,
@@ -45,6 +52,8 @@ class ClueActionReference(ClueQuote):
 
     @model_validator(mode="after")
     def distinct_materials(self) -> ClueActionReference:
+        if self.show_to and (self.comparison_clues or self.text_is_excerpt):
+            raise ValueError("当面出示只支持一份完整的本案材料。")
         if len({quote.clue_id for quote in self.materials}) != len(self.materials):
             raise ValueError("一条声明中不能重复引用同一份材料。")
         return self

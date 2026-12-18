@@ -25932,6 +25932,7 @@ def _render_investigator_free_action_form(
     player_turn_token: str | None,
     block_reason: str | None,
     npc_conversations: list[dict[str, Any]] | None = None,
+    present_npcs: list[dict[str, Any]] | None = None,
     clues: list[dict[str, Any]] | None = None,
     case_history: list[dict[str, Any]] | None = None,
     archived_clue_key: str | None = None,
@@ -25971,13 +25972,13 @@ def _render_investigator_free_action_form(
         </label>
         {render_travel_request_selector(known_travel_scenes or [], current_scene_id=current_scene_id)}
         {render_npc_conversation_action_selector(npc_conversations or [])}
-        {render_clue_action_selector(clues or [])}
+        {render_clue_action_selector(clues or [], npcs=present_npcs or [])}
         {render_archived_clue_selector(case_history or [], archive_href=investigator_href(session_id, viewer_id) + '/case-history', selected_key=archived_clue_key)}
         <label class="checkbox-line">
           <input type="checkbox" name="private_action" value="true"{' checked' if private_action else ''} />
           <strong>仅我与 Keeper 可见</strong>
         </label>
-        <p class="helper">私密声明及相应检定不会展示给同伴；结果仍由 Keeper 明确裁定。</p>
+        <p class="helper">私密声明及相应检定不会展示给同伴；结果仍由 Keeper 明确裁定。出示材料时始终私密。</p>
         <button class="button-button" type="submit">提交行动给 Keeper</button>
         {render_action_submit_feedback(session_id, viewer_id)}
         <p class="helper">未勾选私密且未引用 NPC 对话或线索时，未分队时全桌可见；分队后，声明和相应检定只向当时同地点成员与 Keeper 展示。引用时另按上方已知记录范围收窄。结果仍需 Keeper 明确裁定，不会自动替你行动。</p>
@@ -26970,6 +26971,7 @@ def _render_investigator_workspace_page(
                         viewer_id=viewer_id,
                     ),
                     npc_conversations=view.get("visible_npc_conversations") or [],
+                    present_npcs=(view.get("canonical_projection") or {}).get("npcs") or [],
                     clues=(view.get("scenario") or {}).get("clues") or [],
                     case_history=own_character_state.get("case_memory_history") or [],
                     archived_clue_key=archived_clue_key,
@@ -33056,10 +33058,11 @@ async def web_app_investigator_action(
                             status_code=400, headers={"Cache-Control": "no-store"})
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
+    show_to = _normalize_form_text(form.get("show_to_npc_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
     archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
     travel_destination_scene_id = _normalize_form_text(form.get("travel_destination_scene_id")) or None
-    has_material = bool(clue_id or conversation_record_id or archived_clue_key or
+    has_material = bool(clue_id or show_to or conversation_record_id or archived_clue_key or
                         any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
     demo_session = False
@@ -33067,6 +33070,8 @@ async def web_app_investigator_action(
         access = request.app.state.session_role_access
         protected = access.is_protected(session_id)
         authenticated_role = session_role_from_request(request, access, session_id) if protected else None
+        if show_to and protected and authenticated_role != viewer_id:
+            raise PermissionError("请由调查员本人提交出示请求。")
         if travel_destination_scene_id is not None:
             if protected and authenticated_role != viewer_id:
                 raise PermissionError("前往请求只能由调查员本人提交；Keeper 请使用主持台的人工移动。")
@@ -33090,6 +33095,7 @@ async def web_app_investigator_action(
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
+                show_to_npc_id=show_to,
                 clue_id=clue_id,
                 comparison_clue_ids=comparison_clue_ids(form, clue_id),
                 archived_clue_key=archived_clue_key,
@@ -37400,6 +37406,7 @@ async def web_app_keeper_resolve_npc_dialogue(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
             investigation_plan_id=form.get("investigation_plan_id") or None,
+            clue_seen=form.get("clue_seen") == "true",
             kind=form.get("kind") or "", text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
         ))
         return _demo_loop_redirect(

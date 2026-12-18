@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -24,7 +24,9 @@ def comparison_clue_ids(form: Mapping[str, str], primary: str | None) -> list[st
     return keys
 
 
-def render_clue_action_selector(clues: list[dict[str, Any]]) -> str:
+def render_clue_action_selector(
+    clues: list[dict[str, Any]], *, npcs: Sequence[dict[str, Any]] = (),
+) -> str:
     known = [clue for clue in clues if clue.get("status") in CLUE_STATUS_LABELS]
     if not known:
         return ""
@@ -37,6 +39,16 @@ def render_clue_action_selector(clues: list[dict[str, Any]]) -> str:
                 f'{escape(str(clue["title"]))} · {CLUE_STATUS_LABELS[clue["status"]]}</option>')
 
     options = "".join(option(clue, preview=True) for clue in known)
+    recipients = "".join(
+        f'<option value="{escape(npc["npc_id"])}">{escape(npc["name"])}</option>'
+        for npc in npcs if npc.get("known_to_investigators") and npc.get("present_in_scene") and npc.get("name")
+    )
+    show = (
+        '<label>当面出示给谁？（可选）<select name="show_to_npc_id" aria-label="当面出示给谁">'
+        '<option value="">不出示，只作参考</option>' + recipients + '</select></label>'
+        '<p class="helper">出示时只选一份本案材料。声明和答复仅你与 Keeper 可见，'
+        '由 Keeper 确认对方是否看过。不会把材料分享给其他调查员。</p>'
+    ) if recipients else ""
     comparison = ""
     if len(known) > 1:
         choices = "".join(option(clue, preview=False) for clue in known)
@@ -54,10 +66,10 @@ def render_clue_action_selector(clues: list[dict[str, Any]]) -> str:
         '<div data-clue-comparison class="form-stack"><label>这条行动依据哪份已知材料？（可选）'
         '<select name="clue_id" aria-label="引用已知线索">'
         '<option value="">不引用，直接描述行动</option>' + options + '</select></label>'
-        + comparison
+        + show + comparison
         + '<p data-comparison-status role="status" hidden></p>'
         '<div class="surface-grid" data-comparison-preview hidden></div>'
-        '<p class="helper">引用会保留提交时的正文和理解状态，供 Keeper 核对；仍需自己描述行动。'
+        '<p class="helper" data-reference-audience>引用会保留提交时的正文和理解状态，供 Keeper 核对；仍需自己描述行动。'
         '只有同地点且已知全部引用材料（含 NPC 对话和旧案）的成员与 Keeper 可见。'
         '不自动分享、核验或揭示线索。</p></div>'
     )
@@ -69,6 +81,9 @@ def render_clue_action_reference(structured_action: dict[str, Any]) -> str:
 
 
 def _render_materials(reference: ClueActionReference) -> str:
+    if reference.show_to:
+        return (f'<p>拟当面出示给 {escape(reference.show_to.name)} · 是否看过以 Keeper 回应为准。</p>'
+                + _render_quote(reference))
     if not reference.comparison_clues:
         return _render_quote(reference)
     return (
@@ -133,11 +148,21 @@ CLUE_COMPARISON_SCRIPT = r"""
     const preview = panel.querySelector("[data-comparison-preview]");
     const picked = fields.filter(field => field.value);
     const keys = new Set(picked.map(field => field.value));
-    const error = picked.length && !primary.value ? "请先选择主要线索。" :
+    const showing = panel.querySelector('[name="show_to_npc_id"]')?.value;
+    const privacy = primary.form?.elements.namedItem("private_action");
+    if (privacy instanceof HTMLInputElement) {
+      // Never silently make drafted text public again if the recipient is cleared.
+      if (showing) privacy.checked = true;
+      privacy.disabled = Boolean(showing);
+    }
+    panel.querySelector("[data-reference-audience]").hidden = Boolean(showing);
+    const error = showing && (picked.length !== 1 || !primary.value) ? "出示时请只选一份主要线索。" :
+      picked.length && !primary.value ? "请先选择主要线索。" :
       keys.size !== picked.length ? "材料重复了，请展开交叉核对，选择不同的线索。" : "";
     primary.setCustomValidity(error);
-    status.hidden = picked.length === 0;
-    status.textContent = error || "本次引用 " + picked.length + " 份本案材料，尚未提交。";
+    status.hidden = !error && picked.length === 0;
+    status.textContent = error || (showing ? "仅你与 Keeper 可见。下方是拟出示的材料，请核对。" :
+      "本次引用 " + picked.length + " 份本案材料，尚未提交。");
     preview.replaceChildren();
     preview.hidden = !keys.size;
     const options = new Map(Array.from(primary.options, option => [option.value, option]));

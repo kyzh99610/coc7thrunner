@@ -17,7 +17,7 @@ FORM_LIMITS = {
     "record": {**COMMON_LIMITS, "npc_id": 120, "kind": 20, "text": 600,
                "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
-              "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160},
+              "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160, "clue_seen": 5},
     "follow_up": {**COMMON_LIMITS, "status": 20, "note": 600, "follow_up_confirmed": 5},
 }
 
@@ -47,6 +47,8 @@ async def read_npc_conversation_form(
     except (UnicodeError, ValueError) as exc:
         raise ValueError("NPC 对话表单编码或字段数量无效。") from exc
     limits = FORM_LIMITS[operation]
+    if any(key == "clue_seen" and value not in {"true", "false"} for key, value in pairs):
+        raise ValueError("出示确认无效。请重新核对材料。")
     if len({key for key, _ in pairs}) != len(pairs) or any(
         key not in limits or len(value) > limits[key] for key, value in pairs
     ):
