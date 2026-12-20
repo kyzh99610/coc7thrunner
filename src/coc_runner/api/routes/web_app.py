@@ -554,6 +554,7 @@ from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.api.web_npc_investigation import (
+    departure_warnings,
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
 )
 from coc_runner.domain.models import (
@@ -14526,6 +14527,8 @@ def _render_keeper_npc_travel_controls(snapshot: dict[str, Any]) -> str:
             continue
         location = str(runtime.get("active_scene_id") or current_scene_id)
         label = f"{npc.get('name') or npc_id} · {scene_titles.get(location, '当前地点')}"
+        if warning := snapshot.get("departure_warnings", {}).get(npc_id):
+            label += f" · {warning}"
         choices.append(
             f'<label class="checkbox-row"><input type="checkbox" name="accompany_npc__{escape(npc_id, quote=True)}" value="true" />'
             f'{escape(label)}</label>'
@@ -16137,6 +16140,7 @@ def _render_keeper_npc_state_controls(
             relocation_controls = f"""
               <details class="web-shell-advanced keeper-npc-relocation">
                 <summary>安排 NPC 去向</summary>
+                {escape(snapshot.get("departure_warnings", {}).get(npc_id, ""))}
                 <p class="helper">只调整此 NPC 的地点，不移动调查员、不切换主持视角、不推进时间，也不改变人物健康或态度。隐藏人物不会自动被介绍；未目击的调查员仍只保留上次见闻。</p>
                 <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/location">
                   <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
@@ -28427,6 +28431,7 @@ def _render_app_keeper_from_service(
     snapshot["private_listener_choices"] = private_listener_choices(session)
     snapshot["npc_approach_html"] = render_npc_approaches(session)
     snapshot["midway_choices"] = midway_choices(session)
+    snapshot["departure_warnings"] = departure_warnings(session)
     snapshot["resume_blockers"] = {
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }

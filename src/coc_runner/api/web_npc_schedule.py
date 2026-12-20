@@ -91,6 +91,7 @@ def render_keeper_npc_schedule(
                          f'<label>目的地目击说明（可空；仅当地已认识人物者可见）<textarea name="arrival_note" maxlength="300">{escape(working.get("arrival_note", ""))}</textarea></label>'
                          '<label class="checkbox-row"><input type="checkbox" name="witness_notes_confirmed" value="true">我已核对目击说明与接收者；两项都留空时不要勾选</label>'
                          '<label class="checkbox-row"><input type="checkbox" name="relocation_confirmed" value="true" required>我确认实际位置、时间与此日程仍一致，现在执行 NPC 移动</label>'
+                         f'{escape(snapshot.get("departure_warnings", {}).get(entry.npc_id, ""))}'
                          '<button class="button-button" type="submit">核对后执行此日程</button></form>')
             elif due:
                 warning = "人物位置已偏离计划，请取消并重新安排。" if mismatch else "请先处理同一 NPC 更早的日程。" if older else str(movement_blocker)

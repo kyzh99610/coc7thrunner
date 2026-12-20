@@ -10,6 +10,7 @@ from coc_runner.api.web_companion_care import render_companion_care
 from coc_runner.api.web_npc_midway import midway_field, render_midway
 from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
+from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, MAX_REPLY_DELAY, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
@@ -27,19 +28,30 @@ def _clock(snapshot: Mapping[str, Any]) -> WorldTimeState | None:
     return WorldTimeState.model_validate(value) if value else None
 
 
+def departure_warnings(session: SessionState) -> dict[str, str]:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not clock or not clock.clock_configured:
+        return {}
+    return {
+        task.npc_id: f"离开会暂停查访，还需 {format_elapsed_minutes(task.due_elapsed - clock.elapsed_minutes_total)}，回到原地后可续办。"
+        for task in session.npc_investigations if task.status == "pending" and not npc_investigation_is_due(clock, task)
+    }
+
+
 def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("npc_investigations"):
         return 0
     clock = _clock(snapshot)
     return sum((task.status == "rolled" and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
                or task.can_send_midway(clock)
+               or (task.status == "suspended" and snapshot.get("resume_blockers", {}).get(task.task_id, True) is None)
                for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
 
 
 def render_npc_investigation_notice(count: int) -> str:
     if not count:
         return ""
-    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对：中途报信、结算或回报。 '
+    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对：续办、中途报信、结算或回报。 '
             '<a href="#keeper-npc-investigation">核对分头调查</a></p></aside>')
 
 

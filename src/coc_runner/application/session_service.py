@@ -64,6 +64,7 @@ from coc_runner.domain.investigator_travel_request import (
 from coc_runner.application.scene_knowledge import append_scene_introduction, introduce_keeper_scene
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
+from coc_runner.application.npc_investigation import pause_departed_npc_searches
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_investigation import next_investigation_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues
@@ -20483,6 +20484,7 @@ class SessionService:
         self._ensure_session_canonical_state(session, current_time=current_time)
         if session.pending_clock_plan is not None:
             raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
+        pause_departed_npc_searches(self, session, language=effective_language, at=current_time)
         resolution = self._checked_world_time_advance(session, request.elapsed_minutes, language=effective_language)
         return self._record_world_time_advance(
             session, resolution, operator_id=request.operator_id, language=effective_language,
@@ -20522,6 +20524,7 @@ class SessionService:
             minutes, original, label = plan.remaining_minutes, plan.planned_minutes, plan.label
 
         self._ensure_session_canonical_state(session, current_time=now)
+        pause_departed_npc_searches(self, session, language=language, at=now)
         clock = session.canonical_state.world_time_state
         checkpoint = next_clock_checkpoint(clock, session.timed_plot)
         elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
@@ -20860,6 +20863,7 @@ class SessionService:
         remember_scene_arrival(session, list(request.actor_ids), request.target_scene_id)
         if npc_updates:
             session.canonical_state.npc_runtime.update(npc_updates)
+            pause_departed_npc_searches(self, session, language=language, at=current_time, moved=set(npc_updates))
         session.timeline.append(event)
         self._append_audit_log(
             session, action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -21551,6 +21555,7 @@ class SessionService:
         )
         if npc_updates:
             session.canonical_state.npc_runtime.update(npc_updates)
+            pause_departed_npc_searches(self, session, language=effective_language, at=current_time, moved=set(npc_updates))
             npc_names = "、".join(npc.name for npc in session.scenario.npcs if npc.npc_id in npc_updates)
             event_text += f" 同行人物：{npc_names}。"
         authoritative_event = SessionEvent(
@@ -28863,6 +28868,7 @@ class SessionService:
         target = next(scene for scene in session.scenario.scenes if scene.scene_id == request.target_scene_id)
         message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
+        pause_departed_npc_searches(self, session, language=language, at=current_time, moved={npc_id})
         relocation_event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
@@ -33490,6 +33496,11 @@ class SessionService:
             authoritative_action=authoritative_action,
             current_time=current_time,
         )
+        if authoritative_action.effects.npc_state_effects:
+            pause_departed_npc_searches(
+                self, session, language=language, at=current_time,
+                moved={effect.npc_id for effect in authoritative_action.effects.npc_state_effects},
+            )
         execution_records = [
             *[record.summary for record in applied_effects],
             *[transition.summary for transition in authoritative_action.applied_beat_transitions],

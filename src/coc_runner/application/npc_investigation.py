@@ -58,10 +58,12 @@ def _get_task(session: SessionState, task_id: str, *, status: str, allow_suspend
     return task
 
 
-def _private_event(session: SessionState, language: LanguagePreference, kind: str, text: str) -> SessionEvent:
+def _private_event(
+    session: SessionState, language: LanguagePreference, kind: str, text: str, *, at: datetime | None = None,
+) -> SessionEvent:
     event = SessionEvent(event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
                          visibility_scope=VisibilityScope.KP_ONLY, language_preference=language,
-                         text=text, structured_payload={"type": kind})
+                         text=text, structured_payload={"type": kind}, created_at=at or datetime.now(timezone.utc))
     session.timeline.append(event)
     return event
 
@@ -108,10 +110,10 @@ def review_companion_care(
     service._save_session(session, expected_version=expected, reason=kind, language=language)
 
 
-def _save(
+def _stage_task(
     service: SessionService, session: SessionState, task: NpcInvestigation, event: SessionEvent,
-    *, kind: str, expected: int, language: LanguagePreference,
-) -> KeeperNpcInvestigationResponse:
+    *, kind: str,
+) -> None:
     if any(old.task_id == task.task_id for old in session.npc_investigations):
         session.npc_investigations = [task if old.task_id == task.task_id else old for old in session.npc_investigations]
     else:
@@ -119,6 +121,13 @@ def _save(
     service._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
                               subject_id=task.task_id, current_time=event.created_at,
                               details={"control_type": kind, "npc_id": task.npc_id, "event_id": event.event_id})
+
+
+def _save(
+    service: SessionService, session: SessionState, task: NpcInvestigation, event: SessionEvent,
+    *, kind: str, expected: int, language: LanguagePreference,
+) -> KeeperNpcInvestigationResponse:
+    _stage_task(service, session, task, event, kind=kind)
     session.state_version += 1
     session.updated_at = event.created_at
     service._save_session(session, expected_version=expected, reason=kind, language=language)
@@ -191,15 +200,42 @@ def _start(
     return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
 
 
+def _suspension(
+    session: SessionState, task: NpcInvestigation, *, reason: str, language: LanguagePreference, at: datetime | None = None,
+) -> tuple[NpcInvestigation, SessionEvent]:
+    event = _private_event(session, language, INTERRUPT, f"暂停查访：{reason}", at=at)
+    event.recorded_world_time = dialogue_time(session)
+    event.structured_payload = break_payload(task, INTERRUPT)
+    paused = interrupt(task, session.canonical_state.world_time_state, reason=reason, event_id=event.event_id)
+    return paused, event
+
+
+def pause_departed_npc_searches(
+    service: SessionService, session: SessionState, *, language: LanguagePreference, at: datetime,
+    moved: set[str] | None = None,
+) -> None:
+    """Keep the private interruption and the confirmed move in the same version."""
+    state = session.canonical_state
+    if not state or not state.world_time_state.clock_configured:
+        return
+    for task in session.npc_investigations:
+        if task.status != "pending" or (moved is not None and task.npc_id not in moved):
+            continue
+        runtime = state.npc_runtime.get(task.npc_id)
+        if runtime and runtime.present_in_scene and runtime.active_scene_id == task.scene_id:
+            continue
+        if npc_investigation_is_due(state.world_time_state, task):
+            continue
+        paused, event = _suspension(session, task, reason="同伴离开查访地点，保留已查用时。", language=language, at=at)
+        _stage_task(service, session, paused, event, kind=INTERRUPT)
+
+
 def suspend_npc_investigation(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     task = _get_task(session, task_id, status="pending")
-    event = _private_event(session, language, INTERRUPT, f"暂停查访：{request.reason}")
-    event.recorded_world_time = dialogue_time(session)
-    event.structured_payload = break_payload(task, INTERRUPT)
-    paused = interrupt(task, session.canonical_state.world_time_state, reason=request.reason, event_id=event.event_id)
+    paused, event = _suspension(session, task, reason=request.reason, language=language)
     return _save(service, session, paused, event, kind=INTERRUPT, expected=expected, language=language)
 
 
