@@ -792,6 +792,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-investigation-care": "已记录同伴伤势裁定，仅主持人可见。未推进时钟或移动人物。",
     "npc-investigation-prepared": "已按模组方案登记 NPC 查访，从当前游戏时刻开始计时。",
     "npc-investigation-prioritize": "已列为这位同伴的优先待办。尚未出发，仍须核对条件。",
+    "npc-investigation-dispatch": "所选同伴已在各自地点同时开始查访。尚未推进时间、掷骰或交付线索。",
     "npc-investigation-unprioritize": "已撤下优先待办，原约定不变。",
     "npc-investigation-roll": "已结算 NPC 调查，骰点仅 Keeper 可见。请决定如何回报。",
     "npc-investigation-cancel": "已取消 NPC 调查，未掷骰或回报。",

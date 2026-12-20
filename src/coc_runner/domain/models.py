@@ -8780,6 +8780,12 @@ class KeeperNpcInvestigationDecisionRequest(KeeperLiveControlRequest):
     confirmed: bool = Field(strict=True)
 
 
+class KeeperNpcDispatchRequest(KeeperNpcInvestigationDecisionRequest):
+    plan_ids: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")], ...] = Field(
+        min_length=1, max_length=ROW_LIMITS["npc"],
+    )
+
+
 class KeeperCompanionRuleRequest(KeeperNpcInvestigationDecisionRequest):
     rule: CompanionRestRule | Literal["off"]
 

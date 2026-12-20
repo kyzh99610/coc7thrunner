@@ -13,11 +13,11 @@ from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
-    KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
+    KeeperNpcDispatchRequest, KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
-from coc_runner.domain.npc_agenda import CHOICE, choice_text, search_priorities
+from coc_runner.domain.npc_agenda import CHOICE, choice_text, next_searches, search_priorities
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.npc_midway import MIDWAY_KIND, midway_recipients, midway_text
@@ -175,20 +175,48 @@ def start_prepared_npc_investigation(
     plan = next((plan for plan in session.scenario.npc_investigation_plans if plan.plan_id == plan_id), None)
     if plan is None:
         raise LookupError("找不到本局剧本中的 NPC 查访方案。")
-    registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
-    if plan_id in registered:
-        raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
-    clock = session.canonical_state.world_time_state if session.canonical_state else None
-    if blocker := plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, clock=clock):
-        raise ValueError(blocker + "。")
-    require_investigation_promise(session, plan_id)
     return _start(service, session, plan, expected=expected, language=language)
+
+
+def dispatch_npc_searches(
+    service: SessionService, session_id: str, request: KeeperNpcDispatchRequest,
+) -> None:
+    session, language, expected = _context(service, session_id, request)
+    ready = {row.plan.plan_id: row.plan for row in next_searches(session) if not row.blocker}
+    chosen = set(request.plan_ids)
+    if len(chosen) != len(request.plan_ids) or not chosen.issubset(ready):
+        raise ValueError("只能勾选当前可出发的同伴建议，不能重复或替换。请重新核对。")
+    if len(session.npc_investigations) + len(chosen) > MAX_NPC_INVESTIGATIONS:
+        raise ValueError("本案剩余查访名额不足，请减少勾选人数。")
+    # Use the reviewed agenda order, not the order a browser submitted the checkboxes.
+    for key, plan in ready.items():
+        if key in chosen:
+            task, event = _stage_start(session, plan, language=language)
+            _stage_task(service, session, task, event, kind="keeper_npc_investigation_started")
+    session.state_version += 1
+    session.updated_at = session.timeline[-1].created_at
+    service._save_session(session, expected_version=expected, reason="keeper_npc_dispatch", language=language)
 
 
 def _start(
     service: SessionService, session: SessionState, spec: NpcInvestigationSpec, *, expected: int, language: LanguagePreference,
 ) -> KeeperNpcInvestigationResponse:
+    task, event = _stage_start(session, spec, language=language)
+    return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
+
+
+def _stage_start(
+    session: SessionState, spec: NpcInvestigationSpec, *, language: LanguagePreference,
+) -> tuple[NpcInvestigation, SessionEvent]:
     clock = session.canonical_state.world_time_state if session.canonical_state else None
+    plan = spec if isinstance(spec, NpcInvestigationPlan) else None
+    if plan:
+        registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
+        if plan.plan_id in registered:
+            raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
+        if blocker := plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, clock=clock):
+            raise ValueError(blocker + "。")
+        require_investigation_promise(session, plan.plan_id)
     if clock is None or not clock.clock_configured:
         raise ValueError("请先确认游戏内时钟，再登记 NPC 调查。")
     if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
@@ -199,7 +227,6 @@ def _start(
     scene = next((scene for scene in session.scenario.scenes if scene.scene_id == runtime.active_scene_id), None)
     if scene is None:
         raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
-    plan = spec if isinstance(spec, NpcInvestigationPlan) else None
     if plan is None:
         check_independent_investigation(session.scenario.npc_investigation_plans, spec, scene.scene_id)
     if plan is not None and plan.scene_id != scene.scene_id:
@@ -217,14 +244,14 @@ def _start(
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
+    if plan:
+        event.structured_payload.update(task_id=task.task_id, source_plan_id=plan.plan_id)
     if task.midway_message:
         event.structured_payload["task_id"] = task.task_id
         event.recorded_world_time = dialogue_time(session)
     if proof and proof.record_ids:
-        event.structured_payload.update(
-            task_id=task.task_id, source_plan_id=task.source_plan_id, **proof.receipt,
-        )
-    return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
+        event.structured_payload.update(proof.receipt)
+    return task, event
 
 
 def _suspension(

@@ -8,18 +8,19 @@ from starlette.concurrency import run_in_threadpool
 from coc_runner.api.dependencies import get_session_service
 from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
-    cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
+    cancel_npc_investigation, dispatch_npc_searches, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
     resume_npc_investigation, review_companion_care, send_npc_midway_message, suspend_npc_investigation,
     set_search_priority, start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
+    KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperNpcDispatchRequest,
     KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest, KeeperNpcMidwayRequest,
 )
 from coc_runner.error_details import extract_error_detail
+from coc_runner.domain.scenario_authoring_limits import ROW_LIMITS
 
 
 router = APIRouter()
@@ -29,7 +30,7 @@ STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "diffic
                          "reply_delay_minutes", "clue_id", "midway_message"},
                "midway": {"message", "contact_confirmed"},
                "suspend": {"reason"}, "resume": set(),
-               "prioritize": set(), "unprioritize": set(),
+               "prioritize": set(), "unprioritize": set(), "dispatch": set(),
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
                "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
                "report": {"delivery", "narration", "share_linked_clue", "arrival_confirmed", "record_statement"}}
@@ -44,13 +45,15 @@ async def _read_form(request: Request, step: str) -> dict[str, str]:
         if len(body) > 16 * 1024:
             raise ValueError("NPC 调查表单过大。")
     try:
-        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=16)
+        limit = ROW_LIMITS["npc"] + len(BASE_FIELDS) if step == "dispatch" else 16
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=limit)
     except (ValueError, UnicodeError) as exc:
         raise ValueError("NPC 调查表单编码或字段数量无效。") from exc
     fields = BASE_FIELDS | STEP_FIELDS[step]
     values = dict(pairs)
     if len(values) != len(pairs) or any(key not in fields and not (
-        step in {"report", "midway"} and key.startswith("recipient__")
+        (step in {"report", "midway"} and key.startswith("recipient__"))
+        or (step == "dispatch" and key.startswith("assign__") and values[key] == "true")
     ) for key in values):
         raise ValueError("NPC 调查表单有重复或不支持的字段。")
     return values
@@ -72,6 +75,11 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             "midway_message": fields.get("midway_message", "").strip() or None,
             "clue_id": fields.get("clue_id") or None,
         }))
+    elif step == "dispatch":
+        plans = tuple(key.removeprefix("assign__") for key in fields if key.startswith("assign__"))
+        if not plans:
+            raise ValueError("请至少勾选一位同伴，再确认分头出发。")
+        dispatch_npc_searches(service, session_id, KeeperNpcDispatchRequest(**common, plan_ids=plans))
     elif step in {"prioritize", "unprioritize"}:
         set_search_priority(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common),
                             selected=step == "prioritize")
@@ -121,6 +129,11 @@ async def _submit(request: Request, service: SessionService, session_id: str, ta
 @router.post(PREFIX + "/start")
 async def start_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
     return await _submit(request, service, session_id, "", "start")
+
+
+@router.post(PREFIX + "/dispatch")
+async def dispatch_form(session_id: str, request: Request, service: SessionService = Depends(get_session_service)) -> Response:
+    return await _submit(request, service, session_id, "", "dispatch")
 
 
 @router.post(PREFIX + "/rest-rule")

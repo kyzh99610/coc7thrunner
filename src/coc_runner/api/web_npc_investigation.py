@@ -179,7 +179,7 @@ def _priority_form(action: str, hidden: str, previous: str | None, selected: boo
 
 def _agenda(
     rows: Mapping[str, Any], plans: Mapping[str, NpcInvestigationPlan], npcs: Mapping[str, str],
-    scenes: Mapping[str, Any],
+    scenes: Mapping[str, Any], *, prefix: str, hidden: str,
 ) -> str:
     if not rows:
         return ""
@@ -189,12 +189,22 @@ def _agenda(
         name = npcs[plan.npc_id]
         title = plan.title if plan.title.startswith(name) else f"{name} · {plan.title}"
         status = row["blocker"] or "可核对出发"
+        select = ("" if row["blocker"] else
+                  f'<label class="checkbox-line"><input type="checkbox" name="assign__{escape(plan_id)}" value="true" />'
+                  f'让{escape(name)}出发</label>')
         items.append(f'<li><a href="#npc-plan-{escape(plan_id)}">{escape(title)}</a>'
                      f'<div>{escape(scenes[plan.scene_id]["title"])} · {format_elapsed_minutes(plan.duration_minutes)}'
-                     f' · {escape(row["reason"])}</div><strong>{escape(status)}</strong></li>')
-    return ('<nav aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
+                     f' · {escape(row["reason"])}</div><strong>{escape(status)}</strong>'
+                     f'<details><summary>核对安排与检定</summary><p>{escape(plan.assignment)}</p>'
+                     f'<p>{_check_parameters(plan)}</p></details>{select}</li>')
+    choices = '<ul>' + "".join(items) + '</ul>'
+    if any(not row["blocker"] for row in rows.values()):
+        choices = (f'<form class="form-stack" method="post" action="{prefix}/dispatch" data-npc-dispatch>'
+                   + hidden + choices + _confirm("我已核对所选同伴的意愿、地点与任务，从现在起各自计时")
+                   + '<button class="button-button" type="submit">确认所选同伴出发</button></form>')
+    return ('<section aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
             '<p class="helper">每人只建议一项。指定优先的事暂时办不了时，仍可手动安排别的查访。</p>'
-            '<ul>' + "".join(items) + '</ul></nav>')
+            + choices + '</section>')
 
 
 def _prepared_cards(
@@ -570,4 +580,5 @@ def render_keeper_npc_investigations(
                     + '</ol><a href="#keeper-world-time">核对游戏时钟与剩余计划</a></nav>')
     return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
-            + timeline + _agenda(agenda, plans_by_id, npcs, scenes) + prepared + start + "".join(cards) + '</section>')
+            + timeline + _agenda(agenda, plans_by_id, npcs, scenes, prefix=prefix, hidden=hidden)
+            + prepared + start + "".join(cards) + '</section>')
