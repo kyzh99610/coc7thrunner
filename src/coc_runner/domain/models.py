@@ -4645,6 +4645,14 @@ class SessionState(BaseModel):
         has_statements = any(r.report_delivery for r in self.npc_conversations)
         briefings = [r for r in self.npc_conversations if r.briefed_clue_id]
         addresses = [r for r in self.npc_conversations if r.private_address]
+        receipts = [
+            event.event_id for event in self.timeline if event.actor_type == ActorType.KEEPER
+            and (event.structured_payload.get("control_type") == "record_npc_approach"
+                 or (event.structured_payload.get("control_type") == "record_npc_conversation"
+                     and event.structured_payload.get("private_address") is True))
+        ]
+        if len(receipts) != len(addresses) or set(receipts) != {r.source_event_id for r in addresses}:
+            raise ValueError("单独交谈与原始记录必须一一对应。")
         if not linked and not self.npc_investigations and not has_statements and not briefings and not addresses:
             return self
         plans = {p.plan_id: p for p in self.scenario.npc_investigation_plans if p.requires_witnessed_promise}
@@ -4658,9 +4666,11 @@ class SessionState(BaseModel):
                            if event.event_type == EventType.IMPORT and event.actor_type == ActorType.SYSTEM
                            and isinstance(event.structured_payload.get("original_session_id"), str))
         if addresses:
+            from coc_runner.domain.npc_approach import validate_approach_history
             from coc_runner.domain.npc_dialogue import validate_private_addresses
 
             validate_private_addresses(self, addresses, origins)
+            validate_approach_history(self, addresses)
         if briefings:
             from coc_runner.domain.npc_dialogue import validate_clue_briefings
 
@@ -8936,6 +8946,7 @@ class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     text: str = Field(min_length=1, max_length=600)
     publish_to_witnesses: bool = False
     private_listener_id: str | None = Field(default=None, min_length=1, max_length=80, strict=True)
+    approach_plan_id: str | None = Field(default=None, min_length=1, max_length=160, strict=True)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
     record_confirmed: bool
 

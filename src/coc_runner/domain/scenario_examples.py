@@ -29,7 +29,7 @@ from coc_runner.domain.models import (
     UpdateNPCAttitudeConsequence,
     VisibilityScope,
 )
-from coc_runner.domain.npc_investigation import InvestigationStart, NpcInvestigationPlan
+from coc_runner.domain.npc_investigation import InvestigationStart, NpcApproach, NpcInvestigationPlan
 
 
 def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
@@ -1508,6 +1508,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 briefing_routes=[["clue.fog_harbor_footprints"], ["clue.fog_harbor_missing_ledger_page"]],
                 guarded_reply="那夜进出的人，和退潮的钟声有什么关系？你得让我把这两件事对上。",
                 ready_reply="把灯举高些。我不碰那根索，倒是可以替你们认一认旧刻度。",
+                approach=NpcApproach(
+                    wait_minutes=10, personal_stance="愿意私下交底",
+                    line="你等一等。刚才人多，我没说。那钟盘上的刻痕有新有旧。你肯替我掌灯吗？",
+                ),
                 requires_witnessed_promise=True,
                 clue_id="clue.fog_harbor_tide_mechanism",
                 assignment=(
@@ -1525,6 +1529,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 required_briefing_clue_id="clue.fog_harbor_unsent_message",
                 guarded_reply="客人留下的东西，我不能光凭你一句话就翻出来。",
                 ready_reply="是林先生的字。你等一下，我只对签条上的时辰，不报名字。",
+                approach=NpcApproach(
+                    wait_minutes=15,
+                    line="趁伙计还没回来，咱们再说两句。那张纸上的时辰，你是想跟哪一班的签条对？",
+                ),
                 requires_witnessed_promise=True,
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(

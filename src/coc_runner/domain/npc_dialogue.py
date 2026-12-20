@@ -5,7 +5,7 @@ from coc_runner.domain.investigator_location import investigator_scene, present_
 from coc_runner.domain.models import (
     ActorType, AuthoritativeAction, AuthoritativeActionSource, EventType, ParticipantKind, SessionState, VisibilityScope,
 )
-from coc_runner.domain.npc_conversation import NpcConversationRecord, npc_conversation_witnesses
+from coc_runner.domain.npc_conversation import KIND_LABELS, NpcConversationRecord, npc_conversation_witnesses
 
 
 KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_dialogue_resolution"
@@ -34,7 +34,10 @@ def validate_private_addresses(session: SessionState, records: list[NpcConversat
                 or event.visibility_scope != VisibilityScope.SHARED_SUBSET or event.visible_to != record.heard_by_actor_ids
                 or event.structured_payload.get("record_id") != record.record_id
                 or event.structured_payload.get("npc_id") != record.npc_id
-                or event.structured_payload.get("control_type") != "record_npc_conversation"
+                or event.text != f"{record.npc_name} · {KIND_LABELS[record.kind]}：{record.text}"
+                or event.structured_payload.get("control_type") != (
+                    "record_npc_approach" if record.approach_plan_id else "record_npc_conversation"
+                )
                 or event.structured_payload.get("private_address") is not True):
             raise ValueError("单独交谈的听众、人物或原始记录不符。")
 

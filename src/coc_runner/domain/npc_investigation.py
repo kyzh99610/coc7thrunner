@@ -64,6 +64,15 @@ class NpcInvestigationSpec(BaseModel):
     clue_id: str | None = Field(default=None, min_length=1, max_length=160)
 
 
+class NpcApproach(BaseModel):
+    """An optional, private opening line for the Keeper, never a promise."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+    line: str = Field(min_length=1, max_length=600)
+    wait_minutes: int = Field(ge=0, le=MAX_REPLY_DELAY, strict=True)
+    personal_stance: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
+
+
 class NpcInvestigationPlan(NpcInvestigationSpec):
     """Private module preparation, not a registered or timed task."""
 
@@ -79,6 +88,7 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda value: not value)
     guarded_reply: str = Field(default="", max_length=600, exclude_if=lambda value: not value)
     ready_reply: str = Field(default="", max_length=600, exclude_if=lambda value: not value)
+    approach: NpcApproach | None = Field(default=None, exclude_if=lambda value: value is None)
     previous_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -92,6 +102,8 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     @model_validator(mode="after")
     def paired_condition(self) -> Self:
         paths = self.briefing_paths
+        if self.approach and (not paths or not self.requires_witnessed_promise):
+            raise ValueError("主动搭话须指定出示材料并勾选须当面约定，搭话本身不算答应。")
         if len(paths) == 1 and len(set(paths[0])) != len(paths[0]):
             raise ValueError("同组出示材料不能重复。")
         if len(paths) > 1 and not distinct_clue_routes([], paths):

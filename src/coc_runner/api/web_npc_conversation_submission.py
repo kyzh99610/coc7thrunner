@@ -15,7 +15,8 @@ NpcConversationOperation = Literal["record", "reply", "follow_up"]
 COMMON_LIMITS = {"operator_id": 80, "expected_state_version": 12, "language_preference": 10}
 FORM_LIMITS = {
     "record": {**COMMON_LIMITS, "npc_id": 120, "kind": 20, "text": 600,
-               "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160, "private_listener_id": 80},
+               "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160,
+               "private_listener_id": 80, "approach_plan_id": 160},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
               "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160, "clue_seen": 5},
     "follow_up": {**COMMON_LIMITS, "status": 20, "note": 600, "follow_up_confirmed": 5},
@@ -70,6 +71,7 @@ def render_npc_conversation_working_copy(
         "publish_to_witnesses": "原拟发布给现场听众",
         "private_listener_id": "原拟单独交谈对象",
         "investigation_plan_id": "原选查访方案",
+        "approach_plan_id": "原选主动搭话",
     }
     names = {str(npc["npc_id"]): str(npc["name"])
              for npc in (snapshot.get("scenario") or {}).get("npcs") or []}
@@ -79,7 +81,7 @@ def render_npc_conversation_working_copy(
             return names.get(value, value)
         if key == "private_listener_id":
             return next((p["display_name"] for p in snapshot["participants"] if p["actor_id"] == value), "对象已不可用")
-        if key == "investigation_plan_id":
+        if key in {"investigation_plan_id", "approach_plan_id"}:
             return next((plan["title"] for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []
                          if plan["plan_id"] == value), "方案已不可用")
         if key == "kind":

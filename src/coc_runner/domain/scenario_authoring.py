@@ -19,7 +19,8 @@ from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinc
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import (
-    MAX_REPLY_DELAY, InvestigationBranch, InvestigationStart, NpcInvestigationPlan, validate_npc_investigation_plans,
+    MAX_REPLY_DELAY, InvestigationBranch, InvestigationStart, NpcApproach, NpcInvestigationPlan,
+    validate_npc_investigation_plans,
 )
 from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
@@ -266,6 +267,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
     ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda v: not v)
     guarded_reply: str = Field(default="", max_length=600, exclude_if=lambda v: not v)
     ready_reply: str = Field(default="", max_length=600, exclude_if=lambda v: not v)
+    approach: NpcApproach | None = Field(default=None, exclude_if=lambda v: v is None)
     previous_search: int | None = Field(default=None, ge=1, le=ROW_LIMITS["search"], strict=True, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -281,7 +283,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
             requires_witnessed_promise=self.requires_witnessed_promise,
             required_briefing_clue_id=f"{prefix}.clue.{self.briefing_clue}" if self.briefing_clue else None,
             briefing_routes=[[f"{prefix}.clue.{key}" for key in path] for path in self.briefing_routes],
-            guarded_reply=self.guarded_reply, ready_reply=self.ready_reply,
+            guarded_reply=self.guarded_reply, ready_reply=self.ready_reply, approach=self.approach,
             previous_plan_id=f"{prefix}.search.{self.previous_search}" if self.previous_search else None,
             after_result=self.after_result,
             earliest_start=self.earliest_start, latest_start=self.latest_start, reply_delay_minutes=self.reply_delay_minutes,

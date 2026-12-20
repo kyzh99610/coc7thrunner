@@ -58,6 +58,12 @@ def render_npc_investigation_fields(
         f'{"checked" if value("requires_witnessed_promise") == "true" else ""} /> 须当面约定后才能查访</label>'
         '<p class="helper">适用于受托帮忙的 NPC。要先在本场记录本人答应这件事的原话；'
         '如果是人物自己打算做的事，请留空。</p>'
+        + '<fieldset><legend>人物主动找人谈（可选，仅 Keeper）</legend>'
+        + f'<label>开场白<textarea name="{prefix}approach_line" maxlength="600" rows="2">{value("approach_line")}</textarea></label>'
+        + f'<label>看齐材料后等待几分钟<input type="number" min="0" max="10080" name="{prefix}approach_wait_minutes" value="{value("approach_wait_minutes")}" /></label>'
+        + f'<label>对本人的特定态度（可空）<input maxlength="120" name="{prefix}approach_personal_stance" value="{value("approach_personal_stance")}" /></label>'
+        '<p class="helper">须勾选当面约定并指定材料。按游戏时间等候，只找亲自出示过该组合中材料的人。'
+        '如填个人态度，须与主持人登记的个人态度一致。由 Keeper 决定是否开口，不会自动发言或出发。</p></fieldset>'
         + f'<label>技能名称<input name="{prefix}skill" maxlength="80" value="{value("skill")}" /></label>'
         + f'<label>NPC 技能值<input type="number" name="{prefix}skill_value" min="1" max="99" value="{value("skill_value")}" /></label>'
         + select("difficulty", "难度", {"regular": "常规", "hard": "困难", "extreme": "极难"}, default="regular")

@@ -299,6 +299,13 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["briefing_routes"] = parse_number_routes(
                     row["briefing_routes"], label=f"查访方案 {number} 的出示组合", limit=MAX_SCENE_CLUE_ROUTES_TEXT,
                 )
+                line = row.pop("approach_line")
+                wait = row.pop("approach_wait_minutes")
+                stance = row.pop("approach_personal_stance")
+                if line or wait or stance:
+                    if not line or not wait.isdecimal() or len(wait) > 5 or int(wait) > 10080:
+                        raise ValueError(f"查访方案 {number} 的主动搭话请填写台词和等待分钟数（0 至 10080）。")
+                    row["approach"] = {"line": line, "wait_minutes": int(wait), "personal_stance": stance or None}
                 if row["previous_search"] and not row["previous_search"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
                 row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None
@@ -424,6 +431,11 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                         values[f"search_{row.key}_{field}"] = str(getattr(point, part))
                     continue
                 if kind == "search" and field == "reply_delay_minutes" and not row.reply_delay_minutes:
+                    continue
+                if kind == "search" and field.startswith("approach_"):
+                    if row.approach:
+                        value = getattr(row.approach, field.removeprefix("approach_"))
+                        values[f"search_{row.key}_{field}"] = "" if value is None else str(value)
                     continue
                 if kind == "timed" and (field in TIMED_BRANCH_FIELDS or field in TIMED_SHARED_FIELDS):
                     branch = row.shared_branch if field in TIMED_SHARED_FIELDS else row.track_branch

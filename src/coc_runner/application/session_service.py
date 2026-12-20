@@ -66,6 +66,7 @@ from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_investigation import validate_promise_assignment
+from coc_runner.domain.npc_approach import approach_cues, dialogue_time
 from coc_runner.domain.companion_check import (
     CompanionOffer, chosen_companion, companion_result, lock_companion, lock_relief,
     spent_relief, task_resolution_payload,
@@ -93,8 +94,10 @@ from coc_runner.domain.archived_clue_reference import archived_clue_action_refer
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
+    NpcConversationKind,
     NpcConversationRecord,
     NpcConversationShare,
+    conversation_text,
     decide_npc_conversation_share,
     follow_up_npc_conversation,
     npc_conversation_action_reference,
@@ -1609,7 +1612,7 @@ class SessionService:
                 # Carry what was said, not permission to activate a different case's investigation.
                 npc_conversations=[record.model_copy(deep=True, update={
                     "investigation_plan_id": None, "briefed_clue_id": None, "additional_briefed_clue_ids": [],
-                    "private_address": False,
+                    "private_address": False, "approach_plan_id": None,
                 })
                                    for record in source.npc_conversations],
                 investigator_notebooks={
@@ -28220,6 +28223,13 @@ class SessionService:
         runtime = session.canonical_state.npc_runtime.get(npc_id)
         if runtime is None:
             raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
+        if request.approach_plan_id:
+            self._require_no_active_development_phase(session, language)
+            if (request.investigation_plan_id or request.kind != NpcConversationKind.STATEMENT
+                    or not any(cue.ready and cue.plan.npc_id == npc_id
+                               and cue.plan.plan_id == request.approach_plan_id
+                               and cue.listener_id == request.private_listener_id for cue in approach_cues(session))):
+                raise ValueError("不能按这条提示主动搭话，请重新核对人物、听众、材料、个人态度与游戏时间。")
         heard_by = []
         if request.private_listener_id:
             if request.publish_to_witnesses or request.private_listener_id not in private_listeners(session, npc_id):
@@ -28238,17 +28248,21 @@ class SessionService:
         current_time = datetime.now(timezone.utc)
         event = self._keeper_npc_conversation_event(
             request.operator_id, heard_by,
-            text=f"{npc.name} · {KIND_LABELS[request.kind]}：{request.text}",
-            payload={"control_type": "record_npc_conversation", "npc_id": npc_id,
+            text=f"{conversation_text(npc.name)} · {KIND_LABELS[request.kind]}：{request.text}",
+            payload={"control_type": "record_npc_approach" if request.approach_plan_id else "record_npc_conversation",
+                     "npc_id": npc_id,
                      **({"private_address": True} if request.private_listener_id else {})},
             language=language, current_time=current_time,
         )
+        if request.private_listener_id:
+            event.recorded_world_time = dialogue_time(session)
         record = NpcConversationRecord(
             record_id=f"npc-conversation-{uuid4().hex}", npc_id=npc_id, npc_name=npc.name,
             kind=request.kind, text=request.text, source_session_id=session_id,
             source_scene_id=session.current_scene.scene_id, source_event_id=event.event_id,
             heard_by_actor_ids=heard_by, created_at=current_time,
             private_address=bool(request.private_listener_id),
+            approach_plan_id=request.approach_plan_id,
             investigation_plan_id=request.investigation_plan_id,
         )
         event.structured_payload["record_id"] = record.record_id
@@ -28319,6 +28333,8 @@ class SessionService:
         # Recording speech closes only this declaration; it cannot trigger scene/clue effects.
         event = self._append_authoritative_fact(session=session, authoritative_action=action,
                                                 event_type=EventType.MANUAL_ACTION, current_time=now)
+        if briefed:
+            event.recorded_world_time = dialogue_time(session)
         session.npc_conversations.append(NpcConversationRecord(
             record_id=record_id, npc_id=npc_id, npc_name=npc.name, kind=request.kind, text=request.text,
             source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,

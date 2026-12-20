@@ -113,6 +113,10 @@ def render_npc_investigation_plan(
     if plan.ready_reply:
         condition += ('<details><summary>仅 Keeper · 交涉备选回答</summary>'
                       f'<p>材料不足：{escape(plan.guarded_reply)}</p><p>材料齐备：{escape(plan.ready_reply)}</p></details>')
+    if plan.approach:
+        stance = plan.approach.personal_stance
+        condition += (f'<p>看齐材料 {plan.approach.wait_minutes} 分钟后，可主动找出示者私下交谈。'
+                      + (f'仅对个人态度为「{escape(stance)}」的人。' if stance else '') + '</p>')
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])

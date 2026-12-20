@@ -144,6 +144,7 @@ class NpcConversationRecord(BaseModel):
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
     private_address: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    approach_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
     briefed_clue_id: str | None = Field(
@@ -175,6 +176,8 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.approach_plan_id and (not self.private_address or self.kind != NpcConversationKind.STATEMENT):
+            raise ValueError("主动搭话只能记作单独交谈，不是约定。")
         if self.private_address and (len(self.heard_by_actor_ids) != 1 or self.report_delivery
                                      or self.reply_to_record_id or self.briefed_clue_id):
             raise ValueError("单独交谈必须是人物向一名调查员发起的现场对话。")

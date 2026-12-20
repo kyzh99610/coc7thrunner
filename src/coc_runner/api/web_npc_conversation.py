@@ -9,6 +9,7 @@ from coc_runner.api.web_npc_investigation import briefing_options
 from coc_runner.domain.clue_action_reference import ClueActionReference, read_clue_reference
 from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
+from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses, private_listeners
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
@@ -84,6 +85,51 @@ def _promise_selector(snapshot: dict[str, Any], *, speakers: set[str] | None = N
 def private_listener_choices(session: SessionState) -> dict[str, list[str]]:
     return {npc.npc_id: listeners for npc in session.scenario.npcs
             if (listeners := private_listeners(session, npc.npc_id))}
+
+
+def render_npc_approaches(session: SessionState) -> str:
+    cues = approach_cues(session)
+    if not cues:
+        return ""
+    names = {p.actor_id: p.display_name for p in session.participants}
+    speakers = {npc.npc_id: npc.name for npc in session.scenario.npcs}
+    cards: list[str] = []
+    for cue in cues:
+        plan = cue.plan
+        draft = plan.approach
+        if not draft:
+            continue
+        listener = escape(names[cue.listener_id])
+        heading = (f'<strong>{escape(speakers[plan.npc_id])} 想单独找 {listener} 谈</strong>'
+                   f' · {escape(plan.title)}')
+        if not cue.ready:
+            blockers = []
+            if cue.waiting_minutes:
+                blockers.append(f"还要等 {cue.waiting_minutes} 个游戏分钟")
+            if cue.needs_stance:
+                blockers.append(f"对这位调查员的个人态度须为「{escape(draft.personal_stance or '')}」")
+            cards.append(f'<p>{heading}<br>{"；".join(blockers)}</p>')
+            continue
+        cards.append(f"""
+          <form class="form-stack" data-npc-approach method="post"
+                action="/app/sessions/{escape(session.session_id)}/keeper/npc-conversations">
+            <input type="hidden" name="operator_id" value="{escape(session.keeper_id)}">
+            <input type="hidden" name="expected_state_version" value="{session.state_version}">
+            <input type="hidden" name="npc_id" value="{escape(plan.npc_id)}">
+            <input type="hidden" name="private_listener_id" value="{escape(cue.listener_id)}">
+            <input type="hidden" name="approach_plan_id" value="{escape(plan.plan_id)}">
+            <input type="hidden" name="kind" value="statement">
+            <label>{heading}<textarea name="text" maxlength="600" rows="3" required>{escape(draft.line)}</textarea></label>
+            <label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required>
+              我已核对原话与听众，只让 {listener} 听见</label>
+            <button class="button-button secondary" type="submit">单独对 {listener} 说</button>
+          </form>""")
+    return (
+        '<details class="surface" id="keeper-npc-approaches">'
+        f'<summary>NPC 主动搭话 · {sum(c.ready for c in cues)} 个机会可用</summary>'
+        '<p>仅主持人可见。每项查访只选一人搭话，也可以暂不说。开口不算答应，'
+        '约定与出发仍需分别确认。</p>' + "".join(cards) + '</details>'
+    )
 
 
 def _listener_selector(snapshot: dict[str, Any]) -> str:

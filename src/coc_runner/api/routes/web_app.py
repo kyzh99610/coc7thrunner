@@ -152,7 +152,7 @@ from coc_runner.domain.scenario_runtime import (
 )
 from coc_runner.api.web_npc_conversation import (
     NPC_REPLY_SCRIPT,
-    PRIVATE_ADDRESS_SCRIPT, render_private_addresses, private_listener_choices,
+    PRIVATE_ADDRESS_SCRIPT, render_private_addresses, private_listener_choices, render_npc_approaches,
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
     render_npc_conversation_action_selector,
@@ -22425,6 +22425,7 @@ def _render_keeper_workspace_page(
             actions=keeper_head_actions,
         )
         + render_npc_schedule_notice(snapshot)
+        + snapshot.get("npc_approach_html", "")
         + render_timed_plot_notice(due_timed_plot_count)
         + (f'<aside class="surface" role="status">{companion_pending} 位同伴大失败，'
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
@@ -28418,6 +28419,7 @@ def _render_app_keeper_from_service(
     snapshot["personal_npc_attitudes"] = session.personal_npc_attitudes()
     snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
     snapshot["private_listener_choices"] = private_listener_choices(session)
+    snapshot["npc_approach_html"] = render_npc_approaches(session)
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
@@ -37385,6 +37387,7 @@ async def web_app_keeper_record_npc_conversation(
                 kind=form.get("kind") or "", text=form.get("text") or "",
                 publish_to_witnesses=form.get("publish_to_witnesses") == "true",
                 private_listener_id=form.get("private_listener_id") or None,
+                approach_plan_id=form.get("approach_plan_id") or None,
                 investigation_plan_id=form.get("investigation_plan_id") or None,
                 record_confirmed=form.get("record_confirmed") == "true",
             ),
