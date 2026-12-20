@@ -46,7 +46,7 @@ def render_midway(
                 f'<blockquote>{escape(receipt.text)}</blockquote>')
     if not clock or not enabled:
         return saved
-    wait = task.start_elapsed + task.halfway_minutes - clock.elapsed_minutes_total
+    wait = task.halfway_minutes - task.worked_minutes(clock.elapsed_minutes_total)
     if wait > 0:
         return saved + f'<p>再过 {format_elapsed_minutes(wait)} 可中途报信。</p>'
     if not task.can_send_midway(clock):

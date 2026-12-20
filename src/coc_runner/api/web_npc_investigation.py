@@ -85,7 +85,7 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
 
 def _progress_row(task: NpcInvestigation, now: int, name: str, label: str) -> tuple[int, str]:
     at, step = next(task.timing_points(now), (now, ""))
-    minutes = min(task.duration_minutes, max(0, now - task.start_elapsed))
+    minutes = task.worked_minutes(now)
     detail = " · 途中已报信" if task.midway_receipt else ""
     if at > now:
         detail += f'<br>{format_elapsed_minutes(at - now)}后{step}'
@@ -222,6 +222,34 @@ def _prepared_cards(
                      f'<summary>{escape(plan.title)} · {escape(label)}</summary>{detail}{button}</details>')
     return ('<h4>模组预备查访</h4><p>方案只作准备，地点、时间和动机仍按本场实际情况核对。'
             '有前置查访或当面约定的任务，请用原方案登记；其他任务可另填临场查访。</p>' + "".join(cards))
+
+
+def _break_history(task: NpcInvestigation, clock: WorldTimeState | None) -> str:
+    if not task.breaks or not clock:
+        return ""
+
+    def stamp(at: int) -> str:
+        days, minute = divmod(clock.minute_of_day + at - clock.elapsed_minutes_total, MINUTES_PER_DAY)
+        return format_world_time(game_day=clock.game_day + days, minute_of_day=minute)
+
+    rows = []
+    for gap in task.breaks:
+        resumed = f'，{stamp(gap.resumed_at)} 续办' if gap.resumed_at is not None else ""
+        rows.append(f'<li>{stamp(gap.stopped_at)} 暂停{resumed}：{escape(gap.reason)}</li>')
+    opened = "open" if task.status == "suspended" else ""
+    return (f'<details {opened}><summary>中断经过 · 仅 Keeper</summary>'
+            f'<ul style="overflow-wrap:anywhere">{"".join(rows)}</ul></details>')
+
+
+def _suspend_form(action: str, hidden: str, current: Mapping[str, str]) -> str:
+    editing = current.get("step") == "suspend"
+    reason = escape(current.get("reason", "")) if editing else ""
+    return (f'<details {"open" if editing else ""}><summary>暂停，稍后接着查</summary>'
+            f'<form method="post" action="{action}/suspend" class="form-stack" data-suspend-search>{hidden}'
+            f'<label>中断原因（仅 Keeper）<input name="reason" maxlength="300" value="{reason}" required /></label>'
+            '<p class="helper">保留已经查过的时间。同伴可以先做别的事，原查访需回到这里再续办。</p>'
+            + _confirm("只暂停这项查访，不推进时间")
+            + '<button type="submit" class="button-button secondary">暂停查访</button></form></details>')
 
 
 def _close_form(action: str, hidden: str, current: Mapping[str, str], *, withhold: bool = False) -> str:
@@ -369,7 +397,8 @@ def render_keeper_npc_investigations(
     placed = {npc: f'{name} · {scenes[runtime[npc]["active_scene_id"]]["title"]}' for npc, name in npcs.items()
               if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
               and runtime[npc].get("combat_status") != "defeated" and npc not in recovering}
-    labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消", "withheld": "仅留私档"}
+    labels = {"rolled": "已结算，未回报", "reported": "已回报", "cancelled": "已取消", "withheld": "仅留私档",
+              "suspended": "已暂停"}
     statements = {r["source_event_id"]: r["record_id"] for r in snapshot.get("npc_conversations") or []
                   if r.get("report_delivery")}
     outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
@@ -397,12 +426,18 @@ def render_keeper_npc_investigations(
         if midway and not blocker:
             label = "可中途报信"
         at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
+        if task.status == "suspended" and clock:
+            remaining = format_elapsed_minutes(task.duration_minutes - task.worked_minutes(clock.elapsed_minutes_total))
+            at = f"还需 {remaining}"
+        elif task.status == "cancelled" and task.breaks:
+            at = "不再计时"
         if task.status == "rolled" and task.reply_delay_minutes:
             at = task.reply_label()
         place = scenes.get(task.scene_id, {}).get("title", "原调查地点")
         task_info = (f'<p>{escape(place)} · {_check_parameters(task)}</p>'
                      f'<p>仅 Keeper：{escape(task.assignment)}</p>')
-        if task.reply_delay_minutes and task.status != "cancelled":
+        task_info += _break_history(task, clock)
+        if task.reply_delay_minutes and task.status not in {"cancelled", "suspended"}:
             task_info += f'<p>预计回信：{task.reply_label()}。</p>'
             if waiting and clock:
                 left = format_elapsed_minutes(task.reply_elapsed - clock.elapsed_minutes_total)
@@ -429,23 +464,35 @@ def render_keeper_npc_investigations(
                     task_info += ('<p>后续方向：' + "、".join(next_steps)
                                   + '。请核对到场和约定后另行登记，不必先公开本次发现。</p>')
         if active and task.status == "pending":
+            if not due and clock and clock.clock_configured:
+                task_info += _suspend_form(action, hidden, current)
             if due and not blocker:
                 task_info += (f'<form method="post" action="{action}/roll" class="form-stack">{hidden}'
                               + _confirm("我确认 NPC 实际完成这段查访，现在只结算一次检定，不公开结果")
                               + '<button type="submit" class="button-button secondary">结算 NPC 调查检定</button></form>')
+            task_info += _close_form(action, hidden, current)
+        if active and task.status == "suspended":
+            reason = snapshot.get("resume_blockers", {}).get(task.task_id, "请刷新后核对同伴近况。")
+            if reason:
+                task_info += (f'<p>{escape(reason)} '
+                              f'<a href="#keeper-npc-card-{escape(task.npc_id)}">核对同伴去向</a></p>')
+            else:
+                task_info += (f'<form method="post" action="{action}/resume" class="form-stack" data-resume-search>{hidden}'
+                              + _confirm(f"已核对同伴回到{escape(place)}，愿意接着查。{at}。")
+                              + '<button type="submit" class="button-button secondary">续办查访</button></form>')
             task_info += _close_form(action, hidden, current)
         if active and task.status == "rolled" and not waiting:
             if not blocker:
                 report_values = current if current.get("step") == "report" else {}
                 task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), report_values, clue)
             task_info += _close_form(action, hidden, current, withhold=True)
-        opened = "open" if current or (active and (midway or due or task.status == "rolled")) else ""
+        opened = "open" if current or (active and (midway or due or task.status in {"rolled", "suspended"})) else ""
         title = plan.title if plan else None
         npc_name = npcs.get(task.npc_id, "NPC")
         name = npc_name
         if title:
             name = title if title.startswith(npc_name) else f"{npc_name} · {title}"
-        if active and clock and clock.clock_configured and task.status in {"pending", "rolled"}:
+        if active and clock and clock.clock_configured and task.status in {"pending", "rolled", "suspended"}:
             progress.append(_progress_row(task, clock.elapsed_minutes_total, name, label))
         cards.append(f'<details class="list-card" id="{task.task_id}" {opened}>'
                      f'<summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')

@@ -271,6 +271,24 @@ class MidwayReceipt(BaseModel):
     text: str = Field(min_length=1, max_length=400)
 
 
+class InvestigationBreak(BaseModel):
+    """A Keeper-confirmed interval excluded from the NPC's work, not the shared clock."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+    stopped_at: int = Field(ge=0, strict=True)
+    stop_event_id: str = Field(min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=300)
+    resumed_at: int | None = Field(default=None, ge=0, strict=True)
+    resume_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+    @model_validator(mode="after")
+    def validate_pair(self) -> Self:
+        if ((self.resumed_at is None) != (self.resume_event_id is None)
+                or self.resumed_at is not None and self.resumed_at < self.stopped_at):
+            raise ValueError("查访续办回执或时间不符。")
+        return self
+
+
 class NpcInvestigation(NpcInvestigationSpec):
     investigation_rule: InvestigationRule = Field(
         default=InvestigationRule.STANDARD, exclude_if=lambda value: value == InvestigationRule.STANDARD,
@@ -280,7 +298,8 @@ class NpcInvestigation(NpcInvestigationSpec):
     start_elapsed: int = Field(ge=0, strict=True)
     due_day: int = Field(ge=1, strict=True)
     due_minute: int = Field(ge=0, le=1439, strict=True)
-    status: Literal["pending", "rolled", "reported", "cancelled", "withheld"] = "pending"
+    status: Literal["pending", "suspended", "rolled", "reported", "cancelled", "withheld"] = "pending"
+    breaks: tuple[InvestigationBreak, ...] = Field(default=(), exclude_if=lambda v: not v)
     roll: D100Roll | None = None
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
@@ -291,12 +310,25 @@ class NpcInvestigation(NpcInvestigationSpec):
 
     @model_validator(mode="after")
     def consistent_result(self) -> Self:
+        cursor = self.start_elapsed
+        remaining = self.duration_minutes
+        for index, gap in enumerate(self.breaks):
+            remaining -= gap.stopped_at - cursor
+            if gap.stopped_at < cursor or remaining <= 0:
+                raise ValueError("只能在查访仍进行时暂停。")
+            if gap.resumed_at is None:
+                if index != len(self.breaks) - 1 or self.status not in {"suspended", "cancelled"}:
+                    raise ValueError("中断的查访须先续办。")
+            else:
+                cursor = gap.resumed_at
+        if self.status == "suspended" and (not self.breaks or self.breaks[-1].resumed_at is not None):
+            raise ValueError("暂停查访缺少中断记录。")
         receipt = self.midway_receipt
         if receipt and (not self.midway_message or not self.in_midway_window(receipt.elapsed)
                         or len(set(receipt.recipients)) != len(receipt.recipients)):
             raise ValueError("中途报信的接收者或时间不符。")
         if ((self.roll is not None) != (self.status in {"rolled", "reported", "withheld"})
-                or (self.resolution_event_id is not None) != (self.status != "pending")
+                or (self.resolution_event_id is not None) != (self.status not in {"pending", "suspended"})
                 or (self.report_event_id is not None) != (self.status == "reported")
                 or (self.withheld_event_id is not None) != (self.status == "withheld")):
             raise ValueError("NPC 调查的状态与回执不一致。")
@@ -316,8 +348,23 @@ class NpcInvestigation(NpcInvestigationSpec):
     def succeeded(self) -> bool:
         return self.roll is not None and meets_difficulty(self.roll.outcome, self.difficulty)
 
+    @property
+    def due_elapsed(self) -> int:
+        return self.start_elapsed + self.duration_minutes + sum(
+            gap.resumed_at - gap.stopped_at for gap in self.breaks if gap.resumed_at is not None
+        )
+
+    def worked_minutes(self, elapsed: int) -> int:
+        worked = elapsed - self.start_elapsed
+        for gap in self.breaks:
+            if gap.stopped_at >= elapsed:
+                break
+            end = min(elapsed, gap.resumed_at) if gap.resumed_at is not None else elapsed
+            worked -= end - gap.stopped_at
+        return max(0, min(worked, self.duration_minutes))
+
     def in_midway_window(self, elapsed: int) -> bool:
-        return self.halfway_minutes <= elapsed - self.start_elapsed < self.duration_minutes
+        return self.halfway_minutes <= self.worked_minutes(elapsed) < self.duration_minutes
 
     def can_send_midway(self, clock: WorldTimeState | None) -> bool:
         return bool(self.status == "pending" and self.midway_message and not self.midway_receipt
@@ -325,16 +372,16 @@ class NpcInvestigation(NpcInvestigationSpec):
 
     def timing_points(self, now: int) -> Iterator[tuple[int, str]]:
         if self.status == "pending":
-            end = self.start_elapsed + self.duration_minutes
+            end = self.due_elapsed
             if self.midway_message and not self.midway_receipt and now < end:
-                yield self.start_elapsed + self.halfway_minutes, "中途报信"
+                yield end - self.duration_minutes + self.halfway_minutes, "中途报信"
             yield end, "可结算"
         elif self.status == "rolled" and self.reply_delay_minutes:
             yield self.reply_elapsed, "收到回信"
 
     @property
     def reply_elapsed(self) -> int:
-        return self.start_elapsed + self.duration_minutes + self.reply_delay_minutes
+        return self.due_elapsed + self.reply_delay_minutes
 
     def reply_label(self) -> str:
         days, minute = divmod(self.due_minute + self.reply_delay_minutes, MINUTES_PER_DAY)
@@ -346,15 +393,14 @@ class NpcInvestigation(NpcInvestigationSpec):
         )
 
     def validate_timing(self, plan: NpcInvestigationPlan | None, clock: WorldTimeState | None) -> None:
-        if not self.midway_message and not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
+        if not self.breaks and not self.midway_message and not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
             return
         if not clock or not clock.clock_configured or self.start_elapsed > clock.elapsed_minutes_total:
             raise ValueError("查访出发时间与本场时钟不符。")
-        start = clock.minute_of_day - clock.elapsed_minutes_total + self.start_elapsed
-        offset, minute = divmod(start + self.duration_minutes, MINUTES_PER_DAY)
+        offset, minute = divmod(clock.minute_of_day - clock.elapsed_minutes_total + self.due_elapsed, MINUTES_PER_DAY)
         if (self.due_day, self.due_minute) != (clock.game_day + offset, minute):
             raise ValueError("查访到点时间与本场时钟不符。")
-        if self.roll and self.start_elapsed + self.duration_minutes > clock.elapsed_minutes_total:
+        if self.roll and self.due_elapsed > clock.elapsed_minutes_total:
             raise ValueError("不能提前结算查访。")
         if self.report_elapsed is not None and self.report_elapsed > clock.elapsed_minutes_total:
             raise ValueError("查访回报时间超出本场时钟。")
@@ -510,7 +556,7 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
 
 def npc_investigation_is_due(clock: WorldTimeState | None, task: NpcInvestigation) -> bool:
     return bool(task.status == "pending" and clock and clock.clock_configured
-                and clock.elapsed_minutes_total >= task.start_elapsed + task.duration_minutes)
+                and clock.elapsed_minutes_total >= task.due_elapsed)
 
 
 def available_npc_for_investigation(session: SessionState, npc_id: str) -> NpcRuntimeState:

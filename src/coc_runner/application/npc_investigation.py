@@ -25,6 +25,7 @@ from coc_runner.domain.npc_investigation import (
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     investigation_briefing, report_text, require_investigation_promise,
 )
+from coc_runner.domain.npc_investigation_breaks import CONTINUE, INTERRUPT, break_payload, interrupt, resume
 from coc_runner.domain.npc_scene_travel import require_report_meeting
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
@@ -44,10 +45,14 @@ def _context(
     return session, language, expected
 
 
-def _get_task(session: SessionState, task_id: str, *, status: str) -> NpcInvestigation:
+def _get_task(session: SessionState, task_id: str, *, status: str, allow_suspended: bool = False) -> NpcInvestigation:
     task = next((item for item in session.npc_investigations if item.task_id == task_id), None)
     if task is None:
         raise LookupError("找不到本局这条 NPC 调查。")
+    if task.status == "suspended" and status == "pending":
+        if allow_suspended:
+            return task
+        raise ValueError("这项查访已暂停，请核对实际地点并续办后再处理。")
     if task.status != status:
         raise ValueError("这条调查不在所需状态，不能重复处理。")
     return task
@@ -186,6 +191,30 @@ def _start(
     return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
 
 
+def suspend_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="pending")
+    event = _private_event(session, language, INTERRUPT, f"暂停查访：{request.reason}")
+    event.recorded_world_time = dialogue_time(session)
+    event.structured_payload = break_payload(task, INTERRUPT)
+    paused = interrupt(task, session.canonical_state.world_time_state, reason=request.reason, event_id=event.event_id)
+    return _save(service, session, paused, event, kind=INTERRUPT, expected=expected, language=language)
+
+
+def resume_npc_investigation(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationDecisionRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="suspended")
+    event = _private_event(session, language, CONTINUE, "已确认同伴回到原地，继续剩余查访。")
+    event.recorded_world_time = dialogue_time(session)
+    event.structured_payload = break_payload(task, CONTINUE)
+    resumed = resume(session, task, event_id=event.event_id)
+    return _save(service, session, resumed, event, kind=CONTINUE, expected=expected, language=language)
+
+
 def send_npc_midway_message(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcMidwayRequest,
 ) -> KeeperNpcInvestigationResponse:
@@ -248,7 +277,7 @@ def cancel_npc_investigation(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationReasonRequest,
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
-    task = _get_task(session, task_id, status="pending")
+    task = _get_task(session, task_id, status="pending", allow_suspended=True)
     event = _private_event(session, language, "keeper_npc_investigation_cancelled", f"已取消 NPC 调查：{request.reason}")
     cancelled = NpcInvestigation.model_validate({**task.model_dump(), "status": "cancelled", "resolution_event_id": event.event_id})
     return _save(service, session, cancelled, event, kind="keeper_npc_investigation_cancelled", expected=expected, language=language)

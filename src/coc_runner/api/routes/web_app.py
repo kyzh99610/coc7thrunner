@@ -552,6 +552,7 @@ from coc_runner.api.web_timed_plot import (
 )
 from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
+from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.api.web_npc_investigation import (
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
 )
@@ -793,6 +794,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-investigation-withhold": "已将 NPC 查访结果仅留私档；未发送回报或交付线索。",
     "npc-investigation-report": "已向所选调查员发送 NPC 回报。",
     "npc-investigation-midway": "已送出中途来信。查访仍在进行，未掷骰或交付线索。",
+    "npc-investigation-suspend": "已暂停这项查访。保留已查用时，同伴可另办急事。",
+    "npc-investigation-resume": "已续办剩余查访，完成和回信时间已顺延。不会重复报信。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
     "npc-dialogue-resolved": "NPC 回答与新证言已保存，对应声明已结束；调查员可继续追问。其他声明和世界状态未自动改动。",
     "npc-conversation-followed-up": "已记录对话跟进；原话与知情范围保持不变。",
@@ -28424,6 +28427,9 @@ def _render_app_keeper_from_service(
     snapshot["private_listener_choices"] = private_listener_choices(session)
     snapshot["npc_approach_html"] = render_npc_approaches(session)
     snapshot["midway_choices"] = midway_choices(session)
+    snapshot["resume_blockers"] = {
+        t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
+    }
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)

@@ -4640,8 +4640,10 @@ class SessionState(BaseModel):
 
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
+        from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
         from coc_runner.domain.npc_midway import validate_midway_messages
 
+        validate_investigation_breaks(self)
         validate_midway_messages(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
