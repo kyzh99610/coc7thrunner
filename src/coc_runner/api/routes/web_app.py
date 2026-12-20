@@ -152,6 +152,7 @@ from coc_runner.domain.scenario_runtime import (
 )
 from coc_runner.api.web_npc_conversation import (
     NPC_REPLY_SCRIPT,
+    PRIVATE_ADDRESS_SCRIPT, render_private_addresses, private_listener_choices,
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
     render_npc_conversation_action_selector,
@@ -25966,6 +25967,7 @@ def _render_investigator_free_action_form(
             if player_turn_token
             else ''
         }
+        {render_private_addresses(npc_conversations or [])}
         <label>
           <strong>你这一轮要做什么？</strong>
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
@@ -27186,7 +27188,7 @@ def _render_investigator_workspace_page(
         ),
         body_html=render_investigator_live_controls(session_id, viewer_id) + workcopy + body,
         page_script=(INVESTIGATOR_LIVE_SCRIPT + INVESTIGATOR_ACTION_SUBMIT_SCRIPT + ARCHIVED_CLUE_PICKER_SCRIPT
-                     + CLUE_COMPARISON_SCRIPT
+                     + CLUE_COMPARISON_SCRIPT + PRIVATE_ADDRESS_SCRIPT
                      + (INVESTIGATOR_ACTION_WORKCOPY_SCRIPT if workcopy else "")),
     )
 
@@ -28415,6 +28417,7 @@ def _render_app_keeper_from_service(
     snapshot["personal_epilogue_available"] = service.can_deliver_personal_epilogues(session_id)
     snapshot["personal_npc_attitudes"] = session.personal_npc_attitudes()
     snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
+    snapshot["private_listener_choices"] = private_listener_choices(session)
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
@@ -37381,6 +37384,7 @@ async def web_app_keeper_record_npc_conversation(
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 kind=form.get("kind") or "", text=form.get("text") or "",
                 publish_to_witnesses=form.get("publish_to_witnesses") == "true",
+                private_listener_id=form.get("private_listener_id") or None,
                 investigation_plan_id=form.get("investigation_plan_id") or None,
                 record_confirmed=form.get("record_confirmed") == "true",
             ),

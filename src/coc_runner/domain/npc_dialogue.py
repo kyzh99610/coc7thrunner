@@ -11,6 +11,34 @@ from coc_runner.domain.npc_conversation import NpcConversationRecord, npc_conver
 KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_dialogue_resolution"
 
 
+def private_listeners(session: SessionState, npc_id: str) -> list[str]:
+    runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
+    if not runtime or session.status.value not in {"active", "paused"}:
+        return []
+    humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    scene_id = session.current_scene.scene_id
+    local = [actor for actor in present_investigators_at_scene(session, scene_id) if actor in humans]
+    try:
+        return npc_conversation_witnesses(runtime, current_scene_id=scene_id, scene_witness_ids=local)
+    except ValueError:
+        return []
+
+
+def validate_private_addresses(session: SessionState, records: list[NpcConversationRecord], origins: set[str]) -> None:
+    events = {event.event_id: event for event in session.timeline}
+    for record in records:
+        event = events.get(record.source_event_id)
+        if (not event or record.source_session_id not in origins or event.actor_id != session.keeper_id
+                or event.actor_type != ActorType.KEEPER or event.event_type != EventType.MANUAL_ACTION
+                or not event.is_authoritative or event.created_at != record.created_at
+                or event.visibility_scope != VisibilityScope.SHARED_SUBSET or event.visible_to != record.heard_by_actor_ids
+                or event.structured_payload.get("record_id") != record.record_id
+                or event.structured_payload.get("npc_id") != record.npc_id
+                or event.structured_payload.get("control_type") != "record_npc_conversation"
+                or event.structured_payload.get("private_address") is not True):
+            raise ValueError("单独交谈的听众、人物或原始记录不符。")
+
+
 def clue_recipient(session: SessionState, actor_id: str, npc_id: str) -> ClueRecipient:
     scene_id = investigator_scene(session, actor_id).scene_id
     npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)

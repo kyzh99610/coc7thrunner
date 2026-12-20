@@ -9,7 +9,7 @@ from coc_runner.api.web_npc_investigation import briefing_options
 from coc_runner.domain.clue_action_reference import ClueActionReference, read_clue_reference
 from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
-from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses
+from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses, private_listeners
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     STATUS_LABELS,
@@ -81,6 +81,27 @@ def _promise_selector(snapshot: dict[str, Any], *, speakers: set[str] | None = N
     )
 
 
+def private_listener_choices(session: SessionState) -> dict[str, list[str]]:
+    return {npc.npc_id: listeners for npc in session.scenario.npcs
+            if (listeners := private_listeners(session, npc.npc_id))}
+
+
+def _listener_selector(snapshot: dict[str, Any]) -> str:
+    available = snapshot.get("private_listener_choices") or {}
+    if not available:
+        return ""
+    names = {npc["npc_id"]: npc["name"] for npc in snapshot["scenario"]["npcs"]}
+    options = []
+    for actor in snapshot["participants"]:
+        known = [names[key] for key, actors in available.items() if actor["actor_id"] in actors]
+        if known:
+            options.append(f'<option value="{escape(actor["actor_id"])}">{escape(actor["display_name"])}'
+                           f'（可与{escape("、".join(known))}交谈）</option>')
+    return ('<label>只跟一人说（可选）<select name="private_listener_id"><option value="">不指定</option>'
+            + "".join(options) + '</select></label>'
+            '<p class="helper">指定一人后，只有对方与 Keeper 能看到原话。不要同时勾选下方的现场发布。</p>')
+
+
 def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -> str:
     records = [NpcConversationRecord.model_validate(item) for item in snapshot.get("npc_conversations") or []]
     known = {record.record_id: record for record in records}
@@ -105,7 +126,8 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
               <label>类型<select name="kind" aria-label="类型"><option value="statement">证言（内容仍需核验）</option><option value="promise">约定（后续追问是否履行）</option></select></label>
               <label>人物原话 / 约定内容<textarea name="text" maxlength="600" rows="3" required></textarea></label>
               {_promise_selector(snapshot)}
-              <label class="checkbox-row"><input type="checkbox" name="publish_to_witnesses" value="true" /> 记录给当前场景中已认识此 NPC 的调查员；不勾选则仅 Keeper 可见</label>
+              {_listener_selector(snapshot)}
+              <label class="checkbox-row"><input type="checkbox" name="publish_to_witnesses" value="true" /> 记录给当前场景中已认识此 NPC 的调查员；不勾选也不指定听众则仅 Keeper 可见</label>
               <label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required /> 我确认这是人物说法，不自动核实为事实；已检查听众与秘密边界</label>
               <button class="button-button secondary" type="submit">确认记录对话</button>
             </form>
@@ -137,6 +159,8 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
               </details>
             """
         provenance = "前案记录" if record.source_session_id != session_id else "本场记录"
+        if record.private_address:
+            provenance = "单独交谈"
         assignment = ""
         if record.investigation_plan_id in plans:
             provenance = "本场约定"
@@ -319,6 +343,46 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         '听众取提问原范围与当前在场知情者的交集。已有检定结果不改写，未完成的检定须先处理。</p>'
         f'<div class="card-list">{"".join(cards)}</div></section>'
     )
+
+
+def render_private_addresses(records: list[dict[str, Any]]) -> str:
+    answered = {item.get("reply_to_record_id") for item in records}
+    pending = [item for item in reversed(records) if item.get("addressed_to_you") and item["status"] == "open"
+               and item["record_id"] not in answered and item["kind"] == "statement"]
+    if not pending:
+        return ""
+    cards = "".join(
+        f'<article class="list-card"><strong>{escape(item["npc_name"])} 单独找你谈</strong>'
+        f'<p style="overflow-wrap:anywhere">{escape(item["text"])}</p>'
+        f'<button type="button" class="button-button secondary" data-address-reference="{escape(item["record_id"])}">'
+        '引用原话，私下回应</button></article>' for item in pending[:3]
+    )
+    return ('<aside data-private-addresses>' + cards
+            + '<p class="helper" role="status">可以稍后再谈，或继续别的行动。引用只选中原话，如何回应由你决定。</p></aside>')
+
+
+PRIVATE_ADDRESS_SCRIPT = r"""
+document.addEventListener("click", event => {
+  const button = event.target.closest("[data-address-reference]");
+  if (!button) return;
+  const form = button.form;
+  const status = button.closest("[data-private-addresses]").querySelector('[role="status"]');
+  const selector = form.elements.namedItem("npc_conversation_record_id");
+  const privacy = form.elements.namedItem("private_action");
+  const text = form.elements.namedItem("action_text");
+  if (!selector || !privacy || !text || privacy.disabled || text.disabled ||
+      Array.from(form.querySelectorAll("select")).some(node => node.value)) {
+    status.textContent = "有其他选项或暂不能填写，请先核对。本次没有改动。";
+    return;
+  }
+  selector.value = button.dataset.addressReference;
+  if (!selector.value) return;
+  privacy.checked = true;
+  for (const field of [selector, privacy]) field.dispatchEvent(new Event("change", { bubbles: true }));
+  text.focus();
+  status.textContent = "已引用原话，未发送。请自己写下行动。";
+});
+"""
 
 
 def render_visible_npc_conversations(

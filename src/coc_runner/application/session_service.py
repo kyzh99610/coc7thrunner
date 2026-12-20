@@ -108,6 +108,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.npc_dialogue import (
     KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE, clue_recipient, confirmed_briefing, npc_dialogue_witnesses,
+    private_listeners,
 )
 from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook,
@@ -1608,6 +1609,7 @@ class SessionService:
                 # Carry what was said, not permission to activate a different case's investigation.
                 npc_conversations=[record.model_copy(deep=True, update={
                     "investigation_plan_id": None, "briefed_clue_id": None, "additional_briefed_clue_ids": [],
+                    "private_address": False,
                 })
                                    for record in source.npc_conversations],
                 investigator_notebooks={
@@ -28218,12 +28220,16 @@ class SessionService:
         runtime = session.canonical_state.npc_runtime.get(npc_id)
         if runtime is None:
             raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
-        heard_by = (
-            npc_conversation_witnesses(
+        heard_by = []
+        if request.private_listener_id:
+            if request.publish_to_witnesses or request.private_listener_id not in private_listeners(session, npc_id):
+                raise ValueError("单独交谈只能选一名在场且认识此人的调查员，不能同时发送给其他听众。")
+            heard_by = [request.private_listener_id]
+        elif request.publish_to_witnesses:
+            heard_by = npc_conversation_witnesses(
                 runtime, current_scene_id=session.current_scene.scene_id,
                 scene_witness_ids=present_investigators_at_scene(session, session.current_scene.scene_id),
-            ) if request.publish_to_witnesses else []
-        )
+            )
         if request.investigation_plan_id:
             validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
                                         kind=request.kind, witnesses=heard_by)
@@ -28233,7 +28239,8 @@ class SessionService:
         event = self._keeper_npc_conversation_event(
             request.operator_id, heard_by,
             text=f"{npc.name} · {KIND_LABELS[request.kind]}：{request.text}",
-            payload={"control_type": "record_npc_conversation", "npc_id": npc_id},
+            payload={"control_type": "record_npc_conversation", "npc_id": npc_id,
+                     **({"private_address": True} if request.private_listener_id else {})},
             language=language, current_time=current_time,
         )
         record = NpcConversationRecord(
@@ -28241,6 +28248,7 @@ class SessionService:
             kind=request.kind, text=request.text, source_session_id=session_id,
             source_scene_id=session.current_scene.scene_id, source_event_id=event.event_id,
             heard_by_actor_ids=heard_by, created_at=current_time,
+            private_address=bool(request.private_listener_id),
             investigation_plan_id=request.investigation_plan_id,
         )
         event.structured_payload["record_id"] = record.record_id

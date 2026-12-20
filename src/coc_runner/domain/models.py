@@ -4644,7 +4644,8 @@ class SessionState(BaseModel):
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
         has_statements = any(r.report_delivery for r in self.npc_conversations)
         briefings = [r for r in self.npc_conversations if r.briefed_clue_id]
-        if not linked and not self.npc_investigations and not has_statements and not briefings:
+        addresses = [r for r in self.npc_conversations if r.private_address]
+        if not linked and not self.npc_investigations and not has_statements and not briefings and not addresses:
             return self
         plans = {p.plan_id: p for p in self.scenario.npc_investigation_plans if p.requires_witnessed_promise}
         evidence = {r.investigation_plan_id: r for r in linked}
@@ -4652,10 +4653,14 @@ class SessionState(BaseModel):
             raise ValueError("同一查访只能关联一条本场约定。")
         events = {event.event_id: event for event in self.timeline} if linked else {}
         origins = {self.session_id}
-        if linked or has_statements or briefings:
+        if linked or has_statements or briefings or addresses:
             origins.update(event.structured_payload.get("original_session_id") for event in self.timeline
                            if event.event_type == EventType.IMPORT and event.actor_type == ActorType.SYSTEM
                            and isinstance(event.structured_payload.get("original_session_id"), str))
+        if addresses:
+            from coc_runner.domain.npc_dialogue import validate_private_addresses
+
+            validate_private_addresses(self, addresses, origins)
         if briefings:
             from coc_runner.domain.npc_dialogue import validate_clue_briefings
 
@@ -8930,6 +8935,7 @@ class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     publish_to_witnesses: bool = False
+    private_listener_id: str | None = Field(default=None, min_length=1, max_length=80, strict=True)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
     record_confirmed: bool
 

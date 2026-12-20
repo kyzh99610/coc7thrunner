@@ -90,6 +90,7 @@ class VisibleNpcConversation(BaseModel):
     follow_up_notes: list[str] = Field(default_factory=list)
     created_at: datetime
     relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    addressed_to_you: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -142,6 +143,7 @@ class NpcConversationRecord(BaseModel):
     source_session_id: str = Field(min_length=1, max_length=80)
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
+    private_address: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
     briefed_clue_id: str | None = Field(
@@ -173,6 +175,9 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.private_address and (len(self.heard_by_actor_ids) != 1 or self.report_delivery
+                                     or self.reply_to_record_id or self.briefed_clue_id):
+            raise ValueError("单独交谈必须是人物向一名调查员发起的现场对话。")
         if self.additional_briefed_clue_ids and (
             not self.briefed_clue_id or len(set(self.briefed_clue_ids)) != len(self.briefed_clue_ids)
         ):
@@ -203,6 +208,8 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
             snapshot = share.snapshot
+            if snapshot.addressed_to_you:
+                raise ValueError("转述不能冒充人物当面发起的单独交谈。")
             if snapshot.report_delivery != self.report_delivery:
                 raise ValueError("转述不能改变原始查访的联络方式。")
             if snapshot.reply_to_record_id is not None:
@@ -269,7 +276,9 @@ def project_npc_conversations(
                 created_at=record.created_at, report_delivery=record.report_delivery,
             ))
         elif viewer_id is not None and (known := _known_conversation(record, viewer_id)):
-            projected.append(known[0])
+            # Addressing is a property of the original audience, not of a shareable quote.
+            direct = record.private_address and viewer_id in record.heard_by_actor_ids
+            projected.append(known[0].model_copy(update={"addressed_to_you": direct}))
     visible_ids = {record.record_id for record in projected}
     replies = {record.record_id: record.reply_to_record_id for record in records}
     # A reply can be shared alone; its private parent must not appear even as an ID.
@@ -364,6 +373,8 @@ def npc_conversation_action_reference(
         *(witness for witness in candidate_witness_ids
           if (other := _known_conversation(record, witness)) and other[1] >= known[1]),
     ]))
+    if record.private_address and actor_id in record.heard_by_actor_ids:
+        audience = [actor_id]
     reference = known[0]
     # The full history remains in the record; an action carries only the latest follow-up.
     return reference.model_copy(update={"follow_up_notes": reference.follow_up_notes[-1:]}), audience
