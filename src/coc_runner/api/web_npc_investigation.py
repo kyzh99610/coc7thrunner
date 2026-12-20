@@ -167,17 +167,48 @@ def _promise_link(record: NpcConversationRecord) -> str:
             f'<blockquote style="margin-inline:0;overflow-wrap:anywhere">{escape(record.text)}</blockquote>')
 
 
+def _priority_form(action: str, hidden: str, previous: str | None, selected: bool) -> str:
+    step = "unprioritize" if selected else "prioritize"
+    button = "撤下优先待办" if selected else "设为优先待办"
+    note = f"替换「{escape(previous)}」" if previous and not selected else "只调整待办顺序"
+    return (f'<details><summary>{button}</summary>'
+            f'<form class="form-stack" method="post" action="{action}/{step}">{hidden}'
+            + _confirm(f"{note}，不代表同伴已答应或出发")
+            + f'<button class="button-button secondary" type="submit">{button}</button></form></details>')
+
+
+def _agenda(
+    rows: Mapping[str, Any], plans: Mapping[str, NpcInvestigationPlan], npcs: Mapping[str, str],
+    scenes: Mapping[str, Any],
+) -> str:
+    if not rows:
+        return ""
+    items = []
+    for plan_id, row in rows.items():
+        plan = plans[plan_id]
+        name = npcs[plan.npc_id]
+        title = plan.title if plan.title.startswith(name) else f"{name} · {plan.title}"
+        status = row["blocker"] or "可核对出发"
+        items.append(f'<li><a href="#npc-plan-{escape(plan_id)}">{escape(title)}</a>'
+                     f'<div>{escape(scenes[plan.scene_id]["title"])} · {format_elapsed_minutes(plan.duration_minutes)}'
+                     f' · {escape(row["reason"])}</div><strong>{escape(status)}</strong></li>')
+    return ('<nav aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
+            '<p class="helper">每人只建议一项。指定优先的事暂时办不了时，仍可手动安排别的查访。</p>'
+            '<ul>' + "".join(items) + '</ul></nav>')
+
+
 def _prepared_cards(
     plans: Mapping[str, NpcInvestigationPlan], used: Mapping[str, NpcInvestigation], *, prefix: str, hidden: str,
     clock: WorldTimeState | None, can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
     promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
-    briefings: list[NpcConversationRecord],
+    briefings: list[NpcConversationRecord], agenda: Mapping[str, Any], active: bool,
 ) -> str:
     if not plans:
         return ""
     titles = {key: plan.title for key, plan in plans.items()}
     clue_titles = {key: clue["title"] for key, clue in clues.items()}
+    priorities = {plans[key].npc_id: key for key, row in agenda.items() if row["priority"]}
     cards = []
     for plan in plans.values():
         promise = promises.get(plan.plan_id)
@@ -230,6 +261,9 @@ def _prepared_cards(
             detail += (_promise_link(promise) if promise else
                        '<p><a href="#keeper-npc-conversations">回应提问或登记现场约定</a>，选中这项查访。</p>')
         opened = "open" if allowed or values.get("task_id") == plan.plan_id else ""
+        if active and plan.plan_id not in used:
+            prior = priorities.get(plan.npc_id)
+            detail += _priority_form(f"{prefix}/{plan_id}", hidden, titles.get(prior or ""), prior == plan.plan_id)
         cards.append(f'<details class="list-card" id="npc-plan-{plan_id}" {opened}>'
                      f'<summary>{escape(plan.title)} · {escape(label)}</summary>{detail}{button}</details>')
     return ('<h4>模组预备查访</h4><p>方案只作准备，地点、时间和动机仍按本场实际情况核对。'
@@ -520,7 +554,9 @@ def render_keeper_npc_investigations(
         start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
     elif active:
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
+    agenda = snapshot.get("npc_search_agenda", {}) if active else {}
     prepared = _prepared_cards(plans_by_id, registered, clock=clock, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
+                               agenda=agenda, active=active,
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
                                promises=promises, notes=notes, recovering=recovering,
                                briefings=[NpcConversationRecord.model_validate(row)
@@ -534,4 +570,4 @@ def render_keeper_npc_investigations(
                     + '</ol><a href="#keeper-world-time">核对游戏时钟与剩余计划</a></nav>')
     return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
-            + timeline + prepared + start + "".join(cards) + '</section>')
+            + timeline + _agenda(agenda, plans_by_id, npcs, scenes) + prepared + start + "".join(cards) + '</section>')

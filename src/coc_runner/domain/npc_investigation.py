@@ -26,6 +26,15 @@ MAX_REPLY_DELAY = 7 * MINUTES_PER_DAY
 InvestigationBranch = Literal["met", "missed", "either"]
 
 
+class NpcSearchChoice(BaseModel):
+    """A private preference, never a witness, a promise or permission to depart."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    npc_id: str = Field(min_length=1, max_length=160)
+    plan_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
+    selected: bool = Field(strict=True)
+
+
 class InvestigationStart(BaseModel):
     """A minute on the case calendar, not a UTC timestamp or the campaign day number."""
 

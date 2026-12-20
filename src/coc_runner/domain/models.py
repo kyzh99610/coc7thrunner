@@ -131,7 +131,7 @@ from coc_runner.domain.timed_plot import (
     branch_scopes, validate_timed_plot_plans,
 )
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
@@ -4040,6 +4040,7 @@ class SessionEvent(BaseModel):
     text: str = Field(min_length=1)
     structured_payload: dict[str, Any] = Field(default_factory=dict)
     personal_npc_attitude: PersonalNpcAttitude | None = Field(default=None, exclude_if=lambda value: value is None)
+    npc_search_choice: NpcSearchChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     rules_grounding: "RuleGroundingSummary | None" = None
     is_authoritative: bool = True
     hallucination_flag: bool = False
@@ -4640,9 +4641,11 @@ class SessionState(BaseModel):
 
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
+        from coc_runner.domain.npc_agenda import search_priorities
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
         from coc_runner.domain.npc_midway import validate_midway_messages
 
+        search_priorities(self)
         validate_investigation_breaks(self)
         validate_midway_messages(self)
         # Restored copies get a new session ID but keep their original events.

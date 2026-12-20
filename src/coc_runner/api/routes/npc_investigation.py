@@ -10,7 +10,7 @@ from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
     resume_npc_investigation, review_companion_care, send_npc_midway_message, suspend_npc_investigation,
-    start_prepared_npc_investigation, withhold_npc_investigation,
+    set_search_priority, start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
@@ -29,6 +29,7 @@ STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "diffic
                          "reply_delay_minutes", "clue_id", "midway_message"},
                "midway": {"message", "contact_confirmed"},
                "suspend": {"reason"}, "resume": set(),
+               "prioritize": set(), "unprioritize": set(),
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
                "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
                "report": {"delivery", "narration", "share_linked_clue", "arrival_confirmed", "record_statement"}}
@@ -71,6 +72,9 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             "midway_message": fields.get("midway_message", "").strip() or None,
             "clue_id": fields.get("clue_id") or None,
         }))
+    elif step in {"prioritize", "unprioritize"}:
+        set_search_priority(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common),
+                            selected=step == "prioritize")
     elif step == "prepared":
         start_prepared_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
     elif step == "roll":
@@ -132,6 +136,7 @@ async def care_form(session_id: str, request: Request, service: SessionService =
 @router.post(PREFIX + "/{task_id}/{step}")
 async def decision_form(session_id: str, task_id: str, step: str, request: Request,
                         service: SessionService = Depends(get_session_service)) -> Response:
-    if step not in {"prepared", "roll", "midway", "report", "cancel", "withhold", "suspend", "resume"}:
+    if step not in {"prepared", "roll", "midway", "report", "cancel", "withhold", "suspend", "resume",
+                    "prioritize", "unprioritize"}:
         return Response(status_code=404)
     return await _submit(request, service, session_id, task_id, step)

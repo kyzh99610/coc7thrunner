@@ -553,6 +553,7 @@ from coc_runner.api.web_timed_plot import (
 from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
+from coc_runner.domain.npc_agenda import next_searches
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
@@ -790,6 +791,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-investigation-rest-rule": "已更新同伴的调查伤势约定，既往骰点不追溯。",
     "npc-investigation-care": "已记录同伴伤势裁定，仅主持人可见。未推进时钟或移动人物。",
     "npc-investigation-prepared": "已按模组方案登记 NPC 查访，从当前游戏时刻开始计时。",
+    "npc-investigation-prioritize": "已列为这位同伴的优先待办。尚未出发，仍须核对条件。",
+    "npc-investigation-unprioritize": "已撤下优先待办，原约定不变。",
     "npc-investigation-roll": "已结算 NPC 调查，骰点仅 Keeper 可见。请决定如何回报。",
     "npc-investigation-cancel": "已取消 NPC 调查，未掷骰或回报。",
     "npc-investigation-withhold": "已将 NPC 查访结果仅留私档；未发送回报或交付线索。",
@@ -28432,6 +28435,10 @@ def _render_app_keeper_from_service(
     snapshot["npc_approach_html"] = render_npc_approaches(session)
     snapshot["midway_choices"] = midway_choices(session)
     snapshot["departure_warnings"] = departure_warnings(session)
+    snapshot["npc_search_agenda"] = {
+        row.plan.plan_id: {"priority": row.priority, "reason": row.reason, "blocker": row.blocker}
+        for row in next_searches(session)
+    }
     snapshot["resume_blockers"] = {
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }

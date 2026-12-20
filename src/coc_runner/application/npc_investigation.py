@@ -17,11 +17,12 @@ from coc_runner.domain.models import (
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
+from coc_runner.domain.npc_agenda import CHOICE, choice_text, search_priorities
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.npc_midway import MIDWAY_KIND, midway_recipients, midway_text
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, MidwayReceipt, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    MAX_NPC_INVESTIGATIONS, MidwayReceipt, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     investigation_briefing, report_text, require_investigation_promise,
 )
@@ -139,6 +140,32 @@ def start_npc_investigation(
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     return _start(service, session, request, expected=expected, language=language)
+
+
+def set_search_priority(
+    service: SessionService, session_id: str, plan_id: str, request: KeeperNpcInvestigationDecisionRequest, *, selected: bool,
+) -> None:
+    session, language, expected = _context(service, session_id, request)
+    plan = next((p for p in session.scenario.npc_investigation_plans if p.plan_id == plan_id), None)
+    if not plan:
+        raise LookupError("找不到本案的查访方案。")
+    if any(task.source_plan_id == plan_id for task in session.npc_investigations):
+        raise ValueError("已经登记的查访不能再排入待办。")
+    if (search_priorities(session).get(plan.npc_id) == plan_id) == selected:
+        raise ConflictError("优先安排已变化，请刷新后再核对。")
+    choice = NpcSearchChoice(npc_id=plan.npc_id, plan_id=plan_id, selected=selected)
+    event = _private_event(session, language, CHOICE, choice_text(plan, choice))
+    event.structured_payload = {"control_type": CHOICE}
+    event.npc_search_choice = choice
+    event.recorded_world_time = dialogue_time(session)
+    service._append_audit_log(
+        session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
+        subject_id=plan_id, current_time=event.created_at,
+        details={"control_type": CHOICE, "event_id": event.event_id, "selected": selected},
+    )
+    session.state_version += 1
+    session.updated_at = event.created_at
+    service._save_session(session, expected_version=expected, reason=CHOICE, language=language)
 
 
 def start_prepared_npc_investigation(
