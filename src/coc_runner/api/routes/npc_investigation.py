@@ -9,7 +9,7 @@ from coc_runner.api.dependencies import get_session_service
 from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
-    review_companion_care,
+    review_companion_care, send_npc_midway_message,
     start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
@@ -17,7 +17,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
-    KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest,
+    KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest, KeeperNpcMidwayRequest,
 )
 from coc_runner.error_details import extract_error_detail
 
@@ -26,7 +26,8 @@ router = APIRouter()
 PREFIX = "/app/sessions/{session_id}/keeper/npc-investigation"
 BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
 STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes",
-                         "reply_delay_minutes", "clue_id"},
+                         "reply_delay_minutes", "clue_id", "midway_message"},
+               "midway": {"message", "contact_confirmed"},
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
                "rest-rule": {"rule"}, "care": {"choice", "reason", "npc_id", "evidence_id"},
                "report": {"delivery", "narration", "share_linked_clue", "arrival_confirmed", "record_statement"}}
@@ -46,7 +47,9 @@ async def _read_form(request: Request, step: str) -> dict[str, str]:
         raise ValueError("NPC 调查表单编码或字段数量无效。") from exc
     fields = BASE_FIELDS | STEP_FIELDS[step]
     values = dict(pairs)
-    if len(values) != len(pairs) or any(key not in fields and not (step == "report" and key.startswith("recipient__")) for key in values):
+    if len(values) != len(pairs) or any(key not in fields and not (
+        step in {"report", "midway"} and key.startswith("recipient__")
+    ) for key in values):
         raise ValueError("NPC 调查表单有重复或不支持的字段。")
     return values
 
@@ -54,6 +57,8 @@ async def _read_form(request: Request, step: str) -> dict[str, str]:
 def _execute(service: SessionService, session_id: str, task_id: str, step: str, fields: dict[str, str]) -> None:
     common = dict(operator_id=fields.get("operator_id", ""), expected_state_version=int(fields.get("expected_state_version", "0")),
                   confirmed=fields.get("confirmed") == "true")
+    recipients = [key.removeprefix("recipient__") for key, value in fields.items()
+                  if key.startswith("recipient__") and value == "true"]
     if step in {"care", "rest-rule"}:
         model = KeeperCompanionCareRequest if step == "care" else KeeperCompanionRuleRequest
         review_companion_care(service, session_id, model.model_validate({**fields, **common}))
@@ -62,12 +67,18 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             **fields, **common, "skill_value": int(fields.get("skill_value", "0")),
             "dice_modifier": int(fields.get("dice_modifier", "0")), "duration_minutes": int(fields.get("duration_minutes", "0")),
             "reply_delay_minutes": int(fields.get("reply_delay_minutes") or 0),
+            "midway_message": fields.get("midway_message", "").strip() or None,
             "clue_id": fields.get("clue_id") or None,
         }))
     elif step == "prepared":
         start_prepared_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
     elif step == "roll":
         roll_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common))
+    elif step == "midway":
+        send_npc_midway_message(service, session_id, task_id, KeeperNpcMidwayRequest(
+            **common, recipient_actor_ids=recipients, message=fields.get("message", ""),
+            contact_confirmed=fields.get("contact_confirmed") == "true",
+        ))
     elif step in {"cancel", "withhold"}:
         decide = cancel_npc_investigation if step == "cancel" else withhold_npc_investigation
         decide(service, session_id, task_id, KeeperNpcInvestigationReasonRequest(**common, reason=fields.get("reason", "")))
@@ -80,8 +91,7 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
             "arrival_confirmed": fields.get("arrival_confirmed") == "true",
             "record_statement": fields.get("record_statement") == "true",
             "share_linked_clue": fields.get("share_linked_clue") == "true",
-            "recipient_actor_ids": [key.removeprefix("recipient__") for key, value in fields.items()
-                                    if key.startswith("recipient__") and value == "true"],
+            "recipient_actor_ids": recipients,
         }))
 
 
@@ -118,6 +128,6 @@ async def care_form(session_id: str, request: Request, service: SessionService =
 @router.post(PREFIX + "/{task_id}/{step}")
 async def decision_form(session_id: str, task_id: str, step: str, request: Request,
                         service: SessionService = Depends(get_session_service)) -> Response:
-    if step not in {"prepared", "roll", "report", "cancel", "withhold"}:
+    if step not in {"prepared", "roll", "midway", "report", "cancel", "withhold"}:
         return Response(status_code=404)
     return await _submit(request, service, session_id, task_id, step)

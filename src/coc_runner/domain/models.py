@@ -4640,6 +4640,9 @@ class SessionState(BaseModel):
 
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
+        from coc_runner.domain.npc_midway import validate_midway_messages
+
+        validate_midway_messages(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
         has_statements = any(r.report_delivery for r in self.npc_conversations)
@@ -8785,6 +8788,12 @@ class KeeperCompanionCareRequest(KeeperNpcInvestigationDecisionRequest):
 
 class KeeperNpcInvestigationReasonRequest(KeeperNpcInvestigationDecisionRequest):
     reason: str = Field(min_length=1, max_length=300)
+
+
+class KeeperNpcMidwayRequest(KeeperNpcInvestigationDecisionRequest):
+    recipient_actor_ids: list[str] = Field(min_length=1, max_length=4)
+    message: str = Field(min_length=1, max_length=400)
+    contact_confirmed: bool = Field(strict=True)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):

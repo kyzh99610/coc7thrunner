@@ -3,15 +3,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_activity import active_action_block_reason
-from coc_runner.domain.models import ActorType, DevelopmentPhaseStatus, EventType, SessionState, SessionStatus
+from coc_runner.domain.models import DevelopmentPhaseStatus, SessionState, SessionStatus
+from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_conversation import NpcConversationRecord
 from coc_runner.domain.npc_dialogue import private_listeners
 from coc_runner.domain.npc_investigation import (
     NpcInvestigationPlan, available_npc_for_investigation, investigation_branch_blocker,
 )
-from coc_runner.domain.world_time import MINUTES_PER_DAY, RecordedWorldTime
+from coc_runner.domain.world_time import RecordedWorldTime
 
 
 @dataclass(frozen=True)
@@ -24,18 +24,6 @@ class ApproachCue:
     @property
     def ready(self) -> bool:
         return self.waiting_minutes == 0 and not self.needs_stance
-
-
-def dialogue_time(session: SessionState) -> RecordedWorldTime | None:
-    clock = session.canonical_state.world_time_state if session.canonical_state else None
-    if not clock or not clock.clock_configured:
-        return None
-    return RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
-                             calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
-
-
-def _minute(time: RecordedWorldTime) -> int:
-    return (time.game_day - 1) * MINUTES_PER_DAY + time.minute_of_day
 
 
 def _opportunities(
@@ -64,24 +52,8 @@ def _opportunities(
 
 
 def _dialogue_minutes(session: SessionState, now: RecordedWorldTime) -> dict[str, int]:
-    # Unstamped older exchanges still have a position between Keeper clock advances.
-    # Rewind only this case, not elapsed time carried over from a previous one.
     ids = {r.source_event_id for r in session.npc_conversations if r.briefed_clue_id or r.approach_plan_id}
-    minute = _minute(now)
-    times: dict[str, int] = {}
-    for event in reversed(session.timeline):
-        if event.event_id in ids:
-            if event.recorded_world_time and _minute(event.recorded_world_time) != minute:
-                raise ValueError("主动搭话或出示材料的时间与游戏时钟不符。")
-            times[event.event_id] = minute
-        elif (event.actor_type == ActorType.KEEPER and event.actor_id == session.keeper_id
-              and event.is_authoritative and event.event_type == EventType.MANUAL_ACTION
-              and event.structured_payload.get("control_type") == "keeper_world_time_advanced"):
-            elapsed = event.structured_payload.get("elapsed_minutes")
-            if type(elapsed) is not int or not 0 < elapsed <= minute:
-                raise ValueError("无法核对出示材料后的游戏时间。")
-            minute -= elapsed
-    return times
+    return event_minutes(session, now, ids)
 
 
 def approach_cues(session: SessionState) -> list[ApproachCue]:
@@ -115,7 +87,7 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
             if actor not in opportunities or active_action_block_reason(session, actor):
                 continue
             required = plan.approach.personal_stance
-            cues.append(ApproachCue(plan, actor, max(0, opportunities[actor] - _minute(now)),
+            cues.append(ApproachCue(plan, actor, max(0, opportunities[actor] - absolute_minute(now)),
                                     required is not None and personal.get(plan.npc_id, {}).get(actor) != required))
     return cues
 
@@ -150,7 +122,7 @@ def validate_approach_history(session: SessionState, addresses: list[NpcConversa
         when = _opportunities(plan, heard).get(actor)
         stamp = event.recorded_world_time
         stance = plan.approach.personal_stance
-        if (not stamp or when is None or not when <= _minute(stamp) <= _minute(clock)
+        if (not stamp or when is None or not when <= absolute_minute(stamp) <= absolute_minute(clock)
                 or stance is not None and personal.get((plan.npc_id, actor)) != stance):
             raise ValueError("主动搭话与当时的出示记录、时间或个人态度不符。")
         used.add(plan.plan_id)

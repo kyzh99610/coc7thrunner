@@ -13,13 +13,15 @@ from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
-    KeeperNpcRelocationRequest,
+    KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
+from coc_runner.domain.npc_chronology import dialogue_time
+from coc_runner.domain.npc_midway import MIDWAY_KIND, midway_recipients, midway_text
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
+    MAX_NPC_INVESTIGATIONS, MidwayReceipt, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     investigation_briefing, report_text, require_investigation_promise,
 )
@@ -174,11 +176,43 @@ def _start(
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
+    if task.midway_message:
+        event.structured_payload["task_id"] = task.task_id
+        event.recorded_world_time = dialogue_time(session)
     if proof and proof.record_ids:
         event.structured_payload.update(
             task_id=task.task_id, source_plan_id=task.source_plan_id, **proof.receipt,
         )
     return _save(service, session, task, event, kind="keeper_npc_investigation_started", expected=expected, language=language)
+
+
+def send_npc_midway_message(
+    service: SessionService, session_id: str, task_id: str, request: KeeperNpcMidwayRequest,
+) -> KeeperNpcInvestigationResponse:
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="pending")
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not clock or not task.can_send_midway(clock):
+        raise ValueError("仅在预留报信的查访过半、尚未到点时，可以报信一次。")
+    require_investigation_promise(session, task.source_plan_id)
+    receivers = request.recipient_actor_ids
+    if not request.contact_confirmed:
+        raise ValueError("请确认已经建立联络，消息确实可以送达。")
+    if (len(set(receivers)) != len(receivers)
+            or not set(receivers).issubset(midway_recipients(session, task))):
+        raise ValueError("请只选择仍在游戏中且已认识同伴的调查员。")
+    name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
+    event = SessionEvent(
+        actor_id=session.keeper_id, actor_type=ActorType.KEEPER, event_type=EventType.MANUAL_ACTION,
+        language_preference=language, recorded_world_time=dialogue_time(session),
+        visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=receivers,
+        text=midway_text(name, request.message), structured_payload={"type": MIDWAY_KIND},
+    )
+    receipt = MidwayReceipt(event_id=event.event_id, elapsed=clock.elapsed_minutes_total,
+                            recipients=tuple(receivers), text=request.message)
+    updated = NpcInvestigation.model_validate({**task.model_dump(), "midway_receipt": receipt})
+    session.timeline.append(event)
+    return _save(service, session, updated, event, kind=MIDWAY_KIND, expected=expected, language=language)
 
 
 def roll_npc_investigation(

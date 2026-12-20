@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.api.web_companion_care import render_companion_care
+from coc_runner.api.web_npc_midway import midway_field, render_midway
 from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
@@ -30,13 +31,14 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
         return 0
     clock = _clock(snapshot)
     return sum((task.status == "rolled" and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
+               or task.can_send_midway(clock)
                for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
 
 
 def render_npc_investigation_notice(count: int) -> str:
     if not count:
         return ""
-    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对结算或回报。 '
+    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对：中途报信、结算或回报。 '
             '<a href="#keeper-npc-investigation">核对分头调查</a></p></aside>')
 
 
@@ -239,6 +241,7 @@ def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[st
         f'<label>难度<select name="difficulty">{_options({"regular": "常规", "hard": "困难", "extreme": "极难"}, values.get("difficulty", "regular"))}</select></label>'
         f'<label>净奖惩骰<select name="dice_modifier">{_options({"0": "无", "1": "奖励 1", "2": "奖励 2", "-1": "惩罚 1", "-2": "惩罚 2"}, values.get("dice_modifier", "0"))}</select></label>'
         f'<label>调查耗时（游戏分钟）<input type="number" name="duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" required /></label>'
+        + midway_field("midway_message", values.get("midway_message", ""))
         + render_reply_delay("reply_delay_minutes", values.get("reply_delay_minutes", ""))
         + f'<label>关联现有线索<select name="clue_id">{_options({"": "不关联，只记录叙事", **clues}, values.get("clue_id", ""))}</select></label>'
         '<p>关联线索须在 NPC 当前场景已有查访路径。登记不会改变时钟、人物位置或玩家行动。</p>'
@@ -371,6 +374,9 @@ def render_keeper_npc_investigations(
         current = values if values.get("task_id") == task.task_id else {}
         clue = clues.get(task.clue_id) if task.clue_id else None
         action = f"{prefix}/{task.task_id}"
+        midway = task.can_send_midway(clock)
+        if midway and not blocker:
+            label = "可中途报信"
         at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
         if task.status == "rolled" and task.reply_delay_minutes:
             at = task.reply_label()
@@ -384,6 +390,8 @@ def render_keeper_npc_investigations(
                 task_info += f'<p>还需 {left}。可另行安排同伴；依赖这封回信的查访暂不能开始。</p>'
         if promise:
             task_info += _promise_link(promise)
+        task_info += render_midway(task, snapshot, clock, action=action, hidden=hidden, current=current,
+                                   enabled=active and task.status == "pending" and not blocker)
         if record_id := statements.get(task.report_event_id):
             task_info += f'<p><a href="#npc-conversation-{escape(record_id, quote=True)}">回看原话与核验记录</a></p>'
         if blocker:
@@ -409,9 +417,10 @@ def render_keeper_npc_investigations(
             task_info += _close_form(action, hidden, current)
         if active and task.status == "rolled" and not waiting:
             if not blocker:
-                task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), current, clue)
+                report_values = current if current.get("step") == "report" else {}
+                task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), report_values, clue)
             task_info += _close_form(action, hidden, current, withhold=True)
-        opened = "open" if current or (active and (due or task.status == "rolled")) else ""
+        opened = "open" if current or (active and (midway or due or task.status == "rolled")) else ""
         title = plan.title if plan else None
         name = npcs.get(task.npc_id, "NPC") + (f" · {title}" if title else "")
         cards.append(f'<details class="list-card" id="{task.task_id}" {opened}>'

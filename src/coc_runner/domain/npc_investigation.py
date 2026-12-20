@@ -60,8 +60,19 @@ class NpcInvestigationSpec(BaseModel):
     difficulty: CheckDifficulty
     dice_modifier: int = Field(default=0, ge=-2, le=2, strict=True)
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
+    midway_message: str | None = Field(default=None, min_length=1, max_length=400, exclude_if=lambda v: v is None)
     reply_delay_minutes: int = Field(default=0, ge=0, le=MAX_REPLY_DELAY, strict=True, exclude_if=lambda v: not v)
     clue_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+    @model_validator(mode="after")
+    def check_midway_window(self) -> Self:
+        if self.midway_message and self.duration_minutes < 2:
+            raise ValueError("设置中途报信的查访至少需要 2 分钟。")
+        return self
+
+    @property
+    def halfway_minutes(self) -> int:
+        return (self.duration_minutes + 1) // 2
 
 
 class NpcApproach(BaseModel):
@@ -250,6 +261,16 @@ def validate_npc_investigation_plans(
                 raise ValueError(f"「{plan.title}」最晚出发时间早于前置查访最早可能取得结果的时间。")
 
 
+class MidwayReceipt(BaseModel):
+    """Keeper-side link to exactly one message, independent of the eventual result."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    event_id: str = Field(min_length=1, max_length=160)
+    elapsed: int = Field(ge=1, strict=True)
+    recipients: tuple[str, ...] = Field(min_length=1, max_length=4)
+    text: str = Field(min_length=1, max_length=400)
+
+
 class NpcInvestigation(NpcInvestigationSpec):
     investigation_rule: InvestigationRule = Field(
         default=InvestigationRule.STANDARD, exclude_if=lambda value: value == InvestigationRule.STANDARD,
@@ -263,12 +284,17 @@ class NpcInvestigation(NpcInvestigationSpec):
     roll: D100Roll | None = None
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
+    midway_receipt: MidwayReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
     report_elapsed: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
     source_plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$", exclude_if=lambda value: value is None)
     withheld_event_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def consistent_result(self) -> Self:
+        receipt = self.midway_receipt
+        if receipt and (not self.midway_message or not self.in_midway_window(receipt.elapsed)
+                        or len(set(receipt.recipients)) != len(receipt.recipients)):
+            raise ValueError("中途报信的接收者或时间不符。")
         if ((self.roll is not None) != (self.status in {"rolled", "reported", "withheld"})
                 or (self.resolution_event_id is not None) != (self.status != "pending")
                 or (self.report_event_id is not None) != (self.status == "reported")
@@ -290,6 +316,13 @@ class NpcInvestigation(NpcInvestigationSpec):
     def succeeded(self) -> bool:
         return self.roll is not None and meets_difficulty(self.roll.outcome, self.difficulty)
 
+    def in_midway_window(self, elapsed: int) -> bool:
+        return self.halfway_minutes <= elapsed - self.start_elapsed < self.duration_minutes
+
+    def can_send_midway(self, clock: WorldTimeState | None) -> bool:
+        return bool(self.status == "pending" and self.midway_message and not self.midway_receipt
+                    and clock and clock.clock_configured and self.in_midway_window(clock.elapsed_minutes_total))
+
     @property
     def reply_elapsed(self) -> int:
         return self.start_elapsed + self.duration_minutes + self.reply_delay_minutes
@@ -304,7 +337,7 @@ class NpcInvestigation(NpcInvestigationSpec):
         )
 
     def validate_timing(self, plan: NpcInvestigationPlan | None, clock: WorldTimeState | None) -> None:
-        if not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
+        if not self.midway_message and not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
             return
         if not clock or not clock.clock_configured or self.start_elapsed > clock.elapsed_minutes_total:
             raise ValueError("查访出发时间与本场时钟不符。")

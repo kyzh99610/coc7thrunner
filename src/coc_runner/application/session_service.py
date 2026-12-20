@@ -66,7 +66,8 @@ from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_investigation import validate_promise_assignment
-from coc_runner.domain.npc_approach import approach_cues, dialogue_time
+from coc_runner.domain.npc_approach import approach_cues
+from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.companion_check import (
     CompanionOffer, chosen_companion, companion_result, lock_companion, lock_relief,
     spent_relief, task_resolution_payload,
