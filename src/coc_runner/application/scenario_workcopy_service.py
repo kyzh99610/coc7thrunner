@@ -41,7 +41,7 @@ class ScenarioWorkCopyService:
         # These optional writing fields have no non-empty defaults. Preserve empty row IDs via *_order.
         optional_fields = ("_keeper_note", "_additional_sources", "_player_handout", "_previous_search", "_after_result",
                            "_earliest_day", "_earliest_time", "_latest_day", "_latest_time", "_reply_delay_minutes",
-                           "_briefing_clue")
+                           "_briefing_clue", "_briefing_routes", "_guarded_reply", "_ready_reply")
         content = ScenarioWorkCopy(fields={
             key: value for key, value in form.items() if key in allowed
             and (value or not key.endswith(optional_fields) and not (

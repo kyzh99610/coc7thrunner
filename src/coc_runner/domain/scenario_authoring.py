@@ -260,6 +260,12 @@ class AuthoredNpcInvestigation(AuthoringFields):
     duration_minutes: int = Field(ge=1, le=1440, strict=True)
     requires_witnessed_promise: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     briefing_clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True, exclude_if=lambda v: v is None)
+    briefing_routes: list[Annotated[
+        list[Annotated[int, Field(ge=1, le=ROW_LIMITS["clue"], strict=True)]],
+        Field(min_length=1, max_length=MAX_SCENE_CLUE_ROUTE_SIZE),
+    ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda v: not v)
+    guarded_reply: str = Field(default="", max_length=600, exclude_if=lambda v: not v)
+    ready_reply: str = Field(default="", max_length=600, exclude_if=lambda v: not v)
     previous_search: int | None = Field(default=None, ge=1, le=ROW_LIMITS["search"], strict=True, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -274,6 +280,8 @@ class AuthoredNpcInvestigation(AuthoringFields):
             difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,
             requires_witnessed_promise=self.requires_witnessed_promise,
             required_briefing_clue_id=f"{prefix}.clue.{self.briefing_clue}" if self.briefing_clue else None,
+            briefing_routes=[[f"{prefix}.clue.{key}" for key in path] for path in self.briefing_routes],
+            guarded_reply=self.guarded_reply, ready_reply=self.ready_reply,
             previous_plan_id=f"{prefix}.search.{self.previous_search}" if self.previous_search else None,
             after_result=self.after_result,
             earliest_start=self.earliest_start, latest_start=self.latest_start, reply_delay_minutes=self.reply_delay_minutes,

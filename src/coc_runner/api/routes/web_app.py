@@ -151,6 +151,7 @@ from coc_runner.domain.scenario_runtime import (
     campaign_npc_can_be_recalled, campaign_npc_known_actor_ids, campaign_npc_recall_physical_state,
 )
 from coc_runner.api.web_npc_conversation import (
+    NPC_REPLY_SCRIPT,
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
     render_npc_conversation_action_selector,
@@ -22853,7 +22854,7 @@ def _render_keeper_workspace_page(
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
         page_script=(KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT
-                     + KEEPER_NARRATION_COPY_SCRIPT + TRACK_PREVIEW_SCRIPT + KEEPER_ENDING_COPY_SCRIPT),
+                     + KEEPER_NARRATION_COPY_SCRIPT + TRACK_PREVIEW_SCRIPT + KEEPER_ENDING_COPY_SCRIPT + NPC_REPLY_SCRIPT),
     )
 
 

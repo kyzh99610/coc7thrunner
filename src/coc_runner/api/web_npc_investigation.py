@@ -99,13 +99,20 @@ def _check_parameters(spec: NpcInvestigationSpec) -> str:
             f'净奖惩骰 {spec.dice_modifier:+}' + (f' · {note}' if note else ''))
 
 
+def briefing_options(paths: tuple[tuple[str, ...], ...], titles: Mapping[str, str]) -> str:
+    return " 或 ".join(" + ".join(f'「{escape(titles[key])}」' for key in path) for path in paths)
+
+
 def render_npc_investigation_plan(
     plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None, titles: Mapping[str, str],
-    clock: WorldTimeState | None = None, briefing: str | None = None,
+    clue_titles: Mapping[str, str], clock: WorldTimeState | None = None,
 ) -> str:
     condition = '<p>须当面约定：本人须在本场向调查员明确答应此事。好感与社交检定不能代替约定。</p>' if plan.requires_witnessed_promise else ""
-    if plan.required_briefing_clue_id:
-        condition += f'<p>出发前须向{escape(npc)}当面出示「{escape(briefing or "指定材料")}」。</p>'
+    if plan.briefing_paths:
+        condition += f'<p>出发前须向{escape(npc)}当面出示{briefing_options(plan.briefing_paths, clue_titles)}。</p>'
+    if plan.ready_reply:
+        condition += ('<details><summary>仅 Keeper · 交涉备选回答</summary>'
+                      f'<p>材料不足：{escape(plan.guarded_reply)}</p><p>材料齐备：{escape(plan.ready_reply)}</p></details>')
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])
@@ -120,7 +127,8 @@ def render_npc_investigation_plan(
 
 def _promise_link(record: NpcConversationRecord) -> str:
     return (f'<p><a href="#npc-conversation-{escape(record.record_id, quote=True)}">核对原约定与跟进</a>'
-            f' · {STATUS_LABELS[record.status]}</p><blockquote>{escape(record.text)}</blockquote>')
+            f' · {STATUS_LABELS[record.status]}</p>'
+            f'<blockquote style="margin-inline:0;overflow-wrap:anywhere">{escape(record.text)}</blockquote>')
 
 
 def _prepared_cards(
@@ -133,6 +141,7 @@ def _prepared_cards(
     if not plans:
         return ""
     titles = {key: plan.title for key, plan in plans.items()}
+    clue_titles = {key: clue["title"] for key, clue in clues.items()}
     cards = []
     for plan in plans.values():
         promise = promises.get(plan.plan_id)
@@ -143,7 +152,7 @@ def _prepared_cards(
             label = "本场已登记"
         elif plan.npc_id in recovering:
             label = "同伴休息中或伤势待裁定"
-        elif plan.required_briefing_clue_id and not proof:
+        elif proof.missing:
             label = "等待当面出示材料"
         elif blocker:
             label = blocker
@@ -166,11 +175,12 @@ def _prepared_cards(
         detail = render_npc_investigation_plan(
             plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
             clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles, clock=clock,
-            briefing=clues.get(plan.required_briefing_clue_id, {}).get("title"),
+            clue_titles=clue_titles,
         )
-        if proof:
-            detail += f'<p><a href="#npc-conversation-{escape(proof.record_id)}">已看过材料 · 核对当面问答</a></p>'
-        elif plan.required_briefing_clue_id:
+        for number, record_id in enumerate(proof.record_ids, start=1):
+            detail += f'<p><a href="#npc-conversation-{escape(record_id)}">已看过材料 · 核对当面问答 {number}</a></p>'
+        if proof.missing:
+            detail += f'<p>还需出示：{briefing_options(proof.missing, clue_titles)}。</p>'
             detail += ('<p>请让持有材料的调查员在行动中选择线索和出示对象。'
                        '<a href="#keeper-npc-conversations">回应时确认对方确实看过</a>；只引用材料不算。</p>')
         if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:

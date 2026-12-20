@@ -5,7 +5,9 @@ from typing import Any
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.api.web_clue_reference import render_keeper_clue_review
-from coc_runner.domain.clue_action_reference import read_clue_reference
+from coc_runner.api.web_npc_investigation import briefing_options
+from coc_runner.domain.clue_action_reference import ClueActionReference, read_clue_reference
+from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses
 from coc_runner.domain.npc_conversation import (
@@ -184,6 +186,59 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     """
 
 
+def _briefing_hints(session: SessionState, quote: ClueActionReference) -> str:
+    if not quote.show_to:
+        return ""
+    supplied = {item.clue_id for item in quote.materials}
+    titles = {clue.clue_id: clue.title for clue in session.scenario.clues}
+    started = {task.source_plan_id for task in session.npc_investigations}
+    hints = []
+    for plan in session.scenario.npc_investigation_plans:
+        if (plan.npc_id != quote.show_to.npc_id or plan.plan_id in started
+                or not any(supplied.intersection(path) for path in plan.briefing_paths)):
+            continue
+        prior = investigation_briefing(plan, session.npc_conversations)
+        remaining = prior.missing_after(supplied)
+        status = "此前已看齐材料" if prior.record_ids else (
+            "若确认看过，还需出示：" + briefing_options(remaining, titles) if remaining else "若确认看过，材料齐备"
+        )
+        line = plan.guarded_reply if remaining else plan.ready_reply
+        suggestion = (
+            f'<blockquote style="margin-inline:0;overflow-wrap:anywhere;white-space:pre-wrap">{escape(line)}</blockquote>'
+            '<button type="button" class="button-button secondary" data-use-npc-reply>填入回答，继续编辑</button>'
+            '<p class="helper" role="status"></p>'
+        ) if line else ""
+        hints.append(f'<aside class="list-card" data-briefing-hint><strong>{escape(plan.title)}</strong>'
+                     f'<p>{status}。仅供主持参考，不代表相信或同意帮忙。</p>{suggestion}</aside>')
+    return "".join(hints)
+
+
+NPC_REPLY_SCRIPT = r"""
+document.addEventListener("click", event => {
+  const button = event.target.closest("[data-use-npc-reply]");
+  if (!button) return;
+  const form = button.form;
+  const card = button.closest("[data-briefing-hint]");
+  const status = card.querySelector('[role="status"]');
+  const answer = form.elements.namedItem("text");
+  if (answer.value) {
+    status.textContent = "已有回答，未覆盖。请自行编辑。";
+    answer.focus();
+    return;
+  }
+  if (!form.elements.namedItem("clue_seen").checked) {
+    status.textContent = "这句以人物看过材料为前提，请先确认，或自行作答。";
+    return;
+  }
+  answer.value = card.querySelector("blockquote").textContent;
+  form.elements.namedItem("dialogue_confirmed").checked = false;
+  answer.dispatchEvent(new Event("input", { bubbles: true }));
+  answer.focus();
+  status.textContent = "尚未提交，请核对回答、听众及是否达成约定。";
+});
+"""
+
+
 def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("authoritative_actions"):
         return ""
@@ -229,6 +284,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                     + '<label class="checkbox-row"><input type="checkbox" name="clue_seen" value="true" /> '
                     f'确认 {escape(showing.name)} 看过「{titles}」'
                     '（不勾选则只记回答，不视为看过）</label>'
+                    + _briefing_hints(session, quote)
                 )
             reminder = (
                 '<aside class="helper" style="overflow-wrap:anywhere">交往提醒 · 不会写入回答<ul>'

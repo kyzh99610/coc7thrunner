@@ -296,6 +296,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if row["briefing_clue"] and not row["briefing_clue"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对当面出示的线索编号。")
                 row["briefing_clue"] = int(row["briefing_clue"]) if row["briefing_clue"] else None
+                row["briefing_routes"] = parse_number_routes(
+                    row["briefing_routes"], label=f"查访方案 {number} 的出示组合", limit=MAX_SCENE_CLUE_ROUTES_TEXT,
+                )
                 if row["previous_search"] and not row["previous_search"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
                 row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None
@@ -438,7 +441,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 }:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""
                     continue
-                if field in {"alternative_clue_routes", "alternative_outcome_routes"}:
+                if field in {"alternative_clue_routes", "alternative_outcome_routes", "briefing_routes"}:
                     values[f"{kind}_{row.key}_{field}"] = ";".join(",".join(map(str, route)) for route in value)
                     continue
                 values[f"{kind}_{row.key}_{field}"] = ("table" if kind == "timed" and field == "scene" and value is None else

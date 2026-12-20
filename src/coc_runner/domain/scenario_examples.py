@@ -1500,11 +1500,31 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 duration_minutes=10, reply_delay_minutes=60,
             ),
             NpcInvestigationPlan(
+                plan_id="fog_harbor.search.zhou_dial",
+                title="周伯重对旧钟楼的潮刻",
+                npc_id="npc.fog_harbor.zhou",
+                scene_id="scene.fog_harbor_tower_mechanism",
+                required_briefing_clue_id="clue.fog_harbor_unsent_message",
+                briefing_routes=[["clue.fog_harbor_footprints"], ["clue.fog_harbor_missing_ledger_page"]],
+                guarded_reply="那夜进出的人，和退潮的钟声有什么关系？你得让我把这两件事对上。",
+                ready_reply="把灯举高些。我不碰那根索，倒是可以替你们认一认旧刻度。",
+                requires_witnessed_promise=True,
+                clue_id="clue.fog_harbor_tide_mechanism",
+                assignment=(
+                    "周伯怕有人顺着钢索下礁。让他读过短信，再拿脚印或缺页的压痕说明有人赶在夜里进出。"
+                    "若他愿意上楼，让他借灯光比对旧潮刻和新铜销。成功才说出第三声钟与最低潮相差多久。"
+                    "若盐霜挡住刻线，调查员仍可亲查传动杆，或等下一阵风拉紧钢索。"
+                ),
+                skill="机械维修", skill_value=60, difficulty=CheckDifficulty.REGULAR, duration_minutes=10,
+            ),
+            NpcInvestigationPlan(
                 plan_id="fog_harbor.search.alan_shift",
                 title="阿岚比对换班签条",
                 npc_id="npc.fog_harbor.alan",
                 scene_id="scene.fog_harbor_inn",
                 required_briefing_clue_id="clue.fog_harbor_unsent_message",
+                guarded_reply="客人留下的东西，我不能光凭你一句话就翻出来。",
+                ready_reply="是林先生的字。你等一下，我只对签条上的时辰，不报名字。",
                 requires_witnessed_promise=True,
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(

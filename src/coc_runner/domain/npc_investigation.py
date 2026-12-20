@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal, Self
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -12,6 +13,8 @@ from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.dice import D100Roll, InvestigationRule, evaluate_d100_roll
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, NpcConversationStatus
+from coc_runner.domain.scenario_authoring_limits import MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE
+from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.world_time import MINUTES_PER_DAY, format_world_time
 
 if TYPE_CHECKING:
@@ -71,13 +74,30 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
     required_briefing_clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None,
     )
+    briefing_routes: list[Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=120)]], Field(min_length=1, max_length=MAX_SCENE_CLUE_ROUTE_SIZE),
+    ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda value: not value)
+    guarded_reply: str = Field(default="", max_length=600, exclude_if=lambda value: not value)
+    ready_reply: str = Field(default="", max_length=600, exclude_if=lambda value: not value)
     previous_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     after_result: InvestigationBranch | None = Field(default=None, exclude_if=lambda v: v is None)
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
     latest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
 
+    @property
+    def briefing_paths(self) -> tuple[tuple[str, ...], ...]:
+        common = [self.required_briefing_clue_id] if self.required_briefing_clue_id else []
+        return complete_clue_routes(common, self.briefing_routes)
+
     @model_validator(mode="after")
     def paired_condition(self) -> Self:
+        paths = self.briefing_paths
+        if len(paths) == 1 and len(set(paths[0])) != len(paths[0]):
+            raise ValueError("同组出示材料不能重复。")
+        if len(paths) > 1 and not distinct_clue_routes([], paths):
+            raise ValueError("同组出示材料不能重复，不同组合不能重复或完全包含另一组。")
+        if bool(self.guarded_reply) != bool(self.ready_reply) or (self.ready_reply and not paths):
+            raise ValueError("请先指定出示材料，并同时填写材料不足和齐备时的两句备选回答。")
         if (self.previous_plan_id is None) != (self.after_result is None):
             raise ValueError("请同时选择上一项查访和衔接条件；独立查访则两项都留空。")
         if self.earliest_start and self.latest_start and self.earliest_start.case_minute > self.latest_start.case_minute:
@@ -130,13 +150,35 @@ def require_investigation_promise(session: SessionState, plan_id: str | None) ->
         raise ValueError(blocker + "。")
 
 
+@dataclass(frozen=True)
+class BriefingProgress:
+    missing: tuple[tuple[str, ...], ...] = ()
+    record_ids: tuple[str, ...] = ()
+
+    def missing_after(self, offered: set[str]) -> tuple[tuple[str, ...], ...]:
+        """Preview an offer without treating it as a confirmed exchange."""
+        remaining = tuple(tuple(key for key in path if key not in offered) for path in self.missing)
+        return remaining if all(remaining) else ()
+
+    @property
+    def receipt(self) -> dict[str, object]:
+        if len(self.record_ids) == 1:
+            return {"briefing_record_id": self.record_ids[0]}
+        return {"briefing_record_ids": list(self.record_ids)} if self.record_ids else {}
+
+
 def investigation_briefing(
     plan: NpcInvestigationPlan, conversations: list[NpcConversationRecord],
-) -> NpcConversationRecord | None:
-    if not plan.required_briefing_clue_id:
-        return None
-    return next((row for row in reversed(conversations) if row.npc_id == plan.npc_id
-                 and plan.required_briefing_clue_id in row.briefed_clue_ids), None)
+) -> BriefingProgress:
+    """Choose the first complete authored path, citing each actual exchange only once."""
+    paths = plan.briefing_paths
+    if not paths:
+        return BriefingProgress()
+    seen = {key: row.record_id for row in conversations if row.npc_id == plan.npc_id for key in row.briefed_clue_ids}
+    for path in paths:
+        if all(key in seen for key in path):
+            return BriefingProgress(record_ids=tuple(dict.fromkeys(seen[key] for key in path)))
+    return BriefingProgress(missing=tuple(tuple(key for key in path if key not in seen) for path in paths))
 
 
 def check_independent_investigation(
@@ -144,7 +186,7 @@ def check_independent_investigation(
 ) -> None:
     """An improvised task must not silently replace a reserved clue search."""
     for plan in plans:
-        if not (plan.required_briefing_clue_id or plan.requires_witnessed_promise or plan.previous_plan_id
+        if not (plan.briefing_paths or plan.requires_witnessed_promise or plan.previous_plan_id
                 or plan.earliest_start or plan.latest_start or plan.reply_delay_minutes):
             continue
         if plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
@@ -155,7 +197,7 @@ def check_independent_investigation(
                 raise ValueError("这项查访或指定线索已有出发或回信时间约定，请按原方案登记。")
             if plan.previous_plan_id:
                 raise ValueError("这项查访或指定线索有前置查访条件，请按原方案登记。")
-            if plan.required_briefing_clue_id:
+            if plan.briefing_paths:
                 raise ValueError("这项查访或指定线索须核对当面出示记录，请按原方案登记。")
             raise ValueError("该人物在此地的这项查访或指定线索已有当面约定要求，请按原方案登记。")
 
@@ -172,7 +214,7 @@ def validate_npc_investigation_plans(
             raise ValueError("NPC 查访方案须引用本剧本已登记的人物和场景。")
         if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
             raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
-        if plan.required_briefing_clue_id and plan.required_briefing_clue_id not in available:
+        if any(not available.issuperset(path) for path in plan.briefing_paths):
             raise ValueError("当面出示的材料须是本案中有调查路径的线索。")
         seen = {plan.plan_id}
         chain = []
@@ -341,18 +383,17 @@ def _validate_report_statements(session: SessionState, origins: set[str]) -> Non
 
 def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigationPlan]) -> None:
     """Later conversations cannot retroactively satisfy an earlier departure."""
-    required = {p.plan_id for p in plans.values() if p.required_briefing_clue_id}
+    required = {p.plan_id for p in plans.values() if p.briefing_paths}
     if not required:
         return
     departures = {task.task_id: task for task in session.npc_investigations if task.source_plan_id in required}
     if not departures:
         return
     by_event = {r.source_event_id: r for r in session.npc_conversations if r.briefed_clue_id}
-    heard: dict[str, NpcConversationRecord] = {}
+    heard: list[NpcConversationRecord] = []
     for event in session.timeline:
         if event.event_id in by_event:
-            record = by_event[event.event_id]
-            heard[record.record_id] = record
+            heard.append(by_event[event.event_id])
         payload = event.structured_payload
         if payload.get("type") != "keeper_npc_investigation_started":
             continue
@@ -360,8 +401,9 @@ def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigatio
         if task is None:
             continue
         plan = plans[task.source_plan_id]
-        proof = heard.get(str(payload.get("briefing_record_id")))
-        if (not proof or proof.npc_id != plan.npc_id or plan.required_briefing_clue_id not in proof.briefed_clue_ids
+        proof = investigation_briefing(plan, heard)
+        receipt = {key: payload[key] for key in ("briefing_record_id", "briefing_record_ids") if key in payload}
+        if (proof.missing or receipt != proof.receipt
                 or event.actor_id != session.keeper_id or not event.is_authoritative
                 or event.actor_type.value != "keeper" or event.event_type.value != "manual_action"
                 or event.visibility_scope.value != "kp_only" or payload.get("source_plan_id") != plan.plan_id):
