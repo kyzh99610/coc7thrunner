@@ -13,7 +13,8 @@ from coc_runner.domain.check_difficulty import difficulty_label, difficulty_targ
 from coc_runner.domain.npc_conversation import NpcConversationRecord, STATUS_LABELS
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, MAX_REPLY_DELAY, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec,
-    investigation_branch_blocker, investigation_briefing, investigation_promise_blocker, npc_investigation_is_due,
+    investigation_branch_blocker, investigation_briefing, investigation_promise_blocker, next_investigation_pause,
+    npc_investigation_is_due,
 )
 from coc_runner.domain.world_time import MINUTES_PER_DAY, format_elapsed_minutes, format_world_time
 
@@ -65,10 +66,7 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
             points.append((plan.latest_start.elapsed_at(clock), target, plan.title, label))
     for task in tasks:
         title = names.get(task.source_plan_id or "", "临场查访")
-        if task.status == "pending":
-            points.append((task.start_elapsed + task.duration_minutes, task.task_id, title, "办完，待结算"))
-        elif task.status == "rolled" and task.reply_delay_minutes:
-            points.append((task.reply_elapsed, task.task_id, title, "收到回信"))
+        points.extend((at, task.task_id, title, label) for at, label in task.timing_points(now))
     due = sum(at <= now for at, *_ in points)
     hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访已到点或即将截止</a>，'
             '请先核对。</p>' if due else "")
@@ -79,8 +77,25 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     when = format_world_time(game_day=clock.game_day + days, minute_of_day=minute)
     links = "、".join(f'<a href="#{anchor}">{escape(title)} · {label}</a>'
                      for at, anchor, title, label in points if at == nearest)
+    note = ("按计划推进会在这里停下；直接推进可能错过报信。"
+            if next_investigation_pause(clock, tasks) == nearest - now else "仅提醒，不会自动停表。")
     return (hint + f'<p class="helper">查访提醒 · {when}（还差 {format_elapsed_minutes(nearest - now)}）：'
-            f'{links}。仅提醒，不会自动停表。</p>')
+            f'{links}。{note}</p>')
+
+
+def _progress_row(task: NpcInvestigation, now: int, name: str, label: str) -> tuple[int, str]:
+    at, step = next(task.timing_points(now), (now, ""))
+    minutes = min(task.duration_minutes, max(0, now - task.start_elapsed))
+    detail = " · 途中已报信" if task.midway_receipt else ""
+    if at > now:
+        detail += f'<br>{format_elapsed_minutes(at - now)}后{step}'
+    row = (f'<li style="margin-bottom:0.8rem"><a href="#{task.task_id}">{escape(name)}</a>'
+           f'<div class="meta-line">{label}{detail}</div>'
+           f'<div style="display:flex;align-items:center;gap:0.5rem">'
+           f'<progress aria-label="{escape(name)}的查访用时" value="{minutes}" max="{task.duration_minutes}" '
+           f'style="flex:1;min-width:0;accent-color:#235f59"></progress>'
+           f'<span style="white-space:nowrap">{minutes}/{task.duration_minutes} 分钟</span></div></li>')
+    return at, row
 
 
 def _options(values: Mapping[str, str], selected: str) -> str:
@@ -119,6 +134,9 @@ def render_npc_investigation_plan(
         stance = plan.approach.personal_stance
         condition += (f'<p>看齐材料 {plan.approach.wait_minutes} 分钟后，可主动找出示者私下交谈。'
                       + (f'仅对个人态度为「{escape(stance)}」的人。' if stance else '') + '</p>')
+    if plan.midway_message:
+        condition += (f'<details><summary>出发 {plan.halfway_minutes} 分钟后可报信 · 仅主持人</summary>'
+                      f'<blockquote>{escape(plan.midway_message)}</blockquote></details>')
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])
@@ -357,6 +375,7 @@ def render_keeper_npc_investigations(
     outcomes = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                 "success": "普通成功", "failure": "失败", "fumble": "大失败"}
     cards = []
+    progress = []
     for task in reversed(tasks):
         due = npc_investigation_is_due(clock, task)
         label = labels.get(task.status, "已到点，待结算" if due else "调查中")
@@ -422,7 +441,12 @@ def render_keeper_npc_investigations(
             task_info += _close_form(action, hidden, current, withhold=True)
         opened = "open" if current or (active and (midway or due or task.status == "rolled")) else ""
         title = plan.title if plan else None
-        name = npcs.get(task.npc_id, "NPC") + (f" · {title}" if title else "")
+        npc_name = npcs.get(task.npc_id, "NPC")
+        name = npc_name
+        if title:
+            name = title if title.startswith(npc_name) else f"{npc_name} · {title}"
+        if active and clock and clock.clock_configured and task.status in {"pending", "rolled"}:
+            progress.append(_progress_row(task, clock.elapsed_minutes_total, name, label))
         cards.append(f'<details class="list-card" id="{task.task_id}" {opened}>'
                      f'<summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')
     start = ""
@@ -444,6 +468,11 @@ def render_keeper_npc_investigations(
                                           for row in snapshot.get("npc_conversations") or [] if row.get("briefed_clue_id")])
     suggestion = (scenario.get("authoring_source") or {}).get("suggested_companion_rest") or ""
     panel = render_companion_care(care, suggestion, clock, prefix=prefix, hidden=hidden, active=active)
+    timeline = ""
+    if progress:
+        timeline = ('<nav aria-label="分头查访进度"><h4>分头查访进度</h4><ol>'
+                    + "".join(row for _, row in sorted(progress, key=lambda item: item[0]))
+                    + '</ol><a href="#keeper-world-time">核对游戏时钟与剩余计划</a></nav>')
     return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
-            + prepared + start + "".join(cards) + '</section>')
+            + timeline + prepared + start + "".join(cards) + '</section>')

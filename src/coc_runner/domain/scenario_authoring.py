@@ -273,6 +273,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
     earliest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
     latest_start: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
     reply_delay_minutes: int = Field(default=0, ge=0, le=MAX_REPLY_DELAY, strict=True, exclude_if=lambda v: not v)
+    midway_message: str | None = Field(default=None, min_length=1, max_length=400, exclude_if=lambda v: v is None)
 
     def compile(self, prefix: str) -> NpcInvestigationPlan:
         return NpcInvestigationPlan(
@@ -287,6 +288,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
             previous_plan_id=f"{prefix}.search.{self.previous_search}" if self.previous_search else None,
             after_result=self.after_result,
             earliest_start=self.earliest_start, latest_start=self.latest_start, reply_delay_minutes=self.reply_delay_minutes,
+            midway_message=self.midway_message,
         )
 
 

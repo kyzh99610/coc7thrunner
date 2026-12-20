@@ -27,7 +27,7 @@ def midway_field(field: str, value: str) -> str:
     return (f'<label>中途报信草稿（可空，仅主持人）<textarea name="{escape(field)}" '
             f'maxlength="400" rows="2">{escape(value)}</textarea></label>'
             '<p class="helper">留一句路上的见闻或问题。查访过半后、到点前可以改写并发送一次；'
-            '不填则跳过。报信不掷骰，也不发放线索。</p>')
+            '不填则跳过。填写后按计划推进会在过半和到点时停下；报信不掷骰，也不发放线索。</p>')
 
 
 def render_midway(
@@ -62,7 +62,7 @@ def render_midway(
     )
     return (
         f'<form method="post" action="{action}/midway" class="form-stack" data-midway-message>{hidden}'
-        '<fieldset><legend>查访过半 · 谁能收到消息？</legend>' + choices + '</fieldset>'
+        '<fieldset><legend>途中报信 · 收件人</legend>' + choices + '</fieldset>'
         '<label>同伴捎来的话<textarea name="message" rows="3" required maxlength="400">'
         + escape(draft if draft is not None else task.midway_message) + '</textarea></label>'
         '<p class="helper">还没有检定结果。可以不发，照常推进到查访结束。</p>'

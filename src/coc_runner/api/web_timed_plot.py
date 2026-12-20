@@ -12,6 +12,7 @@ from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
+from coc_runner.domain.npc_investigation import NpcInvestigation, next_investigation_pause
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
@@ -157,7 +158,7 @@ def render_timed_plot_run_sheet(scenario: ScenarioScaffold) -> str:
 def _read_runtime(snapshot: Mapping[str, Any]) -> tuple[list[TimedPlotEntry], WorldTimeState | None]:
     entries = [TimedPlotEntry.model_validate(row) for row in snapshot.get("timed_plot") or []]
     raw_clock = (snapshot.get("canonical_state") or {}).get("world_time_state")
-    return entries, WorldTimeState.model_validate(raw_clock) if raw_clock and entries else None
+    return entries, WorldTimeState.model_validate(raw_clock) if raw_clock else None
 
 
 def timed_plot_due_count(snapshot: Mapping[str, Any]) -> int:
@@ -192,8 +193,19 @@ def render_keeper_clock_plan(
     checkpoint = next_clock_checkpoint(clock, entries)
     raw_plan = snapshot.get("pending_clock_plan")
     plan = PendingClockPlan.model_validate(raw_plan) if raw_plan else None
-    if plan is None and (advance_blocked or checkpoint is None or checkpoint.elapsed_minutes <= 0):
+    tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
+    pause = next_investigation_pause(clock, tasks)
+    due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
+    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None)):
         return ""
+    reminder = ""
+    if (pause is not None and (not checkpoint or pause <= checkpoint.elapsed_minutes)
+            and (not plan or pause <= plan.remaining_minutes)):
+        reminder = (f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。'
+                    '有中途报信的查访会在过半、到点及回信时提醒，不自动发信或掷骰。</p>')
+    if any(task.can_send_midway(clock) for task in tasks):
+        reminder += ('<p><a href="#keeper-npc-investigation">核对中途报信</a> · 可不发。'
+                     '继续到查访结束后，将不能补发。</p>')
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/plan'
     fields = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
               f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />')
@@ -202,20 +214,20 @@ def render_keeper_clock_plan(
     if plan is None:
         return f"""
           <details class="list-card" id="keeper-clock-plan">
-            <summary>按计划耗时推进，可在剧情停点续办</summary>
-            <p class="helper">只推进到本次计划的末尾或最早的剧情停点。未经过的时长会留到下次确认，不会结算调查员的行动。</p>
+            <summary>按计划耗时推进，遇到剧情或查访停点可续办</summary>
+            <p class="helper">只推进到本次计划的末尾或最早的停点。未经过的时长会留到下次确认，不会结算调查员的行动。</p>
+            {reminder}
             {form}<input type="hidden" name="decision" value="start" />
               <label>仅 Keeper 可见的计划名称<input name="label" maxlength="120" required /></label>
               <div class="field-grid compact">
                 <label>计划小时<input type="number" name="hours" value="0" min="0" max="168" required /></label>
                 <label>额外分钟<input type="number" name="minutes" value="0" min="0" max="59" required /></label>
               </div>
-              <label class="checkbox-row">{confirm}我确认推进到计划结束或下一个剧情停点，以先到者为准</label>
+              <label class="checkbox-row">{confirm}我确认推进到计划结束或下一个停点，以先到者为准</label>
               <button class="button-button secondary" type="submit">按计划推进</button>
             </form>
           </details>
         """
-    due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
     if advance_blocked:
         resume = '<p class="helper">时钟暂不可推进；你仍可以放弃尚未经过的时长。</p>'
     elif due:
@@ -229,6 +241,7 @@ def render_keeper_clock_plan(
         <h4>待继续的时间计划 · 仅 Keeper</h4>
         <p><strong>{escape(plan.label)}</strong> · 还剩 {escape(format_elapsed_minutes(plan.remaining_minutes))}（原计划 {escape(format_elapsed_minutes(plan.planned_minutes))}）</p>
         <p class="helper">后续不再按原计划行动时，可放弃剩余时长；不会退回已经过的时间，也不会改变待裁定行动。</p>
+        {reminder}
         {resume}
         {form}<input type="hidden" name="decision" value="discard" />
           <label class="checkbox-row">{confirm}我确认放弃剩余时长，不修改当前时钟</label>

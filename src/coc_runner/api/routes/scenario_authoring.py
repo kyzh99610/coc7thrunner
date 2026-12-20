@@ -97,6 +97,7 @@ LABELS = {
     "game_day": "本案第几日", "hour": "小时", "minute": "分钟", "keeper_note": "仅 Keeper：日程原因",
     "earliest_start": "最早出发", "latest_start": "最晚出发", "day": "本案日数", "time": "时刻",
     "reply_delay_minutes": "回信等待分钟数",
+    "midway_message": "中途报信草稿",
     "maximum": "上限", "initial": "每人初始值",
 }
 ROW_ATTRIBUTES = {"scene": "scenes", "clue": "clues", "npc": "npcs", "ending": "endings",
@@ -293,6 +294,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if row["requires_witnessed_promise"] not in {"", "true"}:
                     raise ValueError(f"查访方案 {number} 的当面约定选项无效。")
                 row["requires_witnessed_promise"] = row["requires_witnessed_promise"] == "true"
+                row["midway_message"] = row["midway_message"] or None
                 if row["briefing_clue"] and not row["briefing_clue"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对当面出示的线索编号。")
                 row["briefing_clue"] = int(row["briefing_clue"]) if row["briefing_clue"] else None

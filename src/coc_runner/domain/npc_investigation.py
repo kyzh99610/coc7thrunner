@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 from uuid import uuid4
@@ -323,6 +323,15 @@ class NpcInvestigation(NpcInvestigationSpec):
         return bool(self.status == "pending" and self.midway_message and not self.midway_receipt
                     and clock and clock.clock_configured and self.in_midway_window(clock.elapsed_minutes_total))
 
+    def timing_points(self, now: int) -> Iterator[tuple[int, str]]:
+        if self.status == "pending":
+            end = self.start_elapsed + self.duration_minutes
+            if self.midway_message and not self.midway_receipt and now < end:
+                yield self.start_elapsed + self.halfway_minutes, "中途报信"
+            yield end, "可结算"
+        elif self.status == "rolled" and self.reply_delay_minutes:
+            yield self.reply_elapsed, "收到回信"
+
     @property
     def reply_elapsed(self) -> int:
         return self.start_elapsed + self.duration_minutes + self.reply_delay_minutes
@@ -353,6 +362,15 @@ class NpcInvestigation(NpcInvestigationSpec):
             raise ValueError("收到回信后才能选择仅留私档。")
         if plan and plan.start_blocker(clock, at_elapsed=self.start_elapsed):
             raise ValueError("查访出发时间不在原方案指定时段。")
+
+
+def next_investigation_pause(clock: WorldTimeState | None, tasks: Iterable[NpcInvestigation]) -> int | None:
+    """Only paced searches interrupt a plan. Resuming always passes the current soft stop."""
+    if not clock or not clock.clock_configured:
+        return None
+    now = clock.elapsed_minutes_total
+    return min((at - now for task in tasks if task.midway_message
+                for at, _ in task.timing_points(now) if at > now), default=None)
 
 
 def investigation_branch_blocker(

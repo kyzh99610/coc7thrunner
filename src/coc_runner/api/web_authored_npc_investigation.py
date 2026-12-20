@@ -5,6 +5,7 @@ from html import escape
 from urllib.parse import quote
 
 from coc_runner.api.web_npc_investigation import BRANCH_LABELS, render_npc_investigation_plan, render_reply_delay
+from coc_runner.api.web_npc_midway import midway_field
 from coc_runner.domain.models import ScenarioScaffold
 
 
@@ -73,6 +74,7 @@ def render_npc_investigation_fields(
         '<p class="helper">开场当天算第 1 日。可只设一端，日数和时刻成对填写。'
         '最晚时刻仍能出发，已出发的查访可以继续。</p>'
         + render_reply_delay(prefix + "reply_delay_minutes", values.get(prefix + "reply_delay_minutes", ""))
+        + midway_field(prefix + "midway_message", values.get(prefix + "midway_message", ""))
         + '</fieldset>'
     )
 

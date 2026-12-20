@@ -65,7 +65,7 @@ from coc_runner.application.scene_knowledge import append_scene_introduction, in
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
-from coc_runner.domain.npc_investigation import validate_promise_assignment
+from coc_runner.domain.npc_investigation import next_investigation_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.companion_check import (
@@ -20525,6 +20525,8 @@ class SessionService:
         clock = session.canonical_state.world_time_state
         checkpoint = next_clock_checkpoint(clock, session.timed_plot)
         elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
+        if (pause := next_investigation_pause(clock, session.npc_investigations)) is not None:
+            elapsed = min(elapsed, pause)
         resolution = self._checked_world_time_advance(session, elapsed, language=language)
         remaining = minutes - elapsed
         session.pending_clock_plan = PendingClockPlan(

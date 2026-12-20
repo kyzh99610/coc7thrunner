@@ -1446,6 +1446,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "若未达到难度，只可提示柜台压痕模糊、可以请阿岚取出原册，不把猜测当作完整账册证据。"
                     "不必等沈青：调查员可直接查复写纸，或用阿岚的时间证言交叉核对。"
                 ),
+                midway_message="柜台那盏灯老是晃。我正把复写纸一张张摊开，谁手边有支软铅笔？",
                 skill="图书馆使用",
                 skill_value=65,
                 difficulty=CheckDifficulty.HARD,
@@ -1529,6 +1530,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 required_briefing_clue_id="clue.fog_harbor_unsent_message",
                 guarded_reply="客人留下的东西，我不能光凭你一句话就翻出来。",
                 ready_reply="是林先生的字。你等一下，我只对签条上的时辰，不报名字。",
+                midway_message="换班的人还没走。我先把签条压在账本底下，你要问哪一班？",
                 approach=NpcApproach(
                     wait_minutes=15,
                     line="趁伙计还没回来，咱们再说两句。那张纸上的时辰，你是想跟哪一班的签条对？",
