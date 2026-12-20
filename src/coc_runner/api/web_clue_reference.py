@@ -46,7 +46,7 @@ def render_clue_action_selector(
     show = (
         '<label>当面出示给谁？（可选）<select name="show_to_npc_id" aria-label="当面出示给谁">'
         '<option value="">不出示，只作参考</option>' + recipients + '</select></label>'
-        '<p class="helper">出示时只选一份本案材料。声明和答复仅你与 Keeper 可见，'
+        '<p class="helper">只出示完整的本案材料。声明和答复仅你与 Keeper 可见，'
         '由 Keeper 确认对方是否看过。不会把材料分享给其他调查员。</p>'
     ) if recipients else ""
     comparison = ""
@@ -62,6 +62,11 @@ def render_clue_action_selector(
             f'<p class="helper">连同主要线索，最多对照 {MAX_ACTION_CLUES} 份。请在行动里写下你想核实的疑点。</p>'
             f'<div class="form-stack">{fields}</div></details>'
         )
+    consent = (
+        '<div data-confirm-briefing hidden><label class="checkbox-row">'
+        '<input type="checkbox" name="show_comparisons" value="true" disabled>'
+        '<span>我确认一并出示以上全部材料</span></label></div>'
+    ) if show and comparison else ""
     return (
         '<div data-clue-comparison class="form-stack"><label>这条行动依据哪份已知材料？（可选）'
         '<select name="clue_id" aria-label="引用已知线索">'
@@ -69,7 +74,8 @@ def render_clue_action_selector(
         + show + comparison
         + '<p data-comparison-status role="status" hidden></p>'
         '<div class="surface-grid" data-comparison-preview hidden></div>'
-        '<p class="helper" data-reference-audience>引用会保留提交时的正文和理解状态，供 Keeper 核对；仍需自己描述行动。'
+        + consent
+        + '<p class="helper" data-reference-audience>引用会保留提交时的正文和理解状态，供 Keeper 核对；仍需自己描述行动。'
         '只有同地点且已知全部引用材料（含 NPC 对话和旧案）的成员与 Keeper 可见。'
         '不自动分享、核验或揭示线索。</p></div>'
     )
@@ -83,7 +89,7 @@ def render_clue_action_reference(structured_action: dict[str, Any]) -> str:
 def _render_materials(reference: ClueActionReference) -> str:
     if reference.show_to:
         return (f'<p>拟当面出示给 {escape(reference.show_to.name)} · 是否看过以 Keeper 回应为准。</p>'
-                + _render_quote(reference))
+                + "".join(_render_quote(item) for item in reference.materials))
     if not reference.comparison_clues:
         return _render_quote(reference)
     return (
@@ -148,7 +154,8 @@ CLUE_COMPARISON_SCRIPT = r"""
     const preview = panel.querySelector("[data-comparison-preview]");
     const picked = fields.filter(field => field.value);
     const keys = new Set(picked.map(field => field.value));
-    const showing = panel.querySelector('[name="show_to_npc_id"]')?.value;
+    const recipient = panel.querySelector('[name="show_to_npc_id"]');
+    const showing = recipient?.value;
     const privacy = primary.form?.elements.namedItem("private_action");
     if (privacy instanceof HTMLInputElement) {
       // Never silently make drafted text public again if the recipient is cleared.
@@ -156,10 +163,20 @@ CLUE_COMPARISON_SCRIPT = r"""
       privacy.disabled = Boolean(showing);
     }
     panel.querySelector("[data-reference-audience]").hidden = Boolean(showing);
-    const error = showing && (picked.length !== 1 || !primary.value) ? "出示时请只选一份主要线索。" :
+    const error = showing && !primary.value ? "出示时请先选择主要线索。" :
       picked.length && !primary.value ? "请先选择主要线索。" :
       keys.size !== picked.length ? "材料重复了，请展开交叉核对，选择不同的线索。" : "";
     primary.setCustomValidity(error);
+    const consent = panel.querySelector("[data-confirm-briefing]");
+    if (consent) {
+      const checkbox = consent.querySelector("input");
+      const needed = Boolean(showing && !error && picked.length > 1);
+      consent.hidden = checkbox.disabled = !needed;
+      checkbox.required = needed;
+      checkbox.checked = false;
+      if (needed) consent.querySelector("span").textContent =
+        "我确认将以上 " + picked.length + " 份材料一并出示给" + recipient.selectedOptions[0].textContent;
+    }
     status.hidden = !error && picked.length === 0;
     status.textContent = error || (showing ? "仅你与 Keeper 可见。下方是拟出示的材料，请核对。" :
       "本次引用 " + picked.length + " 份本案材料，尚未提交。");
@@ -179,7 +196,9 @@ CLUE_COMPARISON_SCRIPT = r"""
       preview.append(card);
     }
   }
-  document.addEventListener("change", event => refresh(event.target.closest("[data-clue-comparison]")));
+  document.addEventListener("change", event => {
+    if (event.target instanceof HTMLSelectElement) refresh(event.target.closest("[data-clue-comparison]"));
+  });
   document.addEventListener("reset", event => {
     const panel = event.target.querySelector("[data-clue-comparison]");
     if (panel) queueMicrotask(() => refresh(panel));

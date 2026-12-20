@@ -136,7 +136,7 @@ def investigation_briefing(
     if not plan.required_briefing_clue_id:
         return None
     return next((row for row in reversed(conversations) if row.npc_id == plan.npc_id
-                 and row.briefed_clue_id == plan.required_briefing_clue_id), None)
+                 and plan.required_briefing_clue_id in row.briefed_clue_ids), None)
 
 
 def check_independent_investigation(
@@ -361,7 +361,7 @@ def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigatio
             continue
         plan = plans[task.source_plan_id]
         proof = heard.get(str(payload.get("briefing_record_id")))
-        if (not proof or proof.npc_id != plan.npc_id or proof.briefed_clue_id != plan.required_briefing_clue_id
+        if (not proof or proof.npc_id != plan.npc_id or plan.required_briefing_clue_id not in proof.briefed_clue_ids
                 or event.actor_id != session.keeper_id or not event.is_authoritative
                 or event.actor_type.value != "keeper" or event.event_type.value != "manual_action"
                 or event.visibility_scope.value != "kp_only" or payload.get("source_plan_id") != plan.plan_id):

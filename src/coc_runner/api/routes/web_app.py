@@ -33087,6 +33087,8 @@ async def web_app_investigator_action(
         )
         if private_choice not in {None, "false", "true"}:
             raise ValueError("私密声明选项无效，行动未提交；请重新核对可见范围。")
+        if form.get("show_comparisons") not in {None, "true"}:
+            raise ValueError("出示选项无效，请重新核对材料。")
         response = service.submit_player_action(
             session_id,
             PlayerActionRequest(
@@ -33096,6 +33098,7 @@ async def web_app_investigator_action(
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
                 show_to_npc_id=show_to,
+                show_comparisons=form.get("show_comparisons") == "true",
                 clue_id=clue_id,
                 comparison_clue_ids=comparison_clue_ids(form, clue_id),
                 archived_clue_key=archived_clue_key,

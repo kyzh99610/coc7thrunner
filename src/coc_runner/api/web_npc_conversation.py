@@ -143,7 +143,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
                 '若本人改口，请结束跟进，查访与回报将暂停；再次答应后可改回待追问并说明缘由。</p>'
             )
         if record.briefed_clue_id:
-            title = escape(clues[record.briefed_clue_id])
+            title = "」「".join(escape(clues[key]) for key in record.briefed_clue_ids)
             assignment += (f'<p>仅 Keeper · {escape(witnesses)} 向 {escape(record.npc_name)} 出示了「{title}」。'
                            '仅限当时版本，不表示相信或同意协助。</p>')
         share_cards: list[str] = []
@@ -223,10 +223,11 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         else:
             show_control = ""
             if showing and quote:
+                titles = "」「".join(escape(item.title) for item in quote.materials)
                 show_control = (
                     render_keeper_clue_review(source.structured_action, session)
                     + '<label class="checkbox-row"><input type="checkbox" name="clue_seen" value="true" /> '
-                    f'确认 {escape(showing.name)} 看过「{escape(quote.title)}」'
+                    f'确认 {escape(showing.name)} 看过「{titles}」'
                     '（不勾选则只记回答，不视为看过）</label>'
                 )
             reminder = (

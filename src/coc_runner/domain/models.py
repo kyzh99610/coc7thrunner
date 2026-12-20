@@ -5036,6 +5036,7 @@ class PlayerActionRequest(BaseModel):
     show_to_npc_id: str | None = Field(
         default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda value: value is None,
     )
+    show_comparisons: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     comparison_clue_ids: list[Annotated[str, Field(min_length=1, max_length=120, strict=True)]] = Field(
         default_factory=list, max_length=MAX_ACTION_CLUES - 1, exclude_if=lambda value: not value,
     )
@@ -5057,10 +5058,12 @@ class PlayerActionRequest(BaseModel):
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
         if self.show_to_npc_id and (
-            not self.clue_id or self.expected_state_version is None or self.comparison_clue_ids
+            not self.clue_id or self.expected_state_version is None
             or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id
         ):
-            raise ValueError("请只选一份本案线索当面出示，不要同时引用其他材料或前往别处。")
+            raise ValueError("只能当面出示本案线索，请勿同时引用旧案、证言或前往别处。")
+        if self.show_comparisons != bool(self.show_to_npc_id and self.comparison_clue_ids):
+            raise ValueError("请先核对出示对象，确认一并出示所选材料，或移除对照材料。")
         if self.comparison_clue_ids:
             if not self.clue_id or self.expected_state_version is None:
                 raise ValueError("请先选定主要线索，并核对当前版本后再对照。")

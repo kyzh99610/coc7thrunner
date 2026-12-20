@@ -52,8 +52,8 @@ class ClueActionReference(ClueQuote):
 
     @model_validator(mode="after")
     def distinct_materials(self) -> ClueActionReference:
-        if self.show_to and (self.comparison_clues or self.text_is_excerpt):
-            raise ValueError("当面出示只支持一份完整的本案材料。")
+        if self.show_to and any(quote.text_is_excerpt for quote in self.materials):
+            raise ValueError("当面出示的每份本案材料都必须完整。")
         if len({quote.clue_id for quote in self.materials}) != len(self.materials):
             raise ValueError("一条声明中不能重复引用同一份材料。")
         return self

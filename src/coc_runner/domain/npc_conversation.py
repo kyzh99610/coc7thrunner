@@ -147,6 +147,14 @@ class NpcConversationRecord(BaseModel):
     briefed_clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None,
     )
+    additional_briefed_clue_ids: list[str] = Field(
+        default_factory=list, max_length=3, exclude_if=lambda value: not value,
+    )
+
+    @property
+    def briefed_clue_ids(self) -> tuple[str, ...]:
+        return (self.briefed_clue_id, *self.additional_briefed_clue_ids) if self.briefed_clue_id else ()
+
     investigation_plan_id: str | None = Field(
         default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None,
     )
@@ -165,6 +173,10 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.additional_briefed_clue_ids and (
+            not self.briefed_clue_id or len(set(self.briefed_clue_ids)) != len(self.briefed_clue_ids)
+        ):
+            raise ValueError("出示记录缺少主要材料或重复登记了材料。")
         if self.briefed_clue_id and (len(self.heard_by_actor_ids) != 1 or self.report_delivery or self.reply_to_record_id):
             raise ValueError("出示线索须对应一名调查员的当面问答，不能通过转述或查访回报补记。")
         if self.report_delivery and (self.kind != NpcConversationKind.STATEMENT

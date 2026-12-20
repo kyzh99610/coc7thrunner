@@ -27,7 +27,7 @@ def clue_recipient(session: SessionState, actor_id: str, npc_id: str) -> ClueRec
     raise ValueError("请选择你在这里已经认识且在场的人物。")
 
 
-def confirmed_briefing(session: SessionState, source: AuthoritativeAction, npc_id: str) -> str:
+def confirmed_briefing(session: SessionState, source: AuthoritativeAction, npc_id: str) -> tuple[str, ...]:
     quote = read_clue_reference(source.structured_action)
     if (not quote or not quote.show_to or quote.show_to.npc_id != npc_id
             or source.source_type != AuthoritativeActionSource.HUMAN_PLAYER
@@ -35,10 +35,12 @@ def confirmed_briefing(session: SessionState, source: AuthoritativeAction, npc_i
         raise ValueError("只有调查员主动向此人出示线索时，才能确认对方看过。")
     current, _ = clue_action_reference(
         session.scenario.clues, clue_id=quote.clue_id, actor_id=source.actor_id, candidate_witness_ids=[],
+        comparison_clue_ids=[item.clue_id for item in quote.comparison_clues],
     )
-    if current.text_is_excerpt or (quote.title, quote.text) != (current.title, current.text):
+    if any(now.text_is_excerpt or (then.title, then.text) != (now.title, now.text)
+           for then, now in zip(quote.materials, current.materials, strict=True)):
         raise ValueError("出示的材料已更正，请先核对原声明，再由玩家重新出示。")
-    return quote.clue_id
+    return tuple(item.clue_id for item in quote.materials)
 
 
 def validate_clue_briefings(
@@ -63,8 +65,9 @@ def validate_clue_briefings(
         witness = record.heard_by_actor_ids
         if (not source or not question or not reply or not quote or not quote.show_to
                 or source.action_id in seen or record.source_session_id not in origins
-                or record.npc_id not in npcs or record.briefed_clue_id not in clues
-                or quote.clue_id != record.briefed_clue_id or quote.show_to.npc_id != record.npc_id
+                or record.npc_id not in npcs or not clues.issuperset(record.briefed_clue_ids)
+                or tuple(item.clue_id for item in quote.materials) != record.briefed_clue_ids
+                or quote.show_to.npc_id != record.npc_id
                 or quote.show_to.scene_id != record.source_scene_id or quote.show_to.name != record.npc_name):
             raise ValueError("出示记录与调查员的原始材料或人物不符。")
         if (source.source_type != AuthoritativeActionSource.HUMAN_PLAYER
@@ -83,7 +86,9 @@ def validate_clue_briefings(
                 or answer.canonical_event_id != reply.event_id or answer.actor_id != session.keeper_id
                 or answer.visibility_scope != VisibilityScope.SHARED_SUBSET or answer.visible_to != witness
                 or any(answer.structured_action.get(k) != data.get(k) for k in (
-                    "briefed_clue_id", "npc_id", "type", "source_player_action_ids", "npc_conversation_record_id"))
+                    "briefed_clue_id", "additional_briefed_clue_ids", "npc_id", "type",
+                    "source_player_action_ids", "npc_conversation_record_id"))
+                or data.get("additional_briefed_clue_ids", []) != record.additional_briefed_clue_ids
                 or reply.actor_id != session.keeper_id or reply.actor_type != ActorType.KEEPER
                 or reply.event_type != EventType.MANUAL_ACTION or reply.created_at != record.created_at
                 or data.get("type") != KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE

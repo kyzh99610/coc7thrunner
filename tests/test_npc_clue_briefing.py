@@ -10,6 +10,7 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import KeeperNpcStateRequest, PlayerActionRequest, SessionState
 from coc_runner.main import create_app
 from tests.test_authored_npc_schedule import state
+from tests.test_investigator_clue_comparison import SHEET, _add
 from tests.test_investigator_clue_references import NEWER, ORIGINAL, _setup, _submit
 from tests.test_investigator_travel_request import choose, view
 
@@ -149,3 +150,53 @@ def test_race_and_corrupted_save_cannot_invent_an_exchange(client: TestClient) -
         bad["npc_conversations"][0].update(change)
         with pytest.raises(ValidationError, match="出示记录"):
             SessionState.model_validate(bad)
+
+
+def test_showing_a_set_requires_consent_and_preserves_one_private_exchange(client: TestClient) -> None:
+    sid, _, actors, clue = _setup(client)
+    second = _add(client, sid, actors[:1], SHEET)
+    third = _add(client, sid, actors[:1], "包裹的封条。")
+    fourth = _add(client, sid, actors[:1], "背面有蓝色编号。")
+    meet(client, sid)
+    initial = state(client, sid)
+    materials = dict(comparison_clue_2=second, comparison_clue_3=third, comparison_clue_4=fourth)
+    assert show(client, initial, clue, **materials) == 400
+    assert show(client, initial, clue, show_comparisons="yes", **materials) == 400
+    assert show(client, initial, clue, npc="", show_comparisons="true", **materials) == 400
+    assert show(client, initial, clue, actor=actors[1], show_comparisons="true", **materials) == 400
+    assert state(client, sid) == initial
+    assert show(client, initial, clue, show_comparisons="true", **materials) == 303
+    pending = state(client, sid)
+    host = client.get(f"/app/sessions/{sid}/keeper").text
+    assert "看过「待核对的夜班抄录」「值班表" in host and "包裹的封条" in host and SHEET not in host
+    assert reply(client, pending) == 303
+    assert reply(client, pending) == 409
+    with TestClient(create_app(client.app.state.settings)) as reopened:
+        saved = state(reopened, sid)
+        record, = saved.npc_conversations
+        assert record.briefed_clue_ids == (clue, second, third, fourth)
+        for other in actors[1:]:
+            outsider = view(reopened, sid, other)
+            for hidden in (QUESTION, ANSWER, second, third, fourth, "B27", "包裹的封条"):
+                assert hidden not in outsider
+    for tampered in ([second, third], [third, second, fourth], [second, second], []):
+        bad = saved.model_dump(mode="json")
+        bad["npc_conversations"][0]["additional_briefed_clue_ids"] = tampered
+        with pytest.raises(ValidationError, match="出示记录"):
+            SessionState.model_validate(bad)
+
+
+def test_correcting_one_attachment_blocks_the_entire_briefing(client: TestClient) -> None:
+    sid, keeper, actors, clue = _setup(client)
+    second = _add(client, sid, actors[:1], SHEET)
+    meet(client, sid)
+    assert show(client, state(client, sid), clue, comparison_clue_2=second, show_comparisons="true") == 303
+    assert client.post(f"/app/sessions/{sid}/keeper/clues/{second}/correction", data={
+        "operator_id": keeper, "expected_state_version": state(client, sid).state_version,
+        "text": NEWER, "reason": "编号有误", "correction_confirmed": "true",
+    }).status_code == 200
+    pending = state(client, sid)
+    assert reply(client, pending) == 400
+    assert state(client, sid) == pending
+    assert reply(client, pending, clue_seen="false") == 303
+    assert not state(client, sid).npc_conversations[0].briefed_clue_ids
