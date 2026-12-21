@@ -419,13 +419,18 @@ class NpcInvestigation(NpcInvestigationSpec):
             raise ValueError("查访出发时间不在原方案指定时段。")
 
 
-def next_investigation_pause(clock: WorldTimeState | None, tasks: Iterable[NpcInvestigation]) -> int | None:
-    """Only paced searches interrupt a plan. Resuming always passes the current soft stop."""
+def next_investigation_pause(
+    clock: WorldTimeState | None, tasks: Iterable[NpcInvestigation], *, priority_minutes: int | None = None,
+) -> int | None:
+    """Combine future paced search stops with the Keeper's next pinned reminder."""
     if not clock or not clock.clock_configured:
         return None
     now = clock.elapsed_minutes_total
-    return min((at - now for task in tasks if task.midway_message
-                for at, _ in task.timing_points(now) if at > now), default=None)
+    pauses = [at - now for task in tasks if task.midway_message
+              for at, _ in task.timing_points(now) if at > now]
+    if priority_minutes is not None and priority_minutes > 0:
+        pauses.append(priority_minutes)
+    return min(pauses, default=None)
 
 
 def investigation_branch_blocker(

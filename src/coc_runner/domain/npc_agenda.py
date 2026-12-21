@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Iterator
 
 from coc_runner.domain.models import ActorType, DevelopmentPhaseStatus, EventType, SessionState, SessionStatus, VisibilityScope
 from coc_runner.domain.npc_investigation import (
@@ -118,3 +119,62 @@ def next_searches(session: SessionState) -> list[SearchOption]:
         if current is None or option.rank < current.rank:
             rows[plan.npc_id] = option
     return list(rows.values())
+
+
+@dataclass(frozen=True)
+class PriorityStop:
+    minutes: int
+    title: str
+    reason: str
+
+
+def _priority_stops(session: SessionState) -> Iterator[PriorityStop]:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not clock or not clock.clock_configured or len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
+        return
+    choices = search_priorities(session)
+    if not choices:
+        return
+    now = clock.elapsed_minutes_total
+    plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
+    tasks = {t.source_plan_id: t for t in session.npc_investigations if t.source_plan_id}
+    busy = {t.npc_id: t for t in session.npc_investigations if t.status == "pending"}
+    for npc_id, key in choices.items():
+        plan = plans[key]
+        until = plan.latest_start.elapsed_at(clock) if plan.latest_start else None
+        if until is not None and until < now:
+            continue
+        # Walk back to the last actual search. Ignore paths whose prerequisite has expired.
+        step: NpcInvestigationPlan | None = plan
+        for _ in range(len(plans)):
+            if not step.previous_plan_id or step.previous_plan_id in tasks:
+                break
+            step = plans[step.previous_plan_id]
+            if step.latest_start and step.latest_start.elapsed_at(clock) < now:
+                step = None
+                break
+        if not step:
+            continue
+        # A delayed result must not change the reminders before its reply arrives.
+        previous = tasks.get(step.previous_plan_id) if step.previous_plan_id else None
+        if previous and previous.roll and previous.awaiting_reply(clock):
+            yield PriorityStop(previous.reply_elapsed - now, plan.title, "前置查访回信")
+        elif previous and (previous.status == "cancelled" or
+                           (previous.roll and investigation_branch_blocker(step, tasks, clock=clock))):
+            continue
+        elif previous and previous.status == "pending" and previous.due_elapsed > now:
+            yield PriorityStop(previous.due_elapsed - now, plan.title, "前置查访可结算")
+        if plan.earliest_start and (opening := plan.earliest_start.elapsed_at(clock)) > now:
+            yield PriorityStop(opening - now, plan.title, "到达出发时段")
+        if until is not None and until > now:
+            yield PriorityStop(until - now, plan.title, "最晚出发")
+        if npc_id in busy and busy[npc_id].due_elapsed > now:
+            yield PriorityStop(busy[npc_id].due_elapsed - now, plan.title, "手头查访可结算")
+        if session.companion_care and (care := session.companion_care.conditions.get(npc_id)):
+            if remaining := care.remaining(now):
+                yield PriorityStop(remaining, plan.title, "休息结束")
+
+
+def next_priority_stop(session: SessionState) -> PriorityStop | None:
+    """A soft stop only: resuming skips this minute without changing any assignment."""
+    return min(_priority_stops(session), key=lambda stop: stop.minutes, default=None)

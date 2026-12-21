@@ -48,11 +48,13 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
                for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
 
 
-def render_npc_investigation_notice(count: int) -> str:
-    if not count:
-        return ""
-    return (f'<aside class="surface" role="status"><p>{count} 项 NPC 调查待核对：续办、中途报信、结算或回报。 '
-            '<a href="#keeper-npc-investigation">核对分头调查</a></p></aside>')
+def render_npc_investigation_notice(count: int, agenda: Mapping[str, Any] | None = None) -> str:
+    ready = sum(row["priority"] and not row["blocker"] for row in (agenda or {}).values())
+    notice = (f'<p>{count} 项 NPC 调查待核对：续办、中途报信、结算或回报。 '
+              '<a href="#keeper-npc-investigation">核对分头调查</a></p>') if count else ""
+    if ready:
+        notice += f'<p>{ready} 项优先待办可以出发。<a href="#keeper-npc-agenda">核对同伴安排</a></p>'
+    return f'<aside class="surface" role="status">{notice}</aside>' if notice else ""
 
 
 def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
@@ -79,6 +81,9 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     for task in tasks:
         title = names.get(task.source_plan_id or "", "临场查访")
         points.extend((at, task.task_id, title, label) for at, label in task.timing_points(now))
+    priority = snapshot.get("npc_priority_stop", {})
+    if priority and not any(at == now + priority["minutes"] for at, *_ in points):
+        points.append((now + priority["minutes"], "keeper-npc-agenda", priority["title"], priority["reason"]))
     due = sum(at <= now for at, *_ in points)
     hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访已到点或即将截止</a>，'
             '请先核对。</p>' if due else "")
@@ -89,8 +94,12 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     when = format_world_time(game_day=clock.game_day + days, minute_of_day=minute)
     links = "、".join(f'<a href="#{anchor}">{escape(title)} · {label}</a>'
                      for at, anchor, title, label in points if at == nearest)
-    note = ("按计划推进会在这里停下；直接推进可能错过报信。"
-            if next_investigation_pause(clock, tasks) == nearest - now else "仅提醒，不会自动停表。")
+    if priority.get("minutes") == nearest - now:
+        note = '按计划推进会在这里停下，<a href="#keeper-npc-agenda">核对优先待办</a>；不会自动派人。'
+    elif next_investigation_pause(clock, tasks) == nearest - now:
+        note = "按计划推进会在这里停下；直接推进可能错过报信。"
+    else:
+        note = "仅提醒，不会自动停表。"
     return (hint + f'<p class="helper">查访提醒 · {when}（还差 {format_elapsed_minutes(nearest - now)}）：'
             f'{links}。{note}</p>')
 
@@ -170,7 +179,7 @@ def _promise_link(record: NpcConversationRecord) -> str:
 def _priority_form(action: str, hidden: str, previous: str | None, selected: bool) -> str:
     step = "unprioritize" if selected else "prioritize"
     button = "撤下优先待办" if selected else "设为优先待办"
-    note = f"替换「{escape(previous)}」" if previous and not selected else "只调整待办顺序"
+    note = f"替换「{escape(previous)}」" if previous and not selected else "调整待办与计时提醒"
     return (f'<details><summary>{button}</summary>'
             f'<form class="form-stack" method="post" action="{action}/{step}">{hidden}'
             + _confirm(f"{note}，不代表同伴已答应或出发")
@@ -202,8 +211,9 @@ def _agenda(
         choices = (f'<form class="form-stack" method="post" action="{prefix}/dispatch" data-npc-dispatch>'
                    + hidden + choices + _confirm("我已核对所选同伴的意愿、地点与任务，从现在起各自计时")
                    + '<button class="button-button" type="submit">确认所选同伴出发</button></form>')
-    return ('<section aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
-            '<p class="helper">每人只建议一项。指定优先的事暂时办不了时，仍可手动安排别的查访。</p>'
+    return ('<section id="keeper-npc-agenda" aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
+            '<p class="helper">每人只建议一项。按计划推进会在优先待办的出发时段起止时提醒，直接推进不会停。'
+            '暂时办不了时，仍可手动安排别的查访。</p>'
             + choices + '</section>')
 
 

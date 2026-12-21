@@ -213,7 +213,7 @@ import os
 import re
 from secrets import randbelow
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -553,7 +553,7 @@ from coc_runner.api.web_timed_plot import (
 from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
-from coc_runner.domain.npc_agenda import next_searches
+from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
@@ -22442,7 +22442,7 @@ def _render_keeper_workspace_page(
         + render_timed_plot_notice(due_timed_plot_count)
         + (f'<aside class="surface" role="status">{companion_pending} 位同伴大失败，'
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
-        + render_npc_investigation_notice(npc_investigation_count)
+        + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
         + (
             '<div class="local-safety-banner">'
             "仅本地 · AI 草稿需人工审查 · 不自动写入正式状态 · 不自动调用 provider"
@@ -28440,6 +28440,8 @@ def _render_app_keeper_from_service(
         row.plan.plan_id: {"priority": row.priority, "reason": row.reason, "blocker": row.blocker}
         for row in next_searches(session)
     }
+    if priority_stop := next_priority_stop(session):
+        snapshot["npc_priority_stop"] = asdict(priority_stop)
     snapshot["resume_blockers"] = {
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }
