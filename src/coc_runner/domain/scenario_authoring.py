@@ -9,6 +9,7 @@ from coc_runner.domain.case_ties import ScenarioCaseTie, validate_case_ties
 from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.game_calendar import CalendarDate
+from coc_runner.domain.joint_fronts import JointFronts
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack, ScenarioSharedTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
@@ -144,6 +145,10 @@ class AuthoredNPC(AuthoringFields):
     def export_preparation(self, value: ScenarioNpcCombatProfile | None) -> dict[str, object] | None:
         return value.model_dump(mode="json", exclude_computed_fields=True) if value is not None else None
 
+
+SearchRef = Annotated[int, Field(ge=1, le=ROW_LIMITS["search"], strict=True)]
+
+
 class AuthoredEnding(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["ending"])
     title: str = Field(min_length=1, max_length=120)
@@ -158,6 +163,11 @@ class AuthoredEnding(AuthoringFields):
     required_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
+    joint_outcome: int | None = Field(
+        default=None, ge=1, le=ROW_LIMITS["result"], strict=True, exclude_if=lambda v: v is None,
+    )
+    joint_successes: list[SearchRef] = Field(default_factory=list, max_length=ROW_LIMITS["npc"], exclude_if=lambda v: not v)
+    joint_failures: list[SearchRef] = Field(default_factory=list, max_length=ROW_LIMITS["npc"], exclude_if=lambda v: not v)
     excluded_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
@@ -165,6 +175,25 @@ class AuthoredEnding(AuthoringFields):
         list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]],
         Field(min_length=1, max_length=MAX_ENDING_OUTCOME_ROUTE_SIZE),
     ]] = Field(default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value)
+
+    def compile_fronts(self, prefix: str) -> JointFronts | None:
+        keys = self.joint_successes + self.joint_failures
+        if bool(keys) != bool(self.joint_outcome):
+            raise ValueError("多线结局需要同时填写现场决定和至少一项同伴查访。")
+        if not keys:
+            return None
+        if len(keys) != len(set(keys)):
+            raise ValueError("多线结局的查访不能重复或同时要求达标与未达标。")
+        return JointFronts(
+            scene_beat_id=f"{prefix}.outcome.{self.joint_outcome}",
+            searches={f"{prefix}.search.{key}": "met" if key in self.joint_successes else "missed" for key in keys},
+        )
+
+    @property
+    def all_required_outcomes(self) -> list[int]:
+        if self.joint_outcome and self.joint_outcome not in self.required_outcomes:
+            return [*self.required_outcomes, self.joint_outcome]
+        return self.required_outcomes
 
 
 class AuthoredKeeperOutcome(AuthoringFields):
@@ -436,6 +465,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
             required_outcomes = set(ending.required_outcomes)
             if len(required_outcomes) != len(ending.required_outcomes) or not required_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的必要重大结果序号无效或重复。")
+            if fronts := ending.compile_fronts("authoring"):
+                scene_id = next((f"authoring.scene.{row.scene}" for row in self.keeper_outcomes
+                                 if row.key == ending.joint_outcome and row.requires_scene_player_declarations), None)
+                fronts.check_locations(scene_id, (plan.compile("authoring") for plan in self.npc_investigation_plans))
+                required_outcomes = set(ending.all_required_outcomes)
             excluded_outcomes = set(ending.excluded_outcomes)
             if len(excluded_outcomes) != len(ending.excluded_outcomes) or not excluded_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的排除结果序号无效或重复。")
@@ -542,7 +576,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 keeper_notes=[ending.keeper_notes] if ending.keeper_notes else [],
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
                 required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
-                required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.required_outcomes],
+                required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.all_required_outcomes],
+                joint_fronts=ending.compile_fronts(prefix),
                 excluded_keeper_outcome_ids=[f"{prefix}.outcome.{key}" for key in ending.excluded_outcomes],
                 alternative_keeper_outcome_routes=[
                     [f"{prefix}.outcome.{key}" for key in route] for route in ending.alternative_outcome_routes

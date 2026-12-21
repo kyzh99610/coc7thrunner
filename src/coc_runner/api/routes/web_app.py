@@ -721,7 +721,7 @@ from coc_runner.domain.scenario_resolution import (
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
     assess_scenario_conclusion,
 )
-from coc_runner.api.web_keeper_beat_outcomes import render_keeper_beat_outcome_fields
+from coc_runner.api.web_keeper_beat_outcomes import render_joint_progress, render_keeper_beat_outcome_fields
 from coc_runner.api.web_simultaneous_narration import read_split_review, render_split_review, split_link
 from coc_runner.domain.simultaneous_narration import narration_groups
 from coc_runner.api.web_keeper_npc_outcome import render_keeper_npc_outcome_fields
@@ -17533,6 +17533,8 @@ def _render_keeper_scenario_resolution_controls(
             if assessment.missing_scene_player_consensus
             else '<span class="tag warn">缺少全队共同声明</span>'
             if assessment.missing_required_player_consensus
+            else '<span class="tag warn">待核对多线结局</span>'
+            if assessment.incomplete_fronts
             else '<span class="tag warn">需要 Keeper override</span>'
         )
         route_ready_html = (
@@ -17549,6 +17551,8 @@ def _render_keeper_scenario_resolution_controls(
         override_html = ""
         if assessment.missing_required_player_consensus:
             override_html = ('<p class="helper">不能替其他玩家同意此结局。可以继续本案，或按实际情况选择其他结局。</p>')
+        elif assessment.incomplete_fronts:
+            override_html = '<p class="helper">不能代填同伴战果。请先核实查访，或按实际情况改选结局。</p>'
         elif not assessment.eligible:
             override_html = f"""
               <label>Keeper override 理由
@@ -17571,6 +17575,7 @@ def _render_keeper_scenario_resolution_controls(
               </div>
               <p>{escape(conclusion.public_epilogue)}</p>
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
+              {render_joint_progress(session, assessment.joint_progress)}
               {route_ready_html}
               {timed_plot_link}
               {outcome_link}
@@ -17583,7 +17588,7 @@ def _render_keeper_scenario_resolution_controls(
               {personal_fields}
               {override_html}
               <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> 我确认该结局与公开尾声，并结束本局。</label>
-              <button class="button-button danger" type="submit"{disabled or (' disabled' if assessment.missing_required_player_consensus else '')}>确认此结局</button>
+              <button class="button-button danger" type="submit"{disabled or (' disabled' if assessment.missing_required_player_consensus or assessment.incomplete_fronts else '')}>确认此结局</button>
               <details class="web-shell-advanced">
                 <summary>Keeper 条件与规则锚点</summary>
                 <ul class="meta-list">

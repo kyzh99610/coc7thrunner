@@ -130,6 +130,7 @@ from coc_runner.domain.timed_plot import (
     MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
     branch_scopes, validate_timed_plot_plans,
 )
+from coc_runner.domain.joint_fronts import JointFronts
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
@@ -1159,6 +1160,7 @@ class ScenarioConclusion(BaseModel):
     )
     keeper_notes: list[str] = Field(default_factory=list)
     required_completed_beat_ids: list[str] = Field(default_factory=list)
+    joint_fronts: JointFronts | None = Field(default=None, exclude_if=lambda value: value is None)
     excluded_keeper_outcome_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
@@ -3877,6 +3879,13 @@ class ScenarioScaffold(BaseModel):
         personal_plot_ids = {plan.plan_id for plan in self.timed_plot if plan.individual_narration}
         authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
         for conclusion in self.conclusions:
+            if fronts := conclusion.joint_fronts:
+                if fronts.scene_beat_id not in conclusion.required_completed_beat_ids:
+                    raise ValueError("多线结局的现场决定必须是必要结果。")
+                scene_id = next((beat.keeper_outcome.scene_id for beat in self.beats
+                                 if beat.beat_id == fronts.scene_beat_id and beat.keeper_outcome
+                                 and beat.keeper_outcome.requires_scene_player_declarations), None)
+                fronts.check_locations(scene_id, self.npc_investigation_plans)
             referenced_outcomes = set(conclusion.required_completed_beat_ids) | set(conclusion.excluded_keeper_outcome_ids)
             referenced_outcomes.update(beat_id for route in conclusion.alternative_keeper_outcome_routes for beat_id in route)
             if referenced_outcomes & personal_ending_ids:

@@ -6,6 +6,7 @@ from coc_runner.domain.development import (
     COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
     COC7_DEVELOPMENT_RULE_REFERENCE,
 )
+from coc_runner.domain.joint_resolution import FrontProgress, assess_fronts
 from coc_runner.domain.models import (
     ActorType,
     AuditActionType,
@@ -47,6 +48,11 @@ class ScenarioConclusionAssessment:
     confirmed_excluded_outcome_ids: tuple[str, ...] = ()
     missing_required_player_consensus: bool = False
     missing_scene_player_consensus: bool = False
+    joint_progress: tuple[FrontProgress, ...] = ()
+
+    @property
+    def incomplete_fronts(self) -> bool:
+        return any(not front.satisfied for front in self.joint_progress)
 
 
 def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:
@@ -162,7 +168,9 @@ def assess_scenario_conclusion(
     required_events = conclusion.required_narrated_timed_plot_ids
     confirmed_events = keeper_narrated_timed_plot_ids(session) if required_events else set()
     missing_events = tuple(plan_id for plan_id in required_events if plan_id not in confirmed_events)
+    progress = assess_fronts(session, conclusion.joint_fronts) if conclusion.joint_fronts else ()
     blocker_codes = (
+        *(f"unconfirmed_joint_front:{row.plan_id}" for row in progress if not row.satisfied),
         *(EXCLUDED_OUTCOME_BLOCKER_PREFIX + beat_id for beat_id in excluded_outcomes),
         *(("no_confirmed_outcome_route",) if missing_routes else ()),
         *((f"scenario_clock_outcome:{conclusion.required_clock_outcome}",) if not clock_allowed else ()),
@@ -191,6 +199,7 @@ def assess_scenario_conclusion(
         confirmed_excluded_outcome_ids=excluded_outcomes,
         missing_required_player_consensus=missing_required_player_consensus,
         missing_scene_player_consensus=missing_scene_player_consensus,
+        joint_progress=progress,
     )
 
 

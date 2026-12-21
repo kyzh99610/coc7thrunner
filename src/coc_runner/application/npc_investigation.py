@@ -354,9 +354,7 @@ def roll_npc_investigation(
             evidence_id=task.task_id, skill=task.skill, roll=roll,
         )
     event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
-    if task.source_plan_id and any(
-        plan.previous_plan_id == task.source_plan_id for plan in session.scenario.npc_investigation_plans
-    ):
+    if task.source_plan_id:
         event.structured_payload.update(task_id=task.task_id, source_plan_id=task.source_plan_id, roll_total=roll.total)
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
                                                "resolution_event_id": event.event_id})

@@ -7,6 +7,7 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.investigator_location import (
     can_confirm_local_outcome_during_conflict, investigator_scene, present_investigators_at_scene,
 )
+from coc_runner.domain.joint_resolution import FrontProgress, assess_fronts
 from coc_runner.domain.models import ParticipantKind, SessionState
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
@@ -23,6 +24,36 @@ from coc_runner.domain.scenario_beat_outcome import (
     scene_human_declaration_seats,
 )
 from coc_runner.domain.scenario_pressure import scenario_pressure
+
+
+def render_joint_progress(
+    session: SessionState, progress: tuple[FrontProgress, ...], *, before_ruling: bool = False,
+) -> str:
+    if not progress:
+        return ""
+    plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
+    people = {npc.npc_id: npc.name for npc in session.scenario.npcs}
+    places = {scene.scene_id: scene.title for scene in session.scenario.scenes}
+    items = []
+    for row in progress:
+        plan = plans[row.plan_id]
+        label = f"{places[plan.scene_id]} · {people[plan.npc_id]} · {plan.title}"
+        requirement = "" if before_ruling else ("须达标，" if row.required_success else "须未达标，")
+        items.append(f"<li>{escape(label)}：{requirement}{escape(row.status)}</li>")
+    hint = ("若走协同路线，先派同伴，在查访期间确认现场决定，之后再结算。事后补派不算。"
+            if before_ruling else "")
+    return (f'<p><strong>多线结局 · 仅 Keeper</strong> {hint}</p><ul>{"".join(items)}</ul>'
+            '<a href="#keeper-npc-investigation">核对异地查访与回报</a>')
+
+
+def _joint_reminder(session: SessionState, beat_id: str) -> str:
+    rows = {}
+    for ending in session.scenario.conclusions:
+        fronts = ending.joint_fronts
+        if fronts and fronts.scene_beat_id == beat_id:
+            for row in assess_fronts(session, fronts):
+                rows.setdefault(row.plan_id, row)
+    return render_joint_progress(session, tuple(rows.values()), before_ruling=True)
 
 
 def render_keeper_beat_outcome_fields(session: SessionState) -> str:
@@ -177,6 +208,8 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             if outcome.requires_scene_player_declarations:
                 pending_note += ("<p>现场小组：逐人核对并各勾选一条相关声明，只向这些调查员发送结果。"
                                  "未勾选的声明仍保留；其他地点的行动和信息不会一并结算。</p>")
+                if beat.beat_id not in confirmed:
+                    pending_note += _joint_reminder(session, beat.beat_id)
             if outcome.requires_player_declaration and not disabled:
                 pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
             if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):

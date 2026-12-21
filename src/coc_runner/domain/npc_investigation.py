@@ -541,6 +541,8 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
     plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
     _validate_departures(session, plans)
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
+    parents.update(key for ending in session.scenario.conclusions if ending.joint_fronts
+                   for key in ending.joint_fronts.searches)
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     events = {event.event_id: event for event in session.timeline} if parents else {}
     earlier: dict[str, NpcInvestigation] = {}

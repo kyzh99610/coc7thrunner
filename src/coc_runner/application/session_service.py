@@ -30154,6 +30154,8 @@ class SessionService:
                 raise ValueError("此结局尚未取得必要的现场小组声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
             if assessment.missing_required_player_consensus:
                 raise ValueError("此结局尚未取得全队共同声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
+            if assessment.incomplete_fronts:
+                raise ValueError("多线结局尚未核实，不能用人工改写代替同时在岗或检定结果。请核对战线或选择其他结局。")
             if assessment.eligible:
                 if request.override_confirmed or request.override_reason is not None:
                     raise ValueError(

@@ -1,0 +1,37 @@
+{
+  "format": "coc-original-scenario/v1",
+  "title": "逆流三分钟",
+  "suggested_campaign_era": "1980s",
+  "suggested_opening_date": "1987-09-12",
+  "suggested_opening_time": "18:50",
+  "hook": "最后一班渡轮已经靠岸。广播里却传来你们刚才说过的话，一个字一个字倒着念。隔着玻璃，刚下船的乘客开始倒退。售票员递给你一只话筒：「你要叫他们停下，还是让码头先关掉广播？」",
+  "keeper_truth": "旧渡口拆迁前夜，试播带里夹着一段被抹掉的归航声。每当声音绕港区走一圈，渡口就重复离岸前的三分钟。不要预设玩家会配合。开场问每人：你来接谁？请他们试一种不靠声音的信号。能看见手势的人会停步，念名字只会多一个回声。\n调查：听录音或走访两站，给出能自己试验的办法。想收到电话回报，先去听音棚或信号房，当面介绍同伴并约好联络方式，再回总台。未认识对方时结果仅留私档。单人也可留在总台；多人可分头查验，再回总台，也可分组，一人留守即可。有人不愿配合，允许转为手势疏散。\n协同：确认游戏时钟。先同时派出两项查访，再请总台现场每人声明是否切断广播。必须在两人仍在岗时由守秘人确认现场决定，不能先结算。自出发起经过三分钟，两站分别检定，船侧的答复再迟一分钟。回报只给听见的人，或仅留私档。按结果选择尾声，私密细节不要写入公开稿。\n错过同步：允许当场关机后只做疏散，或不碰广播，先带人离开。不要把没派人当作失手，也不要替没表态的人决定去留。若走到水边，先明示湿滑与回声，允许退回遮棚下，不以一次失败判定落水。",
+  "scenes": [
+    {"key": 1, "title": "渡口总台", "entry_policy": "open", "summary": "话筒下压着一张船票。票上的时间每隔几秒便淡一分。", "objective": "试验手势和声音，决定要不要切断广播。", "keeper_notes": "请玩家先说出各自负责什么。总台一静，能听见两处相隔很远的继电器响。"},
+    {"key": 2, "title": "船侧听音棚", "entry_policy": "open", "known_at_start": true, "summary": "雨披下的值班员一只手按着耳机，另一只手向你打着慢一点的手势。", "objective": "弄清声音是从船上传出，还是从岸上传来。", "keeper_notes": "借到备用耳机就可以听见顺序。先请对方放慢带速，不必硬抢。"},
+    {"key": 3, "title": "岸侧信号房", "entry_policy": "open", "known_at_start": true, "summary": "窗上留着一枚油掌印。白色的引导灯一闪，队尾就往后退一步。", "objective": "试着让等船的人看见不会重复的信号。", "keeper_notes": "工作人员怕擅离岗位，允许他守在窗内用手灯指路。"}
+  ],
+  "clues": [
+    {"key": 1, "title": "两条分开的声道", "text": "船侧的声音早了一拍，岸侧的白灯随后才亮。关总台能打断一次回声，但两端都还有自己的信号。", "primary_scene": 1, "primary_method": "对照两枚电平指针和窗外的灯", "alternate_scene": 2, "alternate_method": "请值班员回放左右两轨", "fail_forward": "杂音盖住先后顺序；仍能辨认出船、岸两个标签。到听音棚借耳机，代价是排队再等一分钟。"},
+    {"key": 2, "title": "不同步的倒影", "text": "白灯的倒影跟着回声闪动，手举的灯在水里却始终稳定。", "primary_scene": 3, "primary_method": "隔着窗户比对两道反光", "alternate_scene": 1, "alternate_method": "请售票员用手电向队尾打信号", "fail_forward": "雨中看不清灯色，仍能看见有人回应手势。绕到遮棚下，暂时看不到船。"}
+  ],
+  "npcs": [
+    {"key": 1, "name": "许弦", "role": "船侧录音员", "initial_scene": 2, "motive": "想把最后一班的真实靠岸声带回家。", "boundary": "允许静音，不愿销毁唯一的母带。"},
+    {"key": 2, "name": "关望", "role": "岸侧引导员", "initial_scene": 3, "motive": "要让队尾也看得到指路的灯。", "boundary": "没有替代信号时不肯关灯。"}
+  ],
+  "npc_investigation_plans": [
+    {"key": 4, "npc": 1, "scene": 2, "title": "辨出船侧倒放的声轨", "assignment": "在总台停播的一刻听辨两轨，只让正向的一轨留下。", "skill": "聆听", "skill_value": 65, "difficulty": "hard", "duration_minutes": 3, "reply_delay_minutes": 1},
+    {"key": 8, "npc": 2, "scene": 3, "title": "用手灯接替白灯", "assignment": "找出跟随广播明灭的白灯，改用不重复的手势引路。", "skill": "侦查", "skill_value": 65, "duration_minutes": 3}
+  ],
+  "keeper_outcomes": [
+    {"key": 1, "scene": 1, "title": "总台一组切断回流广播", "requires_scene_player_declarations": true, "keeper_note": "现场各人明确同意且已实际切断。记录当时两站是否正在协助，不能把讨论当作行动。"},
+    {"key": 2, "scene": 1, "title": "总台一组改用手势疏散", "requires_scene_player_declarations": true, "keeper_note": "核对每名在场者愿意参与疏散，并见到队尾已转身。可在协同失败或错过时机后转走这条路。"}
+  ],
+  "endings": [
+    {"key": 1, "title": "船岸同时向前", "joint_outcome": 1, "joint_successes": [4, 8], "epilogue": "表针第一次走进第四分钟。人群从两侧汇到棚下，来接你的人把手举得很高。", "follow_up": "回家后，你发现那张船票上又多出了一班明早的渡轮。"},
+    {"key": 2, "title": "船向前，岸在等", "outcome": "partial", "joint_outcome": 1, "joint_successes": [4], "joint_failures": [8], "epilogue": "船笛只响了一次。岸边的人却仍在原处踏步，直到第一把伞挡住了白灯。"},
+    {"key": 3, "title": "岸已清，船未静", "outcome": "partial", "joint_outcome": 1, "joint_successes": [8], "joint_failures": [4], "epilogue": "队尾已走出棚子。江心没有船影，却有人一遍遍倒着喊出下一站。"},
+    {"key": 4, "title": "又是离岸前三分钟", "outcome": "failed", "joint_outcome": 1, "joint_failures": [4, 8], "epilogue": "熄灭的总台里没有声音。窗外那只手又抬了起来，船票上的印痕与刚来时一模一样。"},
+    {"key": 5, "title": "在雨棚下排成一列", "outcome": "abandoned", "required_outcomes": [2], "epilogue": "一双手把下一双手引向雨棚。没有人开口，也没人敢说这座渡口已经恢复正常。"}
+  ]
+}
