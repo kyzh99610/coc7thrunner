@@ -195,7 +195,8 @@ def render_keeper_clock_plan(
     plan = PendingClockPlan.model_validate(raw_plan) if raw_plan else None
     tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
     priority = snapshot.get("npc_priority_stop", {})
-    pause = next_investigation_pause(clock, tasks, priority_minutes=priority.get("minutes"))
+    joint = snapshot.get("joint_pause_minutes")
+    pause = next_investigation_pause(clock, tasks, priority_minutes=priority.get("minutes"), joint_minutes=joint)
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
     if plan is None and (advance_blocked or due or (checkpoint is None and pause is None)):
         return ""
@@ -206,6 +207,9 @@ def render_keeper_clock_plan(
                   f'{escape(priority["reason"])}。停下后请核对条件，不自动出发。'
                   if priority.get("minutes") == pause else
                   '有中途报信的查访会在过半、到点及回信时提醒，不自动发信或掷骰。')
+        if joint == pause:
+            reason = (reason if priority.get("minutes") == pause else "") + (
+                '多线协同：到点先核对<a href="#keeper-beat-outcomes">现场决定</a>或同伴回信。不会自动结算。')
         reminder = f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。{reason}</p>'
     if any(task.can_send_midway(clock) for task in tasks):
         reminder += ('<p><a href="#keeper-npc-investigation">核对中途报信</a> · 可不发。'

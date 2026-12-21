@@ -17,6 +17,7 @@ from tests.test_authored_npc_schedule import clock, state
 from tests.test_authored_split_group_decisions import send
 from tests.test_authored_timed_plot_ending import conclude, ending_card
 from tests.test_investigator_navigation_and_recap import _join
+from tests.test_keeper_clock_plan import plan
 from tests.test_keeper_npc_investigation import _fields
 from tests.test_keeper_npc_schedule import _advance
 from tests.test_long_scenario_authoring import EditorForm
@@ -208,3 +209,34 @@ def test_restored_case_keeps_witnesses_and_only_the_actual_report_recipient(
         receipt.details["npc_id"] = forgery.npc_investigations[1].npc_id
         assert not available(forgery)
         assert conclude(client, current).status_code == 201
+
+
+def test_clock_plan_stops_for_joint_decision_then_late_reply_without_playing_for_anyone(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid = opening(client)
+    assign(client, sid)
+    url = f"/app/sessions/{sid}/keeper"
+    assert "按计划推进会在多线协同时刻停下" in client.get(url).text
+    calls = fixed_total(monkeypatch, 20)
+    assert plan(client, sid, "start", hours=0, minutes=10, label="等两站回信").status_code == 303
+    paused = state(client, sid)
+    assert paused.pending_clock_plan.remaining_minutes == 7 and not calls
+    assert "多线协同已到点" in client.get(url).text
+    assert not available(paused)
+    rule(client, sid)
+    for index in (0, 1):
+        assert step(client, sid, index, "roll").status_code == 303
+    assert plan(client, sid, "resume").status_code == 303
+    before = state(client, sid)
+    assert before.pending_clock_plan.remaining_minutes == 6
+    assert calls == [65, 65] and not available(before)
+    assert step(client, sid, 0, "report", delivery="remote", narration="尚未介绍，不应发出。",
+                **{"recipient__investigator-1": "true"}).status_code == 400
+    assert state(client, sid) == before
+    for index in (0, 1):
+        assert step(client, sid, index, "withhold", reason="暂不告知").status_code == 303
+    assert plan(client, sid, "resume").status_code == 303
+    final = state(client, sid)
+    assert not final.pending_clock_plan and available(final) == [0]
+    assert final.canonical_state.world_time_state.elapsed_minutes_total == 10

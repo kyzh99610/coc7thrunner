@@ -554,6 +554,7 @@ from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
+from coc_runner.domain.npc_investigation import joint_searches, next_joint_pause
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
@@ -28447,6 +28448,9 @@ def _render_app_keeper_from_service(
     }
     if priority_stop := next_priority_stop(session):
         snapshot["npc_priority_stop"] = asdict(priority_stop)
+    if joint_ids := joint_searches(session):
+        snapshot["joint_search_ids"] = sorted(joint_ids)
+        snapshot["joint_pause_minutes"] = next_joint_pause(session)
     snapshot["resume_blockers"] = {
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }

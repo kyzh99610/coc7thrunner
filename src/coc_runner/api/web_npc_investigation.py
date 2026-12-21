@@ -87,6 +87,10 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     due = sum(at <= now for at, *_ in points)
     hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访已到点或即将截止</a>，'
             '请先核对。</p>' if due else "")
+    joint_ids = snapshot.get("joint_search_ids", ())
+    if any(t.source_plan_id in joint_ids and t.status == "pending" and t.due_elapsed == now for t in tasks):
+        hint += ('<p class="helper">多线协同已到点：若要同步，请在结算或继续推进前'
+                 '<a href="#keeper-beat-outcomes">核对现场小组决定</a>。</p>')
     nearest = min((at for at, *_ in points if at > now), default=None)
     if nearest is None:
         return hint
@@ -96,6 +100,8 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
                      for at, anchor, title, label in points if at == nearest)
     if priority.get("minutes") == nearest - now:
         note = '按计划推进会在这里停下，<a href="#keeper-npc-agenda">核对优先待办</a>；不会自动派人。'
+    elif snapshot.get("joint_pause_minutes") == nearest - now:
+        note = "按计划推进会在多线协同时刻停下；直接推进可能错过同步。"
     elif next_investigation_pause(clock, tasks) == nearest - now:
         note = "按计划推进会在这里停下；直接推进可能错过报信。"
     else:

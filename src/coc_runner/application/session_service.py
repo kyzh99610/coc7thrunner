@@ -67,7 +67,7 @@ from coc_runner.application.npc_schedule import register_npc_schedule, cancel_np
 from coc_runner.application.npc_investigation import pause_departed_npc_searches
 from coc_runner.domain.npc_schedule import require_due_npc_schedule
 from coc_runner.domain.npc_agenda import next_priority_stop
-from coc_runner.domain.npc_investigation import next_investigation_pause, validate_promise_assignment
+from coc_runner.domain.npc_investigation import next_investigation_pause, next_joint_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.companion_check import (
@@ -20532,6 +20532,7 @@ class SessionService:
         priority = next_priority_stop(session)
         pause = next_investigation_pause(
             clock, session.npc_investigations, priority_minutes=priority.minutes if priority else None,
+            joint_minutes=next_joint_pause(session),
         )
         if pause is not None:
             elapsed = min(elapsed, pause)

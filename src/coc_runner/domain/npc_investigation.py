@@ -419,8 +419,25 @@ class NpcInvestigation(NpcInvestigationSpec):
             raise ValueError("查访出发时间不在原方案指定时段。")
 
 
+def joint_searches(session: SessionState) -> set[str]:
+    return {key for ending in session.scenario.conclusions if ending.joint_fronts
+            for key in ending.joint_fronts.searches}
+
+
+def next_joint_pause(session: SessionState) -> int | None:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    if not clock or not clock.clock_configured:
+        return None
+    now = clock.elapsed_minutes_total
+    plans = joint_searches(session)
+    stops = (at - now for task in session.npc_investigations if task.source_plan_id in plans
+             for at, _ in task.timing_points(now) if at > now)
+    return min(stops, default=None)
+
+
 def next_investigation_pause(
-    clock: WorldTimeState | None, tasks: Iterable[NpcInvestigation], *, priority_minutes: int | None = None,
+    clock: WorldTimeState | None, tasks: Iterable[NpcInvestigation], *,
+    priority_minutes: int | None = None, joint_minutes: int | None = None,
 ) -> int | None:
     """Combine future paced search stops with the Keeper's next pinned reminder."""
     if not clock or not clock.clock_configured:
@@ -428,8 +445,7 @@ def next_investigation_pause(
     now = clock.elapsed_minutes_total
     pauses = [at - now for task in tasks if task.midway_message
               for at, _ in task.timing_points(now) if at > now]
-    if priority_minutes is not None and priority_minutes > 0:
-        pauses.append(priority_minutes)
+    pauses.extend(stop for stop in (priority_minutes, joint_minutes) if stop is not None and stop > 0)
     return min(pauses, default=None)
 
 
@@ -541,8 +557,7 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
     plans = {plan.plan_id: plan for plan in session.scenario.npc_investigation_plans}
     _validate_departures(session, plans)
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
-    parents.update(key for ending in session.scenario.conclusions if ending.joint_fronts
-                   for key in ending.joint_fronts.searches)
+    parents.update(joint_searches(session))
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     events = {event.event_id: event for event in session.timeline} if parents else {}
     earlier: dict[str, NpcInvestigation] = {}
