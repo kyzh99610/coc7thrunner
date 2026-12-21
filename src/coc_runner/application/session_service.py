@@ -20529,16 +20529,7 @@ class SessionService:
 
         self._ensure_session_canonical_state(session, current_time=now)
         pause_departed_npc_searches(self, session, language=language, at=now)
-        clock = session.canonical_state.world_time_state
-        checkpoint = next_clock_checkpoint(clock, session.timed_plot)
-        elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
-        priority = next_priority_stop(session)
-        pause = next_investigation_pause(
-            clock, session.npc_investigations, priority_minutes=priority.minutes if priority else None,
-            joint_minutes=next_joint_pause(session),
-        )
-        if pause is not None:
-            elapsed = min(elapsed, pause)
+        elapsed = self._bounded_plan_minutes(session, minutes)
         resolution = self._checked_world_time_advance(session, elapsed, language=language)
         remaining = minutes - elapsed
         session.pending_clock_plan = PendingClockPlan(
@@ -20549,6 +20540,18 @@ class SessionService:
             reason=self._message("keeper_clock_plan_elapsed", language), expected_version=expected, current_time=now,
             plan_audit={"plan_decision": request.decision, "remaining_minutes": remaining},
         )
+
+    @staticmethod
+    def _bounded_plan_minutes(session: SessionState, minutes: int) -> int:
+        clock = session.canonical_state.world_time_state
+        checkpoint = next_clock_checkpoint(clock, session.timed_plot)
+        elapsed = min(minutes, checkpoint.elapsed_minutes) if checkpoint and checkpoint.elapsed_minutes > 0 else minutes
+        priority = next_priority_stop(session)
+        pause = next_investigation_pause(
+            clock, session.npc_investigations, priority_minutes=priority.minutes if priority else None,
+            joint_minutes=next_joint_pause(session),
+        )
+        return min(elapsed, pause) if pause is not None else elapsed
 
     def _checked_world_time_advance(
         self, session: SessionState, elapsed_minutes: int, *, language: LanguagePreference,
@@ -20585,6 +20588,7 @@ class SessionService:
         self, session: SessionState, resolution: WorldTimeAdvanceResolution, *, operator_id: str,
         language: LanguagePreference, reason: str, expected_version: int, current_time: datetime,
         plan_audit: dict[str, Any] | None = None,
+        study_audit: dict[str, str] | None = None,
     ) -> KeeperWorldTimeResponse:
         world_time = session.canonical_state.world_time_state
         before_label = format_world_time(
@@ -20647,6 +20651,7 @@ class SessionService:
                 "elapsed_minutes_total": resolution.elapsed_minutes_total_after,
                 "reason": reason,
                 **(plan_audit or {}),
+                **({"handout_study": study_audit, "event_id": authoritative_event.event_id} if study_audit else {}),
             },
         )
         session.state_version += 1

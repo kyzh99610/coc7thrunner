@@ -238,6 +238,15 @@ _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {
 }
 
 
+def reading_language_score(skills: Mapping[str, int], language: str) -> int | None:
+    """Only named languages count. An unspecialized native language is not evidence."""
+    target = _skill_key(language)
+    tagged = {"外语", "母语", "其他语言"}
+    matches = [score for name, score in skills.items()
+               if any(_skill_specialization(_skill_key(name), tag) == target for tag in tagged)]
+    return max(matches, default=None)
+
+
 def suggested_investigator_skill_names(*, modern_era: bool) -> tuple[str, ...]:
     names = set(_STANDARD_SKILL_BASES_BY_NAME) - {
         "Cthulhu Mythos",

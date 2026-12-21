@@ -4039,12 +4039,30 @@ class SceneState(BaseModel):
     phase: str = Field(default="investigation", min_length=1, max_length=40)
 
 
+class ReadingEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    method: Literal["self", "interpreter", "study", "ruling"]
+    score: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
+    interpreter: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda v: v is None)
+    reason: str | None = Field(default=None, min_length=1, max_length=300, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def matching_evidence(self) -> Self:
+        if (self.score is not None) != (self.method == "self") or (
+            (self.interpreter is not None) != (self.method == "interpreter")
+        ) or (self.reason is not None) != (self.method == "ruling"):
+            raise ValueError("译文的交付方式和依据不一致。")
+        return self
+
+
 class HandoutDelivery(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     clue_id: str = Field(min_length=1, max_length=160)
     readers: tuple[str, ...] = Field(min_length=1, max_length=4)
     revised: bool = Field(strict=True)
+    reading: ReadingEvidence | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SessionEvent(BaseModel):

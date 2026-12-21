@@ -87,6 +87,30 @@ class AuthoredClueSource(AuthoringFields):
     method: str = Field(min_length=1, max_length=MAX_CLUE_METHOD_LENGTH, pattern=r"^[^\r\n]+$")
 
 
+class HandoutReading(AuthoringFields):
+    """A module-specific reading threshold, never a general language rule."""
+
+    language: str = Field(min_length=1, max_length=40, pattern=r"^[^\r\n:：（）()]+$")
+    minimum: int = Field(ge=1, le=100, strict=True)
+    interpreters: tuple[Annotated[int, Field(ge=1, le=ROW_LIMITS["npc"], strict=True)], ...] = Field(
+        default=(), max_length=8, exclude_if=lambda v: not v,
+    )
+    study_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"], strict=True, exclude_if=lambda v: v is None)
+    study_minutes: int | None = Field(default=None, ge=1, le=1440, strict=True, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def validate_routes(self) -> Self:
+        if self.language in {"外语", "母语", "其他语言"}:
+            raise ValueError("请填写具体语种，例如英语。")
+        if len(self.interpreters) != len(set(self.interpreters)):
+            raise ValueError("请勿重复指定译者。")
+        if (self.study_scene is None) != (self.study_minutes is None):
+            raise ValueError("请同时填写查阅地点和所需分钟数。")
+        if not self.interpreters and not self.study_scene:
+            raise ValueError("请提供至少一种不靠个人语言技能的解读方法：译者或查阅地点。")
+        return self
+
+
 class HandoutInsert(AuthoringFields):
     """A separate page. Its edition is locked when the Keeper delivers it to a reader."""
 
@@ -95,6 +119,7 @@ class HandoutInsert(AuthoringFields):
     requires_clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True, exclude_if=lambda v: v is None)
     revised_from: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
     revised_text: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda v: not v)
+    reading: HandoutReading | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("text", "revised_text", mode="before")
     @classmethod
@@ -394,7 +419,13 @@ class ScenarioAuthoringDraft(AuthoringFields):
         clues = {entry.key for entry in self.clues}
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
         clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
+        npc_keys = {npc.key for npc in self.npcs}
         for clue in self.clues:
+            if clue.handout_insert and (reading := clue.handout_insert.reading):
+                if not set(reading.interpreters) <= npc_keys:
+                    raise ValueError(f"线索 {clue.key} 的译者须为本案已有 NPC。")
+                if reading.study_scene is not None and reading.study_scene not in scenes:
+                    raise ValueError(f"线索 {clue.key} 的查阅地点须为本案已有场景。")
             if clue.handout_insert and (required := clue.handout_insert.requires_clue) is not None:
                 if required == clue.key or required not in clues:
                     raise ValueError(f"线索 {clue.key} 的附页须引用另一条已填写的线索。")
@@ -469,7 +500,6 @@ class ScenarioAuthoringDraft(AuthoringFields):
         personal_events = {plan.key for plan in self.timed_plot if plan.individual_narration}
         outcomes = {outcome.key for outcome in self.keeper_outcomes}
         personal_endings = {outcome.key for outcome in self.keeper_outcomes if outcome.personal_ending_group}
-        npc_keys = {npc.key for npc in self.npcs}
         for outcome in self.keeper_outcomes:
             if outcome.scene not in scenes:
                 raise ValueError(f"重大结果 {outcome.key} 的地点指向了未填写的场景。")

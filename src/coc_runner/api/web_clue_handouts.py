@@ -1,8 +1,28 @@
 from html import escape
 from typing import Any
 
-from coc_runner.domain.scenario_authoring import HandoutInsert
+from coc_runner.domain.scenario_authoring import HandoutInsert, HandoutReading
 from coc_runner.domain.scenario_authoring_limits import INSERT_FIELDS
+
+
+def _parse_reading(data: dict[str, Any], number: int) -> dict[str, Any] | None:
+    values = {field: data.pop(field) for field in ("language", "minimum", "interpreters", "study_scene", "study_minutes")}
+    if not any(values.values()):
+        return None
+    if not values["language"] or not values["minimum"]:
+        raise ValueError(f"线索 {number} 的解读条件请写齐语种和自行读懂所需的技能值。")
+    reading: dict[str, Any] = {"language": values["language"]}
+    for key in ("minimum", "study_scene", "study_minutes"):
+        if value := values[key]:
+            if not value.isdecimal() or len(value) > INSERT_FIELDS["insert_" + key]:
+                raise ValueError(f"线索 {number} 的解读门槛、地点编号和分钟数请填写正整数。")
+            reading[key] = int(value)
+    if names := values["interpreters"]:
+        tokens = [part.strip() for part in names.replace("，", ",").split(",")]
+        if len(names) > INSERT_FIELDS["insert_interpreters"] or any(not token.isdecimal() for token in tokens):
+            raise ValueError(f"线索 {number} 的译者请填写 NPC 编号，多人用逗号分隔。")
+        reading["interpreters"] = [int(token) for token in tokens]
+    return reading
 
 
 def parse_insert(row: dict[str, Any], number: int) -> dict[str, Any] | None:
@@ -11,6 +31,8 @@ def parse_insert(row: dict[str, Any], number: int) -> dict[str, Any] | None:
         return None
     if not data["text"] or not data["title"]:
         raise ValueError(f"线索 {number} 的附页请同时填写标题与内容。")
+    if reading := _parse_reading(data, number):
+        data["reading"] = reading
     required = data.pop("requires_clue")
     day, time = data.pop("day"), data.pop("time")
     if required:
@@ -27,13 +49,27 @@ def parse_insert(row: dict[str, Any], number: int) -> dict[str, Any] | None:
 def insert_fields(page: HandoutInsert | None) -> dict[str, str]:
     if not page:
         return {}
-    return {
+    fields = {
         "insert_title": page.title, "insert_text": page.text,
         "insert_requires_clue": str(page.requires_clue or ""),
         "insert_day": str(page.revised_from.day) if page.revised_from else "",
         "insert_time": page.revised_from.time if page.revised_from else "",
         "insert_revised_text": page.revised_text,
     }
+    if reading := page.reading:
+        fields.update(insert_language=reading.language, insert_minimum=str(reading.minimum),
+                      insert_interpreters=",".join(map(str, reading.interpreters)),
+                      insert_study_scene=str(reading.study_scene or ""), insert_study_minutes=str(reading.study_minutes or ""))
+    return fields
+
+
+def reading_instructions(reading: HandoutReading) -> str:
+    routes = [f"{escape(reading.language)}技能达到 {reading.minimum}"]
+    if reading.interpreters:
+        routes.append("请在场且愿意帮忙的译者口译（NPC 编号 " + "、".join(map(str, reading.interpreters)) + "）")
+    if reading.study_scene:
+        routes.append(f"在场景 {reading.study_scene} 累计查阅 {reading.study_minutes} 分钟")
+    return "<p>译文交付，任选其一：" + "；".join(routes) + "。仍需主持人确认。</p>"
 
 
 def render_insert_preview(page: HandoutInsert | None) -> str:
@@ -45,6 +81,7 @@ def render_insert_preview(page: HandoutInsert | None) -> str:
                 if page.revised_from else "")
     return (f'<details class="list-card"><summary>单独交付的附页 · {escape(page.title)}</summary>'
             f'<p>{required}仅在主持台按人确认交付。分享正文不附送。</p>'
+            f'{reading_instructions(page.reading) if page.reading else ""}'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page.text)}</p>{revision}</details>')
 
 

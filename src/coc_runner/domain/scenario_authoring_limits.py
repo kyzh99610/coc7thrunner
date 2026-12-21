@@ -23,6 +23,8 @@ INSERT_FIELDS = {
     "insert_title": MAX_INSERT_TITLE, "insert_text": MAX_CLUE_HANDOUT_LENGTH,
     "insert_requires_clue": len(str(ROW_LIMITS["clue"])), "insert_day": 4, "insert_time": 5,
     "insert_revised_text": MAX_CLUE_HANDOUT_LENGTH,
+    "insert_language": 40, "insert_minimum": 3, "insert_interpreters": 64,
+    "insert_study_scene": len(str(ROW_LIMITS["scene"])), "insert_study_minutes": 4,
 }
 # The archive keeps a single rendered copy, including the page title and separators.
 MAX_ARCHIVED_HANDOUT_LENGTH = 2 * MAX_CLUE_HANDOUT_LENGTH + MAX_INSERT_TITLE + 16

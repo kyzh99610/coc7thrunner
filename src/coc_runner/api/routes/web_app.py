@@ -164,8 +164,10 @@ from coc_runner.api.web_clue_reference import (
     CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
-from coc_runner.api.web_handout_delivery import read_delivery_form, render_delivery_controls
-from coc_runner.application.handout_delivery import deliver_page
+from coc_runner.api.web_handout_delivery import (
+    investigator_reading_hints, read_delivery_form, read_study_form, render_delivery_controls, render_reading_hints,
+)
+from coc_runner.application.handout_delivery import deliver_page, study_page
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts, investigator_inserts
@@ -790,6 +792,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
     "handout-delivered": "附页已单独交付。收件人可在自己的调查回顾中阅读。",
+    "study-completed": "查阅时间已足。请核对当前版本，译文尚未交付。",
+    "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
     "keeper-clock-plan-discarded": "已放弃剩余计划，时钟保持原样。",
     "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
     "npc-investigation-rest-rule": "已更新同伴的调查伤势约定，既往骰点不追溯。",
@@ -26908,6 +26912,7 @@ def _render_investigator_workspace_page(
         + _render_investigator_operation_result(action_result)
         + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-inserts">'
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
+        + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
             session_id=session_id,
@@ -29320,6 +29325,8 @@ def _load_investigator_web_view(
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
+        if hints := investigator_reading_hints(session, viewer_id):
+            view["reading_hints"] = hints
         if inserts := investigator_inserts(session, actor_id=viewer_id):
             view["insert_count"] = len(inserts)
             if include_clue_handouts:
@@ -36260,12 +36267,31 @@ async def web_app_keeper_create_clue(
 async def web_app_keeper_deliver_handout(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
+    return await _submit_handout(session_id, clue_id, request, service, study=False)
+
+
+@router.post("/sessions/{session_id}/keeper/clues/{clue_id}/handout/study")
+async def web_app_keeper_study_handout(
+    session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _submit_handout(session_id, clue_id, request, service, study=True)
+
+
+async def _submit_handout(
+    session_id: str, clue_id: str, request: Request, service: SessionService, *, study: bool,
+) -> Response:
     try:
-        selection = await read_delivery_form(request)
-        await run_in_threadpool(deliver_page, service, session_id, clue_id, selection)
+        if study:
+            interval = await read_study_form(request)
+            finished = await run_in_threadpool(study_page, service, session_id, clue_id, interval)
+            result = "study-completed" if finished else "study-progress"
+        else:
+            selection = await read_delivery_form(request)
+            await run_in_threadpool(deliver_page, service, session_id, clue_id, selection)
+            result = "handout-delivered"
         return _demo_loop_redirect(
             f"/app/sessions/{quote(session_id, safe='')}/keeper",
-            result="handout-delivered", fragment="keeper-handout-delivery",
+            result=result, fragment="keeper-handout-delivery",
         )
     except (ValueError, LookupError, PermissionError, ConflictError) as exc:
         return await run_in_threadpool(

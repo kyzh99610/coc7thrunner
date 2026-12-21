@@ -83,6 +83,11 @@ LABELS = {
     "insert_requires_clue": "收件人还须完整掌握的另一条线索编号（可选）",
     "insert_day": "换版 · 本案第几日", "insert_time": "换版 · 时刻（HH:MM）",
     "insert_revised_text": "换版后交付的附页全文",
+    "insert_language": "原件语种（如英语，与角色卡一致）",
+    "insert_minimum": "本案自行读懂的最低技能值（1–100）",
+    "insert_interpreters": "可协助翻译的 NPC 编号（最多 8 人，以逗号分隔）",
+    "insert_study_scene": "可查字典或对照资料的场景编号",
+    "insert_study_minutes": "需要累计查阅几分钟（1–1440）",
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
@@ -844,9 +849,11 @@ def render_editor(
                     controls.append(f'<details class="list-card"{opened}><summary>另加一张需单独交付的附页</summary>'
                                     '<p>例如日记夹层。先发正文，之后由守秘人核实行动并逐人交付。'
                                     '不要把附页秘密提前写入线索描述或正文。</p>'
+                                    '<p>需要翻译时，把玩家能看见的原件写在上方，译文写在附页。'
+                                    '填写语种和自读门槛后，另给译者或查阅地点与耗时。语种可见，译者和地点不会自动公开。</p>'
                                     + "".join(field(clue_prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
                                               for k, limit in INSERT_FIELDS.items())
-                                    + '<p class="helper">不换版则最后三项都留空。换版按交付时的游戏时间，'
+                                    + '<p class="helper">不换版则换版日期、时刻与新版内容都留空。换版按交付时的游戏时间，'
                                     '到点起只发新版；已经收到的人仍保留原件。</p></details>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
