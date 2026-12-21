@@ -6,9 +6,6 @@ from typing import Any
 from coc_runner.domain.dice import InvestigationRule, RollOutcome
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    COMPANION_RELIEF_RECEIPT,
-    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
@@ -17,6 +14,12 @@ from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
     AuthoritativeActionSource,
+)
+from coc_runner.domain.turn_evidence import (
+    effective_rule_check_receipt as effective_rule_check_receipt,
+    is_final_adjustment as _is_final_adjustment,
+    is_pushed_rule_check_receipt as _is_pushed_rule_check_receipt,
+    linked_action_id as _linked_action_id,
 )
 
 
@@ -180,22 +183,6 @@ def rule_check_receipt_by_id(
     return receipt
 
 
-def effective_rule_check_receipt(
-    actions: Iterable[AuthoritativeAction],
-    initial_receipt: AuthoritativeAction,
-) -> AuthoritativeAction:
-    replacement_receipts = [
-        action
-        for action in actions
-        if (_is_pushed_rule_check_receipt(action) or _is_final_adjustment(action))
-        and _linked_action_id(action, "rule_check_receipt_action_id")
-        == initial_receipt.action_id
-    ]
-    if len(replacement_receipts) > 1:
-        raise ConflictError("rule_check_duplicate_resolution_receipt")
-    return replacement_receipts[0] if replacement_receipts else initial_receipt
-
-
 def has_open_push_check_workflow(
     actions: Iterable[AuthoritativeAction],
 ) -> bool:
@@ -291,26 +278,6 @@ def _is_push_rejection(action: AuthoritativeAction) -> bool:
     )
 
 
-def _is_pushed_rule_check_receipt(action: AuthoritativeAction) -> bool:
-    return (
-        action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
-        and action.actor_type == ActorType.INVESTIGATOR
-        and action.structured_action.get("type")
-        == DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE
-        and bool(_linked_action_id(action, "push_authorization_action_id"))
-    )
-
-
-def _is_final_adjustment(action: AuthoritativeAction) -> bool:
-    return (
-        action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
-        and action.actor_type == ActorType.INVESTIGATOR
-        and action.structured_action.get("type")
-        in {DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT}
-        and bool(_linked_action_id(action, "rule_check_receipt_action_id"))
-    )
-
-
 def _has_no_state_effect(action: AuthoritativeAction) -> bool:
     effects = action.effects
     return not any(
@@ -326,7 +293,3 @@ def _has_no_state_effect(action: AuthoritativeAction) -> bool:
             action.applied_beat_transitions,
         )
     )
-
-
-def _linked_action_id(action: AuthoritativeAction, field: str) -> str:
-    return str(action.structured_action.get(field) or "").strip()

@@ -15,10 +15,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.chase import ChaseStatus
-
-
-CHECK_PROMPT = "keeper_ordinary_check_prompt"
-CHECK_CANCEL = "keeper_ordinary_check_cancel"
+from coc_runner.domain.turn_evidence import CHECK_CANCEL, CHECK_PROMPT
 
 
 def relief_options(
