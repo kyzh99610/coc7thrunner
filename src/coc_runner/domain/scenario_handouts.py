@@ -38,6 +38,8 @@ def delivered_pages(session: SessionState) -> dict[tuple[str, str], HandoutDeliv
     if not events and not records:
         return {}
     ids = {event.event_id for event in events}
+    if any(not isinstance(a.details.get("event_id"), str) for a in records):
+        raise ValueError("附页交付缺少对应事件。")
     if any(a.action == AuditActionType.ROLLBACK for a in session.audit_log):
         records = [a for a in records if a.details.get("event_id") in ids]
     if len(events) != len(ids) or [a.details.get("event_id") for a in records] != [e.event_id for e in events]:

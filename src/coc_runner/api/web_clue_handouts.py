@@ -48,6 +48,20 @@ def render_insert_preview(page: HandoutInsert | None) -> str:
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page.text)}</p>{revision}</details>')
 
 
+def render_received_inserts(inserts: dict[str, str], clues: list[dict[str, Any]]) -> str:
+    cards = []
+    for clue in clues:
+        if not (page := inserts.get(clue["clue_id"])):
+            continue
+        cards.append(f'<article class="list-card"><h3>{escape(clue["title"])}</h3>'
+                     f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page)}</p></article>')
+    if not cards:
+        return ""
+    return ('<section class="surface" id="investigator-inserts" tabindex="-1"><h2>我收到的附页</h2>'
+            '<p>这是守秘人当面交给你的版本。分享线索不会转发这些附页。</p>'
+            + "".join(cards) + '</section>')
+
+
 def render_clue_handout(text: str | None, *, keeper_preview: bool = False) -> str:
     if not text:
         return ""

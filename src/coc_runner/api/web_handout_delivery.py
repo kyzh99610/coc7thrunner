@@ -48,7 +48,7 @@ def render_delivery_controls(session: SessionState, *, protected: bool) -> str:
     rows = []
     for key, offer in offers.items():
         page = offer.page
-        requirement = f"；另需完整取得《{escape(offer.requirement)}》" if offer.requirement else ""
+        requirement = f"和《{escape(offer.requirement)}》" if offer.requirement else ""
         timing = (f"<p>从{escape(page.revised_from.label(clock))}（含）起发新版。已交付的原版不会替换。</p>"
                   if page.revised_from else "")
         preview = "<p>请先确认游戏时钟，才能确定发放版本。</p>"
@@ -56,7 +56,8 @@ def render_delivery_controls(session: SessionState, *, protected: bool) -> str:
             text = page.revised_text if offer.revised else page.text
             label = "新版" if offer.revised else "原版"
             preview = (f'<p>本次交付 · {label}</p>'
-                       f'<blockquote style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</blockquote>')
+                       f'<blockquote style="margin:0.6em 0;padding-left:0.75em;border-left:3px solid currentColor;'
+                       f'white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</blockquote>')
         status = "".join(f"<li>{names[actor]}：{reason}</li>" for actor, reason in offer.blockers.items())
         if not protected:
             controls = "<p>本局未启用角色隔离，不能交付附页。</p>"
@@ -79,7 +80,7 @@ def render_delivery_controls(session: SessionState, *, protected: bool) -> str:
                 <span>已核对收件人与上方内容，每人只能收一次</span></label>
               <button class="button-button" type="submit">只交给勾选的人</button></form>"""
         rows.append(f"""<details class="list-card"><summary>{escape(page.title)} · {len(offer.recipients)} 人符合条件</summary>
-          <p>随《{escape(offer.title)}》另发{requirement}。</p>{timing}{preview}
+          <p>须完整取得《{escape(offer.title)}》{requirement}。</p>{timing}{preview}
           <ul>{status}</ul>{controls}</details>""")
     return (f'<section id="keeper-handout-delivery" class="surface"><h2>单独交付资料附页</h2>'
             f'<p>取得正文不会自动收到附页。勾选当前现场的收件人，附页只归入各自的调查回顾，不随正文分享。</p>'

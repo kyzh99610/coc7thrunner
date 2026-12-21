@@ -94,7 +94,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
     action = endpoint + "?" + urlencode({**query, "return_to_queue": "true", "prompt": item["prompt_id"]})
     proof = ""
     explanation = {
-        "clue_share": "只交付调查员已知的这条线索，不转移所有权，不发放其他线索。",
+        "clue_share": "只交付调查员已知的这条线索，不转移所有权，不发放其他线索。单独交付的附页不随线索转发。",
         "npc_share": "交付申请时的证言副本，不包含未来跟进或 NPC 私密动机；人物说法不等于事实。",
         "notebook_share": "只交付下方最终摘要。原笔记不公开；这仍是个人意见，不会授予线索或替玩家行动。",
     }[kind]

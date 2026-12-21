@@ -163,7 +163,7 @@ from coc_runner.domain.clue_action_reference import clue_reference_payload
 from coc_runner.api.web_clue_reference import (
     CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
 )
-from coc_runner.api.web_clue_handouts import render_clue_handout
+from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
 from coc_runner.api.web_handout_delivery import read_delivery_form, render_delivery_controls
 from coc_runner.application.handout_delivery import deliver_page
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
@@ -18642,7 +18642,7 @@ def _render_keeper_clue_share_controls(
               <p><strong>请求分享给：</strong>{escape('、'.join(target_names) or '未指定')}</p>
               <p><strong>调查员说明：</strong>{escape(str(item.get('share_note') or '未补充说明'))}</p>
               {render_clue_handout(handouts.get(item.get('clue_id')), keeper_preview=True)}
-              <p class="helper">批准前目标调查员看不到这条请求和线索；批准只增加指定目标的可见权限，不转移线索所有权。</p>
+              <p class="helper">批准前目标调查员看不到这条请求和线索；批准只增加指定目标的可见权限，不转移线索所有权。单独交付的附页不随线索转发。</p>
               {decision_form}
             </article>
             """
@@ -24743,6 +24743,7 @@ def _render_investigator_clue_share_controls(
             <p class="eyebrow">Human-approved collaboration</p>
             <h2>与队友分享线索</h2>
             <p>选择你已经知道的线索和目标调查员。提交只是请求；Keeper 批准前不会泄露任何内容。</p>
+            <p class="helper">分享包括随线索发放的资料，不包括守秘人单独交给你的附页。</p>
           </div>
           <span class="tag">人工批准</span>
         </div>
@@ -26905,7 +26906,7 @@ def _render_investigator_workspace_page(
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
-        + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-recap-clues">'
+        + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-inserts">'
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
@@ -29319,7 +29320,10 @@ def _load_investigator_web_view(
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
-        view["insert_count"] = len(investigator_inserts(session, actor_id=viewer_id))
+        if inserts := investigator_inserts(session, actor_id=viewer_id):
+            view["insert_count"] = len(inserts)
+            if include_clue_handouts:
+                view["received_inserts"] = inserts
         view["own_personal_endings"] = [
             receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
             if actor == viewer_id
@@ -33071,6 +33075,8 @@ def web_app_investigator_recap(
         + _render_own_personal_endings(view.get("own_personal_endings") or [])
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
+        + (render_received_inserts(view["received_inserts"], clues)
+           if not clue_q and not q and view.get("received_inserts") else "")
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
                                     history_query=q, history_page=page, handouts=view.get("own_clue_handouts"))
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
