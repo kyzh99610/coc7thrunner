@@ -14,7 +14,7 @@ from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRAC
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
-    MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
+    MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_INSERT_TITLE, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
@@ -87,11 +87,33 @@ class AuthoredClueSource(AuthoringFields):
     method: str = Field(min_length=1, max_length=MAX_CLUE_METHOD_LENGTH, pattern=r"^[^\r\n]+$")
 
 
+class HandoutInsert(AuthoringFields):
+    """A separate page. Its edition is locked when the Keeper delivers it to a reader."""
+
+    title: str = Field(min_length=1, max_length=MAX_INSERT_TITLE)
+    text: str = Field(min_length=1, max_length=MAX_CLUE_HANDOUT_LENGTH)
+    requires_clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True, exclude_if=lambda v: v is None)
+    revised_from: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
+    revised_text: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda v: not v)
+
+    @field_validator("text", "revised_text", mode="before")
+    @classmethod
+    def normalize_page(cls, value: object) -> object:
+        return normalize_clue_handout(value) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def check_revision(self) -> Self:
+        if bool(self.revised_text) != (self.revised_from is not None):
+            raise ValueError("附页换版需要同时填写本案日期、时刻和新版内容。")
+        return self
+
+
 class AuthoredClue(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["clue"])
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=1200)
     player_handout: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda value: not value)
+    handout_insert: HandoutInsert | None = Field(default=None, exclude_if=lambda v: v is None)
     core_clue_flag: bool = Field(default=True, strict=True)
     primary_scene: int = Field(ge=1, le=ROW_LIMITS["scene"])
     alternate_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
@@ -119,6 +141,8 @@ class AuthoredClue(AuthoringFields):
 
     @model_validator(mode="after")
     def distinct_paths(self) -> Self:
+        if self.handout_insert and not self.player_handout:
+            raise ValueError("请先填写随线索交付的玩家资料，再添加附页。")
         if self.core_clue_flag and (self.alternate_scene is None or not self.alternate_method or not self.fail_forward):
             raise ValueError("核心线索需要两个不同场景的获取方法，以及失败时的方向与代价。")
         if (self.alternate_scene is not None) != bool(self.alternate_method):
@@ -371,6 +395,9 @@ class ScenarioAuthoringDraft(AuthoringFields):
         core_clues = {entry.key for entry in self.clues if entry.core_clue_flag}
         clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
         for clue in self.clues:
+            if clue.handout_insert and (required := clue.handout_insert.requires_clue) is not None:
+                if required == clue.key or required not in clues:
+                    raise ValueError(f"线索 {clue.key} 的附页须引用另一条已填写的线索。")
             if not clue_locations[clue.key] <= scenes:
                 raise ValueError(f"线索 {clue.key} 指向了未填写的场景。")
         for npc in self.npcs:

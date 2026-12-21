@@ -136,7 +136,7 @@ from coc_runner.domain.npc_investigation import (
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_CLUE_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+    MAX_ARCHIVED_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
     MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
@@ -1587,7 +1587,7 @@ class ArchivedClueMemory(BaseModel):
     status: ClueProgressState | None = Field(default=None, exclude_if=lambda value: value is None)
     archive_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
     player_handout: str | None = Field(
-        default=None, min_length=1, max_length=MAX_CLUE_HANDOUT_LENGTH,
+        default=None, min_length=1, max_length=MAX_ARCHIVED_HANDOUT_LENGTH,
         pattern=r"\S", exclude_if=lambda value: value is None,
     )
 
@@ -4039,6 +4039,14 @@ class SceneState(BaseModel):
     phase: str = Field(default="investigation", min_length=1, max_length=40)
 
 
+class HandoutDelivery(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    clue_id: str = Field(min_length=1, max_length=160)
+    readers: tuple[str, ...] = Field(min_length=1, max_length=4)
+    revised: bool = Field(strict=True)
+
+
 class SessionEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: f"event-{uuid4().hex}")
     event_type: EventType
@@ -4050,6 +4058,7 @@ class SessionEvent(BaseModel):
     structured_payload: dict[str, Any] = Field(default_factory=dict)
     personal_npc_attitude: PersonalNpcAttitude | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_search_choice: NpcSearchChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    handout_delivery: HandoutDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     rules_grounding: "RuleGroundingSummary | None" = None
     is_authoritative: bool = True
     hallucination_flag: bool = False
@@ -4517,6 +4526,13 @@ class SessionState(BaseModel):
             else:
                 people[change.investigator_id] = change.stance
         return current
+
+    @model_validator(mode="after")
+    def validate_handout_deliveries(self) -> Self:
+        from coc_runner.domain.scenario_handouts import delivered_pages
+
+        delivered_pages(self)
+        return self
 
     @model_validator(mode="after")
     def validate_personal_npc_attitudes(self) -> Self:

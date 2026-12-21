@@ -1946,8 +1946,11 @@ class SessionService:
             ),
         )
 
-    def can_deliver_personal_epilogues(self, session_id: str) -> bool:
+    def has_role_isolation(self, session_id: str) -> bool:
         return self._session_role_protected is not None and self._session_role_protected(session_id)
+
+    def can_deliver_personal_epilogues(self, session_id: str) -> bool:
+        return self.has_role_isolation(session_id)
 
     def export_readable_session_record(self, session_id: str, *, actor_id: str | None = None) -> SessionRecord:
         session = self._load_session(session_id, language=self._resolve_language(None))

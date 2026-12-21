@@ -1,7 +1,19 @@
 from __future__ import annotations
 
-from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, SessionState
+from dataclasses import dataclass
+
+from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.models import (
+    ActorType, AuditActionType, ClueProgressState, EventType, HandoutDelivery, ParticipantKind, ScenarioScaffold,
+    SessionState, VisibilityScope,
+)
+from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
+from coc_runner.domain.scenario_authoring import HandoutInsert
 from coc_runner.domain.secrets import is_clue_known_to_investigator
+
+
+DELIVERY = "keeper_handout_delivery"
+RECEIPT_TEXT = "守秘人已当面交付资料附页。"
 
 
 def authored_clue_handouts(scenario: ScenarioScaffold) -> dict[str, str]:
@@ -12,13 +24,140 @@ def authored_clue_handouts(scenario: ScenarioScaffold) -> dict[str, str]:
             for clue in draft.clues if clue.player_handout}
 
 
+def authored_inserts(scenario: ScenarioScaffold) -> dict[str, HandoutInsert]:
+    if (draft := scenario.authoring_source) is None:
+        return {}
+    return {f"{scenario.scenario_id}.clue.{clue.key}": clue.handout_insert
+            for clue in draft.clues if clue.handout_insert}
+
+
+def delivered_pages(session: SessionState) -> dict[tuple[str, str], HandoutDelivery]:
+    """Rebuild from live receipts, not the whole audit history retained across rollbacks."""
+    events = [e for e in session.timeline if e.handout_delivery or e.structured_payload.get("control_type") == DELIVERY]
+    records = [a for a in session.audit_log if a.details.get("control_type") == DELIVERY]
+    if not events and not records:
+        return {}
+    ids = {event.event_id for event in events}
+    if any(a.action == AuditActionType.ROLLBACK for a in session.audit_log):
+        records = [a for a in records if a.details.get("event_id") in ids]
+    if len(events) != len(ids) or [a.details.get("event_id") for a in records] != [e.event_id for e in events]:
+        raise ValueError("附页交付记录不完整或重复。")
+    pages = authored_inserts(session.scenario)
+    actors = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    now = dialogue_time(session)
+    timed = {e.event_id for e in events if e.recorded_world_time is not None}
+    times = event_minutes(session, now, timed) if now and timed else {}
+    deliveries: dict[tuple[str, str], HandoutDelivery] = {}
+    for event, entry in zip(events, records, strict=True):
+        receipt = event.handout_delivery
+        if (not receipt or receipt.clue_id not in pages or entry.subject_id != receipt.clue_id
+                or entry.action != AuditActionType.KEEPER_LIVE_CONTROL or entry.actor_id != session.keeper_id
+                or entry.details.get("delivery") != receipt.model_dump(mode="json")
+                or entry.details["delivery"]["revised"] is not receipt.revised
+                or event.actor_id != session.keeper_id or event.actor_type != ActorType.KEEPER
+                or event.event_type != EventType.MANUAL_ACTION or not event.is_authoritative or event.hallucination_flag
+                or event.visibility_scope != VisibilityScope.KP_ONLY or event.visible_to
+                or event.text != RECEIPT_TEXT or event.structured_payload != {"control_type": DELIVERY}):
+            raise ValueError("附页交付与主持人私档不符。")
+        page = pages[receipt.clue_id]
+        revised = False
+        if page.revised_from:
+            if not now or event.event_id not in times:
+                raise ValueError("分时附页缺少交付时刻。")
+            clock = session.canonical_state.world_time_state
+            elapsed = clock.elapsed_minutes_total + times[event.event_id] - absolute_minute(now)
+            revised = elapsed >= page.revised_from.elapsed_at(clock)
+        if revised != receipt.revised or (not page.revised_from and event.recorded_world_time is not None):
+            raise ValueError("附页版本与交付时刻不符。")
+        for reader in receipt.readers:
+            key = (receipt.clue_id, reader)
+            if reader not in actors or key in deliveries:
+                raise ValueError("附页收件人无效或重复交付。")
+            deliveries[key] = receipt
+    return deliveries
+
+
+def _known(session: SessionState, actor_id: str) -> set[str]:
+    return {clue.clue_id for clue in session.scenario.clues
+            if clue.status not in {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
+            and is_clue_known_to_investigator(clue, actor_id=actor_id)}
+
+
+def _requires(session: SessionState, page: HandoutInsert) -> str | None:
+    return f"{session.scenario.scenario_id}.clue.{page.requires_clue}" if page.requires_clue else None
+
+
+@dataclass(frozen=True)
+class PageOffer:
+    title: str
+    page: HandoutInsert
+    requirement: str | None
+    revised: bool | None
+    recipients: tuple[str, ...]
+    blockers: dict[str, str]
+
+
+def page_offers(session: SessionState) -> dict[str, PageOffer]:
+    pages = authored_inserts(session.scenario)
+    if not pages:
+        return {}
+    titles = {c.clue_id: c.title for c in session.scenario.clues}
+    local = present_investigators_at_scene(session, session.current_scene.scene_id)
+    knowledge = {p.actor_id: _known(session, p.actor_id) for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
+    deliveries = delivered_pages(session)
+    offers = {}
+    for key, page in pages.items():
+        if key not in titles:
+            continue
+        extra = _requires(session, page)
+        revised: bool | None = False
+        if page.revised_from:
+            revised = (clock.elapsed_minutes_total >= page.revised_from.elapsed_at(clock)
+                       if clock and clock.clock_configured else None)
+        blockers: dict[str, str] = {}
+        recipients: list[str] = []
+        for actor, known in knowledge.items():
+            if delivered := deliveries.get((key, actor)):
+                blockers[actor] = "已收新版" if delivered.revised else "已收原版"
+            elif key not in known:
+                blockers[actor] = "尚未完整取得正文"
+            elif extra and extra not in known:
+                blockers[actor] = "缺少前置证据"
+            elif actor not in local:
+                blockers[actor] = "不在当前现场"
+            elif revised is None:
+                blockers[actor] = "请先确认游戏时钟"
+            else:
+                recipients.append(actor)
+        offers[key] = PageOffer(titles[key], page, titles.get(extra) if extra else None, revised, tuple(recipients), blockers)
+    return offers
+
+
+def investigator_inserts(session: SessionState, *, actor_id: str) -> dict[str, str]:
+    pages = authored_inserts(session.scenario)
+    if not pages:
+        return {}
+    deliveries = delivered_pages(session)
+    known = _known(session, actor_id)
+    copies = {}
+    for key, page in pages.items():
+        receipt = deliveries.get((key, actor_id))
+        extra = _requires(session, page)
+        if key in known and receipt and (not extra or extra in known):
+            body = page.revised_text if receipt.revised else page.text
+            copies[key] = f"附页 · {page.title}\n{body}"
+    return copies
+
+
 def investigator_clue_handouts(session: SessionState, *, actor_id: str) -> dict[str, str]:
     if actor_id not in {person.actor_id for person in session.participants}:
         return {}
     handouts = authored_clue_handouts(session.scenario)
     if not handouts:
         return {}
-    return {clue.clue_id: handouts[clue.clue_id] for clue in session.scenario.clues
-            if clue.clue_id in handouts
-            and clue.status not in {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
-            and is_clue_known_to_investigator(clue, actor_id=actor_id)}
+    known = _known(session, actor_id)
+    copies = {key: text for key, text in handouts.items() if key in known}
+    for key, page in investigator_inserts(session, actor_id=actor_id).items():
+        copies[key] += f"\n\n{page}"
+    return copies

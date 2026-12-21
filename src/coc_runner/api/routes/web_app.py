@@ -164,9 +164,11 @@ from coc_runner.api.web_clue_reference import (
     CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout
+from coc_runner.api.web_handout_delivery import read_delivery_form, render_delivery_controls
+from coc_runner.application.handout_delivery import deliver_page
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
-from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts
+from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts, investigator_inserts
 from coc_runner.api.web_archived_clue_reference import (
     ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, archived_handout_text,
     render_archived_clue_reference, render_archived_clue_selector,
@@ -787,6 +789,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-schedule-executed": "NPC 日程已执行；地点与日程回执一并保存，调查员位置未改变。",
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
+    "handout-delivered": "附页已单独交付。收件人可在自己的调查回顾中阅读。",
     "keeper-clock-plan-discarded": "已放弃剩余计划，时钟保持原样。",
     "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
     "npc-investigation-rest-rule": "已更新同伴的调查伤势约定，既往骰点不追溯。",
@@ -22376,6 +22379,7 @@ def _render_keeper_workspace_page(
             _render_keeper_narration_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
             _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
+            str(snapshot.get("handout_delivery_html") or ""),
         )), expanded=tool_defaults["investigation"]),
         render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
             render_keeper_check_requests(session_id, snapshot),
@@ -26901,6 +26905,8 @@ def _render_investigator_workspace_page(
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
+        + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-recap-clues">'
+           f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
             session_id=session_id,
@@ -28455,6 +28461,7 @@ def _render_app_keeper_from_service(
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
+    snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=service.has_role_isolation(session_id))
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
@@ -29312,6 +29319,7 @@ def _load_investigator_web_view(
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
+        view["insert_count"] = len(investigator_inserts(session, actor_id=viewer_id))
         view["own_personal_endings"] = [
             receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
             if actor == viewer_id
@@ -36238,6 +36246,25 @@ async def web_app_keeper_create_clue(
             session_id=session_id,
             local_llm_service=local_llm_service,
             detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/clues/{clue_id}/handout")
+async def web_app_keeper_deliver_handout(
+    session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        selection = await read_delivery_form(request)
+        await run_in_threadpool(deliver_page, service, session_id, clue_id, selection)
+        return _demo_loop_redirect(
+            f"/app/sessions/{quote(session_id, safe='')}/keeper",
+            result="handout-delivered", fragment="keeper-handout-delivery",
+        )
+    except (ValueError, LookupError, PermissionError, ConflictError) as exc:
+        return await run_in_threadpool(
+            _render_app_keeper_from_service, service=service, session_id=session_id,
+            detail="附页尚未交付，请重新核对版本和收件人。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
 

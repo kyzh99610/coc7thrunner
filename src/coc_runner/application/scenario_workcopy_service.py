@@ -45,7 +45,7 @@ class ScenarioWorkCopyService:
                            "_approach_line", "_approach_wait_minutes", "_approach_personal_stance")
         content = ScenarioWorkCopy(fields={
             key: value for key, value in form.items() if key in allowed
-            and (value or not key.endswith(optional_fields) and not (
+            and (value or "_insert_" not in key and not key.endswith(optional_fields) and not (
                 key.startswith("timed_") and key.endswith(TIMED_BRANCH_FIELDS)
             ))
         })

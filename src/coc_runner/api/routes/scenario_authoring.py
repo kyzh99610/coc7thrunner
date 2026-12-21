@@ -32,7 +32,7 @@ from coc_runner.api.web_campaign_settings import (
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.api.web_companion_care import REST_LABELS, rest_rule_options
 from coc_runner.api.web_app_layout import render_web_app_shell
-from coc_runner.api.web_clue_handouts import render_clue_handout
+from coc_runner.api.web_clue_handouts import insert_fields, parse_insert, render_clue_handout, render_insert_preview
 from coc_runner.api.web_case_ties import render_case_tie_options
 from coc_runner.api.web_scenario_npc_profile import (
     PROFILE_LABELS, npc_profile_form_values, parse_npc_profile_fields,
@@ -48,12 +48,13 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
+    INSERT_FIELDS,
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH,
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
     MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
-from coc_runner.domain.scenario_handouts import authored_clue_handouts
+from coc_runner.domain.scenario_handouts import authored_clue_handouts, authored_inserts
 from coc_runner.domain.scenario_workcopy import (
     NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, TIMED_BRANCH_FIELDS, TIMED_SHARED_FIELDS, ScenarioWorkCopy,
 )
@@ -78,6 +79,10 @@ LABELS = {
     "primary_method": "主要方法（具体行动或信息来源）", "alternate_method": "备用方法（不同来源）",
     "additional_sources": "补充取证来源（可选）", "method": "取证方法",
     "player_handout": "随线索交付的玩家资料（可选）",
+    "insert_title": "附页标题", "insert_text": "附页原文",
+    "insert_requires_clue": "收件人还须完整掌握的另一条线索编号（可选）",
+    "insert_day": "换版 · 本案第几日", "insert_time": "换版 · 时刻（HH:MM）",
+    "insert_revised_text": "换版后交付的附页全文",
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
@@ -348,6 +353,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     raise ValueError(f"重大结果 {number} 的截止时间请填写一个固定事件编号。")
                 row["deadline_timed_event"] = int(deadline) if deadline else None
             if kind == "clue":
+                row["handout_insert"] = parse_insert(row, number)
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
                 row["core_clue_flag"] = row["core_clue_flag"] != "false"
@@ -431,8 +437,10 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
     for kind, attribute in ROW_ATTRIBUTES.items():
         values[f"{kind}_order"] = ",".join(str(row.key) for row in getattr(draft, attribute))
         for row in getattr(draft, attribute):
+            if kind == "clue":
+                values.update({f"clue_{row.key}_{k}": v for k, v in insert_fields(row.handout_insert).items()})
             for field in ROW_FIELDS[kind]:
-                if field in NPC_COMBAT_FIELDS:
+                if field in NPC_COMBAT_FIELDS or field in INSERT_FIELDS:
                     continue
                 if kind == "search" and field.startswith(("earliest_", "latest_")):
                     bound, part = field.split("_")
@@ -518,6 +526,7 @@ def _run_sheet_scene_entry(scenario: ScenarioScaffold, scene: ScenarioScene) -> 
 
 def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = None) -> str:
     handouts = authored_clue_handouts(scenario)
+    inserts = authored_inserts(scenario)
     draft = scenario.authoring_source
     suggestion = draft.suggested_campaign_era if draft is not None else None
     era_notice = (f'<p>剧本建议时代：{escape(CAMPAIGN_ERA_LABELS[suggestion])}。以开团时确认的时代为准。</p>'
@@ -576,6 +585,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
                          '到场后仍须 Keeper 单独介绍；不会自动交给其他分组。</p>' if resident_npcs else '')
                       + ''.join(f'<article class="list-card"><h4>{escape(clue.title)}</h4><p>{escape(clue.text)}</p>'
                                 + render_clue_handout(handouts.get(clue.clue_id), keeper_preview=True)
+                                + render_insert_preview(inserts.get(clue.clue_id))
                                 + f'<p>{"核心线索 · 多路径与失败推进" if clue.core_clue_flag else "普通线索 · 可选补充"}</p>'
                                 f'<p>可达路径：{escape(named_clue_sources.get(clue.clue_id, "；".join(clue.alternate_paths)))}</p>'
                                 f'<p>{"失败推进" if clue.core_clue_flag else "失败处理"}：{escape(clue.fail_forward_text or "由 Keeper 按实际行动裁定；不影响核心调查路径。")}</p></article>' for clue in clues)
@@ -693,7 +703,7 @@ def render_editor(
                 controls.append(render_npc_investigation_fields(values, number, npc_keys=safe_row_keys("npc"),
                     scene_keys=safe_row_keys("scene"), clue_keys=safe_row_keys("clue"), search_keys=numbers))
             for item in (() if kind in {"schedule", "timed", "search"} else fields):
-                if item in NPC_COMBAT_FIELDS:
+                if item in NPC_COMBAT_FIELDS or item in INSERT_FIELDS:
                     continue
                 name = f"{kind}_{number}_{item}"
                 if kind == "tie":
@@ -829,6 +839,15 @@ def render_editor(
                     controls.append(field(name, LABELS[item], large=True, limit=MAX_CLUE_HANDOUT_LENGTH)
                                     + '<p class="helper">可写信件、证物抄本或目前可告诉玩家的真相。'
                                     '只填适合完整获知这条线索的人阅读的内容，不写主持秘密。部分提示不会交付。</p>')
+                    prefix = f"clue_{number}_"
+                    opened = " open" if any(values.get(prefix + k) for k in INSERT_FIELDS) else ""
+                    controls.append(f'<details class="list-card"{opened}><summary>另加一张需单独交付的附页</summary>'
+                                    '<p>例如日记夹层。先发正文，之后由守秘人核实行动并逐人交付。'
+                                    '不要把附页秘密提前写入线索描述或正文。</p>'
+                                    + "".join(field(prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
+                                              for k, limit in INSERT_FIELDS.items())
+                                    + '<p class="helper">不换版则最后三项都留空。换版按交付时的游戏时间，'
+                                    '到点起只发新版；已经收到的人仍保留原件。</p></details>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'
