@@ -1,4 +1,5 @@
 from html import escape
+import re
 
 from fastapi.testclient import TestClient
 import pytest
@@ -23,11 +24,15 @@ def test_round_trip_insert_through_editor_saved_work_and_compiled_run_sheet(clie
     fields = EditorForm(imported.text).values
     fields["clue_1_insert_text"] = FIRST.replace("\n", "\r\n")
     fields["clue_1_insert_revised_text"] = LAST.replace("\n", "\r\n")
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    actions = re.findall(r'formaction="([^"]+)"', imported.text)
+    assert {"/app/scenarios/create", "/app/scenarios/export", "/app/scenarios/workcopies/save"} <= set(actions)
+    assert all(path.startswith("/app/scenarios/") for path in actions)
+    assert 'action="/app/scenarios/preview"' in imported.text
+    saved = client.post(next(path for path in actions if path.endswith("/workcopies/save")), data=fields)
     assert saved.status_code == 200
     edited = EditorForm(saved.text).values
     assert parse_draft(edited) == draft
-    exported = client.post("/app/scenarios/export", data=edited)
+    exported = client.post(next(path for path in actions if path.endswith("/export")), data=edited)
     assert exported.status_code == 200 and exported.json() == draft.model_dump(mode="json")
     assert not client.app.state.session_service.repository.list_sessions()
 

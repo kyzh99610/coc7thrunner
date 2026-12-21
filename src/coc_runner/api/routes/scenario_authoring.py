@@ -839,12 +839,12 @@ def render_editor(
                     controls.append(field(name, LABELS[item], large=True, limit=MAX_CLUE_HANDOUT_LENGTH)
                                     + '<p class="helper">可写信件、证物抄本或目前可告诉玩家的真相。'
                                     '只填适合完整获知这条线索的人阅读的内容，不写主持秘密。部分提示不会交付。</p>')
-                    prefix = f"clue_{number}_"
-                    opened = " open" if any(values.get(prefix + k) for k in INSERT_FIELDS) else ""
+                    clue_prefix = f"clue_{number}_"
+                    opened = " open" if any(values.get(clue_prefix + k) for k in INSERT_FIELDS) else ""
                     controls.append(f'<details class="list-card"{opened}><summary>另加一张需单独交付的附页</summary>'
                                     '<p>例如日记夹层。先发正文，之后由守秘人核实行动并逐人交付。'
                                     '不要把附页秘密提前写入线索描述或正文。</p>'
-                                    + "".join(field(prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
+                                    + "".join(field(clue_prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
                                               for k, limit in INSERT_FIELDS.items())
                                     + '<p class="helper">不换版则最后三项都留空。换版按交付时的游戏时间，'
                                     '到点起只发新版；已经收到的人仍保留原件。</p></details>')
