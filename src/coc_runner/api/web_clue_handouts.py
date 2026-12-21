@@ -1,18 +1,25 @@
 from html import escape
 from typing import Any
 
+from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_label
 from coc_runner.domain.scenario_authoring import HandoutInsert, HandoutReading
 from coc_runner.domain.scenario_authoring_limits import INSERT_FIELDS
 
 
 def _parse_reading(data: dict[str, Any], number: int) -> dict[str, Any] | None:
-    values = {field: data.pop(field) for field in ("language", "minimum", "interpreters", "study_scene", "study_minutes")}
+    values = {field: data.pop(field) for field in (
+        "language", "minimum", "interpreters", "study_scene", "study_minutes", "study_difficulty", "study_extra_minutes",
+    )}
     if not any(values.values()):
         return None
     if not values["language"] or not values["minimum"]:
         raise ValueError(f"线索 {number} 的解读条件请写齐语种和自行读懂所需的技能值。")
     reading: dict[str, Any] = {"language": values["language"]}
-    for key in ("minimum", "study_scene", "study_minutes"):
+    if difficulty := values["study_difficulty"]:
+        if difficulty not in {level.value for level in CheckDifficulty}:
+            raise ValueError(f"线索 {number} 的查阅难度无效。")
+        reading["study_difficulty"] = difficulty
+    for key in ("minimum", "study_scene", "study_minutes", "study_extra_minutes"):
         if value := values[key]:
             if not value.isdecimal() or len(value) > INSERT_FIELDS["insert_" + key]:
                 raise ValueError(f"线索 {number} 的解读门槛、地点编号和分钟数请填写正整数。")
@@ -59,7 +66,9 @@ def insert_fields(page: HandoutInsert | None) -> dict[str, str]:
     if reading := page.reading:
         fields.update(insert_language=reading.language, insert_minimum=str(reading.minimum),
                       insert_interpreters=",".join(map(str, reading.interpreters)),
-                      insert_study_scene=str(reading.study_scene or ""), insert_study_minutes=str(reading.study_minutes or ""))
+                      insert_study_scene=str(reading.study_scene or ""), insert_study_minutes=str(reading.study_minutes or ""),
+                      insert_study_difficulty=reading.study_difficulty.value if reading.study_difficulty else "",
+                      insert_study_extra_minutes=str(reading.study_extra_minutes or ""))
     return fields
 
 
@@ -69,6 +78,9 @@ def reading_instructions(reading: HandoutReading) -> str:
         routes.append("请在场且愿意帮忙的译者口译（NPC 编号 " + "、".join(map(str, reading.interpreters)) + "）")
     if reading.study_scene:
         routes.append(f"在场景 {reading.study_scene} 累计查阅 {reading.study_minutes} 分钟")
+        if reading.study_difficulty:
+            routes[-1] += (f"后由本人做{difficulty_label(reading.study_difficulty)}图书馆使用检定，"
+                           f"未达标可再花 {reading.study_extra_minutes} 分钟补查，不重复掷骰")
     return "<p>译文交付，任选其一：" + "；".join(routes) + "。仍需主持人确认。</p>"
 
 

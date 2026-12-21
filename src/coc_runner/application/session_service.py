@@ -128,6 +128,7 @@ from coc_runner.domain.notebook_communication import (
     require_colocated, source_entry,
 )
 
+from coc_runner.application.handout_delivery import require_study_site
 from coc_runner.application.check_prompt_workflow import (
     CHECK_PROMPT, CHECK_CANCEL, pending_check_prompts, relief_options, require_check_prompt, unresolved_combat_check_sources,
 )
@@ -4615,7 +4616,7 @@ class SessionService:
             return self._request_investigator_check(session_id, request)
 
     def _request_investigator_check(
-        self, session_id: str, request: KeeperCheckPromptRequest,
+        self, session_id: str, request: KeeperCheckPromptRequest, *, study_clue_id: str | None = None,
     ) -> AuthoritativeAction:
         language = self._resolve_language(request.language_preference)
         session = self._load_session(session_id, language=language)
@@ -4666,6 +4667,9 @@ class SessionService:
                 if language == LanguagePreference.ZH_CN else
                 f"Keeper requests {participant.display_name}: {request.difficulty.value} {label}, "
                 f"score {value}, threshold {threshold}. Parameters locked; investigator rolls once.")
+        if study_clue_id:
+            title = next(c.title for c in session.scenario.clues if c.clue_id == study_clue_id)
+            text = (f"查阅《{title}》 · " if language == LanguagePreference.ZH_CN else f"Study: {title} · ") + text
         if offer:
             partner_target = difficulty_target(offer.skill_value, request.difficulty)
             if language == LanguagePreference.ZH_CN:
@@ -4690,6 +4694,7 @@ class SessionService:
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.target_actor_id],
             text=text, structured_action={
                 "type": CHECK_PROMPT, "target_actor_id": request.target_actor_id,
+                **({"study_clue_id": study_clue_id} if study_clue_id else {}),
                 "source_player_action_id": source.action_id, "check_kind": request.check_kind,
                 "check_name": name, "check_label": label, "target_value": value,
                 "difficulty": request.difficulty.value, "required_target": threshold,
@@ -4785,6 +4790,8 @@ class SessionService:
         if session.status != SessionStatus.ACTIVE or request.expected_state_version is None:
             raise ValueError("check_prompt_active_version_required")
         payload = prompt.structured_action
+        if clue_id := payload.get("study_clue_id"):
+            require_study_site(session, request.actor_id, clue_id, prompt.action_id)
         if value != int(payload["target_value"]):
             raise ConflictError("check_prompt_score_changed")
         combat_metadata: dict[str, Any] = {}
@@ -4854,12 +4861,16 @@ class SessionService:
         self,
         session_id: str,
         request: InvestigatorSkillCheckRequest,
+        *, authenticated_investigator_id: str | None = None,
     ) -> InvestigatorSkillCheckResponse:
         with self._ordinary_check_lock:
-            return self._perform_investigator_skill_check(session_id, request)
+            return self._perform_investigator_skill_check(
+                session_id, request, authenticated_investigator_id=authenticated_investigator_id,
+            )
 
     def _perform_investigator_skill_check(
         self, session_id: str, request: InvestigatorSkillCheckRequest,
+        *, authenticated_investigator_id: str | None = None,
     ) -> InvestigatorSkillCheckResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -4924,6 +4935,11 @@ class SessionService:
                 check_prompt_action_id=request.check_prompt_action_id,
             )
 
+            if authenticated_investigator_id != request.actor_id and request.check_prompt_action_id and any(
+                p.action_id == request.check_prompt_action_id and p.structured_action.get("study_clue_id")
+                for p in pending_check_prompts(session)
+            ):
+                raise PermissionError("查阅检定只能由读者本人在调查员工作区执行。")
             normalized_skill_name = request.skill_name.strip()
             character_state = session.character_states.get(request.actor_id)
             skill_scores = self._current_skill_scores(participant, character_state)
@@ -7319,6 +7335,10 @@ class SessionService:
             )
             if receipt.actor_id != request.actor_id:
                 raise PermissionError("push_check_authorization_actor_mismatch")
+            if prompt_id := receipt.structured_action.get("check_prompt_action_id"):
+                prompt = next((a for a in session.authoritative_actions if a.action_id == prompt_id), None)
+                if prompt and (clue_id := prompt.structured_action.get("study_clue_id")):
+                    require_study_site(session, request.actor_id, clue_id, prompt_id)
             check_kind = DiceCheckKind(str(payload["check_kind"]))
             if check_kind not in {DiceCheckKind.SKILL, DiceCheckKind.ATTRIBUTE}:
                 raise ValueError("push_check_receipt_not_eligible")

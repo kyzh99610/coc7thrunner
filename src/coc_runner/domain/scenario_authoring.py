@@ -97,6 +97,8 @@ class HandoutReading(AuthoringFields):
     )
     study_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"], strict=True, exclude_if=lambda v: v is None)
     study_minutes: int | None = Field(default=None, ge=1, le=1440, strict=True, exclude_if=lambda v: v is None)
+    study_difficulty: CheckDifficulty | None = Field(default=None, exclude_if=lambda v: v is None)
+    study_extra_minutes: int | None = Field(default=None, ge=1, le=1440, strict=True, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_routes(self) -> Self:
@@ -106,6 +108,10 @@ class HandoutReading(AuthoringFields):
             raise ValueError("请勿重复指定译者。")
         if (self.study_scene is None) != (self.study_minutes is None):
             raise ValueError("请同时填写查阅地点和所需分钟数。")
+        if (self.study_difficulty is None) != (self.study_extra_minutes is None):
+            raise ValueError("请同时指定图书馆使用难度和未达标后补查所需的分钟数。")
+        if self.study_difficulty and not self.study_scene:
+            raise ValueError("查阅检定需要查阅地点和首次查阅时间。")
         if not self.interpreters and not self.study_scene:
             raise ValueError("请提供至少一种不靠个人语言技能的解读方法：译者或查阅地点。")
         return self

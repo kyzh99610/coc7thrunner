@@ -165,9 +165,10 @@ from coc_runner.api.web_clue_reference import (
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
 from coc_runner.api.web_handout_delivery import (
-    investigator_reading_hints, read_delivery_form, read_study_form, render_delivery_controls, render_reading_hints,
+    investigator_reading_hints, read_delivery_form, read_study_form, read_study_check_form,
+    render_delivery_controls, render_reading_hints,
 )
-from coc_runner.application.handout_delivery import deliver_page, study_page
+from coc_runner.application.handout_delivery import deliver_page, is_study_adjustment, request_study_check, study_page
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts, investigator_inserts
@@ -792,7 +793,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
     "handout-delivered": "附页已单独交付。收件人可在自己的调查回顾中阅读。",
-    "study-completed": "查阅时间已足。请核对当前版本，译文尚未交付。",
+    "study-completed": "本段查阅时间已足。请核对检定要求和当前版本，译文尚未交付。",
+    "study-requested": "已私下请求查阅检定，等待本人掷骰。尚未交付译文。",
     "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
     "keeper-clock-plan-discarded": "已放弃剩余计划，时钟保持原样。",
     "npc-investigation-start": "已登记 NPC 分头调查，尚未掷骰或回报。",
@@ -36267,21 +36269,32 @@ async def web_app_keeper_create_clue(
 async def web_app_keeper_deliver_handout(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
-    return await _submit_handout(session_id, clue_id, request, service, study=False)
+    return await _submit_handout(session_id, clue_id, request, service, operation="deliver")
 
 
 @router.post("/sessions/{session_id}/keeper/clues/{clue_id}/handout/study")
 async def web_app_keeper_study_handout(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
-    return await _submit_handout(session_id, clue_id, request, service, study=True)
+    return await _submit_handout(session_id, clue_id, request, service, operation="study")
+
+
+@router.post("/sessions/{session_id}/keeper/clues/{clue_id}/handout/check")
+async def web_app_keeper_request_study_check(
+    session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _submit_handout(session_id, clue_id, request, service, operation="check")
 
 
 async def _submit_handout(
-    session_id: str, clue_id: str, request: Request, service: SessionService, *, study: bool,
+    session_id: str, clue_id: str, request: Request, service: SessionService, *, operation: str,
 ) -> Response:
     try:
-        if study:
+        if operation == "check":
+            check = await read_study_check_form(request)
+            await run_in_threadpool(request_study_check, service, session_id, clue_id, check)
+            result = "study-requested"
+        elif operation == "study":
             interval = await read_study_form(request)
             finished = await run_in_threadpool(study_page, service, session_id, clue_id, interval)
             result = "study-completed" if finished else "study-progress"
@@ -38262,7 +38275,7 @@ async def web_app_investigator_requested_check(
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         payload = prompt.structured_action
-        if payload.get("companion_offer") or payload.get("relief_offer"):
+        if payload.get("companion_offer") or payload.get("relief_offer") or payload.get("study_clue_id"):
             _require_investigator_self_role(request, session_id, viewer_id)
         if not payload.get("companion_offer") and "companion_choice" in form:
             raise ValueError("companion_not_offered")
@@ -38275,7 +38288,8 @@ async def web_app_investigator_requested_check(
                       bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
         if payload["check_kind"] == "skill":
             response = service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
-                skill_name=payload["check_name"], companion_choice=form.get("companion_choice"), **params))
+                skill_name=payload["check_name"], companion_choice=form.get("companion_choice"), **params),
+                authenticated_investigator_id=session_role_from_request(request, request.app.state.session_role_access, session_id))
         else:
             response = service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
                 attribute_name=payload["check_name"], **params))
@@ -38582,6 +38596,8 @@ async def web_app_investigator_luck_spend(
         )
         if expected_state_version is None:
             raise ValueError("luck_spend_state_conflict")
+        if is_study_adjustment(session, str(form.get("rule_check_receipt_action_id") or "").strip()):
+            _require_investigator_self_role(request, session_id, viewer_id)
         response = service.spend_investigator_luck(
             session_id,
             InvestigatorLuckSpendRequest(
@@ -38627,6 +38643,8 @@ async def web_app_investigator_push_check_request(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
+        if is_study_adjustment(session, str(form.get("rule_check_receipt_action_id") or "").strip()):
+            _require_investigator_self_role(request, session_id, viewer_id)
         response = service.request_investigator_pushed_check(
             session_id,
             InvestigatorPushCheckRequest(
@@ -38728,6 +38746,8 @@ async def web_app_investigator_push_check_execute(
                 str(request.app.state.settings.db_url),
                 project_root=runtime_project_root(),
             )
+        if is_study_adjustment(session, authorization_action_id):
+            _require_investigator_self_role(request, session_id, viewer_id)
         response = service.perform_investigator_pushed_check(
             session_id,
             InvestigatorPushedCheckExecutionRequest(

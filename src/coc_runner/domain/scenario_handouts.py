@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from coc_runner.domain.document_reading import ReadingOptions, reading_options, reading_progress, validate_reading_receipt
+from coc_runner.domain.document_study import StudyProgress
 from coc_runner.domain.investigator_activity import active_action_block_reason
-from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
 from coc_runner.domain.models import (
     ActorType, AuditActionType, ClueProgressState, EventType, HandoutDelivery, ParticipantKind, ScenarioScaffold,
     SessionState, VisibilityScope,
@@ -33,7 +34,7 @@ def authored_inserts(scenario: ScenarioScaffold) -> dict[str, HandoutInsert]:
             for clue in draft.clues if clue.handout_insert}
 
 
-def _history(session: SessionState) -> tuple[dict[tuple[str, str], HandoutDelivery], dict[tuple[str, str], int]]:
+def _history(session: SessionState) -> tuple[dict[tuple[str, str], HandoutDelivery], dict[tuple[str, str], StudyProgress]]:
     """Rebuild from live receipts, not the whole audit history retained across rollbacks."""
     events = [e for e in session.timeline if e.handout_delivery or e.structured_payload.get("control_type") == DELIVERY]
     records = [a for a in session.audit_log if a.details.get("control_type") == DELIVERY]
@@ -108,13 +109,15 @@ class PageOffer:
     reading_options: dict[str, ReadingOptions]
 
 
-def page_offers(session: SessionState) -> dict[str, PageOffer]:
+def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str, PageOffer]:
     pages = authored_inserts(session.scenario)
     if not pages:
         return {}
     titles = {c.clue_id: c.title for c in session.scenario.clues}
-    local = present_investigators_at_scene(session, session.current_scene.scene_id)
-    knowledge = {p.actor_id: _known(session, p.actor_id) for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    scene = investigator_scene(session, reader) if reader else session.current_scene
+    local = present_investigators_at_scene(session, scene.scene_id)
+    knowledge = {p.actor_id: _known(session, p.actor_id) for p in session.participants
+                 if p.kind == ParticipantKind.HUMAN and (reader is None or p.actor_id == reader)}
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     deliveries, progress = _history(session)
     offers = {}
@@ -136,6 +139,11 @@ def page_offers(session: SessionState) -> dict[str, PageOffer]:
                     label = {"self": f"自读，技能值 {proof.score}", "study": "完成查阅",
                              "interpreter": f"译者编号 {proof.interpreter}", "ruling": f"另行裁定：{proof.reason}"}
                     blockers[actor] += f"（{label[proof.method]}）"
+                    if proof.check_receipt_id:
+                        study = progress[key, actor]
+                        result = "达标" if study.check.passed else "未达标，已补查"
+                        blockers[actor] += (f" · 骰点 {study.check.total} / 阈值 {study.check.threshold}"
+                                            f" · {result} · 共 {study.spent} 分钟")
             elif key not in known:
                 blockers[actor] = "尚未完整取得正文"
             elif extra and extra not in known:
@@ -149,7 +157,10 @@ def page_offers(session: SessionState) -> dict[str, PageOffer]:
             else:
                 recipients.append(actor)
                 if page.reading:
-                    options[actor] = reading_options(session, actor, page.reading, progress.get((key, actor), 0))
+                    options[actor] = reading_options(
+                        session, actor, page.reading, progress.get((key, actor), StudyProgress()),
+                        include_interpreters=reader is None,
+                    )
         offers[key] = PageOffer(titles[key], page, titles.get(extra) if extra else None, revised,
                                 tuple(recipients), blockers, options)
     return offers

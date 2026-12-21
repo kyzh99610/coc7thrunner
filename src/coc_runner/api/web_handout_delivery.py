@@ -7,8 +7,12 @@ from urllib.parse import parse_qsl, quote
 from fastapi import Request
 
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
-from coc_runner.application.handout_delivery import KeeperHandoutRequest, KeeperStudyRequest
+from coc_runner.application.handout_delivery import (
+    KeeperHandoutRequest, KeeperStudyCheckRequest, KeeperStudyRequest, study_declarations,
+)
+from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target
 from coc_runner.domain.document_reading import ReadingOptions
+from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import SessionState, SessionStatus
 from coc_runner.domain.scenario_authoring import HandoutReading
 from coc_runner.domain.scenario_handouts import PageOffer, page_offers
@@ -41,6 +45,17 @@ async def read_study_form(request: Request) -> KeeperStudyRequest:
                               expected_state_version=keeper_prompt_version(form), minutes=int(form["minutes"]))
 
 
+async def read_study_check_form(request: Request) -> KeeperStudyCheckRequest:
+    form = await _read_fields(request)
+    modifier = form.pop("dice_modifier", "0")
+    if (set(form) != {"expected_state_version", "reader", "operator_id", "source_id", "check_confirmed"}
+            or form["check_confirmed"] != "true" or modifier not in {"-2", "-1", "0", "1", "2"}):
+        raise ValueError("请核对查阅人和对应的私密行动，确认请求检定。")
+    return KeeperStudyCheckRequest(operator_id=form["operator_id"], expected_state_version=keeper_prompt_version(form),
+                                   reader=form["reader"], source_id=form["source_id"], check_confirmed=True,
+                                   dice_modifier=int(modifier))
+
+
 async def read_delivery_form(request: Request) -> KeeperHandoutRequest:
     form = await _read_fields(request)
     if form.pop("confirmed", "") != "true":
@@ -58,14 +73,53 @@ async def read_delivery_form(request: Request) -> KeeperHandoutRequest:
     })
 
 
-def _study_controls(rule: HandoutReading, options: ReadingOptions, url: str, identity: str, actor: str) -> str:
+def _study_check_controls(
+    session: SessionState, rule: HandoutReading, options: ReadingOptions, url: str, identity: str, actor: str,
+) -> str:
+    if not options.library_skill:
+        return "<p>角色卡缺少可用的图书馆使用技能，请改用其他解读方法。</p>"
+    sources = study_declarations(session, actor)
+    if not sources:
+        return ("<p>请在开场后，让查阅人描述做法并勾选「仅我与 Keeper 可见」。"
+                "若已指定其他检定或正在审稿，请先处理。</p>")
+    items = "".join(f'<option value="{escape(key)}">{escape(value)}</option>' for key, value in sources.items())
+    return f"""<form class="form-stack" method="post" action="{url}/check">{identity}
+      <input type="hidden" name="reader" value="{escape(actor)}">
+      <p>图书馆使用 {options.library_skill} · 通过阈值 {difficulty_target(options.library_skill, rule.study_difficulty)}</p>
+      <label>本人的查阅行动<select name="source_id" required><option value="">请选择私密行动</option>{items}</select></label>
+      <label>准备与环境<select name="dice_modifier"><option value="0">无调整</option>
+        <option value="1">1 颗奖励骰</option><option value="2">2 颗奖励骰</option>
+        <option value="-1">1 颗惩罚骰</option><option value="-2">2 颗惩罚骰</option></select></label>
+      <label class="checkbox-line"><input type="checkbox" name="check_confirmed" value="true" required>
+        <span>已核对查阅行动、难度和失败代价，由本人掷骰</span></label>
+      <button class="button-button secondary" type="submit">请求查阅检定</button></form>"""
+
+
+def _study_controls(
+    session: SessionState, rule: HandoutReading, options: ReadingOptions, url: str, identity: str, actor: str,
+) -> str:
     if not rule.study_minutes:
         return ""
-    progress = f'<p>查阅：{options.spent} / {rule.study_minutes} 分钟。</p>'
-    if not options.remaining:
+    study = options.study
+    progress = f'<p>查阅：{options.spent} / {study.required_minutes(rule)} 分钟。</p>'
+    if rule.study_difficulty:
+        progress += (f'<p>{difficulty_label(rule.study_difficulty)}图书馆使用。'
+                     f'未达标可再花 {rule.study_extra_minutes} 分钟补查，或改用其他途径。</p>')
+        if check := study.check:
+            if not check.receipt_id:
+                return progress + "<p>已请求，等本人掷骰。若要改用其他方法，请先取消检定。</p>"
+            progress += f'<p>有效骰点 {check.total} · 阈值 {check.threshold} · {"已达标" if check.passed else "未达标"}</p>'
+            if not check.finalized:
+                return (progress + '<p>先与玩家核对是否调整，再处理对应行动。尚未交付。</p>'
+                        '<a class="button-link secondary" href="#keeper-manual-narration">前往人工裁定</a>')
+            if not check.passed:
+                progress += f'<p>补查还需 {options.remaining} 分钟，无需重掷。</p>'
+    if study.completed(rule):
         return progress + '<p>可以核对译文，尚未交付。</p>'
     if options.study_block:
         return progress + f'<p>{escape(options.study_block)}。</p>'
+    if not options.remaining:
+        return progress + _study_check_controls(session, rule, options, url, identity, actor)
     return progress + f"""<form class="form-stack" method="post" action="{url}/study">{identity}
       <input type="hidden" name="reader" value="{escape(actor)}">
       <label>本次查阅（分钟）<input type="number" min="1" max="{options.remaining}" name="minutes"
@@ -89,16 +143,19 @@ def _reading_controls(
         notes.append(f"<p>也可在《{escape(place)}》对照资料，共需 {rule.study_minutes} 分钟。</p>")
     for actor, options in offer.reading_options.items():
         score = str(options.score) if options.score is not None else "未标明此语种"
+        notes.append(f'<article class="list-card"><h3>{names[actor]} · {escape(rule.language)}：{score}</h3>')
+        notes.append(_study_controls(session, rule, options, url, identity, actor))
+        if options.study.check and not options.study.check.finalized:
+            notes.append("</article>")
+            continue
         choices = ['<option value="">请选择实际解读方式</option>']
         if options.score is not None and options.score >= rule.minimum:
             choices.append('<option value="self">自行读懂</option>')
         for index, name in options.interpreters.items():
             choices.append(f'<option value="npc:{index}">{escape(name)}当面口译</option>')
-        if rule.study_minutes and not options.remaining:
+        if options.study.completed(rule):
             choices.append('<option value="study">已完成查阅</option>')
-        notes.append(f"""<article class="list-card"><h3>{names[actor]} · {escape(rule.language)}：{score}</h3>
-          {_study_controls(rule, options, url, identity, actor)}
-          <form class="form-stack" method="post" action="{url}">{identity}
+        notes.append(f"""<form class="form-stack" method="post" action="{url}">{identity}
             <input type="hidden" name="reader__{escape(actor)}" value="true">
             <input type="hidden" name="edition" value="{'revised' if offer.revised else 'original'}">
             <label>解读依据<select name="method" required>{''.join(choices)}
@@ -115,7 +172,7 @@ def investigator_reading_hints(session: SessionState, actor: str) -> list[str]:
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         return []
     hints = []
-    for offer in page_offers(session).values():
+    for offer in page_offers(session, reader=actor).values():
         options = offer.reading_options.get(actor)
         rule = offer.page.reading
         if not options or not rule:
@@ -127,10 +184,21 @@ def investigator_reading_hints(session: SessionState, actor: str) -> list[str]:
         if rule.interpreters:
             ways.append("可打听谁愿意当面翻译")
         if rule.study_minutes:
-            if not options.remaining:
+            if options.study.completed(rule):
                 ways.append("查阅已完成，等守秘人核对译文")
-            elif session.current_scene.scene_id == f"{session.scenario.scenario_id}.scene.{rule.study_scene}":
-                ways.append(f"此处可以对照资料，还需 {options.remaining} 分钟")
+            elif check := options.study.check:
+                if not check.receipt_id:
+                    ways.append("请在本人的指定检定中掷骰")
+                elif not check.finalized:
+                    ways.append("已掷骰，先与守秘人核对结果并处理行动")
+                else:
+                    ways.append(f"未达标，可回到查阅处再花 {options.remaining} 分钟补查，无需重掷")
+            elif investigator_scene(session, actor).scene_id == f"{session.scenario.scenario_id}.scene.{rule.study_scene}":
+                if options.remaining:
+                    ways.append(f"此处可以对照资料，还需 {options.remaining} 分钟")
+                if rule.study_difficulty:
+                    ways.append(f"查阅后须做{difficulty_label(rule.study_difficulty)}图书馆使用检定，"
+                                f"未达标可补查 {rule.study_extra_minutes} 分钟。请描述查阅做法，勾选「仅我与 Keeper 可见」")
             elif options.spent:
                 ways.append(f"已查阅 {options.spent} 分钟，之后还可继续")
         if not ways:

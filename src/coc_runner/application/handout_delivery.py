@@ -6,10 +6,13 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
 
+from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.npc_investigation import pause_departed_npc_searches
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.document_reading import STUDY, STUDY_RECEIPT, StudyRecord
+from coc_runner.domain.document_study import STUDY_SKILL, private_declaration
 from coc_runner.domain.models import (
-    ActorType, AuditActionType, EventType, HandoutDelivery, KeeperLiveControlRequest, SessionEvent,
+    ActorType, AuditActionType, EventType, HandoutDelivery, KeeperCheckPromptRequest, KeeperLiveControlRequest, SessionEvent,
     LanguagePreference, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.npc_chronology import dialogue_time
@@ -37,8 +40,18 @@ class KeeperStudyRequest(KeeperLiveControlRequest):
     study_confirmed: Literal[True]
 
 
+class KeeperStudyCheckRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+    expected_state_version: int = Field(ge=1, strict=True)
+    reader: str = Field(min_length=1, max_length=80)
+    source_id: str = Field(min_length=1, max_length=120)
+    check_confirmed: Literal[True]
+    dice_modifier: int = Field(default=0, ge=-2, le=2)
+
+
 def _context(
-    service: SessionService, session_id: str, clue_id: str, request: KeeperHandoutRequest | KeeperStudyRequest,
+    service: SessionService, session_id: str, clue_id: str,
+    request: KeeperHandoutRequest | KeeperStudyRequest | KeeperStudyCheckRequest,
 ) -> tuple[SessionState, LanguagePreference, int, PageOffer]:
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
@@ -51,6 +64,54 @@ def _context(
     if not offer or offer.revised is None:
         raise ValueError("请核对附页和游戏时钟，刷新后再确认当前版本。")
     return session, language, expected, offer
+
+
+def study_declarations(session: SessionState, actor: str) -> dict[str, str]:
+    if session.status != SessionStatus.ACTIVE or any(
+        p.structured_action["target_actor_id"] == actor for p in pending_check_prompts(session)
+    ):
+        return {}
+    batch = inspect_player_turn(session)
+    taken = set(batch.pending_draft_source_ids) | set(batch.rule_check_source_ids)
+    return {a.action_id: a.text for a in batch.source_actions
+            if a.action_id not in taken and private_declaration(a, actor)}
+
+
+def request_study_check(
+    service: SessionService, session_id: str, clue_id: str, request: KeeperStudyCheckRequest,
+) -> None:
+    with service._ordinary_check_lock:
+        session, language, expected, offer = _context(service, session_id, clue_id, request)
+        rule = offer.page.reading
+        options = offer.reading_options.get(request.reader)
+        if (not rule or not rule.study_difficulty or not options or options.study.check
+                or options.remaining or options.study_block or options.library_skill < 1
+                or request.source_id not in study_declarations(session, request.reader)):
+            raise ValueError("请核对本人私密行动、查阅地点和用时；同一原件不能反复请求检定。")
+        service._validate_keeper_world_time_mutation(session, language=language)
+        service._request_investigator_check(session_id, KeeperCheckPromptRequest(
+            operator_id=request.operator_id, expected_state_version=expected, target_actor_id=request.reader,
+            source_player_action_id=request.source_id, check_kind="skill", check_name=STUDY_SKILL,
+            difficulty=rule.study_difficulty, language_preference=language,
+            bonus_dice=max(0, request.dice_modifier), penalty_dice=max(0, -request.dice_modifier),
+        ), study_clue_id=clue_id)
+
+
+def is_study_adjustment(session: SessionState, action_id: str) -> bool:
+    """An adjustment targets the original roll, or an authorization tied to that roll."""
+    actions = {action.action_id: action.structured_action for action in session.authoritative_actions}
+    target = actions.get(action_id, {})
+    if isinstance(original := target.get("rule_check_receipt_action_id"), str):
+        target = actions.get(original, {})
+    prompt_id = target.get("check_prompt_action_id")
+    return isinstance(prompt_id, str) and bool(actions.get(prompt_id, {}).get("study_clue_id"))
+
+
+def require_study_site(session: SessionState, actor: str, clue_id: str, prompt_id: str) -> None:
+    offer = page_offers(session, reader=actor).get(clue_id)
+    options = offer.reading_options.get(actor) if offer else None
+    if not options or options.study_block or not options.study.check or options.study.check.prompt_id != prompt_id:
+        raise ValueError("请先回到查阅地点并核对原件，或请守秘人取消请求。")
 
 
 def study_page(

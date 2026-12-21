@@ -88,6 +88,8 @@ LABELS = {
     "insert_interpreters": "可协助翻译的 NPC 编号（最多 8 人，以逗号分隔）",
     "insert_study_scene": "可查字典或对照资料的场景编号",
     "insert_study_minutes": "需要累计查阅几分钟（1–1440）",
+    "insert_study_difficulty": "查阅后的图书馆使用检定",
+    "insert_study_extra_minutes": "未达标后可补查几分钟（1–1440，补足即可，不重掷）",
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
@@ -679,6 +681,11 @@ def render_editor(
     suggested_label = CAMPAIGN_ERA_LABELS[suggested_era] if suggested_era is not None else None
     def field(name: str, label: str, *, large: bool = False, limit: int = 1200) -> str:
         value = escape(values.get(name, ""), quote=True)
+        if name.endswith("_insert_study_difficulty"):
+            choices = (("", "无需检定"), ("regular", "常规"), ("hard", "困难"), ("extreme", "极难"))
+            options = "".join(f'<option value="{key}"{" selected" if key == value else ""}>{text}</option>'
+                              for key, text in choices)
+            return f'<label>{label}<select name="{name}">{options}</select></label>'
         control = (f'<textarea name="{name}" rows="3" maxlength="{limit}">{value}</textarea>' if large
                    else f'<input name="{name}" value="{value}" maxlength="{limit}" />')
         return f'<label>{label}{control}</label>'
@@ -853,7 +860,8 @@ def render_editor(
                                     '填写语种和自读门槛后，另给译者或查阅地点与耗时。语种可见，译者和地点不会自动公开。</p>'
                                     + "".join(field(clue_prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
                                               for k, limit in INSERT_FIELDS.items())
-                                    + '<p class="helper">不换版则换版日期、时刻与新版内容都留空。换版按交付时的游戏时间，'
+                                    + '<p class="helper">如需本人掷骰，请同时选择难度并填写补查时间。未达标也可换途径。</p>'
+                                    '<p class="helper">不换版则换版日期、时刻与新版内容都留空。换版按交付时的游戏时间，'
                                     '到点起只发新版；已经收到的人仍保留原件。</p></details>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)

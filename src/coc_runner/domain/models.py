@@ -4043,12 +4043,15 @@ class ReadingEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     method: Literal["self", "interpreter", "study", "ruling"]
+    check_receipt_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     score: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
     interpreter: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda v: v is None)
     reason: str | None = Field(default=None, min_length=1, max_length=300, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def matching_evidence(self) -> Self:
+        if self.check_receipt_id and self.method != "study":
+            raise ValueError("只有查阅解读可以引用检定结果。")
         if (self.score is not None) != (self.method == "self") or (
             (self.interpreter is not None) != (self.method == "interpreter")
         ) or (self.reason is not None) != (self.method == "ruling"):
