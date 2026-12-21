@@ -7990,11 +7990,15 @@ a {
   color: var(--muted);
 }
 .nav-link:hover,
-.context-link:hover,
-.button-link:hover,
-.button-button:hover {
+.context-link:hover {
   border-color: var(--line);
   background: rgba(255, 255, 255, 0.7);
+  transform: translateY(-1px);
+}
+.button-link:hover,
+.button-button:enabled:hover {
+  border-color: var(--line);
+  box-shadow: 0 3px 8px rgba(61, 37, 24, 0.18);
   transform: translateY(-1px);
 }
 .nav-link.active {
@@ -8969,6 +8973,33 @@ legend {
 }
 .checkbox-line input {
   width: auto;
+}
+.assignment-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.assignment-list > li {
+  border-left: 3px solid var(--line);
+  padding: 0 0 0 12px;
+  line-height: 1.55;
+}
+.assignment-list > li + li {
+  margin-top: 18px;
+}
+.assignment-list > li > a {
+  color: var(--accent);
+  font-weight: 700;
+}
+.assignment-list .checkbox-line {
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--accent-2);
+  font-weight: 700;
+}
+.assignment-list > li:has(input:checked) {
+  border-color: var(--accent-2);
+  background: rgba(36, 90, 87, 0.06);
 }
 label:is(.checkbox-row, .checkline) {
   display: flex;

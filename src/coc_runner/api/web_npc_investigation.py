@@ -197,16 +197,16 @@ def _agenda(
         plan = plans[plan_id]
         name = npcs[plan.npc_id]
         title = plan.title if plan.title.startswith(name) else f"{name} · {plan.title}"
-        status = row["blocker"] or "可核对出发"
+        status = f'<strong>{escape(row["blocker"])}</strong>' if row["blocker"] else ""
         select = ("" if row["blocker"] else
                   f'<label class="checkbox-line"><input type="checkbox" name="assign__{escape(plan_id)}" value="true" />'
                   f'让{escape(name)}出发</label>')
         items.append(f'<li><a href="#npc-plan-{escape(plan_id)}">{escape(title)}</a>'
                      f'<div>{escape(scenes[plan.scene_id]["title"])} · {format_elapsed_minutes(plan.duration_minutes)}'
-                     f' · {escape(row["reason"])}</div><strong>{escape(status)}</strong>'
+                     f' · {escape(row["reason"])}</div>{status}'
                      f'<details><summary>核对安排与检定</summary><p>{escape(plan.assignment)}</p>'
                      f'<p>{_check_parameters(plan)}</p></details>{select}</li>')
-    choices = '<ul>' + "".join(items) + '</ul>'
+    choices = '<ul class="assignment-list">' + "".join(items) + '</ul>'
     if any(not row["blocker"] for row in rows.values()):
         choices = (f'<form class="form-stack" method="post" action="{prefix}/dispatch" data-npc-dispatch>'
                    + hidden + choices + _confirm("我已核对所选同伴的意愿、地点与任务，从现在起各自计时")
