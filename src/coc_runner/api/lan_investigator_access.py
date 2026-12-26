@@ -28,6 +28,7 @@ _FORM_NAMES = frozenset({
 })
 _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
     rf"notebook/{_SEGMENT}", rf"notebook-shares/{_SEGMENT}(?:/withdraw)?",
+    r"reading-pairs/event-[0-9a-f]{32}",
     rf"npc-conversations/{_SEGMENT}/share", rf"san-aftermath/{_SEGMENT}/int-check",
     rf"push-check-authorizations/{_SEGMENT}/execute",
 ))

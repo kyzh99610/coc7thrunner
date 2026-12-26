@@ -314,6 +314,7 @@ class AuditActionType(StrEnum):
     INVESTIGATOR_NOTE_SAVED = "investigator_note_saved"
     INVESTIGATOR_RETURN_REQUESTED = "investigator_return_requested"
     NOTEBOOK_COMMUNICATION = "notebook_communication"
+    DOCUMENT_PAIRING = "document_pairing"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
@@ -4042,7 +4043,8 @@ class SceneState(BaseModel):
 class ReadingEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    method: Literal["self", "interpreter", "study", "ruling"]
+    method: Literal["self", "interpreter", "study", "ruling", "paired"]
+    invitation_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     check_receipt_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     score: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
     interpreter: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda v: v is None)
@@ -4050,6 +4052,8 @@ class ReadingEvidence(BaseModel):
 
     @model_validator(mode="after")
     def matching_evidence(self) -> Self:
+        if (self.invitation_id is not None) != (self.method == "paired"):
+            raise ValueError("共同解读必须关联本次邀请。")
         if self.check_receipt_id and self.method != "study":
             raise ValueError("只有查阅解读可以引用检定结果。")
         if (self.score is not None) != (self.method == "self") or (

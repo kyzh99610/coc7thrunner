@@ -73,7 +73,8 @@ def insert_fields(page: HandoutInsert | None) -> dict[str, str]:
 
 
 def reading_instructions(reading: HandoutReading) -> str:
-    routes = [f"{escape(reading.language)}技能达到 {reading.minimum}"]
+    routes = [f"{escape(reading.language)}技能达到 {reading.minimum}",
+              "与同场持有原件的队友共读（对方语言达标或已收到同版译文，双方须同意）"]
     if reading.interpreters:
         routes.append("请在场且愿意帮忙的译者口译（NPC 编号 " + "、".join(map(str, reading.interpreters)) + "）")
     if reading.study_scene:
@@ -97,12 +98,15 @@ def render_insert_preview(page: HandoutInsert | None) -> str:
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page.text)}</p>{revision}</details>')
 
 
-def render_received_inserts(inserts: dict[str, str], clues: list[dict[str, Any]]) -> str:
+def render_received_inserts(
+    inserts: dict[str, str], clues: list[dict[str, Any]], pair_notes: dict[str, list[str]] | None = None,
+) -> str:
     cards = []
     for clue in clues:
         if not (page := inserts.get(clue["clue_id"])):
             continue
-        cards.append(f'<article class="list-card"><h3>{escape(clue["title"])}</h3>'
+        notes = "".join(f"<p>{escape(note)}</p>" for note in (pair_notes or {}).get(clue["clue_id"], []))
+        cards.append(f'<article class="list-card"><h3>{escape(clue["title"])}</h3>{notes}'
                      f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page)}</p></article>')
     if not cards:
         return ""

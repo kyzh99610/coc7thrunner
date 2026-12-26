@@ -92,6 +92,13 @@ def validate_reading_receipt(
     proof = receipt.reading
     if reading is None and proof is None:
         return
+    if reading and proof and proof.method == "paired":
+        # The invitation history verifies the exact edition, approvals and recipients.
+        for actor in receipt.readers:
+            check = progress.get((receipt.clue_id, actor), StudyProgress()).check
+            if check and not check.finalized:
+                raise ValueError("须先裁定双方已有的查阅检定。")
+        return
     study = progress.get((receipt.clue_id, receipt.readers[0]), StudyProgress())
     if (not reading or not proof or len(receipt.readers) != 1
             or proof.method == "self" and (proof.score or 0) < reading.minimum

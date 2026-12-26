@@ -166,12 +166,17 @@ from coc_runner.api.web_clue_reference import (
 from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
 from coc_runner.api.web_handout_delivery import (
     investigator_reading_hints, read_delivery_form, read_study_form, read_study_check_form,
-    render_delivery_controls, render_reading_hints,
+    personal_pair_notes, read_pair_form, read_reply_form, render_delivery_controls, render_reading_hints,
+    render_pairing_notice, render_reading_invitations,
 )
-from coc_runner.application.handout_delivery import deliver_page, is_study_adjustment, request_study_check, study_page
+from coc_runner.application.handout_delivery import (
+    arrange_reading, deliver_page, is_study_adjustment, reply_to_reading, request_study_check, study_page,
+)
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
-from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_clue_handouts, investigator_inserts
+from coc_runner.domain.scenario_handouts import (
+    authored_clue_handouts, investigator_clue_handouts, investigator_inserts, page_offers,
+)
 from coc_runner.api.web_archived_clue_reference import (
     ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, archived_handout_text,
     render_archived_clue_reference, render_archived_clue_selector,
@@ -793,6 +798,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
     "handout-delivered": "附页已单独交付。收件人可在自己的调查回顾中阅读。",
+    "pairing-invited": "已向两人发出共读邀请。请双方在自己的调查员工作区答复。",
+    "pairing-cancelled": "共读已取消。没有发放译文。",
+    "pairing-replied": "共读答复已登记。未自动交付译文。",
     "study-completed": "本段查阅时间已足。请核对检定要求和当前版本，译文尚未交付。",
     "study-requested": "已私下请求查阅检定，等待本人掷骰。尚未交付译文。",
     "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
@@ -22386,7 +22394,7 @@ def _render_keeper_workspace_page(
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
             _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
             str(snapshot.get("handout_delivery_html") or ""),
-        )), expanded=tool_defaults["investigation"]),
+        )), expanded=tool_defaults["investigation"] or bool(snapshot.get("pairing_notice_html"))),
         render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
             render_keeper_check_requests(session_id, snapshot),
             _render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow),
@@ -22458,6 +22466,7 @@ def _render_keeper_workspace_page(
         + render_timed_plot_notice(due_timed_plot_count)
         + (f'<aside class="surface" role="status">{companion_pending} 位同伴大失败，'
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
+        + str(snapshot.get("pairing_notice_html") or "")
         + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
         + (
             '<div class="local-safety-banner">'
@@ -26914,6 +26923,7 @@ def _render_investigator_workspace_page(
         + _render_investigator_operation_result(action_result)
         + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-inserts">'
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
+        + view.get("reading_invitations_html", "")
         + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
@@ -28469,7 +28479,11 @@ def _render_app_keeper_from_service(
         t.task_id: resume_blocker(session, t) for t in session.npc_investigations if t.status == "suspended"
     }
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
-    snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=service.has_role_isolation(session_id))
+    offers = page_offers(session)
+    isolated = service.has_role_isolation(session_id)
+    snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
+    if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+        snapshot["pairing_notice_html"] = render_pairing_notice(offers)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
@@ -29327,12 +29341,16 @@ def _load_investigator_web_view(
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
-        if hints := investigator_reading_hints(session, viewer_id):
+        offers = page_offers(session, reader=viewer_id)
+        if invitations := render_reading_invitations(session, viewer_id, offers):
+            view["reading_invitations_html"] = invitations
+        if hints := investigator_reading_hints(session, viewer_id, offers):
             view["reading_hints"] = hints
         if inserts := investigator_inserts(session, actor_id=viewer_id):
             view["insert_count"] = len(inserts)
             if include_clue_handouts:
                 view["received_inserts"] = inserts
+                view["reading_pair_notes"] = personal_pair_notes(session, viewer_id, offers)
         view["own_personal_endings"] = [
             receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
             if actor == viewer_id
@@ -33084,7 +33102,7 @@ def web_app_investigator_recap(
         + _render_own_personal_endings(view.get("own_personal_endings") or [])
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
-        + (render_received_inserts(view["received_inserts"], clues)
+        + (render_received_inserts(view["received_inserts"], clues, view.get("reading_pair_notes"))
            if not clue_q and not q and view.get("received_inserts") else "")
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
                                     history_query=q, history_page=page, handouts=view.get("own_clue_handouts"))
@@ -36286,11 +36304,45 @@ async def web_app_keeper_request_study_check(
     return await _submit_handout(session_id, clue_id, request, service, operation="check")
 
 
+@router.post("/sessions/{session_id}/keeper/clues/{clue_id}/handout/pair")
+async def web_app_keeper_pair_readers(
+    session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _submit_handout(session_id, clue_id, request, service, operation="pair")
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/reading-pairs/{invitation_id}")
+async def web_app_investigator_pair_reply(
+    session_id: str, viewer_id: str, invitation_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("请用本人身份答复共读邀请。", status_code=403)
+    try:
+        choice, version = await read_reply_form(request)
+        await run_in_threadpool(
+            reply_to_reading, service, session_id, invitation_id, actor=viewer_id, choice=choice, version=version,
+        )
+        return _demo_loop_redirect(investigator_href(session_id, viewer_id), result="pairing-replied",
+                                   fragment="investigator-live-reading")
+    except (ValueError, LookupError, PermissionError, ConflictError) as exc:
+        return await run_in_threadpool(
+            _render_app_investigator_from_service, service=service, session_id=session_id, viewer_id=viewer_id,
+            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+        )
+
+
 async def _submit_handout(
     session_id: str, clue_id: str, request: Request, service: SessionService, *, operation: str,
 ) -> Response:
     try:
-        if operation == "check":
+        if operation == "pair":
+            decision = await read_pair_form(request)
+            await run_in_threadpool(arrange_reading, service, session_id, clue_id, decision)
+            result = {"invite": "pairing-invited", "cancel": "pairing-cancelled",
+                      "deliver": "handout-delivered"}[getattr(decision, "choice", "invite")]
+        elif operation == "check":
             check = await read_study_check_form(request)
             await run_in_threadpool(request_study_check, service, session_id, clue_id, check)
             result = "study-requested"

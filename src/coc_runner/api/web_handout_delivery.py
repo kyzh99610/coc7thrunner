@@ -8,9 +8,11 @@ from fastapi import Request
 
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
 from coc_runner.application.handout_delivery import (
-    KeeperHandoutRequest, KeeperStudyCheckRequest, KeeperStudyRequest, study_declarations,
+    KeeperHandoutRequest, KeeperInviteRequest, KeeperPairDecision, KeeperStudyCheckRequest, KeeperStudyRequest,
+    study_declarations,
 )
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target
+from coc_runner.domain.document_pairing import ReadingPair
 from coc_runner.domain.document_reading import ReadingOptions
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import SessionState, SessionStatus
@@ -20,7 +22,7 @@ from coc_runner.domain.scenario_handouts import PageOffer, page_offers
 
 async def _read_fields(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用主持台的附页交付表单。")
+        raise ValueError("请使用原有的资料表单。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
@@ -34,6 +36,25 @@ async def _read_fields(request: Request) -> dict[str, str]:
     if len(form) != len(pairs):
         raise ValueError("表单含重复信息，未保存。")
     return form
+
+
+async def read_pair_form(request: Request) -> KeeperInviteRequest | KeeperPairDecision:
+    form = await _read_fields(request)
+    keys = {"invitation_id", "choice"} if "choice" in form else {"reader", "translator", "edition"}
+    if form.pop("confirmed", "") != "true" or set(form) != keys | {"operator_id", "expected_state_version"}:
+        raise ValueError("请确认共读对象与本次操作。")
+    fields = {**form, "expected_state_version": keeper_prompt_version(form), "confirmed": True}
+    if "choice" in form:
+        return KeeperPairDecision.model_validate(fields)
+    return KeeperInviteRequest.model_validate(fields)
+
+
+async def read_reply_form(request: Request) -> tuple[str, int]:
+    form = await _read_fields(request)
+    if (set(form) != {"expected_state_version", "choice", "confirmed"} or form["confirmed"] != "true"
+            or form["choice"] not in {"accept", "decline", "withdraw"}):
+        raise ValueError("请确认自己的答复，不要重复提交。")
+    return form["choice"], keeper_prompt_version(form)
 
 
 async def read_study_form(request: Request) -> KeeperStudyRequest:
@@ -130,6 +151,54 @@ def _study_controls(
       <button class="button-button secondary" type="submit">计入这次查阅</button></form>"""
 
 
+def _translator_label(pair: ReadingPair, names: dict[str, str]) -> str:
+    basis = "已收同版译文" if pair.score is None else f"语言技能 {pair.score}"
+    return f"{names[pair.translator]}（{basis}）"
+
+
+def _pair_note(pair: ReadingPair, names: dict[str, str]) -> str:
+    edition = "新版" if pair.revised else "原版"
+    return f"当面共读 · {edition} · {names[pair.translator]} 为 {names[pair.reader]} 解读"
+
+
+def _keeper_pair_controls(offer: PageOffer, url: str, identity: str, names: dict[str, str]) -> str:
+    rows = [f"<p>已交付：{_pair_note(p, names)}</p>" for p in offer.completed_pairs]
+    for invite in offer.invitations:
+        pair = invite.pair
+        status = "".join(f"<li>{names[a]}：{'已同意' if a in invite.accepted else '待答复'}</li>" for a in pair.actors)
+        note = ""
+        buttons = '<button class="button-button secondary" name="choice" value="cancel">取消共读</button>'
+        if pair not in offer.pairs:
+            note = "<p>当前无法交付，请核对原现场、在场人员、版本和解读条件，必要时取消后重邀。</p>"
+        elif invite.ready:
+            targets = "、".join(names[a] for a in pair.recipients)
+            note = f"<p>本次只交给：{targets}</p>"
+            buttons = '<button class="button-button" name="choice" value="deliver">交付共读译文</button>' + buttons
+        rows.append(f"""<form class="list-card form-stack" method="post" action="{url}/pair">{identity}
+          <h3>当面共读 · {'新版' if pair.revised else '原版'}</h3>
+          <p>{_translator_label(pair, names)} 为 {names[pair.reader]} 解读。</p>
+          <ul>{status}</ul>{note}
+          <input type="hidden" name="invitation_id" value="{escape(invite.invitation_id)}">
+          <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>
+            <span>已核对本次共读对象和操作</span></label><div class="inline-form-grid">{buttons}</div></form>""")
+    return "".join(rows)
+
+
+def _invite_control(actor: str, offer: PageOffer, url: str, identity: str, names: dict[str, str]) -> str:
+    choices = "".join(f'<option value="{escape(p.translator)}">{_translator_label(p, names)}</option>'
+                      for p in offer.available_pairs if p.reader == actor)
+    if not choices:
+        return ""
+    return f"""<form class="form-stack" method="post" action="{url}/pair">{identity}
+        <input type="hidden" name="reader" value="{escape(actor)}">
+        <input type="hidden" name="edition" value="{'revised' if offer.revised else 'original'}">
+        <label>请谁为 {names[actor]} 当面解读？<select name="translator" required>
+          <option value="">选择持有同一原件的队友</option>{choices}</select></label>
+        <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>
+          <span>仅向双方说明共读对象和原件。各自同意后，再由我核对发放。</span></label>
+        <button class="button-button secondary" type="submit">邀请两人共读</button></form>"""
+
+
 def _reading_controls(
     session: SessionState, offer: PageOffer, rule: HandoutReading, url: str, identity: str, names: dict[str, str],
 ) -> str:
@@ -141,9 +210,11 @@ def _reading_controls(
     if rule.study_scene:
         place = next(s.title for s in session.scenario.authoring_source.scenes if s.key == rule.study_scene)
         notes.append(f"<p>也可在《{escape(place)}》对照资料，共需 {rule.study_minutes} 分钟。</p>")
+    notes.append(_keeper_pair_controls(offer, url, identity, names))
     for actor, options in offer.reading_options.items():
         score = str(options.score) if options.score is not None else "未标明此语种"
         notes.append(f'<article class="list-card"><h3>{names[actor]} · {escape(rule.language)}：{score}</h3>')
+        notes.append(_invite_control(actor, offer, url, identity, names))
         notes.append(_study_controls(session, rule, options, url, identity, actor))
         if options.study.check and not options.study.check.finalized:
             notes.append("</article>")
@@ -167,12 +238,56 @@ def _reading_controls(
     return "".join(notes)
 
 
-def investigator_reading_hints(session: SessionState, actor: str) -> list[str]:
+def personal_pair_notes(session: SessionState, actor: str, offers: dict[str, PageOffer]) -> dict[str, list[str]]:
+    names = {p.actor_id: p.display_name for p in session.participants}
+    return {key: [_pair_note(p, names) for p in offer.completed_pairs if actor in p.actors]
+            for key, offer in offers.items() if offer.completed_pairs}
+
+
+def render_reading_invitations(session: SessionState, actor: str, offers: dict[str, PageOffer]) -> str:
+    if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+        return ""
+    names = {p.actor_id: escape(p.display_name) for p in session.participants}
+    url = f"/app/sessions/{quote(session.session_id, safe='')}/investigator/{quote(actor, safe='')}/reading-pairs"
+    rows = []
+    for offer in offers.values():
+        for invite in offer.invitations:
+            pair = invite.pair
+            if actor not in pair.actors:
+                continue
+            task = (f"请你为 {names[pair.reader]} 解读" if actor == pair.translator
+                    else f"请 {names[pair.translator]} 为你解读")
+            buttons = '<button class="button-button secondary" name="choice" value="decline">不参与</button>'
+            if actor in invite.accepted:
+                buttons = '<button class="button-button secondary" name="choice" value="withdraw">撤回同意</button>'
+                task += "。你已同意，可在交付前撤回"
+            elif invite.can_accept(session, actor, offer.revised):
+                buttons = '<button class="button-button" name="choice" value="accept">同意共读</button>' + buttons
+            else:
+                task += "。现在无法参与，请与守秘人确认地点和版本"
+            rows.append(f"""<form class="list-card form-stack" method="post" action="{url}/{quote(invite.invitation_id, safe='')}">
+              <input type="hidden" name="expected_state_version" value="{session.state_version}">
+              <h3>《{escape(offer.title)}》 · {escape(offer.page.reading.language)} · {'新版' if pair.revised else '原版'}</h3>
+              <p>{task}。</p>
+              <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>
+                <span>我确认本次答复</span></label><div class="inline-form-grid">{buttons}</div></form>""")
+    if not rows:
+        return ""
+    return ('<section class="surface" id="investigator-paired-reading"><h2>当面共读邀请</h2>'
+            '<p>双方各自同意后，由守秘人核对并交付译文。已收到的人不会再收一份，其他人看不到。</p>'
+            + "".join(rows) + "</section>")
+
+
+def investigator_reading_hints(
+    session: SessionState, actor: str, offers: dict[str, PageOffer] | None = None,
+) -> list[str]:
     """Do not expose an insert's title, other readers, hidden locations or unintroduced interpreters."""
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         return []
     hints = []
-    for offer in page_offers(session, reader=actor).values():
+    if offers is None:
+        offers = page_offers(session, reader=actor)
+    for offer in offers.values():
         options = offer.reading_options.get(actor)
         rule = offer.page.reading
         if not options or not rule:
@@ -180,6 +295,8 @@ def investigator_reading_hints(session: SessionState, actor: str) -> list[str]:
         ways = []
         if options.score is not None and options.score >= rule.minimum:
             ways.append("你可以尝试自行读懂")
+        if len(session.participants) > 1:
+            ways.append("也可请守秘人安排与持有同一原件的队友当面共读")
         # The roster of willing/available interpreters can reflect another player's private errand.
         if rule.interpreters:
             ways.append("可打听谁愿意当面翻译")
@@ -216,8 +333,16 @@ def render_reading_hints(hints: list[str]) -> str:
               '<a class="button-link secondary" href="#investigator-free-action">描述我的做法</a></section>')
 
 
-def render_delivery_controls(session: SessionState, *, protected: bool) -> str:
-    offers = page_offers(session)
+def render_pairing_notice(offers: dict[str, PageOffer]) -> str:
+    pending = [i for offer in offers.values() for i in offer.invitations]
+    if not pending:
+        return ""
+    ready = sum(i.ready and i.pair in offers[i.pair.clue_id].pairs for i in pending)
+    return (f'<aside class="surface" role="status">当面共读 · {len(pending)} 组待处理，{ready} 组可交付。'
+            '<a href="#keeper-handout-delivery">核对双方答复和译文</a></aside>')
+
+
+def render_delivery_controls(session: SessionState, *, protected: bool, offers: dict[str, PageOffer]) -> str:
     if not offers:
         return ""
     names = {p.actor_id: escape(p.display_name) for p in session.participants}
@@ -260,7 +385,9 @@ def render_delivery_controls(session: SessionState, *, protected: bool) -> str:
                 <span>已核对收件人与上方内容，每人只能收一次</span></label>
               <button class="button-button" type="submit">只交给勾选的人</button></form>"""
         eligibility = "人可核对解读" if page.reading else "人符合条件"
-        rows.append(f"""<details class="list-card"><summary>{escape(page.title)} · {len(offer.recipients)} {eligibility}</summary>
+        pending = f" · {len(offer.invitations)} 组共读待处理" if offer.invitations else ""
+        opened = " open" if pending else ""
+        rows.append(f"""<details class="list-card"{opened}><summary>{escape(page.title)} · {len(offer.recipients)} {eligibility}{pending}</summary>
           <p>须完整取得《{escape(offer.title)}》{requirement}。</p>{timing}{preview}
           <ul>{status}</ul>{controls}</details>""")
     return (f'<section id="keeper-handout-delivery" class="surface"><h2>单独交付资料附页</h2>'
