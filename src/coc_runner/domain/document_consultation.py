@@ -197,6 +197,23 @@ def consultation_targets(session: SessionState, actor: str) -> dict[str, str]:
             if p.actor_id != actor and p.actor_id in present and p.kind == ParticipantKind.HUMAN}
 
 
+def unseen_consultation_steps(session: SessionState, actor: str) -> int:
+    """Count effect-free updates outside this seat's view, including drafts pending review."""
+    unseen = 0
+    participants: dict[str, tuple[str, str]] = {}
+    for step in session.document_consultations:
+        if step.passage:
+            participants[step.step_id] = (step.actor, step.passage.target)
+        asker, respondent = participants[step.thread or step.step_id]
+        if step.choice in {"ask", "withdraw", "reject"}:
+            unseen += actor != asker
+        elif step.choice in {"reply", "retract", "return"}:
+            unseen += actor != respondent
+        else:
+            unseen += actor not in (asker, respondent)
+    return unseen
+
+
 def may_pass(session: SessionState, thread: Consultation) -> bool:
     from coc_runner.domain.scenario_handouts import investigator_originals
 

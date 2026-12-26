@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 
 from coc_runner.domain.action_audience import expands_source_action_audience
+from coc_runner.domain.document_consultation import unseen_consultation_steps
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.environmental_damage import environmental_damage_source_ids
@@ -189,6 +190,9 @@ def normalized_player_turn_version(session: SessionState) -> int:
 def build_player_turn_token(session: SessionState, *, actor_id: str | None = None) -> str:
     normalized_state_version = normalized_player_turn_version(session)
     if actor_id is not None:
+        # Consultations never change eligibility or world state. Only visible steps
+        # should invalidate a declaration already being composed by this player.
+        normalized_state_version -= unseen_consultation_steps(session, actor_id)
         for action in session.authoritative_actions:
             record = action.structured_action.get(REMOTE_NARRATION_REBASE_KEY)
             if (not isinstance(record, dict) or action.invalidated_by_rollback_version is not None

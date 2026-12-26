@@ -23,6 +23,7 @@ from tests.test_authored_npc_schedule import state
 from tests.test_document_pairing import root
 from tests.test_document_reading import setup_case
 from tests.test_handout_delivery import A, B, C, D, _create_follow_up, _form, conclude, give, start
+from tests.test_investigator_live_workspace import _declaration_form
 from tests.test_investigator_navigation_and_recap import _join
 from tests.test_missing_rainfall_playable import discover, setup_table
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
@@ -250,6 +251,37 @@ def test_single_player_keeps_personal_original_but_no_team_request(client: TestC
         assert path(now.session_id, A) not in p.get(root(now.session_id, A)).text
         assert LINE in p.get(root(now.session_id, A) + "/recap").text
     assert act(client, now, A, "ask").status_code == 400
+
+
+def test_unseen_exchange_does_not_interrupt_an_unrelated_declaration(client: TestClient) -> None:
+    initial = rainfall(client)
+    sid = initial.session_id
+    with seat(client, sid, B) as recipient, seat(client, sid, C) as other:
+        forms = {actor: _declaration_form(browser, sid, actor, demo=False)
+                 for actor, browser in ((B, recipient), (C, other))}
+
+        def poll(browser: TestClient, actor: str, revision: str) -> dict:
+            return browser.get(root(sid, actor) + "/live", params={
+                "since": initial.state_version, "since_view": revision,
+            }).json()
+
+        b = poll(recipient, B, "0" * 64)["visible_revision"]
+        c = poll(other, C, "0" * 64)["visible_revision"]
+        pending = advance(client, initial, A, "ask")
+        assert not poll(recipient, B, b)["changed"]
+        shown = advance(client, pending, "keeper", "show")
+        assert QUESTION in poll(recipient, B, b)["html"]
+        draft = advance(client, shown, B, "reply", message=PRIVATE)
+        returned = advance(client, draft, "keeper", "return")
+        answered = advance(client, returned, B, "reply", message=REPLY)
+        done = advance(client, answered, "keeper", "relay")
+        untouched = poll(other, C, c)
+        assert untouched["changed"] is False and "html" not in untouched
+        for actor, browser, code in ((B, recipient, 409), (C, other, 201), (C, other, 409)):
+            response = browser.post(root(sid, actor) + "/action", headers={"X-CoC-Action-Receipt": "1"},
+                                    data=forms[actor] | {"action_text": "我去问接报员。"}, follow_redirects=False)
+            assert response.status_code == code
+        assert state(client, sid).state_version == done.state_version + 1
 
 
 def test_guest_can_answer_only_their_own_approved_excerpt(tmp_path: Path) -> None:
