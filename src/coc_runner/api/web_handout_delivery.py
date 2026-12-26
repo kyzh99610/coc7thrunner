@@ -353,10 +353,18 @@ def render_delivery_controls(session: SessionState, *, protected: bool, offers: 
         requirement = f"和《{escape(offer.requirement)}》" if offer.requirement else ""
         timing = (f"<p>从{escape(page.revised_from.label(clock))}（含）起发新版。已交付的原版不会替换。</p>"
                   if page.revised_from else "")
+        if page.observation_scene:
+            location = next(s.title for s in session.scenario.scenes
+                            if s.scene_id == f"{session.scenario.scenario_id}.scene.{page.observation_scene}")
+            timing = (f"<p>现场复查 · {escape(location)}。只记录亲眼看到的这一版，保留以前的记录，不补发错过的版本。</p>")
+            if offer.observation and offer.observation <= 1 + len(page.later_editions):
+                following = (page.revised_from if offer.observation == 1 else
+                             page.later_editions[offer.observation - 2].starts)
+                timing += f"<p>下次换版：{following.label(None)}。</p>"
         preview = "<p>请先确认游戏时钟，才能确定发放版本。</p>"
         if offer.revised is not None:
-            text = page.revised_text if offer.revised else page.text
-            label = "新版" if offer.revised else "原版"
+            text = page.edition_text(offer.observation or (2 if offer.revised else 1))
+            label = f"第 {offer.observation} 版" if offer.observation else ("新版" if offer.revised else "原版")
             preview = (f'<p>本次交付 · {label}</p>'
                        f'<blockquote style="margin:0.6em 0;padding-left:0.75em;border-left:3px solid currentColor;'
                        f'white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</blockquote>')
@@ -373,16 +381,20 @@ def render_delivery_controls(session: SessionState, *, protected: bool, offers: 
         elif not offer.recipients:
             controls = "<p>当前没有可领取的人。</p>"
         else:
+            confirmation = ("已核对本人在此处观察，每人每版仅记一次" if page.observation_scene
+                            else "已核对收件人与上方内容，每人只能收一次")
             readers = "".join(
                 f'<label class="checkbox-line"><input type="checkbox" name="reader__{escape(actor)}" '
-                f'value="true"><span>{names[actor]}</span></label>' for actor in offer.recipients
+                f'value="true"><span>{names[actor]}'
+                + (f'（此前已记录 {offer.prior_counts[actor]} 次）' if actor in offer.prior_counts else '')
+                + '</span></label>' for actor in offer.recipients
             )
             controls = f"""<form class="form-stack" method="post" action="{escape(url)}">
               {identity}
-              <input type="hidden" name="edition" value="{'revised' if offer.revised else 'original'}">
+              <input type="hidden" name="edition" value="{offer.edition}">
               <fieldset><legend>当面交给谁？</legend>{readers}</fieldset>
               <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>
-                <span>已核对收件人与上方内容，每人只能收一次</span></label>
+                <span>{confirmation}</span></label>
               <button class="button-button" type="submit">只交给勾选的人</button></form>"""
         eligibility = "人可核对解读" if page.reading else "人符合条件"
         pending = f" · {len(offer.invitations)} 组共读待处理" if offer.invitations else ""

@@ -11,9 +11,10 @@ from coc_runner.domain.models import (
     ActorType, AuditActionType, ClueProgressState, EventType, HandoutDelivery, ParticipantKind, ScenarioScaffold,
     SessionState, VisibilityScope,
 )
-from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
+from coc_runner.domain.npc_chronology import absolute_minute, case_chronology, dialogue_time
 from coc_runner.domain.scenario_authoring import HandoutInsert
 from coc_runner.domain.secrets import is_clue_known_to_investigator
+from coc_runner.domain.world_time import format_world_time
 
 
 DELIVERY = "keeper_handout_delivery"
@@ -36,10 +37,24 @@ def authored_inserts(scenario: ScenarioScaffold) -> dict[str, HandoutInsert]:
 
 
 @dataclass(frozen=True)
+class Observation:
+    when: str
+    text: str
+
+
+@dataclass(frozen=True)
 class _History:
     deliveries: dict[tuple[str, str], HandoutDelivery]
     progress: dict[tuple[str, str], StudyProgress]
     pairings: PairHistory
+    observations: dict[tuple[str, str], list[Observation]]
+    case_minute: int | None
+
+
+def _observation_number(page: HandoutInsert, minute: int) -> int:
+    if not page.revised_from or minute < page.revised_from.case_minute:
+        return 1
+    return 2 + sum(change.starts.case_minute <= minute for change in page.later_editions)
 
 
 def _history(session: SessionState) -> _History:
@@ -50,8 +65,9 @@ def _history(session: SessionState) -> _History:
     actors = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
     progress = reading_progress(session, pages, actors)
     pairings = pairing_history(session, pages, actors)
-    if not events and not records:
-        return _History({}, progress, pairings)
+    dynamic = any(page.observation_scene for page in pages.values())
+    if not events and not records and not dynamic:
+        return _History({}, progress, pairings, {}, None)
     ids = {event.event_id for event in events}
     if any(not isinstance(a.details.get("event_id"), str) for a in records):
         raise ValueError("附页交付缺少对应事件。")
@@ -61,8 +77,9 @@ def _history(session: SessionState) -> _History:
         raise ValueError("附页交付记录不完整或重复。")
     now = dialogue_time(session)
     timed = {e.event_id for e in events if e.recorded_world_time is not None}
-    times = event_minutes(session, now, timed) if now and timed else {}
+    origin, times = case_chronology(session, now, timed) if now and (timed or dynamic) else (0, {})
     deliveries: dict[tuple[str, str], HandoutDelivery] = {}
+    observations: dict[tuple[str, str], list[Observation]] = {}
     for event, entry in zip(events, records, strict=True):
         receipt = event.handout_delivery
         if (not receipt or receipt.clue_id not in pages or entry.subject_id != receipt.clue_id
@@ -77,20 +94,31 @@ def _history(session: SessionState) -> _History:
         page = pages[receipt.clue_id]
         validate_reading_receipt(receipt, page.reading, progress)
         revised = False
+        number = None
         if page.revised_from:
             if not now or event.event_id not in times:
                 raise ValueError("分时附页缺少交付时刻。")
-            clock = session.canonical_state.world_time_state
-            elapsed = clock.elapsed_minutes_total + times[event.event_id] - absolute_minute(now)
-            revised = elapsed >= page.revised_from.elapsed_at(clock)
-        if revised != receipt.revised or (not page.revised_from and event.recorded_world_time is not None):
+            if page.observation_scene:
+                number = _observation_number(page, times[event.event_id] - origin)
+                revised = number > 1
+            else:
+                clock = session.canonical_state.world_time_state
+                elapsed = clock.elapsed_minutes_total + times[event.event_id] - absolute_minute(now)
+                revised = elapsed >= page.revised_from.elapsed_at(clock)
+        if (revised != receipt.revised or number != receipt.observation
+                or (not page.revised_from and event.recorded_world_time is not None)):
             raise ValueError("附页版本与交付时刻不符。")
         for reader in receipt.readers:
             key = (receipt.clue_id, reader)
-            if reader not in actors or key in deliveries:
+            previous = deliveries.get(key)
+            if reader not in actors or (previous and (not number or number <= (previous.observation or 0))):
                 raise ValueError("附页收件人无效或重复交付。")
             deliveries[key] = receipt
-    return _History(deliveries, progress, pairings)
+            if number and (stamp := event.recorded_world_time):
+                when = format_world_time(game_day=stamp.game_day, minute_of_day=stamp.minute_of_day,
+                                         calendar_date=stamp.calendar_date)
+                observations.setdefault(key, []).append(Observation(when, page.edition_text(number)))
+    return _History(deliveries, progress, pairings, observations, absolute_minute(now) - origin if now and dynamic else None)
 
 
 def delivered_pages(session: SessionState) -> dict[tuple[str, str], HandoutDelivery]:
@@ -125,6 +153,14 @@ class PageOffer:
     pairs: tuple[ReadingPair, ...]
     invitations: tuple[Invitation, ...]
     completed_pairs: tuple[ReadingPair, ...]
+    observation: int | None
+    prior_counts: dict[str, int]
+
+    @property
+    def edition(self) -> str:
+        if self.observation:
+            return f"observation-{self.observation}"
+        return "revised" if self.revised else "original"
 
     @property
     def available_pairs(self) -> tuple[ReadingPair, ...]:
@@ -150,14 +186,26 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
             continue
         extra = _requires(session, page)
         revised: bool | None = False
-        if page.revised_from:
+        observation = None
+        if page.observation_scene:
+            if history.case_minute is not None:
+                observation = _observation_number(page, history.case_minute)
+            revised = observation > 1 if observation else None
+        elif page.revised_from:
             revised = (clock.elapsed_minutes_total >= page.revised_from.elapsed_at(clock)
                        if clock and clock.clock_configured else None)
         blockers: dict[str, str] = {}
         recipients: list[str] = []
         options: dict[str, ReadingOptions] = {}
+        prior_counts = {}
         for actor, known in knowledge.items():
-            if delivered := deliveries.get((key, actor)):
+            delivered = deliveries.get((key, actor))
+            if page.observation_scene:
+                prior_counts[actor] = len(history.observations.get((key, actor), ()))
+            if delivered and (not page.observation_scene or delivered.observation == observation):
+                if page.observation_scene:
+                    blockers[actor] = "本版已记录"
+                    continue
                 blockers[actor] = "已收新版" if delivered.revised else "已收原版"
                 if proof := delivered.reading:
                     label = {"self": f"自读，技能值 {proof.score}", "study": "完成查阅", "paired": "当面共读",
@@ -174,10 +222,12 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                 blockers[actor] = "缺少前置证据"
             elif actor not in local:
                 blockers[actor] = "不在当前现场"
+            elif page.observation_scene and scene.scene_id != f"{session.scenario.scenario_id}.scene.{page.observation_scene}":
+                blockers[actor] = "请切换至复查地点"
             elif revised is None:
                 blockers[actor] = "请先确认游戏时钟"
-            elif page.reading and active_action_block_reason(session, actor):
-                blockers[actor] = "当前无法参与解读"
+            elif (page.reading or page.observation_scene) and active_action_block_reason(session, actor):
+                blockers[actor] = "当前无法参与解读" if page.reading else "当前无法观察"
             else:
                 recipients.append(actor)
                 if page.reading:
@@ -199,24 +249,40 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                     recipients.remove(actor)
                     blockers[actor] = "共读确认中，改用其他方式前请先取消"
         offers[key] = PageOffer(titles[key], page, titles.get(extra) if extra else None, revised,
-                                tuple(recipients), blockers, options, pairs, invitations, completed)
+                                tuple(recipients), blockers, options, pairs, invitations, completed, observation, prior_counts)
     return offers
 
 
-def investigator_inserts(session: SessionState, *, actor_id: str) -> dict[str, str]:
+@dataclass(frozen=True)
+class ReceivedPage:
+    title: str
+    text: str
+    observations: tuple[Observation, ...]
+
+    def as_text(self) -> str:
+        body = "\n\n".join(f"【{item.when}】\n{item.text}" for item in self.observations) or self.text
+        return f"附页 · {self.title}\n{body}"
+
+
+def received_pages(session: SessionState, *, actor_id: str) -> dict[str, ReceivedPage]:
     pages = authored_inserts(session.scenario)
     if not pages:
         return {}
-    deliveries = delivered_pages(session)
+    history = _history(session)
     known = _known(session, actor_id)
     copies = {}
     for key, page in pages.items():
-        receipt = deliveries.get((key, actor_id))
+        receipt = history.deliveries.get((key, actor_id))
         extra = _requires(session, page)
         if key in known and receipt and (not extra or extra in known):
-            body = page.revised_text if receipt.revised else page.text
-            copies[key] = f"附页 · {page.title}\n{body}"
+            observations = tuple(history.observations.get((key, actor_id), ()))
+            body = "" if observations else page.edition_text(2 if receipt.revised else 1)
+            copies[key] = ReceivedPage(page.title, body, observations)
     return copies
+
+
+def investigator_inserts(session: SessionState, *, actor_id: str) -> dict[str, str]:
+    return {key: page.as_text() for key, page in received_pages(session, actor_id=actor_id).items()}
 
 
 def investigator_clue_handouts(session: SessionState, *, actor_id: str) -> dict[str, str]:

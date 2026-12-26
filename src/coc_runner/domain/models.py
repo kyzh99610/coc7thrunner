@@ -141,7 +141,7 @@ from coc_runner.domain.npc_investigation import (
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_ARCHIVED_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
+    MAX_ARCHIVED_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_OBSERVATIONS, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
     MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
@@ -4075,6 +4075,7 @@ class HandoutDelivery(BaseModel):
     clue_id: str = Field(min_length=1, max_length=160)
     readers: tuple[str, ...] = Field(min_length=1, max_length=4)
     revised: bool = Field(strict=True)
+    observation: int | None = Field(default=None, ge=1, le=MAX_OBSERVATIONS, strict=True, exclude_if=lambda v: v is None)
     reading: ReadingEvidence | None = Field(default=None, exclude_if=lambda v: v is None)
 
 

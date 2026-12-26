@@ -14,7 +14,7 @@ from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRAC
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
-    MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_INSERT_TITLE, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
+    MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_INSERT_TITLE, MAX_OBSERVATIONS, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
@@ -117,8 +117,18 @@ class HandoutReading(AuthoringFields):
         return self
 
 
+class LaterEdition(AuthoringFields):
+    starts: InvestigationStart
+    text: str = Field(min_length=1, max_length=MAX_CLUE_HANDOUT_LENGTH)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def normalize_text(cls, value: object) -> object:
+        return normalize_clue_handout(value) if isinstance(value, str) else value
+
+
 class HandoutInsert(AuthoringFields):
-    """A separate page. Its edition is locked when the Keeper delivers it to a reader."""
+    """An immutable copy per reader, or per visit to a changing exhibit."""
 
     title: str = Field(min_length=1, max_length=MAX_INSERT_TITLE)
     text: str = Field(min_length=1, max_length=MAX_CLUE_HANDOUT_LENGTH)
@@ -126,6 +136,8 @@ class HandoutInsert(AuthoringFields):
     revised_from: InvestigationStart | None = Field(default=None, exclude_if=lambda v: v is None)
     revised_text: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda v: not v)
     reading: HandoutReading | None = Field(default=None, exclude_if=lambda v: v is None)
+    observation_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"], strict=True, exclude_if=lambda v: v is None)
+    later_editions: tuple[LaterEdition, ...] = Field(default=(), max_length=MAX_OBSERVATIONS - 2, exclude_if=lambda v: not v)
 
     @field_validator("text", "revised_text", mode="before")
     @classmethod
@@ -136,7 +148,24 @@ class HandoutInsert(AuthoringFields):
     def check_revision(self) -> Self:
         if bool(self.revised_text) != (self.revised_from is not None):
             raise ValueError("附页换版需要同时填写本案日期、时刻和新版内容。")
+        if self.later_editions and not self.observation_scene:
+            raise ValueError("连续换版需要指定现场复查的场景。")
+        if self.observation_scene:
+            if self.reading or not self.revised_from:
+                raise ValueError("现场复查只适用于已填写换版时刻的非译文附页。")
+            previous = self.revised_from.case_minute
+            for edition in self.later_editions:
+                if edition.starts.case_minute <= previous:
+                    raise ValueError("现场复查的换版时刻必须依次推迟。")
+                previous = edition.starts.case_minute
         return self
+
+    def edition_text(self, number: int) -> str:
+        if number == 1:
+            return self.text
+        if number == 2:
+            return self.revised_text
+        return self.later_editions[number - 3].text
 
 
 class AuthoredClue(AuthoringFields):
@@ -427,6 +456,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
         clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
         npc_keys = {npc.key for npc in self.npcs}
         for clue in self.clues:
+            if clue.handout_insert and (location := clue.handout_insert.observation_scene) and location not in scenes:
+                raise ValueError(f"线索 {clue.key} 的现场复查地点指向了未填写的场景。")
             if clue.handout_insert and (reading := clue.handout_insert.reading):
                 if not set(reading.interpreters) <= npc_keys:
                     raise ValueError(f"线索 {clue.key} 的译者须为本案已有 NPC。")

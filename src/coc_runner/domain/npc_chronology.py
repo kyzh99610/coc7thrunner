@@ -19,6 +19,11 @@ def absolute_minute(time: RecordedWorldTime) -> int:
 
 
 def event_minutes(session: SessionState, now: RecordedWorldTime, ids: set[str]) -> dict[str, int]:
+    return case_chronology(session, now, ids)[1]
+
+
+def case_chronology(session: SessionState, now: RecordedWorldTime, ids: set[str]) -> tuple[int, dict[str, int]]:
+    """Absolute midnight of this case's first day and the selected event times."""
     # Unstamped older exchanges still have a position between Keeper clock advances.
     # Rewind only this case, not elapsed time carried over from a previous one.
     minute = absolute_minute(now)
@@ -35,4 +40,4 @@ def event_minutes(session: SessionState, now: RecordedWorldTime, ids: set[str]) 
             if type(elapsed) is not int or not 0 < elapsed <= minute:
                 raise ValueError("无法核对人物交谈前后的游戏时间。")
             minute -= elapsed
-    return times
+    return minute - minute % MINUTES_PER_DAY, times

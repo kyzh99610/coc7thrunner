@@ -48,7 +48,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
 from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import (
-    INSERT_FIELDS,
+    EXTRA_EDITIONS, INSERT_FIELDS, OBSERVATION_FIELDS,
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH,
     MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
     MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
@@ -83,6 +83,9 @@ LABELS = {
     "insert_requires_clue": "收件人还须完整掌握的另一条线索编号（可选）",
     "insert_day": "换版 · 本案第几日", "insert_time": "换版 · 时刻（HH:MM）",
     "insert_revised_text": "换版后交付的附页全文",
+    "insert_observation_scene": "固定观察地点（场景编号）",
+    **{f"insert_v{n}_{part}": f"第 {n} 版 · {label}" for n in EXTRA_EDITIONS
+       for part, label in (("day", "本案第几日"), ("time", "时刻（HH:MM）"), ("text", "该版全文"))},
     "insert_language": "原件语种（如英语，与角色卡一致）",
     "insert_minimum": "本案自行读懂的最低技能值（1–100）",
     "insert_interpreters": "可协助翻译的 NPC 编号（最多 8 人，以逗号分隔）",
@@ -225,8 +228,22 @@ def editor_row_keys(kind: str, values: dict[str, str]) -> list[int]:
     return numbers
 
 
+def _last_edition(values: dict[str, str], clue: int) -> int:
+    return max((n for n in EXTRA_EDITIONS
+                if any(f"clue_{clue}_insert_v{n}_{part}" in values for part in ("day", "time", "text"))), default=2)
+
+
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
+    if kind.startswith("edition-"):
+        for clue in editor_row_keys("clue", values):
+            if kind == f"edition-{clue}":
+                new = _last_edition(values, clue) + 1
+                if new not in EXTRA_EDITIONS:
+                    break
+                values[f"clue_{clue}_insert_v{new}_day"] = ""
+                return "clue", clue
+        raise ValueError("未找到对应线索或已达到现场记录的版本上限。")
     if kind not in ROW_FIELDS:
         raise ValueError("请选择要增加的场景、线索、NPC、结局、日程、固定事件、查访方案、重大结果、开场关系或计量。")
     numbers = editor_row_keys(kind, values)
@@ -852,17 +869,33 @@ def render_editor(
                                     + '<p class="helper">可写信件、证物抄本或目前可告诉玩家的真相。'
                                     '只填适合完整获知这条线索的人阅读的内容，不写主持秘密。部分提示不会交付。</p>')
                     clue_prefix = f"clue_{number}_"
-                    opened = " open" if any(values.get(clue_prefix + k) for k in INSERT_FIELDS) else ""
+                    last = _last_edition(values, number)
+                    watching = " open" if last > 2 or values.get(clue_prefix + "insert_observation_scene") else ""
+                    opened = watching or (" open" if any(values.get(clue_prefix + k) for k in INSERT_FIELDS) else "")
+                    extra = "".join(
+                        field(clue_prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
+                        for k, limit in OBSERVATION_FIELDS.items()
+                        if k == "insert_observation_scene" or any(k.startswith(f"insert_v{n}_") for n in range(3, last + 1))
+                    )
+                    if last + 1 in EXTRA_EDITIONS:
+                        extra += (f'<button class="button-button secondary" type="submit" name="add_row" '
+                                  f'value="edition-{number}" formaction="{prefix}/expand#observe-{number}" '
+                                  f'formnovalidate>增加第 {last + 1} 版</button>')
                     controls.append(f'<details class="list-card"{opened}><summary>另加一张需单独交付的附页</summary>'
                                     '<p>例如日记夹层。先发正文，之后由守秘人核实行动并逐人交付。'
                                     '不要把附页秘密提前写入线索描述或正文。</p>'
                                     '<p>需要翻译时，把玩家能看见的原件写在上方，译文写在附页。'
                                     '填写语种和自读门槛后，另给译者或查阅地点与耗时。语种可见，译者和地点不会自动公开。</p>'
                                     + "".join(field(clue_prefix + k, LABELS[k], large=k.endswith("_text"), limit=limit)
-                                              for k, limit in INSERT_FIELDS.items())
+                                              for k, limit in INSERT_FIELDS.items() if k not in OBSERVATION_FIELDS)
                                     + '<p class="helper">如需本人掷骰，请同时选择难度并填写补查时间。未达标也可换途径。</p>'
                                     '<p class="helper">不换版则换版日期、时刻与新版内容都留空。换版按交付时的游戏时间，'
-                                    '到点起只发新版；已经收到的人仍保留原件。</p></details>')
+                                    '到点起只发新版；已经收到的人仍保留原件。</p>'
+                                    f'<details id="observe-{number}" class="list-card"{watching}><summary>允许回到现场复查</summary>'
+                                    '<p>适合值班表、公告牌等会变化的资料。填写地点后，原文与换版内容分别是第一、第二版。'
+                                    '每到新版，守秘人可再给实际看过的人一份记录，旧版仍可对照。错过的不补发。</p>'
+                                    '<p>仅限非译文附页。只需两版时只填地点；后续各版按先后连续填写。地点留空则仍为每人一次。</p>'
+                                    + extra + '</details></details>')
                 elif item == "required_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper"><a href="#authoring-result">查看重大结果编号</a>。'

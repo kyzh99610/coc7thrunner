@@ -27,7 +27,7 @@ class KeeperHandoutRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid")
     expected_state_version: int = Field(ge=1, strict=True)
     readers: tuple[str, ...] = Field(min_length=1, max_length=4)
-    edition: Literal["original", "revised"]
+    edition: str = Field(pattern=r"^(?:original|revised|observation-[1-9][0-9]?)$")
     confirmed: Literal[True]
     method: str = Field(default="", max_length=16)
     reason: str = Field(default="", max_length=300)
@@ -162,10 +162,10 @@ def deliver_page(
     service: SessionService, session_id: str, clue_id: str, request: KeeperHandoutRequest,
 ) -> None:
     session, language, expected, offer = _context(service, session_id, clue_id, request)
-    if offer.revised != (request.edition == "revised"):
+    if offer.edition != request.edition:
         raise ValueError("请核对附页和游戏时钟，刷新后再确认当前版本。")
     if len(set(request.readers)) != len(request.readers) or not set(request.readers) <= set(offer.recipients):
-        raise ValueError("只能选择在当前现场、已掌握必要材料且未收过这张附页的调查员。")
+        raise ValueError("请核对收件人是否在场、已掌握必要材料且可领取这一版。")
     reading = None
     if rule := offer.page.reading:
         if len(request.readers) != 1:
@@ -173,7 +173,8 @@ def deliver_page(
         reading = offer.reading_options[request.readers[0]].confirm(rule, request.method, request.reason)
     elif request.method or request.reason:
         raise ValueError("普通附页不需要解读裁定。")
-    receipt = HandoutDelivery(clue_id=clue_id, readers=request.readers, revised=offer.revised, reading=reading)
+    receipt = HandoutDelivery(clue_id=clue_id, readers=request.readers, revised=offer.revised, reading=reading,
+                              observation=offer.observation)
     _record_delivery(service, session, receipt, offer, expected, language)
 
 

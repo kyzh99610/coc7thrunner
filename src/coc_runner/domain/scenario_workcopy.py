@@ -115,8 +115,8 @@ class ScenarioWorkCopy(BaseModel):
     @classmethod
     def normalize_handout_fields(cls, fields: dict[str, str]) -> dict[str, str]:
         return {key: normalize_clue_handout(value)
-                if key == "travel_estimates_text" or key.startswith("clue_") and key.endswith(
-                    ("_player_handout", "_insert_text", "_insert_revised_text"))
+                if key == "travel_estimates_text" or key.startswith("clue_") and (
+                    key.endswith("_player_handout") or "_insert_" in key and key.endswith("_text"))
                 or key.startswith("timed_") and key.endswith(("_below_note", "_reached_note"))
                 else value for key, value in fields.items()}
 

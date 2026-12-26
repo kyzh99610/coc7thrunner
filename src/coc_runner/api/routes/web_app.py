@@ -179,7 +179,7 @@ from coc_runner.application.handout_delivery import (
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
 from coc_runner.domain.scenario_handouts import (
-    authored_clue_handouts, investigator_clue_handouts, investigator_inserts, page_offers,
+    authored_clue_handouts, investigator_clue_handouts, page_offers, received_pages,
 )
 from coc_runner.api.web_archived_clue_reference import (
     ARCHIVED_CLUE_PICKER_SCRIPT, archived_clue_picker_page, archived_handout_text,
@@ -29357,8 +29357,8 @@ def _load_investigator_web_view(
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
             view["reading_hints"] = hints
-        if inserts := investigator_inserts(session, actor_id=viewer_id):
-            view["insert_count"] = len(inserts)
+        if inserts := received_pages(session, actor_id=viewer_id):
+            view["insert_count"] = sum(len(item.observations) or 1 for item in inserts.values())
             if include_clue_handouts:
                 view["received_inserts"] = inserts
                 view["reading_pair_notes"] = personal_pair_notes(session, viewer_id, offers)
