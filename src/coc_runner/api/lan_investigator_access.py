@@ -13,12 +13,13 @@ _PRIVATE_NETWORKS = tuple(ip_network(network) for network in ("10.0.0.0/8", "172
 _SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}"
 _PAGE_NAMES = frozenset({
     "", "live", "character-card", "character-card.json", "case-history", "recap", "recap/export",
-    "investigation-map", "investigation-map.json", "attendance-return",
+    "investigation-map", "investigation-map.json", "attendance-return", "consultations",
 })
 # Do not authorize new investigator routes implicitly on the network listener.
 _FORM_NAMES = frozenset({
     "action", "action/withdraw", "action-workcopy", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
     "requested-check", "companion-relief", "opposed-check", "san-check", "clue-share-requests", "notebook",
+    "consultations",
     "luck-spends", "push-check-requests", "development/luck", "development/skill", "chase/action",
     "chase/quarry-action", "chase/firearm-attack", "chase/melee-attack", "firearm-aim",
     "firearm-reload", "npc-melee-attack", "npc-firearm-attack", "npc-defense",

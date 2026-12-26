@@ -103,6 +103,12 @@ def _known(session: SessionState, actor_id: str) -> set[str]:
             and is_clue_known_to_investigator(clue, actor_id=actor_id)}
 
 
+def investigator_originals(session: SessionState, actor_id: str) -> dict[str, str]:
+    """Only complete original handouts, never the separately delivered inserts."""
+    known = _known(session, actor_id)
+    return {key: text for key, text in authored_clue_handouts(session.scenario).items() if key in known}
+
+
 def _requires(session: SessionState, page: HandoutInsert) -> str | None:
     return f"{session.scenario.scenario_id}.clue.{page.requires_clue}" if page.requires_clue else None
 
@@ -216,11 +222,9 @@ def investigator_inserts(session: SessionState, *, actor_id: str) -> dict[str, s
 def investigator_clue_handouts(session: SessionState, *, actor_id: str) -> dict[str, str]:
     if actor_id not in {person.actor_id for person in session.participants}:
         return {}
-    handouts = authored_clue_handouts(session.scenario)
-    if not handouts:
+    copies = investigator_originals(session, actor_id)
+    if not copies:
         return {}
-    known = _known(session, actor_id)
-    copies = {key: text for key, text in handouts.items() if key in known}
     for key, page in investigator_inserts(session, actor_id=actor_id).items():
         copies[key] += f"\n\n{page}"
     return copies

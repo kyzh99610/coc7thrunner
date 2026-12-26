@@ -92,6 +92,11 @@ from coc_runner.domain.location_state import (
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.character_background import BackgroundDossier
+from coc_runner.domain.document_consultation import (
+    MAX_STEPS as MAX_CONSULTATION_STEPS,
+    ConsultationStep,
+    consultation_history,
+)
 from coc_runner.domain.notebook_evidence import NotebookEvidenceSource
 from coc_runner.domain.notebook_communication import (
     NotebookShareRecord, SharedNotebookExcerpt, validate_communication_state,
@@ -315,6 +320,7 @@ class AuditActionType(StrEnum):
     INVESTIGATOR_RETURN_REQUESTED = "investigator_return_requested"
     NOTEBOOK_COMMUNICATION = "notebook_communication"
     DOCUMENT_PAIRING = "document_pairing"
+    DOCUMENT_CONSULTATION = "document_consultation"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
@@ -4461,6 +4467,9 @@ class SessionState(BaseModel):
     notebook_share_requests: list[NotebookShareRecord] = Field(
         default_factory=list, max_length=128, exclude_if=lambda value: not value
     )
+    document_consultations: list[ConsultationStep] = Field(
+        default_factory=list, max_length=MAX_CONSULTATION_STEPS, exclude_if=lambda value: not value
+    )
     notebook_communications: dict[str, list[SharedNotebookExcerpt]] = Field(
         default_factory=dict, max_length=8, exclude_if=lambda value: not value
     )
@@ -4858,6 +4867,7 @@ class SessionState(BaseModel):
             raise ValueError("私人调查笔记 ID 不可重复。")
         validate_communication_state(self.notebook_share_requests, self.notebook_communications,
                                      self.investigator_notebooks, set(actor_ids), human_actor_ids)
+        consultation_history(self)
         human_count = sum(participant.kind == ParticipantKind.HUMAN for participant in self.participants)
         ai_count = sum(participant.kind == ParticipantKind.AI for participant in self.participants)
         if human_count < 1 or human_count > 4:

@@ -164,6 +164,10 @@ from coc_runner.api.web_clue_reference import (
     CLUE_COMPARISON_SCRIPT, comparison_clue_ids, render_clue_action_selector, render_keeper_clue_review,
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
+from coc_runner.api.web_document_consultation import (
+    consultation_link, keeper_consultations, read_consultation, render_consultations,
+)
+from coc_runner.application.document_consultation import submit_consultation
 from coc_runner.api.web_handout_delivery import (
     investigator_reading_hints, read_delivery_form, read_study_form, read_study_check_form,
     personal_pair_notes, read_pair_form, read_reply_form, render_delivery_controls, render_reading_hints,
@@ -801,6 +805,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "pairing-invited": "已向两人发出共读邀请。请双方在自己的调查员工作区答复。",
     "pairing-cancelled": "共读已取消。没有发放译文。",
     "pairing-replied": "共读答复已登记。未自动交付译文。",
+    "excerpt-updated": "已处理摘句求助。完整资料与附页的持有人未改变。",
     "study-completed": "本段查阅时间已足。请核对检定要求和当前版本，译文尚未交付。",
     "study-requested": "已私下请求查阅检定，等待本人掷骰。尚未交付译文。",
     "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
@@ -22393,8 +22398,10 @@ def _render_keeper_workspace_page(
             _render_keeper_narration_controls(session_id=session_id, snapshot=snapshot),
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
             _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
+            str(snapshot.get("consultations_html") or ""),
             str(snapshot.get("handout_delivery_html") or ""),
-        )), expanded=tool_defaults["investigation"] or bool(snapshot.get("pairing_notice_html"))),
+        )), expanded=tool_defaults["investigation"] or bool(snapshot.get("pairing_notice_html")
+                                                          or snapshot.get("consultations_html"))),
         render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
             render_keeper_check_requests(session_id, snapshot),
             _render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow),
@@ -22467,6 +22474,7 @@ def _render_keeper_workspace_page(
         + (f'<aside class="surface" role="status">{companion_pending} 位同伴大失败，'
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
         + str(snapshot.get("pairing_notice_html") or "")
+        + str(snapshot.get("consultations_notice_html") or "")
         + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
         + (
             '<div class="local-safety-banner">'
@@ -26924,6 +26932,7 @@ def _render_investigator_workspace_page(
         + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-inserts">'
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
         + view.get("reading_invitations_html", "")
+        + view.get("consultation_link", "")
         + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
@@ -28484,6 +28493,7 @@ def _render_app_keeper_from_service(
     snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
     if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         snapshot["pairing_notice_html"] = render_pairing_notice(offers)
+        snapshot["consultations_notice_html"], snapshot["consultations_html"] = keeper_consultations(session)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
@@ -29342,6 +29352,7 @@ def _load_investigator_web_view(
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
         offers = page_offers(session, reader=viewer_id)
+        view["consultation_link"] = consultation_link(session, viewer_id, investigator_href(session_id, viewer_id))
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
@@ -33104,6 +33115,7 @@ def web_app_investigator_recap(
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + (render_received_inserts(view["received_inserts"], clues, view.get("reading_pair_notes"))
            if not clue_q and not q and view.get("received_inserts") else "")
+        + view.get("consultation_link", "")
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
                                     history_query=q, history_page=page, handouts=view.get("own_clue_handouts"))
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
@@ -36309,6 +36321,72 @@ async def web_app_keeper_pair_readers(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
     return await _submit_handout(session_id, clue_id, request, service, operation="pair")
+
+
+def _consultation_page(
+    service: SessionService, session_id: str, viewer_id: str, *, error: str = "", code: int = 200,
+) -> HTMLResponse:
+    try:
+        session, scoped = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
+    except StoredSessionUnreadable:
+        raise
+    except (LookupError, PermissionError, ValueError) as exc:
+        return HTMLResponse("请重新核对你的角色。", status_code=_exception_status_code(exc))
+    url = investigator_href(session_id, viewer_id)
+    response = render_web_app_shell(
+        title="摘句求助",
+        sidebar_html=render_investigator_sidebar(
+            session_id=session_id, viewer_id=viewer_id, view=scoped.model_dump(mode="json"), active_section="recap",
+        ),
+        body_html=_page_head(
+            eyebrow="当面交流", title="摘句求助",
+            summary="问答分别交给守秘人确认。只出示选中的文字，不会解锁整条线索或附页。队友的看法不等于检定结果。",
+            actions=[("返回我的调查", url, ""), ("查看已交付的交流", url + "#investigator-notebook-communications", "ghost")],
+        ) + (_detail_block(error, heading="这次没有发送") if error else "") + render_consultations(session, viewer_id),
+        status_code=code,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/consultations", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/consultations", response_class=HTMLResponse)
+async def web_app_investigator_consultations(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("请用本人身份加入后再求助。", status_code=403)
+    if request.method == "GET":
+        return await run_in_threadpool(_consultation_page, service, session_id, viewer_id)
+    try:
+        step, version = await read_consultation(request, viewer_id, keeper=False)
+        await run_in_threadpool(submit_consultation, service, session_id, step, version=version, keeper=False)
+        return RedirectResponse(investigator_href(session_id, viewer_id) + "/consultations#my-consultations", status_code=303)
+    except (ValueError, LookupError, PermissionError, ConflictError) as exc:
+        return await run_in_threadpool(
+            _consultation_page, service, session_id, viewer_id, code=_exception_status_code(exc),
+            error="请核对收件人、摘句和你的文字。" if isinstance(exc, ValidationError) else str(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/consultations")
+async def web_app_keeper_consultations(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != "keeper":
+        return HTMLResponse("请以守秘人身份处理摘句求助。", status_code=403)
+    try:
+        step, version = await read_consultation(request, "", keeper=True)
+        await run_in_threadpool(submit_consultation, service, session_id, step, version=version, keeper=True)
+        return _demo_loop_redirect(f"/app/sessions/{quote(session_id, safe='')}/keeper", result="excerpt-updated")
+    except (ValueError, LookupError, PermissionError, ConflictError) as exc:
+        return await run_in_threadpool(
+            _render_app_keeper_from_service, service=service, session_id=session_id,
+            detail="请核对本次交付。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/reading-pairs/{invitation_id}")

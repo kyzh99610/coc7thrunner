@@ -20,7 +20,7 @@ from coc_runner.domain.scenario_authoring import HandoutReading
 from coc_runner.domain.scenario_handouts import PageOffer, page_offers
 
 
-async def _read_fields(request: Request) -> dict[str, str]:
+async def read_handout_fields(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         raise ValueError("请使用原有的资料表单。")
     body = bytearray()
@@ -39,7 +39,7 @@ async def _read_fields(request: Request) -> dict[str, str]:
 
 
 async def read_pair_form(request: Request) -> KeeperInviteRequest | KeeperPairDecision:
-    form = await _read_fields(request)
+    form = await read_handout_fields(request)
     keys = {"invitation_id", "choice"} if "choice" in form else {"reader", "translator", "edition"}
     if form.pop("confirmed", "") != "true" or set(form) != keys | {"operator_id", "expected_state_version"}:
         raise ValueError("请确认共读对象与本次操作。")
@@ -50,7 +50,7 @@ async def read_pair_form(request: Request) -> KeeperInviteRequest | KeeperPairDe
 
 
 async def read_reply_form(request: Request) -> tuple[str, int]:
-    form = await _read_fields(request)
+    form = await read_handout_fields(request)
     if (set(form) != {"expected_state_version", "choice", "confirmed"} or form["confirmed"] != "true"
             or form["choice"] not in {"accept", "decline", "withdraw"}):
         raise ValueError("请确认自己的答复，不要重复提交。")
@@ -58,7 +58,7 @@ async def read_reply_form(request: Request) -> tuple[str, int]:
 
 
 async def read_study_form(request: Request) -> KeeperStudyRequest:
-    form = await _read_fields(request)
+    form = await read_handout_fields(request)
     if (set(form) != {"expected_state_version", "reader", "operator_id", "minutes", "study_confirmed"}
             or form["study_confirmed"] != "true" or not form["minutes"].isdecimal() or len(form["minutes"]) > 4):
         raise ValueError("请核对查阅人和分钟数，确认本次推进游戏时间。")
@@ -67,7 +67,7 @@ async def read_study_form(request: Request) -> KeeperStudyRequest:
 
 
 async def read_study_check_form(request: Request) -> KeeperStudyCheckRequest:
-    form = await _read_fields(request)
+    form = await read_handout_fields(request)
     modifier = form.pop("dice_modifier", "0")
     if (set(form) != {"expected_state_version", "reader", "operator_id", "source_id", "check_confirmed"}
             or form["check_confirmed"] != "true" or modifier not in {"-2", "-1", "0", "1", "2"}):
@@ -78,7 +78,7 @@ async def read_study_check_form(request: Request) -> KeeperStudyCheckRequest:
 
 
 async def read_delivery_form(request: Request) -> KeeperHandoutRequest:
-    form = await _read_fields(request)
+    form = await read_handout_fields(request)
     if form.pop("confirmed", "") != "true":
         raise ValueError("请核对收件人，不要重复填写，并明确确认交付。")
     version = keeper_prompt_version(form)
