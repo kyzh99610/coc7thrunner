@@ -29352,12 +29352,16 @@ def _load_investigator_web_view(
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
         offers = page_offers(session, reader=viewer_id)
-        view["consultation_link"] = consultation_link(session, viewer_id, investigator_href(session_id, viewer_id))
+        inserts = received_pages(session, actor_id=viewer_id)
+        view["consultation_link"] = consultation_link(
+            session, viewer_id, investigator_href(session_id, viewer_id),
+            observations=any(page.observations for page in inserts.values()),
+        )
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
             view["reading_hints"] = hints
-        if inserts := received_pages(session, actor_id=viewer_id):
+        if inserts:
             view["insert_count"] = sum(len(item.observations) or 1 for item in inserts.values())
             if include_clue_handouts:
                 view["received_inserts"] = inserts

@@ -20,7 +20,7 @@ from coc_runner.domain.scenario_authoring import HandoutReading
 from coc_runner.domain.scenario_handouts import PageOffer, page_offers
 
 
-async def read_handout_fields(request: Request) -> dict[str, str]:
+async def read_handout_fields(request: Request, *, max_fields: int = 8) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         raise ValueError("请使用原有的资料表单。")
     body = bytearray()
@@ -29,7 +29,7 @@ async def read_handout_fields(request: Request) -> dict[str, str]:
         if len(body) > 4096:
             raise ValueError("附页交付表单过长，未发送。")
     try:
-        pairs = parse_qsl(body.decode(), keep_blank_values=True, errors="strict", max_num_fields=8)
+        pairs = parse_qsl(body.decode(), keep_blank_values=True, errors="strict", max_num_fields=max_fields)
     except ValueError as exc:
         raise ValueError("附页表单格式无效，请重新选择收件人。") from exc
     form = dict(pairs)

@@ -49,6 +49,7 @@ class _History:
     pairings: PairHistory
     observations: dict[tuple[str, str], list[Observation]]
     case_minute: int | None
+    by_delivery: dict[str, Observation]
 
 
 def _observation_number(page: HandoutInsert, minute: int) -> int:
@@ -67,7 +68,7 @@ def _history(session: SessionState) -> _History:
     pairings = pairing_history(session, pages, actors)
     dynamic = any(page.observation_scene for page in pages.values())
     if not events and not records and not dynamic:
-        return _History({}, progress, pairings, {}, None)
+        return _History({}, progress, pairings, {}, None, {})
     ids = {event.event_id for event in events}
     if any(not isinstance(a.details.get("event_id"), str) for a in records):
         raise ValueError("附页交付缺少对应事件。")
@@ -80,6 +81,7 @@ def _history(session: SessionState) -> _History:
     origin, times = case_chronology(session, now, timed) if now and (timed or dynamic) else (0, {})
     deliveries: dict[tuple[str, str], HandoutDelivery] = {}
     observations: dict[tuple[str, str], list[Observation]] = {}
+    by_delivery: dict[str, Observation] = {}
     for event, entry in zip(events, records, strict=True):
         receipt = event.handout_delivery
         if (not receipt or receipt.clue_id not in pages or entry.subject_id != receipt.clue_id
@@ -108,17 +110,33 @@ def _history(session: SessionState) -> _History:
         if (revised != receipt.revised or number != receipt.observation
                 or (not page.revised_from and event.recorded_world_time is not None)):
             raise ValueError("附页版本与交付时刻不符。")
+        if number and (stamp := event.recorded_world_time):
+            when = format_world_time(game_day=stamp.game_day, minute_of_day=stamp.minute_of_day,
+                                     calendar_date=stamp.calendar_date)
+            by_delivery[event.event_id] = Observation(when, page.edition_text(number))
         for reader in receipt.readers:
             key = (receipt.clue_id, reader)
             previous = deliveries.get(key)
             if reader not in actors or (previous and (not number or number <= (previous.observation or 0))):
                 raise ValueError("附页收件人无效或重复交付。")
             deliveries[key] = receipt
-            if number and (stamp := event.recorded_world_time):
-                when = format_world_time(game_day=stamp.game_day, minute_of_day=stamp.minute_of_day,
-                                         calendar_date=stamp.calendar_date)
-                observations.setdefault(key, []).append(Observation(when, page.edition_text(number)))
-    return _History(deliveries, progress, pairings, observations, absolute_minute(now) - origin if now and dynamic else None)
+            if number:
+                observations.setdefault(key, []).append(by_delivery[event.event_id])
+    return _History(deliveries, progress, pairings, observations,
+                    absolute_minute(now) - origin if now and dynamic else None, by_delivery)
+
+
+ObservationTexts = dict[tuple[str, str, str], str]
+
+
+def observation_receipts(session: SessionState) -> dict[str, ObservationTexts]:
+    """For replaying private exchanges in audit order, never a player's current inventory."""
+    by_delivery = _history(session).by_delivery
+    return {
+        event.event_id: {(actor, receipt.clue_id, item.when): item.text for actor in receipt.readers}
+        for event in session.timeline
+        if (receipt := event.handout_delivery) and (item := by_delivery.get(event.event_id))
+    }
 
 
 def delivered_pages(session: SessionState) -> dict[tuple[str, str], HandoutDelivery]:

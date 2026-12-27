@@ -11,11 +11,13 @@ from coc_runner.domain.document_consultation import (
     Consultation, ConsultationStep, consultation_history, consultation_targets, may_pass,
 )
 from coc_runner.domain.models import ParticipantKind, SessionState, SessionStatus
-from coc_runner.domain.scenario_handouts import authored_clue_handouts, investigator_originals
+from coc_runner.domain.scenario_handouts import (
+    Observation, ReceivedPage, authored_clue_handouts, investigator_originals, received_pages,
+)
 
 
 async def read_consultation(request: Request, actor: str, *, keeper: bool) -> tuple[ConsultationStep, int]:
-    form = await read_handout_fields(request)
+    form = await read_handout_fields(request, max_fields=9)
     version = keeper_prompt_version(form)
     choice = form.get("choice", "")
     common = {"choice", "expected_state_version", "confirmed"}
@@ -25,16 +27,24 @@ async def read_consultation(request: Request, actor: str, *, keeper: bool) -> tu
     fields = {"thread", "message"} if choice == "reply" else {"thread"}
     if choice == "ask":
         fields = {"clue_id", "target", "line", "quote", "message"}
+    if choice in {"ask", "reply"} and "observed_at" in form:
+        fields.update(("observed_at", "line", "quote"))
     if form.get("confirmed") != "true" or set(form) != common | fields:
         raise ValueError("请核对摘句、对象和本次操作，勾选确认后再发送。")
     data: dict[str, object] = {
         "actor": actor, "choice": choice, "thread": form.get("thread", ""), "message": form.get("message", ""),
     }
-    if choice == "ask":
+    if choice == "ask" or "observed_at" in form:
         line, fragment = form["line"].strip(), form["quote"].strip()
         if bool(line) == bool(fragment):
             raise ValueError("请选原文中的一行，或只粘贴其中一段。两种方式只选一种。")
-        data["passage"] = {"clue_id": form["clue_id"], "target": form["target"], "quote": line or fragment}
+        if "observed_at" in form and not form["observed_at"]:
+            raise ValueError("请选择本人记录的现场时刻。")
+        if choice == "ask":
+            data["passage"] = {"clue_id": form["clue_id"], "target": form["target"], "quote": line or fragment,
+                               "observed_at": form.get("observed_at", "")}
+        else:
+            data["counterquote"] = {"observed_at": form["observed_at"], "quote": line or fragment}
     return ConsultationStep.model_validate(data), version
 
 
@@ -44,7 +54,7 @@ def _visible(thread: Consultation, actor: str) -> bool:
     )
 
 
-def consultation_link(session: SessionState, actor: str, workspace: str) -> str:
+def consultation_link(session: SessionState, actor: str, workspace: str, *, observations: bool = False) -> str:
     if sum(p.kind == ParticipantKind.HUMAN for p in session.participants) < 2:
         return ""
     visible = [t for t in consultation_history(session).values() if _visible(t, actor)]
@@ -56,7 +66,11 @@ def consultation_link(session: SessionState, actor: str, workspace: str) -> str:
         label = f"摘句求助 · {count} 条等我答复"
     elif visible:
         label = f"摘句求助 · 查看本场问答（{len(visible)}）"
-    return f'<a class="button-link secondary" href="{escape(workspace)}/consultations">{label}</a>'
+    url = escape(workspace) + "/consultations"
+    link = f'<a class="button-link secondary" href="{url}">{label}</a>'
+    if observations:
+        link += f'<a class="button-link" href="{url}#compare-visits">和队友对照现场记录</a>'
+    return link
 
 
 def _hidden(name: str, value: str | int) -> str:
@@ -68,37 +82,68 @@ def _control(label: str, button: str, choice: str) -> str:
             f'<button type="submit" name="choice" value="{choice}" class="button-button secondary">{button}</button>')
 
 
-def _ask_form(original: str, title: str, key: str, targets: dict[str, str], version: int) -> str:
-    options = "".join(f'<option value="{escape(actor)}">{escape(name)}</option>' for actor, name in targets.items())
+def _pick_quote(original: str, observed_at: str = "") -> str:
     lines = []
     for row in original.splitlines():
         line = row.strip()
         if 0 < len(line) <= 120 and line != original.strip():
             lines.append(f'<label class="checkline"><input type="radio" name="line" value="{escape(line)}">'
-                         f'<span style="white-space:pre-wrap">{escape(row)}</span></label>')
+                         f'<span style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(row)}</span></label>')
         else:
             lines.append(f'<div style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(row)}</div>')
-    return f"""<details class="list-card"><summary>{escape(title)}</summary>
-      <form class="form-stack" method="post" autocomplete="off">
-        {_hidden("expected_state_version", version)}{_hidden("clue_id", key)}
-        <label>只问谁<select name="target" style="width:100%" required><option value="">选一名在场队友</option>{options}</select></label>
-        <fieldset style="min-width:0"><legend>我的原件 · 不含附页</legend>
+    label = f"我在 {escape(observed_at)} 看到的" if observed_at else "我的原件 · 不含附页"
+    return f"""<fieldset style="min-width:0"><legend>{label}</legend>
+          {_hidden("observed_at", observed_at) if observed_at else ""}
           {"".join(lines)}
           <label class="checkline"><input type="radio" name="line" value="" checked> 只摘其中几个字</label>
           <input aria-label="短摘句" name="quote" maxlength="120" placeholder="复制一段连续原文，不能发整份">
-        </fieldset>
+        </fieldset>"""
+
+
+def _ask_form(
+    original: str, title: str, key: str, targets: dict[str, str], version: int, observed_at: str = "",
+) -> str:
+    options = "".join(f'<option value="{escape(actor)}">{escape(name)}</option>' for actor, name in targets.items())
+    caption = f"{title} · {observed_at}" if observed_at else title
+    disclosure = "出示这次的观察时间、摘句和问题，先请守秘人核对" if observed_at else "只出示这段原话和我的问题，先请守秘人核对"
+    return f"""<details class="list-card"><summary>{escape(caption)}</summary>
+      <form class="form-stack" method="post" autocomplete="off">
+        {_hidden("expected_state_version", version)}{_hidden("clue_id", key)}
+        <label>只问谁<select name="target" style="width:100%" required><option value="">选一名在场队友</option>{options}</select></label>
+        {_pick_quote(original, observed_at)}
         <label>想请对方核对什么？<textarea name="message" rows="2" required maxlength="200"
           placeholder="例如：你记得当时下雨了吗？"></textarea></label>
-        {_control("只出示这段原话和我的问题，先请守秘人核对", "申请出示摘句", "ask")}
+        {_control(disclosure, "申请核对现场记录" if observed_at else "申请出示摘句", "ask")}
       </form></details>"""
 
 
-def _content(thread: Consultation) -> str:
+def _content(thread: Consultation, *, include_reply: bool) -> str:
+    if thread.passage.observed_at:
+        def card(role: str, when: str, quote: str) -> str:
+            return (f'<div class="list-card"><strong>{role} · {escape(when)}</strong>'
+                    f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(quote)}</p></div>')
+
+        evidence = card("提问人所见", thread.passage.observed_at, thread.passage.quote)
+        if include_reply and (other := thread.counterquote):
+            evidence += card("答复人所见", other.observed_at, other.quote)
+        return ('<div style="display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))">'
+                + evidence + '</div>'
+                + f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">提问：{escape(thread.question)}</p>')
     return (f'<blockquote style="overflow-wrap:anywhere">{escape(thread.passage.quote)}</blockquote>'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">提问：{escape(thread.question)}</p>')
 
 
-def _my_thread(session: SessionState, actor: str, thread: Consultation, names: dict[str, str]) -> str:
+def _comparison_reply(start: str, item: Observation) -> str:
+    return (f'<details class="list-card"><summary>用我在 {escape(item.when)} 的记录答复</summary>'
+            + start + _pick_quote(item.text, item.when)
+            + '<label>我的看法<textarea name="message" maxlength="200" rows="2" required></textarea></label>'
+            + _control("仅向提问人出示该时刻、摘句和答复，先请守秘人核对", "提交对照答复", "reply")
+            + '</form></details>')
+
+
+def _my_thread(
+    session: SessionState, actor: str, thread: Consultation, names: dict[str, str], pages: dict[str, ReceivedPage],
+) -> str:
     asking = actor == thread.asker
     title = "我问 " + names[thread.passage.target] if asking else names[thread.asker] + " 问我"
     status = {
@@ -106,8 +151,9 @@ def _my_thread(session: SessionState, actor: str, thread: Consultation, names: d
         "answering": "等待队友答复" if asking else "答复待守秘人核对",
         "answered": "已答复", "declined": "本次不作答", "withdrawn": "已撤回，未出示", "rejected": "未获准出示",
     }[thread.status]
-    body = _content(thread)
-    if thread.status == "answered" or (thread.status == "answering" and not asking):
+    show_reply = thread.status == "answered" or (thread.status == "answering" and not asking)
+    body = _content(thread, include_reply=show_reply)
+    if show_reply:
         body += f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">答复：{escape(thread.reply)}</p>'
     controls = ""
     if session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
@@ -120,6 +166,13 @@ def _my_thread(session: SessionState, actor: str, thread: Consultation, names: d
                 if not may_pass(session, thread):
                     controls += "<p>等双方都能当面交流时再答复。</p>"
                     continue
+                if thread.passage.observed_at:
+                    page = pages.get(thread.passage.clue_id)
+                    if page and page.observations:
+                        controls += '<p>选择一次自己的观察回应，或只说看法。不会交出其他记录。</p>'
+                        controls += "".join(_comparison_reply(start, item) for item in page.observations
+                                            if len(item.text.strip()) > 1)
+                    controls += "<h4>只说看法，不附记录</h4>"
                 controls += (start + '<label>我的看法<textarea name="message" maxlength="200" rows="3" required>'
                              + escape(thread.returned_reply) + '</textarea></label>'
                              + _control("只回复提问人，仍需守秘人确认", "提交答复", choice) + '</form>')
@@ -127,6 +180,8 @@ def _my_thread(session: SessionState, actor: str, thread: Consultation, names: d
                 label = {"withdraw": "撤回提问", "retract": "撤回答复", "decline": "这次不作答"}[choice]
                 controls += (f'<details><summary>{label}</summary>' + start
                              + _control("我确认" + label, label, choice) + '</form></details>')
+    if thread.passage.observed_at:
+        title = "现场对照 · " + title
     return (f'<article class="list-card"><h3>{escape(title)}</h3><p class="eyebrow">{status}</p>'
             + body + controls + '</article>')
 
@@ -135,7 +190,8 @@ def render_consultations(session: SessionState, actor: str) -> str:
     names = {p.actor_id: p.display_name for p in session.participants}
     threads = [t for t in reversed(consultation_history(session).values()) if _visible(t, actor)]
     threads.sort(key=lambda t: not (t.status == "open" and actor == t.passage.target))
-    cards = "".join(_my_thread(session, actor, t, names) for t in threads)
+    pages = received_pages(session, actor_id=actor)
+    cards = "".join(_my_thread(session, actor, t, names, pages) for t in threads)
     targets = consultation_targets(session, actor)
     sources = investigator_originals(session, actor)
     titles = {c.clue_id: c.title for c in session.scenario.clues}
@@ -143,8 +199,17 @@ def render_consultations(session: SessionState, actor: str) -> str:
                     for key, text in sources.items() if targets and key in titles and len(text.strip()) > 1)
     if sources and not forms:
         forms = "<p>需要可摘录的原件，且有能当面交流的真人队友。</p>"
+    comparisons = ""
+    if any(page.observations for page in pages.values()):
+        visits = "".join(_ask_form(item.text, page.title, key, targets, session.state_version, item.when)
+                         for key, page in pages.items() for item in page.observations
+                         if targets and len(item.text.strip()) > 1)
+        comparisons = ('<section class="surface" id="compare-visits"><h2>和队友对照现场记录</h2>'
+                       '<p>选一次亲眼所见，只分享时刻、摘句和问题。队友可以拿自己的记录回应，也可以不出示。</p>'
+                       + (visits or '<p>需有可摘录的记录和能当面交流的队友。</p>') + '</section>')
     return ('<section class="surface" id="my-consultations"><h2>本场问答</h2>'
             + (cards or "<p>暂时没有问答。</p>") + '</section>'
+            + comparisons
             + ('<section class="surface"><h2>从我的资料中摘一句</h2>' + forms + '</section>' if forms else ""))
 
 
@@ -160,10 +225,14 @@ def keeper_consultations(session: SessionState) -> tuple[str, str]:
     for t in pending:
         asking = t.status == "pending"
         sender, recipient = t.audience if asking else t.audience[::-1]
-        source = escape(originals[t.passage.clue_id])
-        proof = (f'<details><summary>核对整份原件（不转发）</summary>'
-                 f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{source}</p></details>' if asking
-                 else f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">答复：{escape(t.reply)}</p>')
+        if not asking:
+            proof = f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">答复：{escape(t.reply)}</p>'
+        elif t.passage.observed_at:
+            proof = '<p>已核实本人当时的记录。只出示时刻、摘句和问题。</p>'
+        else:
+            source = escape(originals[t.passage.clue_id])
+            proof = (f'<details><summary>核对整份原件（不转发）</summary>'
+                     f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{source}</p></details>')
         submit = ('<button class="button-button" name="choice" value="show">出示摘句和问题</button>' if asking
                   else '<button class="button-button" name="choice" value="relay">转交答复</button>')
         if not may_pass(session, t):
@@ -171,7 +240,7 @@ def keeper_consultations(session: SessionState) -> tuple[str, str]:
         cancel = ('<button class="button-button secondary" name="choice" value="reject">不出示</button>' if asking
                   else '<button class="button-button secondary" name="choice" value="return">退回答复</button>')
         cards.append(f"""<article class="list-card"><h3>{escape(names[sender])} → {escape(names[recipient])}</h3>
-          {_content(t)}{proof}
+          {_content(t, include_reply=not asking)}{proof}
           <form method="post" class="form-stack" action="{url}">
             {_hidden("expected_state_version", session.state_version)}{_hidden("operator_id", session.keeper_id)}
             {_hidden("thread", t.identity)}

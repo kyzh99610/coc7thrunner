@@ -13,8 +13,22 @@ from coc_runner.domain.notebook_communication import SharedNotebookExcerpt
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import SessionState
+    from coc_runner.domain.scenario_handouts import ObservationTexts
 
 MAX_STEPS = 512
+
+
+def _fragment(quote: str, original: str) -> bool:
+    return (bool(quote.strip()) and quote == quote.strip()
+            and quote in original and quote != original.strip() and len(quote.splitlines()) == 1)
+
+
+class Counterquote(BaseModel):
+    """The reply can cite a personal visit to the same exhibit, not a different clue."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    observed_at: str = Field(min_length=1, max_length=40)
+    quote: str = Field(min_length=1, max_length=120)
 
 
 class Passage(BaseModel):
@@ -23,11 +37,10 @@ class Passage(BaseModel):
     clue_id: str = Field(min_length=1, max_length=160)
     target: str = Field(min_length=1, max_length=80)
     quote: str = Field(min_length=1, max_length=120)
+    observed_at: str = Field(default="", max_length=40, exclude_if=lambda v: not v)
 
     def matches(self, original: str) -> bool:
-        return (bool(self.quote.strip()) and self.quote == self.quote.strip()
-                and self.quote in original and self.quote != original.strip()
-                and len(self.quote.splitlines()) == 1)
+        return _fragment(self.quote, original)
 
 
 class ConsultationStep(BaseModel):
@@ -40,6 +53,7 @@ class ConsultationStep(BaseModel):
     choice: Literal["ask", "show", "reject", "withdraw", "reply", "decline", "retract", "relay", "return"]
     passage: Passage | None = None
     message: str = Field(default="", max_length=200)
+    counterquote: Counterquote | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("message")
     @classmethod
@@ -52,6 +66,7 @@ class ConsultationStep(BaseModel):
     def check_shape(self) -> ConsultationStep:
         asking = self.choice == "ask"
         if (bool(self.thread) == asking or (self.passage is not None) != asking
+                or (self.counterquote is not None and self.choice != "reply")
                 or bool(self.message) != (self.choice in {"ask", "reply"})):
             raise ValueError("请核对本次摘句求助的文字和收件人。")
         return self
@@ -72,6 +87,7 @@ class Consultation:
     status: Literal["pending", "open", "answering", "answered", "declined", "withdrawn", "rejected"] = "pending"
     reply: str = ""
     returned_reply: str = ""
+    counterquote: Counterquote | None = None
 
     @property
     def audience(self) -> tuple[str, str]:
@@ -101,6 +117,7 @@ class Consultation:
             self.returned_reply = ""
         if step.choice in {"reply", "retract", "return"}:
             self.reply = step.message
+            self.counterquote = step.counterquote
         self.status = {
             "show": "open", "reject": "rejected", "withdraw": "withdrawn",
             "reply": "answering", "decline": "declined", "retract": "open",
@@ -113,22 +130,35 @@ class Consultation:
         asking = step.choice == "show"
         author = self.asker if asking else self.passage.target
         name = next(p.display_name for p in session.participants if p.actor_id == author)
-        caption = f"原文摘句：{self.passage.quote}"
+        title = "摘句求助" if asking else "队友答复"
+        text = f"原文摘句：{self.passage.quote}\n提问：{self.question}"
+        if self.passage.observed_at:
+            title = "现场核对" if asking else "现场答复"
+            text = f"提问人所见 · {self.passage.observed_at}\n{self.passage.quote}"
+            if asking:
+                text += f"\n提问：{self.question}"
+            elif self.counterquote:
+                title = "双方现场对照"
+                text += f"\n答复人所见 · {self.counterquote.observed_at}\n{self.counterquote.quote}"
+        if not asking:
+            text += f"\n答复：{self.reply}"
         return SharedNotebookExcerpt(
             share_id=step.step_id, source_session_id=session.session_id, source_actor_id=author,
             source_actor_name=name, operator_id=session.keeper_id, approved_at=when,
-            language_preference=session.language_preference.value, title="摘句求助" if asking else "队友答复",
-            text=f"{caption}\n提问：{self.question}" + ("" if asking else f"\n答复：{self.reply}"),
+            language_preference=session.language_preference.value, title=title, text=text,
         )
 
 
 def advance_consultation(
     threads: dict[str, Consultation], step: ConsultationStep, keeper: str, humans: set[str], originals: dict[str, str],
+    observations: ObservationTexts,
 ) -> Consultation:
     if passage := step.passage:
+        original = (observations.get((step.actor, passage.clue_id, passage.observed_at), "")
+                    if passage.observed_at else originals.get(passage.clue_id, ""))
         if (step.actor == passage.target or not {step.actor, passage.target} <= humans
-                or not passage.matches(originals.get(passage.clue_id, ""))):
-            raise ValueError("请指定一名队友，并只摘录已取得的资料正文中的一段原话。")
+                or not passage.matches(original)):
+            raise ValueError("请指定一名队友，并只摘录本人原件或所选现场记录中的一段原话。")
         if any(t.asker == step.actor and t.passage == passage and t.status in {"pending", "open", "answering"}
                for t in threads.values()):
             raise ValueError("这段话已向该队友求助，请先等候答复或撤回申请。")
@@ -136,6 +166,10 @@ def advance_consultation(
         threads[step.step_id] = thread
         return thread
     if thread := threads.get(step.thread):
+        if other := step.counterquote:
+            source = observations.get((step.actor, thread.passage.clue_id, other.observed_at), "")
+            if not thread.passage.observed_at or not _fragment(other.quote, source):
+                raise ValueError("只能对照同一份资料中本人所见的一段原话。")
         thread.advance(step, keeper)
         return thread
     raise ValueError("没有可处理的摘句求助，请刷新后核对。")
@@ -143,7 +177,7 @@ def advance_consultation(
 
 def consultation_history(session: SessionState) -> dict[str, Consultation]:
     from coc_runner.domain.models import AuditActionType, ParticipantKind
-    from coc_runner.domain.scenario_handouts import authored_clue_handouts
+    from coc_runner.domain.scenario_handouts import DELIVERY, authored_clue_handouts, observation_receipts
 
     threads: dict[str, Consultation] = {}
     delivered = {(actor, item.share_id): item for actor, items in session.notebook_communications.items()
@@ -161,10 +195,22 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
         raise ValueError("摘句求助记录缺失或重复。")
     originals = authored_clue_handouts(session.scenario)
     humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    # Only receipts already issued at the time of the question/reply count, even after rollback.
+    observations: ObservationTexts = {}
+    evidence = observation_receipts(session) if any(
+        s.counterquote or (s.passage and s.passage.observed_at) for s in steps
+    ) else {}
+    audit = iter(session.audit_log)
     for step, record in zip(steps, records, strict=True):
         if record.actor_id != step.actor or record.subject_id != (step.thread or step.step_id):
             raise ValueError("摘句求助与审核记录不符。")
-        thread = advance_consultation(threads, step, session.keeper_id, humans, originals)
+        if evidence:
+            for event in audit:
+                if event is record:
+                    break
+                if event.details.get("control_type") == DELIVERY:
+                    observations.update(evidence.get(event.details["event_id"], {}))
+        thread = advance_consultation(threads, step, session.keeper_id, humans, originals, observations)
         receipt = None
         if step.choice in {"show", "relay"}:
             # A new card can rename the author. The audit fingerprint binds the original name and language.
@@ -214,12 +260,27 @@ def unseen_consultation_steps(session: SessionState, actor: str) -> int:
     return unseen
 
 
+def personal_observations(session: SessionState, actor: str) -> ObservationTexts:
+    from coc_runner.domain.scenario_handouts import received_pages
+
+    return {(actor, key, observation.when): observation.text
+            for key, page in received_pages(session, actor_id=actor).items()
+            for observation in page.observations}
+
+
 def may_pass(session: SessionState, thread: Consultation) -> bool:
     from coc_runner.domain.scenario_handouts import investigator_originals
 
     asker, target = thread.audience
     if target not in consultation_targets(session, asker) or asker not in consultation_targets(session, target):
         return False
+    key = thread.passage.clue_id
+    if thread.status == "pending" and thread.passage.observed_at:
+        source = personal_observations(session, asker).get((asker, key, thread.passage.observed_at), "")
+        return thread.passage.matches(source)
+    if thread.status == "answering" and (reply := thread.counterquote):
+        source = personal_observations(session, target).get((target, key, reply.observed_at), "")
+        return _fragment(reply.quote, source)
     # Once shown, the other player may discuss what they saw even if the original is no longer held.
     return thread.status != "pending" or thread.passage.matches(
         investigator_originals(session, asker).get(thread.passage.clue_id, "")
