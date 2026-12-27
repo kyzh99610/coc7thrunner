@@ -165,7 +165,7 @@ from coc_runner.api.web_clue_reference import (
 )
 from coc_runner.api.web_clue_handouts import render_clue_handout, render_received_inserts
 from coc_runner.api.web_document_consultation import (
-    consultation_link, keeper_consultations, read_consultation, render_consultations,
+    consultation_link, keeper_citations, keeper_consultations, read_consultation, render_consultations,
 )
 from coc_runner.application.document_consultation import submit_consultation
 from coc_runner.api.web_handout_delivery import (
@@ -1729,6 +1729,8 @@ def _player_turn_status_payload(
                 **npc_conversation_reference_payload(action.structured_action),
                 **clue_reference_payload(action.structured_action),
                 **archived_clue_reference_payload(action.structured_action),
+                **({"observation_thread": session.observation_citations[action.action_id]}
+                   if viewer_id == action.actor_id and action.action_id in session.observation_citations else {}),
                 **({TRAVEL_REQUEST_KEY: travel} if (travel := recorded_travel_request(action.structured_action)) else {}),
             }
             for action in visible_actions
@@ -14954,6 +14956,7 @@ def _render_keeper_narration_controls(
         beat_outcome_fields = ""
         npc_outcome_fields = ""
         track_fields = ""
+    private_citations = keeper_citations(narration_session)
     participants = [
         participant
         for participant in snapshot.get("participants") or []
@@ -15026,6 +15029,7 @@ def _render_keeper_narration_controls(
             </label>
             {render_keeper_clue_review(action, narration_session)}
             {render_archived_clue_reference(action)}
+            {private_citations.get(action_id, "")}
             """
         )
     pending_actions_html = (
@@ -26256,6 +26260,10 @@ def _render_investigator_turn_status(
         """
     if not is_fog_harbor and own_current_action is not None:
         own_action_id = str(own_current_action.get("action_id") or "")
+        citation = ""
+        if thread := own_current_action.get("observation_thread"):
+            url = investigator_href(str(view["session_id"]), viewer_id) + "/consultations#" + thread
+            citation = f'<a class="button-link secondary" href="{escape(url)}">已私下引用 · 查看现场对照</a>'
         draft_in_progress = own_action_id in {
             str(source_id)
             for source_id in generic_turn_status.get("pending_draft_source_ids") or []
@@ -26276,6 +26284,7 @@ def _render_investigator_turn_status(
             <h3>{escape(heading)}</h3>
             <p>{escape(_excerpt(own_current_action.get('text'), limit=220))}</p>
             {render_pending_travel_reference(own_current_action)}
+            {citation}
             {own_rule_check_copy}
             <p class="helper">{escape(helper)}</p>
           </article>
@@ -33162,11 +33171,18 @@ async def web_app_investigator_action(
     has_material = bool(clue_id or show_to or conversation_record_id or archived_clue_key or
                         any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
+    citing = "observation_thread" in form or "confirm_comparison" in form
     demo_session = False
     try:
         access = request.app.state.session_role_access
         protected = access.is_protected(session_id)
         authenticated_role = session_role_from_request(request, access, session_id) if protected else None
+        if citing:
+            if not protected or authenticated_role != viewer_id:
+                return HTMLResponse("请用调查员本人身份引用对照。", status_code=403, headers={"Cache-Control": "no-store"})
+            if (set(form) != {"action_text", "private_action", "expected_state_version", "observation_thread", "confirm_comparison"}
+                    or private_choice != "true" or form.get("confirm_comparison") != "true"):
+                raise ValueError("请确认只私下引用本次对照，不要同时附带其他材料。")
         if show_to and protected and authenticated_role != viewer_id:
             raise PermissionError("请由调查员本人提交出示请求。")
         if travel_destination_scene_id is not None:
@@ -33194,6 +33210,7 @@ async def web_app_investigator_action(
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
+                observation_thread=form.get("observation_thread"),
                 show_to_npc_id=show_to,
                 show_comparisons=form.get("show_comparisons") == "true",
                 clue_id=clue_id,
@@ -33215,6 +33232,11 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if citing:
+            return _consultation_page(
+                service, session_id, viewer_id, code=_exception_status_code(exc),
+                error="这次行动没有送出，请核对最新记录与待裁定行动，再决定是否提交。", unsent=action_text,
+            )
         if demo_session and not travel_destination_scene_id and not has_material and form.get("keep_action_draft") != "true" and private_choice is None:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/investigator/{viewer_id}",
@@ -36329,6 +36351,7 @@ async def web_app_keeper_pair_readers(
 
 def _consultation_page(
     service: SessionService, session_id: str, viewer_id: str, *, error: str = "", code: int = 200,
+    unsent: str = "",
 ) -> HTMLResponse:
     try:
         session, scoped = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
@@ -36346,7 +36369,9 @@ def _consultation_page(
             eyebrow="当面交流", title="摘句求助",
             summary="问答分别交给守秘人确认。只出示选中的文字，不会解锁整条线索或附页。队友的看法不等于检定结果。",
             actions=[("返回我的调查", url, ""), ("查看已交付的交流", url + "#investigator-notebook-communications", "ghost")],
-        ) + (_detail_block(error, heading="这次没有发送") if error else "") + render_consultations(session, viewer_id),
+        ) + (_detail_block(error, heading="这次没有发送") if error else "")
+        + (f'<label>未提交的行动（仅供复制）<textarea readonly>{escape(unsent)}</textarea></label>' if unsent else "")
+        + render_consultations(session, viewer_id),
         status_code=code,
     )
     response.headers["Cache-Control"] = "no-store"

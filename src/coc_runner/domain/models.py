@@ -92,6 +92,7 @@ from coc_runner.domain.location_state import (
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.character_background import BackgroundDossier
+from coc_runner.domain.observation_citation import validate_citations
 from coc_runner.domain.document_consultation import (
     MAX_STEPS as MAX_CONSULTATION_STEPS,
     ConsultationStep,
@@ -321,6 +322,7 @@ class AuditActionType(StrEnum):
     NOTEBOOK_COMMUNICATION = "notebook_communication"
     DOCUMENT_PAIRING = "document_pairing"
     DOCUMENT_CONSULTATION = "document_consultation"
+    OBSERVATION_CITED = "observation_cited"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
@@ -4471,6 +4473,7 @@ class SessionState(BaseModel):
     document_consultations: list[ConsultationStep] = Field(
         default_factory=list, max_length=MAX_CONSULTATION_STEPS, exclude_if=lambda value: not value
     )
+    observation_citations: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     notebook_communications: dict[str, list[SharedNotebookExcerpt]] = Field(
         default_factory=dict, max_length=8, exclude_if=lambda value: not value
     )
@@ -4868,7 +4871,7 @@ class SessionState(BaseModel):
             raise ValueError("私人调查笔记 ID 不可重复。")
         validate_communication_state(self.notebook_share_requests, self.notebook_communications,
                                      self.investigator_notebooks, set(actor_ids), human_actor_ids)
-        consultation_history(self)
+        validate_citations(self, consultation_history(self))
         human_count = sum(participant.kind == ParticipantKind.HUMAN for participant in self.participants)
         ai_count = sum(participant.kind == ParticipantKind.AI for participant in self.participants)
         if human_count < 1 or human_count > 4:
@@ -5109,6 +5112,9 @@ MAX_ACTION_CLUES = 4
 
 class PlayerActionRequest(BaseModel):
     actor_id: str
+    observation_thread: str | None = Field(
+        default=None, strict=True, pattern=r"^excerpt-[0-9a-f]{32}$", exclude_if=lambda value: value is None,
+    )
     action_text: str = Field(min_length=1, max_length=1200)
     expected_state_version: int | None = Field(default=None, ge=1)
     npc_conversation_record_id: str | None = Field(
@@ -5141,6 +5147,14 @@ class PlayerActionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
+        if self.observation_thread and (
+            self.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or self.visible_to != [self.actor_id]
+            or self.expected_state_version is None or not self.action_text.strip()
+            or self.structured_action != {"type": "free_text_action"} or self.effects is not None
+            or self.rules_query_text is not None or self.deterministic_resolution_required or self.rationale_summary is not None
+            or self.clue_id or self.npc_conversation_record_id or self.archived_clue_key or self.travel_destination_scene_id
+        ):
+            raise ValueError("引用现场对照时，请只填写本人的私密行动，不附带其他材料或结果。")
         if self.show_to_npc_id and (
             not self.clue_id or self.expected_state_version is None
             or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id

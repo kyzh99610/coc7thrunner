@@ -7,10 +7,14 @@ from fastapi import Request
 
 from coc_runner.api.keeper_prompt_submission import keeper_prompt_version
 from coc_runner.api.web_handout_delivery import read_handout_fields
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.document_consultation import (
     Consultation, ConsultationStep, consultation_history, consultation_targets, may_pass,
 )
+from coc_runner.domain.document_pairing import pairing_allowed
+from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.models import ParticipantKind, SessionState, SessionStatus
+from coc_runner.domain.observation_citation import can_cite
 from coc_runner.domain.scenario_handouts import (
     Observation, ReceivedPage, authored_clue_handouts, investigator_originals, received_pages,
 )
@@ -186,12 +190,59 @@ def _my_thread(
             + body + controls + '</article>')
 
 
+def _cite_form(session: SessionState, actor: str, thread: Consultation, pending: set[str]) -> str:
+    if not can_cite(thread, actor):
+        return ""
+    if pending:
+        if thread.identity in {session.observation_citations.get(key) for key in pending}:
+            return '<p class="helper">已将这组对照交给守秘人，正在等待裁定。</p>'
+        return '<p class="helper">已有待裁定的行动，处理后可引用这组对照。</p>'
+    if not pairing_allowed(session) or active_action_block_reason(session, actor):
+        return ""
+    url = f"/app/sessions/{quote(session.session_id, safe='')}/investigator/{quote(actor, safe='')}/action"
+    return f"""<details class="list-card"><summary>依据这组对照发起行动</summary>
+      <p>只交给守秘人。附上双方已核对的两条摘句和问答，不附整页，不替你判断哪一种解释正确。</p>
+      <form method="post" class="form-stack" action="{escape(url)}" autocomplete="off">
+        {_hidden("observation_thread", thread.identity)}{_hidden("private_action", "true")}
+        {_hidden("expected_state_version", session.state_version)}
+        <label>接下来我打算怎么查？<textarea name="action_text" rows="3" required maxlength="1200"
+          placeholder="说出你注意到的差异，以及你要怎样验证它。"></textarea></label>
+        <label class="checkline"><input type="checkbox" name="confirm_comparison" value="true" required>
+          确认引用这组对照，私下提交我的行动</label>
+        <button class="button-button" type="submit">交给守秘人裁定</button>
+      </form></details>"""
+
+
+def keeper_citations(session: SessionState | None) -> dict[str, str]:
+    if not session or not session.observation_citations:
+        return {}
+    threads = consultation_history(session)
+    names = {p.actor_id: p.display_name for p in session.participants}
+    cards = {}
+    for source in inspect_player_turn(session).source_actions:
+        if identity := session.observation_citations.get(source.action_id):
+            thread = threads[identity]
+            asker, respondent = thread.audience
+            cards[source.action_id] = (
+                '<aside class="list-card"><h4>本次依据 · 私下现场对照</h4>'
+                f'<p>提问：{escape(names[asker])} · 答复：{escape(names[respondent])}</p>'
+                + _content(thread, include_reply=True)
+                + f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">答复：{escape(thread.reply)}</p>'
+                '<p class="helper">只供本次裁定参考。两人的看法不是已证实的结论，请勿把私密摘句写入公开叙述。</p></aside>'
+            )
+    return cards
+
+
 def render_consultations(session: SessionState, actor: str) -> str:
     names = {p.actor_id: p.display_name for p in session.participants}
     threads = [t for t in reversed(consultation_history(session).values()) if _visible(t, actor)]
     threads.sort(key=lambda t: not (t.status == "open" and actor == t.passage.target))
     pages = received_pages(session, actor_id=actor)
-    cards = "".join(_my_thread(session, actor, t, names, pages) for t in threads)
+    pending = {a.action_id for a in inspect_player_turn(session).source_actions if a.actor_id == actor}
+    cards = "".join(
+        f'<div id="{escape(t.identity)}">' + _my_thread(session, actor, t, names, pages)
+        + _cite_form(session, actor, t, pending) + '</div>' for t in threads
+    )
     targets = consultation_targets(session, actor)
     sources = investigator_originals(session, actor)
     titles = {c.clue_id: c.title for c in session.scenario.clues}

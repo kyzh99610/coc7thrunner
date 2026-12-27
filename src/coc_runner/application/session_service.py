@@ -94,6 +94,9 @@ from coc_runner.domain.scenario_runtime import (
 )
 from coc_runner.domain.clue_action_reference import clue_action_reference
 from coc_runner.domain.archived_clue_reference import archived_clue_action_reference
+from coc_runner.domain.document_consultation import consultation_history
+from coc_runner.domain.document_pairing import pairing_allowed
+from coc_runner.domain.observation_citation import can_cite
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
@@ -4310,6 +4313,8 @@ class SessionService:
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
             if "archived_clue_reference" in request.structured_action:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
+            if {"observation_thread", "observation_citations", "observation_reference"} & request.structured_action.keys():
+                raise ValueError("现场对照只能从本人已交付的问答中引用。")
             if TRAVEL_REQUEST_KEY in request.structured_action:
                 raise ValueError("目的地引用由存档生成，不能由请求改写。")
             if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
@@ -4338,6 +4343,17 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            if request.observation_thread:
+                if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
+                        or not self.has_role_isolation(session_id)):
+                    raise PermissionError("请用调查员本人身份发起对照行动。")
+                require_active_investigator_action(session, request.actor_id)
+                if not pairing_allowed(session) or not can_cite(
+                    consultation_history(session).get(request.observation_thread), request.actor_id,
+                ):
+                    raise ValueError("请在调查时引用本人已收到双方摘句的现场对照。")
+                if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
+                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
             if request.travel_destination_scene_id is not None:
                 if (participant.kind != ParticipantKind.HUMAN or session.status != SessionStatus.ACTIVE
                         or request.expected_state_version is None or not request.action_text.strip()):
@@ -4494,12 +4510,19 @@ class SessionService:
                 language_preference=effective_language,
                 created_at=current_time,
             )
-            if request.travel_destination_scene_id is not None:
-                # A travel request records a player's intent, not a result that can trigger progress.
+            if request.travel_destination_scene_id is not None or request.observation_thread:
+                # Both record intent only; the Keeper decides whether anything changes.
                 authoritative_event = self._append_authoritative_fact(
                     session=session, authoritative_action=authoritative_action,
                     event_type=EventType.PLAYER_ACTION, current_time=current_time,
                 )
+                if request.observation_thread:
+                    session.observation_citations[authoritative_action.action_id] = request.observation_thread
+                    self._append_audit_log(
+                        session, action=AuditActionType.OBSERVATION_CITED, actor_id=request.actor_id,
+                        subject_id=authoritative_action.action_id, current_time=current_time,
+                        details={"thread": request.observation_thread},
+                    )
             else:
                 authoritative_event = self._apply_authoritative_action(
                     session=session, authoritative_action=authoritative_action,
