@@ -2,12 +2,26 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from coc_runner.domain.npc_investigation import NpcInvestigationPlan
 from coc_runner.domain.scenario_authoring_limits import ROW_LIMITS
+
+
+_Key = TypeVar("_Key", int, str)
+
+
+def check_simultaneous_sites(keys: list[_Key], sites: dict[_Key, _Key]) -> None:
+    if not keys:
+        return
+    if not 2 <= len(keys) <= 4 or len(set(keys)) != len(keys):
+        raise ValueError("同次揭晓需要 2–4 个不同的重大结果。")
+    if any(key not in sites for key in keys):
+        raise ValueError("同次揭晓只能选择需要现场小组逐人声明且无附加效果的结果。")
+    if len({sites[key] for key in keys}) != len(keys):
+        raise ValueError("同次揭晓的各组必须在不同地点。")
 
 
 class JointFronts(BaseModel):

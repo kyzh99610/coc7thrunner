@@ -10,7 +10,9 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.scenario_resolution import collect_scenario_resolution_runtime_blockers
 from coc_runner.application.source_check_workflow import pending_check_source_ids
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.joint_resolution import confirmed_together
 from coc_runner.domain.models import SessionState, SessionStatus
+from coc_runner.domain.scenario_beat_outcome import keeper_confirmed_beat_ids
 from coc_runner.domain.simultaneous_narration import (
     LocalResult, NarrationGroup, SimultaneousNarration, narration_groups,
 )
@@ -118,6 +120,31 @@ def _preview(group: NarrationGroup, i: int, result: LocalResult) -> str:
     )
 
 
+def _synchronized_endings(session: SessionState, preview: SimultaneousNarration | None) -> str:
+    endings = [c for c in session.scenario.conclusions if c.simultaneous_beat_ids]
+    if not endings:
+        return ""
+    chosen = {r.beat_id for r in preview.results} if preview else set()
+    completed = keeper_confirmed_beat_ids(session)
+    sites = {s.scene_id: s.title for s in session.scenario.scenes}
+    labels = {b.beat_id: f"{sites[b.keeper_outcome.scene_id]}：{b.title}"
+              for b in session.scenario.beats if b.keeper_outcome and b.keeper_outcome.requires_scene_player_declarations}
+    rows = []
+    for ending in endings:
+        keys = ending.simultaneous_beat_ids
+        missing = [labels[key] for key in keys if key not in chosen]
+        if completed.intersection(keys):
+            tip = "已同次揭晓" if confirmed_together(session, keys) else "已分次裁定，不能补记同步"
+        elif not missing:
+            tip = "本次已配齐，确认发送后才计入。不会自动结案。"
+        elif chosen.intersection(keys):
+            tip = "还缺" + "、".join(missing) + "。现在发送将错过这个结局；可返回修改。"
+        else:
+            tip = "同次选择 " + " ＋ ".join(missing)
+        rows.append(f"<li><strong>{escape(ending.title)}</strong> · {escape(tip)}</li>")
+    return '<aside class="list-card"><h3>同步条件 · 仅守秘人</h3><ul>' + "".join(rows) + "</ul></aside>"
+
+
 def render_split_review(
     session: SessionState, groups: list[NarrationGroup], values: Mapping[str, str],
     preview: SimultaneousNarration | None, *, blockers: Mapping[str, str], receipts: Mapping[str, str],
@@ -157,6 +184,7 @@ def render_split_review(
             parts.append(_preview(group, i, preview.results[i]) if preview else _editor(group, i, values))
         parts.append('</article>')
     parts.append('</div>')
+    parts.append(_synchronized_endings(session, preview))
     if not reasons:
         if preview:
             parts.append(_hidden("proof", _proof(session.session_id, preview)))

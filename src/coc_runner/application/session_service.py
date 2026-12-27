@@ -21909,7 +21909,8 @@ class SessionService:
         prepared = [self._prepare_keeper_narration(original, row) for row in rows]
         session = original.model_copy(deep=True)
         now = datetime.now(timezone.utc)
-        for manual in prepared:
+        results: dict[str, str] = {}
+        for row, manual in zip(rows, prepared, strict=True):
             action = self._build_authoritative_action(
                 source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
                 actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
@@ -21923,13 +21924,21 @@ class SessionService:
                 language=language, current_time=now,
                 forbid_effects_reason="这项结果会触发额外的状态变化，请返回单组裁定，逐项核对后再发送。",
             )
-        selected = {row.confirmed_beat_id for row in rows if row.confirmed_beat_id}
+            if row.confirmed_beat_id:
+                results[row.confirmed_beat_id] = action.action_id
         completed = set(session.progress_state.completed_beats) - set(original.progress_state.completed_beats)
-        if completed != selected:
+        if completed != results.keys():
             raise ConflictError("各组结果会改变其他剧情节点，请分开裁定。")
         if publish_confirmed is True:
             session.updated_at = now
             session.state_version += 1
+            # The link between locations belongs to the Keeper, not to any group's event.
+            if any(c.simultaneous_beat_ids and set(c.simultaneous_beat_ids) <= results.keys()
+                   for c in session.scenario.conclusions):
+                self._append_audit_log(
+                    session, action=AuditActionType.SIMULTANEOUS_OUTCOMES, actor_id=session.keeper_id,
+                    subject_id=session_id, current_time=now, details={"results": results},
+                )
             self._save_session(session, expected_version=version, reason="simultaneous_narration", language=language)
 
     def _validate_keeper_beat_outcome(
@@ -30202,6 +30211,8 @@ class SessionService:
 
             conclusion = find_scenario_conclusion(session, request.conclusion_id)
             assessment = assess_scenario_conclusion(session, conclusion)
+            if assessment.missing_simultaneous_outcomes:
+                raise ValueError("各地结果必须经分队同时揭晓，不能合并分次裁定或事后补记。请按实际情况选择其他结局。")
             if assessment.missing_scene_player_consensus:
                 raise ValueError("此结局尚未取得必要的现场小组声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
             if assessment.missing_required_player_consensus:

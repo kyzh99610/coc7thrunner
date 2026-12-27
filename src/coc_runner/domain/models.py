@@ -136,7 +136,7 @@ from coc_runner.domain.timed_plot import (
     MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
     branch_scopes, validate_timed_plot_plans,
 )
-from coc_runner.domain.joint_fronts import JointFronts
+from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
@@ -323,6 +323,7 @@ class AuditActionType(StrEnum):
     DOCUMENT_PAIRING = "document_pairing"
     DOCUMENT_CONSULTATION = "document_consultation"
     OBSERVATION_CITED = "observation_cited"
+    SIMULTANEOUS_OUTCOMES = "simultaneous_outcomes"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
     IMPORT = "import"
     ROLLBACK = "rollback"
@@ -1169,6 +1170,9 @@ class ScenarioConclusion(BaseModel):
     )
     keeper_notes: list[str] = Field(default_factory=list)
     required_completed_beat_ids: list[str] = Field(default_factory=list)
+    simultaneous_beat_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+    )
     joint_fronts: JointFronts | None = Field(default=None, exclude_if=lambda value: value is None)
     excluded_keeper_outcome_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
@@ -3887,7 +3891,17 @@ class ScenarioScaffold(BaseModel):
                 raise ValueError("不能用个人结局结束全桌倒计时。")
         personal_plot_ids = {plan.plan_id for plan in self.timed_plot if plan.individual_narration}
         authored_outcome_ids = {beat.beat_id for beat in self.beats if beat.keeper_outcome is not None}
+        group_sites = {
+            beat.beat_id: beat.keeper_outcome.scene_id for beat in self.beats
+            if beat.keeper_outcome and beat.keeper_outcome.requires_scene_player_declarations
+            and beat.keeper_confirmation_required and not beat.consequences
+        }
+        if self.conclusions and all(c.simultaneous_beat_ids for c in self.conclusions):
+            raise ValueError("请为单人或错过同步的队伍保留至少一个不要求同次揭晓的结局。")
         for conclusion in self.conclusions:
+            check_simultaneous_sites(conclusion.simultaneous_beat_ids, group_sites)
+            if not set(conclusion.simultaneous_beat_ids).issubset(conclusion.required_completed_beat_ids):
+                raise ValueError("同次揭晓的各组结果必须是必要结果。")
             if fronts := conclusion.joint_fronts:
                 if fronts.scene_beat_id not in conclusion.required_completed_beat_ids:
                     raise ValueError("多线结局的现场决定必须是必要结果。")

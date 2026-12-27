@@ -17556,6 +17556,8 @@ def _render_keeper_scenario_resolution_controls(
         readiness_html = (
             '<span class="tag success">条件已满足</span>'
             if assessment.eligible
+            else '<span class="tag warn">缺少同次揭晓记录</span>'
+            if assessment.missing_simultaneous_outcomes
             else '<span class="tag warn">缺少现场小组声明</span>'
             if assessment.missing_scene_player_consensus
             else '<span class="tag warn">缺少全队共同声明</span>'
@@ -17573,14 +17575,30 @@ def _render_keeper_scenario_resolution_controls(
         )
         timed_plot_link = ('<p><a href="#keeper-timed-plot">去核对固定剧情事件</a></p>'
                            if assessment.missing_narrated_timed_plot_ids else '')
+        separate_outcomes = set(assessment.missing_keeper_confirmed_beat_ids).difference(conclusion.simultaneous_beat_ids)
         outcome_link = ('<p><a href="#keeper-beat-outcomes">去记录实际剧情结果</a></p>'
-                        if assessment.missing_keeper_confirmed_beat_ids or assessment.missing_alternative_outcome_routes else '')
+                        if separate_outcomes or assessment.missing_alternative_outcome_routes else '')
         override_html = ""
-        if assessment.missing_required_player_consensus:
+        sync_note = ""
+        if conclusion.simultaneous_beat_ids:
+            keys = conclusion.simultaneous_beat_ids
+            collective = escape(" ＋ ".join(beat_title_by_id.get(key, key) for key in keys))
+            if not assessment.missing_simultaneous_outcomes:
+                tip = "已同次揭晓"
+            elif set(keys).intersection(session.progress_state.completed_beats):
+                tip = "已有结果生效但缺少同次揭晓记录，不能补记同步。请按实际情况选择其他结局。"
+            elif sum(p.kind == ParticipantKind.HUMAN for p in session.participants) < len(keys):
+                tip = f"至少需要 {len(keys)} 名真人分守不同地点。本桌人数不足，请选择其他结局。"
+            else:
+                tip = (f'至少 {len(keys)} 名真人分守不同地点。各组交齐声明后，'
+                       f'<a href="/app/sessions/{escape(quote(session_id, safe=""))}/keeper/simultaneous-narration">'
+                       '分队同时揭晓</a>，分别裁定不算同步。')
+            sync_note = f"<p><strong>{collective}</strong> · {tip}</p>"
+        if assessment.missing_required_player_consensus and not assessment.missing_simultaneous_outcomes:
             override_html = ('<p class="helper">不能替其他玩家同意此结局。可以继续本案，或按实际情况选择其他结局。</p>')
         elif assessment.incomplete_fronts:
             override_html = '<p class="helper">不能代填同伴战果。请先核实查访，或按实际情况改选结局。</p>'
-        elif not assessment.eligible:
+        elif not assessment.eligible and not assessment.missing_simultaneous_outcomes:
             override_html = f"""
               <label>Keeper override 理由
                 <textarea name="override_reason" rows="3" maxlength="600" required placeholder="说明为何仍在当前证据状态下收束；不会公开给调查员。"></textarea>
@@ -17601,6 +17619,7 @@ def _render_keeper_scenario_resolution_controls(
                 {readiness_html}
               </div>
               <p>{escape(conclusion.public_epilogue)}</p>
+              {sync_note}
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
               {render_joint_progress(session, assessment.joint_progress)}
               {route_ready_html}
@@ -17615,7 +17634,7 @@ def _render_keeper_scenario_resolution_controls(
               {personal_fields}
               {override_html}
               <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> 我确认该结局与公开尾声，并结束本局。</label>
-              <button class="button-button danger" type="submit"{disabled or (' disabled' if assessment.missing_required_player_consensus or assessment.incomplete_fronts else '')}>确认此结局</button>
+              <button class="button-button danger" type="submit"{disabled or (' disabled' if assessment.missing_required_player_consensus or assessment.incomplete_fronts or assessment.missing_simultaneous_outcomes else '')}>确认此结局</button>
               <details class="web-shell-advanced">
                 <summary>Keeper 条件与规则锚点</summary>
                 <ul class="meta-list">

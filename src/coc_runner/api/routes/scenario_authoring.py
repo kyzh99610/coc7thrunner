@@ -103,6 +103,7 @@ LABELS = {
     "required_outcomes": "必须已确认的重大结果序号（逗号分隔；无前提则留空）",
     "alternative_outcome_routes": "替代结果路径（可选，任意一条做完即可）",
     "excluded_outcomes": "排除此结局的重大结果序号（逗号分隔；无则留空）",
+    "simultaneous_outcomes": "分队须同次揭晓的结果编号（可选）",
     "joint_outcome": "多线结局 · 现场小组决定编号（可选）",
     "joint_successes": "异地须达标的查访编号",
     "joint_failures": "异地须未达标的查访编号",
@@ -410,6 +411,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     raise ValueError(f"结局 {number} 的多线现场决定请填写一个重大结果编号。")
                 row["joint_outcome"] = int(row["joint_outcome"]) if row["joint_outcome"] else None
                 for item, label, limit in (
+                    ("simultaneous_outcomes", "同次揭晓", MAX_OUTCOME_REFERENCES_TEXT),
                     ("joint_successes", "达标查访", MAX_OUTCOME_REFERENCES_TEXT),
                     ("joint_failures", "未达标查访", MAX_OUTCOME_REFERENCES_TEXT),
                     ("required_timed_events", "必要固定事件", MAX_TIMED_EVENT_REFERENCES_TEXT),
@@ -417,6 +419,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                     ("excluded_outcomes", "排除结果", MAX_OUTCOME_REFERENCES_TEXT),
                 ):
                     references = row[item]
+                    if item == "simultaneous_outcomes" and references and not all(
+                        part.strip().isdecimal() for part in references.replace("，", ",").replace("、", ",").split(",")
+                    ):
+                        raise ValueError(f"结局 {number} 的同次揭晓请用逗号分隔各组的结果编号。")
                     if len(references) > limit:
                         raise ValueError(f"结局 {number} 的{label}序号过长。")
                     try:
@@ -668,6 +674,9 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
            if ending.required_narrated_timed_plot_ids else '')
         + (f'<p>必要重大结果（须由 Keeper 确认）：{escape("、".join(outcome_titles[ref] for ref in ending.required_completed_beat_ids))}</p>'
            if ending.required_completed_beat_ids else '')
+        + (f'<p>分队须同次揭晓：{escape(" ＋ ".join(outcome_titles[ref] for ref in ending.simultaneous_beat_ids))}。'
+           f'至少 {len(ending.simultaneous_beat_ids)} 名真人分守不同地点，分别裁定不算同步。</p>'
+           if ending.simultaneous_beat_ids else '')
         + (f'<p>多线结局 · 确认「{escape(outcome_titles[ending.joint_fronts.scene_beat_id])}」时，同伴须同时在岗：</p><ul>'
            + ''.join(f'<li>{escape(searches[key])} · {"达标" if result == "met" else "未达标"}</li>'
                      for key, result in ending.joint_fronts.searches.items()) + '</ul>'
@@ -846,6 +855,11 @@ def render_editor(
                     default = "true" if item == "core_clue_flag" else "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
+                elif item == "simultaneous_outcomes":
+                    controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
+                                    + '<p class="helper">如 1,3：选 2–4 个不同地点的<a href="#authoring-result">现场小组结果</a>。'
+                                    '各组逐人声明后，守秘人须一次揭晓。自动计入必要结果，无需重复填写。'
+                                    '请给单人或错过同步的队伍另写结局。</p>')
                 elif item == "joint_outcome":
                     controls.append(field(name, LABELS[item], limit=len(str(ROW_LIMITS["result"])))
                                     + '<p class="helper">填一项<a href="#authoring-result">现场小组逐人声明的重大结果</a>。'
@@ -1009,6 +1023,8 @@ def render_editor(
         '<p>《缺席的雨量》：1926 年，山上的天气电报提前写完一场还没下的雨。可以分头查记录和接应，也可一路同行。</p>'
         '<a class="button-link secondary" href="/app/scenarios/examples/missing-rainfall">打开《缺席的雨量》主持预览</a>'
         '<a class="button-link secondary" href="/app/scenarios/examples/three-minute-tide">打开《逆流三分钟》多线协同短案</a>'
+        '<p>《同一声晚安》：停机半年的绸厂织出一条求助的围巾。分守两门，约好打铃；也可独自查清代签的秘密。</p>'
+        '<a class="button-link secondary" href="/app/scenarios/examples/last-goodnight">打开《同一声晚安》分队短案</a>'
         '<p class="helper">仅 Keeper。打开后可修改并另存，也可核对队伍后开团；打开不会保存草稿或创建游戏。</p></section>'
         if show_sample else ""
     )
@@ -1151,6 +1167,11 @@ def read_three_minute_tide() -> ScenarioAuthoringDraft:
     return ScenarioAuthoringDraft.model_validate_json(resource.read_bytes())
 
 
+def read_last_goodnight() -> ScenarioAuthoringDraft:
+    resource = files("coc_runner").joinpath("scenarios", "last-goodnight.json")
+    return ScenarioAuthoringDraft.model_validate_json(resource.read_bytes())
+
+
 def _preview_bundled_example(
     request: Request, knowledge: KnowledgeService, read_draft: Callable[[], ScenarioAuthoringDraft],
 ) -> Response:
@@ -1182,6 +1203,11 @@ def preview_missing_rainfall(request: Request, knowledge: KnowledgeService = Dep
 @router.get("/app/scenarios/examples/three-minute-tide", response_class=HTMLResponse)
 def preview_three_minute_tide(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
     return _preview_bundled_example(request, knowledge, read_three_minute_tide)
+
+
+@router.get("/app/scenarios/examples/last-goodnight", response_class=HTMLResponse)
+def preview_last_goodnight(request: Request, knowledge: KnowledgeService = Depends(get_knowledge_service)) -> Response:
+    return _preview_bundled_example(request, knowledge, read_last_goodnight)
 
 
 @router.post("/app/scenarios/preview", response_class=HTMLResponse)

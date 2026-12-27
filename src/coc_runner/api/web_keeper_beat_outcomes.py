@@ -48,12 +48,16 @@ def render_joint_progress(
 
 def _joint_reminder(session: SessionState, beat_id: str) -> str:
     rows = {}
+    reminders = []
     for ending in session.scenario.conclusions:
+        if beat_id in ending.simultaneous_beat_ids:
+            reminders.append(f'<p class="helper">若要达成「{escape(ending.title)}」，请用「分队同时揭晓」。'
+                             '在这里单独确认后，不能再与其他地点合并。</p>')
         fronts = ending.joint_fronts
         if fronts and fronts.scene_beat_id == beat_id:
             for row in assess_fronts(session, fronts):
                 rows.setdefault(row.plan_id, row)
-    return render_joint_progress(session, tuple(rows.values()), before_ruling=True)
+    return "".join(reminders) + render_joint_progress(session, tuple(rows.values()), before_ruling=True)
 
 
 def render_keeper_beat_outcome_fields(session: SessionState) -> str:

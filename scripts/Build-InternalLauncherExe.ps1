@@ -75,6 +75,7 @@ $arguments = @(
     "--add-data", "$srcPath\coc_runner\scenarios\last-empty-car.json;coc_runner/scenarios",
     "--add-data", "$srcPath\coc_runner\scenarios\missing-rainfall.json;coc_runner/scenarios",
     "--add-data", "$srcPath\coc_runner\scenarios\three-minute-tide.json;coc_runner/scenarios",
+    "--add-data", "$srcPath\coc_runner\scenarios\last-goodnight.json;coc_runner/scenarios",
     "--add-data", "$projectRoot\desktop\react_renderer;desktop/react_renderer",
     $entryScript
 )

@@ -9,7 +9,7 @@ from coc_runner.domain.case_ties import ScenarioCaseTie, validate_case_ties
 from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.game_calendar import CalendarDate
-from coc_runner.domain.joint_fronts import JointFronts
+from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack, ScenarioSharedTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
@@ -247,6 +247,9 @@ class AuthoredEnding(AuthoringFields):
     required_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
     )
+    simultaneous_outcomes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+    )
     joint_outcome: int | None = Field(
         default=None, ge=1, le=ROW_LIMITS["result"], strict=True, exclude_if=lambda v: v is None,
     )
@@ -275,9 +278,10 @@ class AuthoredEnding(AuthoringFields):
 
     @property
     def all_required_outcomes(self) -> list[int]:
-        if self.joint_outcome and self.joint_outcome not in self.required_outcomes:
-            return [*self.required_outcomes, self.joint_outcome]
-        return self.required_outcomes
+        required = [*self.required_outcomes, *self.simultaneous_outcomes]
+        if self.joint_outcome:
+            required.append(self.joint_outcome)
+        return list(dict.fromkeys(required))
 
 
 class AuthoredKeeperOutcome(AuthoringFields):
@@ -546,7 +550,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"重大结果 {outcome.key} 的截止时间指向了未填写的固定事件。")
             if len(set(outcome.required_clues)) != len(outcome.required_clues) or set(outcome.required_clues) - core_clues:
                 raise ValueError(f"重大结果 {outcome.key} 的必要证据须引用已填写且不重复的核心线索。")
+        group_sites = {row.key: row.scene for row in self.keeper_outcomes if row.requires_scene_player_declarations}
+        if all(ending.simultaneous_outcomes for ending in self.endings):
+            raise ValueError("请为单人或错过同步的队伍保留至少一个不要求同次揭晓的结局。")
         for ending in self.endings:
+            check_simultaneous_sites(ending.simultaneous_outcomes, group_sites)
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
             if not set(ending.required_clues).issubset(core_clues):
@@ -563,7 +571,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 scene_id = next((f"authoring.scene.{row.scene}" for row in self.keeper_outcomes
                                  if row.key == ending.joint_outcome and row.requires_scene_player_declarations), None)
                 fronts.check_locations(scene_id, (plan.compile("authoring") for plan in self.npc_investigation_plans))
-                required_outcomes = set(ending.all_required_outcomes)
+            required_outcomes = set(ending.all_required_outcomes)
             excluded_outcomes = set(ending.excluded_outcomes)
             if len(excluded_outcomes) != len(ending.excluded_outcomes) or not excluded_outcomes <= outcomes:
                 raise ValueError(f"结局 {ending.key} 的排除结果序号无效或重复。")
@@ -671,6 +679,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],
                 required_narrated_timed_plot_ids=[f"{prefix}.timed.{key}" for key in ending.required_timed_events],
                 required_completed_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.all_required_outcomes],
+                simultaneous_beat_ids=[f"{prefix}.outcome.{key}" for key in ending.simultaneous_outcomes],
                 joint_fronts=ending.compile_fronts(prefix),
                 excluded_keeper_outcome_ids=[f"{prefix}.outcome.{key}" for key in ending.excluded_outcomes],
                 alternative_keeper_outcome_routes=[

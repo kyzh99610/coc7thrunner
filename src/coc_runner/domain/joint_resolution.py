@@ -24,6 +24,38 @@ def _keeper_event(session: SessionState, event: SessionEvent, kind: str) -> bool
             and event.structured_payload.get("type") == kind)
 
 
+def confirmed_together(session: SessionState, beat_ids: list[str]) -> bool:
+    """A matching clock minute is not evidence of one simultaneous publication."""
+    actions = {a.action_id: a for a in session.authoritative_actions}
+    events = {e.event_id: e for e in session.timeline}
+    for entry in reversed(session.audit_log):
+        if (entry.action != AuditActionType.SIMULTANEOUS_OUTCOMES or entry.actor_id != session.keeper_id
+                or entry.subject_id != session.session_id or entry.session_version > session.state_version):
+            continue
+        links = entry.details.get("results")
+        if not isinstance(links, dict) or not set(beat_ids) <= links.keys() or not 2 <= len(links) <= 4:
+            continue
+        # Rollback preserves old audit entries. Rejoin all members of the batch on the live branch.
+        actors: set[str] = set()
+        for beat_id, key in links.items():
+            action = actions.get(key) if isinstance(key, str) else None
+            if (not action or action.created_at != entry.created_at or not action_confirms_beat(session, action, beat_id)
+                    or not action.visible_to or actors.intersection(action.visible_to)):
+                break
+            event = events.get(action.canonical_event_id or "")
+            if (not event or not _keeper_event(session, event, "keeper_narration")
+                    or event.created_at != entry.created_at or event.text != action.text
+                    or event.visibility_scope != action.visibility_scope or event.visible_to != action.visible_to
+                    or event.structured_payload.get("authoritative_action_id") != key
+                    or event.structured_payload.get(KEEPER_CONFIRMED_BEAT_KEY) != beat_id
+                    or event.structured_payload.get("source_player_action_ids") != action.structured_action.get("source_player_action_ids")):
+                break
+            actors.update(action.visible_to)
+        else:
+            return True
+    return False
+
+
 def _on_duty(
     task: NpcInvestigation, *, at: int, minute: int, order: dict[str, int], start: SessionEvent,
 ) -> bool:
