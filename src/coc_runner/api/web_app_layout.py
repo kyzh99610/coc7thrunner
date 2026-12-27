@@ -8929,6 +8929,22 @@ a {
 .form-stack {
   gap: 14px;
 }
+#keeper-npc-schedule .arrival-aside {
+  border-left: 3px solid var(--accent-2);
+  background: rgba(36, 90, 87, .06);
+  padding: 12px;
+  border-radius: 0 10px 10px 0;
+  min-width: 0;
+}
+#keeper-npc-schedule .arrival-aside summary {
+  font-weight: 700;
+  color: var(--accent-2);
+  cursor: pointer;
+}
+#keeper-npc-schedule :is(form, label, .form-stack, select) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .inline-form-grid {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }

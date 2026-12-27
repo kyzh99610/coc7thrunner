@@ -4731,6 +4731,7 @@ class SessionState(BaseModel):
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
         from coc_runner.domain.npc_agenda import search_priorities
+        from coc_runner.domain.npc_arrival import validate_arrival_conversations
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
         from coc_runner.domain.npc_midway import validate_midway_messages
         from coc_runner.domain.npc_pledge import validate_personal_pledges
@@ -4739,6 +4740,7 @@ class SessionState(BaseModel):
         validate_investigation_breaks(self)
         validate_midway_messages(self)
         validate_personal_pledges(self)
+        validate_arrival_conversations(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
         has_statements = any(r.report_delivery for r in self.npc_conversations)
@@ -8803,11 +8805,21 @@ class KeeperNpcRelocationRequest(KeeperLiveControlRequest):
     arrival_note: str | None = Field(default=None, min_length=1, max_length=300)
     witness_notes_confirmed: bool = False
     schedule_id: str | None = Field(default=None, pattern=r"^npc-schedule-[0-9a-f]{32}$", exclude_if=lambda value: value is None)
+    arrival_listener_id: str | None = Field(default=None, min_length=1, max_length=80)
+    arrival_words: str | None = Field(default=None, min_length=1, max_length=600)
+    arrival_conversation_confirmed: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_witness_notes(self) -> "KeeperNpcRelocationRequest":
         if bool(self.departure_note or self.arrival_note) != self.witness_notes_confirmed:
             raise ValueError("目击说明须单独确认；没有说明时不要勾选公开确认。")
+        if self.arrival_listener_id or self.arrival_words or self.arrival_conversation_confirmed:
+            if not (self.schedule_id and self.arrival_listener_id and self.arrival_words
+                    and self.arrival_conversation_confirmed):
+                raise ValueError("到场单独交谈须执行日程、选定一人、写下原话并单独确认。")
+            if any(note and conversation_text(self.arrival_words) == conversation_text(note)
+                   for note in (self.departure_note, self.arrival_note)):
+                raise ValueError("请勿将单独交谈的原话同时填入目击说明。")
         return self
 
 

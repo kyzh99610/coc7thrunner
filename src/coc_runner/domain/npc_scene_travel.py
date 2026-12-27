@@ -24,6 +24,15 @@ def require_local_npc_state_update(runtime: NpcRuntimeState, current_scene_id: s
         raise ValueError("NPC 已在另一地点；请先切换主持视角。只改态度请使用态度调整，移动请使用安排 NPC 去向。")
 
 
+def relocation_witnesses(
+    session: SessionState, runtime: NpcRuntimeState, scene_id: str | None,
+) -> tuple[str, ...]:
+    if scene_id is None:
+        return ()
+    return tuple(actor for actor in present_investigators_at_scene(session, scene_id)
+                 if is_npc_known_to_investigator(runtime, actor))
+
+
 def plan_npc_relocation(
     session: SessionState,
     *,
@@ -57,14 +66,8 @@ def plan_npc_relocation(
     if origin == target_scene_id:
         raise ValueError("NPC 已在所选地点，无需重复调度。")
 
-    def witnesses(scene_id: str | None) -> tuple[str, ...]:
-        if scene_id is None:
-            return ()
-        return tuple(actor for actor in present_investigators_at_scene(session, scene_id)
-                     if is_npc_known_to_investigator(runtime, actor))
-
-    departure = witnesses(origin)
-    arrival = witnesses(target_scene_id)
+    departure = relocation_witnesses(session, runtime, origin)
+    arrival = relocation_witnesses(session, runtime, target_scene_id)
     if departure_note and not departure:
         raise ValueError("出发地点没有已认识此 NPC 的在场调查员，请留空离场说明。")
     if arrival_note and not arrival:

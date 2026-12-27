@@ -65,8 +65,9 @@ from coc_runner.application.scene_knowledge import append_scene_introduction, in
 from coc_runner.domain.npc_scene_travel import plan_accompanying_npcs, plan_npc_relocation, require_local_npc_state_update
 from coc_runner.application.npc_schedule import register_npc_schedule, cancel_npc_schedule, load_module_npc_schedule
 from coc_runner.application.npc_investigation import pause_departed_npc_searches
-from coc_runner.domain.npc_schedule import require_due_npc_schedule
+from coc_runner.domain.npc_schedule import next_schedule_stop, require_due_npc_schedule
 from coc_runner.domain.npc_agenda import next_priority_stop
+from coc_runner.domain.npc_arrival import arrival_listeners
 from coc_runner.domain.npc_investigation import next_investigation_pause, next_joint_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.npc_chronology import dialogue_time
@@ -20617,6 +20618,8 @@ class SessionService:
             clock, session.npc_investigations, priority_minutes=priority.minutes if priority else None,
             joint_minutes=next_joint_pause(session),
         )
+        if stop := next_schedule_stop(clock, session.npc_schedule):
+            elapsed = min(elapsed, stop.minutes)
         return min(elapsed, pause) if pause is not None else elapsed
 
     def _checked_world_time_advance(
@@ -28340,12 +28343,23 @@ class SessionService:
         if request.investigation_plan_id:
             validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
                                         kind=request.kind, witnesses=heard_by)
+        event, record = self._prepare_npc_conversation(
+            session, request, npc_id=npc_id, npc_name=npc.name, heard_by=heard_by,
+            scene_id=session.current_scene.scene_id, language=language, current_time=datetime.now(timezone.utc),
+        )
+        session.npc_conversations.append(record)
+        self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
+        return event
+
+    def _prepare_npc_conversation(
+        self, session: SessionState, request: KeeperNpcConversationRequest, *, npc_id: str, npc_name: str,
+        heard_by: list[str], scene_id: str, language: LanguagePreference, current_time: datetime,
+    ) -> tuple[SessionEvent, NpcConversationRecord]:
         if len(session.npc_conversations) >= 512:
             raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
-        current_time = datetime.now(timezone.utc)
         event = self._keeper_npc_conversation_event(
             request.operator_id, heard_by,
-            text=f"{conversation_text(npc.name)} · {KIND_LABELS[request.kind]}：{request.text}",
+            text=f"{conversation_text(npc_name)} · {KIND_LABELS[request.kind]}：{request.text}",
             payload={"control_type": "record_npc_approach" if request.approach_plan_id else "record_npc_conversation",
                      "npc_id": npc_id,
                      **({"private_address": True} if request.private_listener_id else {})},
@@ -28354,18 +28368,16 @@ class SessionService:
         if request.private_listener_id:
             event.recorded_world_time = dialogue_time(session)
         record = NpcConversationRecord(
-            record_id=f"npc-conversation-{uuid4().hex}", npc_id=npc_id, npc_name=npc.name,
-            kind=request.kind, text=request.text, source_session_id=session_id,
-            source_scene_id=session.current_scene.scene_id, source_event_id=event.event_id,
+            record_id=f"npc-conversation-{uuid4().hex}", npc_id=npc_id, npc_name=npc_name,
+            kind=request.kind, text=request.text, source_session_id=session.session_id,
+            source_scene_id=scene_id, source_event_id=event.event_id,
             heard_by_actor_ids=heard_by, created_at=current_time,
             private_address=bool(request.private_listener_id),
             approach_plan_id=request.approach_plan_id,
             investigation_plan_id=request.investigation_plan_id,
         )
         event.structured_payload["record_id"] = record.record_id
-        session.npc_conversations.append(record)
-        self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
-        return event
+        return event, record
 
     def resolve_keeper_npc_dialogue(
         self, session_id: str, npc_id: str, request: KeeperNpcDialogueResolutionRequest,
@@ -28966,6 +28978,13 @@ class SessionService:
         ) if request.schedule_id is not None else None
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         target = next(scene for scene in session.scenario.scenes if scene.scene_id == request.target_scene_id)
+        listener = request.arrival_listener_id
+        if listener:
+            self._require_no_active_development_phase(session, language)
+            if not self.has_role_isolation(session.session_id):
+                raise PermissionError("请在启用了独立角色身份的团里进行到场单独交谈。")
+            if not schedule or listener not in arrival_listeners(session, schedule):
+                raise ValueError("无法单独搭话。请核对人物状态、查访和目的地听众；本次没有移动人物。")
         message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
         pause_departed_npc_searches(self, session, language=language, at=current_time, moved={npc_id})
@@ -28978,6 +28997,7 @@ class SessionService:
                 "origin_scene_id": plan.origin_scene_id, "target_scene_id": request.target_scene_id,
                 "reason": request.reason,
                 **({"schedule_id": schedule.schedule_id} if schedule is not None else {}),
+                **({"arrival_listener_id": listener} if listener else {}),
             },
             language_preference=language, created_at=current_time,
         )
@@ -28985,6 +29005,20 @@ class SessionService:
         if schedule is not None:
             schedule.status, schedule.resolved_at = "executed", current_time
             schedule.resolution_event_id, schedule.resolution_reason = relocation_event.event_id, request.reason
+            if listener:
+                address, record = self._prepare_npc_conversation(
+                    session, KeeperNpcConversationRequest(
+                        operator_id=request.operator_id, expected_state_version=request.expected_state_version,
+                        private_listener_id=listener, text=request.arrival_words, kind=NpcConversationKind.STATEMENT,
+                        record_confirmed=request.arrival_conversation_confirmed,
+                    ),
+                    npc_id=npc_id, npc_name=npc.name, heard_by=[listener], scene_id=request.target_scene_id,
+                    language=language, current_time=current_time,
+                )
+                session.timeline.append(address)
+                session.npc_conversations.append(record)
+                schedule.arrival_record_id = record.record_id
+                message += "已向指定调查员单独搭话。"
         # The two audiences are frozen separately; neither learns the other endpoint.
         for kind, note, witnesses in (
             ("departure", request.departure_note, plan.departure_witnesses),
@@ -29005,6 +29039,7 @@ class SessionService:
             details={"control_type": "keeper_npc_relocation", "origin_scene_id": plan.origin_scene_id,
                      "target_scene_id": request.target_scene_id,
                      **({"schedule_id": schedule.schedule_id} if schedule is not None else {}),
+                     **({"arrival_record_id": schedule.arrival_record_id} if schedule and schedule.arrival_record_id else {}),
                      "departure_witnesses": list(plan.departure_witnesses) if request.departure_note else [],
                      "arrival_witnesses": list(plan.arrival_witnesses) if request.arrival_note else []},
         )

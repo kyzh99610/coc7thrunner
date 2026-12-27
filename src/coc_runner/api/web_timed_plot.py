@@ -13,6 +13,7 @@ from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.npc_investigation import NpcInvestigation, next_investigation_pause
+from coc_runner.domain.npc_schedule import NpcScheduleEntry, next_schedule_stop, npc_schedule_is_due_at
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
@@ -197,12 +198,16 @@ def render_keeper_clock_plan(
     priority = snapshot.get("npc_priority_stop", {})
     joint = snapshot.get("joint_pause_minutes")
     pause = next_investigation_pause(clock, tasks, priority_minutes=priority.get("minutes"), joint_minutes=joint)
+    moves = [NpcScheduleEntry.model_validate(row) for row in snapshot.get("npc_schedule") or []]
+    stop = next_schedule_stop(clock, moves)
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
-    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None)):
+    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop)):
         return ""
     reminder = ""
-    if (pause is not None and (not checkpoint or pause <= checkpoint.elapsed_minutes)
-            and (not plan or pause <= plan.remaining_minutes)):
+    limits = [n for n in (pause, stop.minutes if stop else None, checkpoint.elapsed_minutes if checkpoint else None,
+                          plan.remaining_minutes if plan else None) if n is not None]
+    first = min(limits, default=None)
+    if pause is not None and pause == first:
         reason = (f'<a href="#keeper-npc-agenda">优先待办：{escape(priority["title"])}</a> · '
                   f'{escape(priority["reason"])}。停下后请核对条件，不自动出发。'
                   if priority.get("minutes") == pause else
@@ -211,6 +216,15 @@ def render_keeper_clock_plan(
             reason = (reason if priority.get("minutes") == pause else "") + (
                 '多线协同：到点先核对<a href="#keeper-beat-outcomes">现场决定</a>或同伴回信。不会自动结算。')
         reminder = f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。{reason}</p>'
+    if stop and stop.minutes == first:
+        when = stop.entries[0]
+        stamp = format_world_time(game_day=when.game_day, minute_of_day=when.minute_of_day)
+        titles = "、".join(escape(row.title) for row in stop.entries)
+        reminder += (f'<p class="helper">人物日程停点：{stamp}（{format_elapsed_minutes(stop.minutes)}后）'
+                     f' · <a href="#keeper-npc-schedule">{titles}</a>。只停表，不自动移动或搭话。</p>')
+    if any(npc_schedule_is_due_at(clock, move) for move in moves):
+        reminder += ('<p><a href="#keeper-npc-schedule">核对已到点的人物日程</a>。'
+                     '可以先不处理；继续推进时不会在同一时刻重复停下。</p>')
     if any(task.can_send_midway(clock) for task in tasks):
         reminder += ('<p><a href="#keeper-npc-investigation">核对中途报信</a> · 可不发。'
                      '继续到查访结束后，将不能补发。</p>')
@@ -222,7 +236,7 @@ def render_keeper_clock_plan(
     if plan is None:
         return f"""
           <details class="list-card" id="keeper-clock-plan">
-            <summary>按计划耗时推进，遇到剧情或查访停点可续办</summary>
+            <summary>按计划耗时推进，遇到剧情、查访或人物日程可续办</summary>
             <p class="helper">只推进到本次计划的末尾或最早的停点。未经过的时长会留到下次确认，不会结算调查员的行动。</p>
             {reminder}
             {form}<input type="hidden" name="decision" value="start" />

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal, NamedTuple, Self
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from coc_runner.domain.world_time import MINUTES_PER_DAY
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import SessionState
@@ -73,9 +75,14 @@ class NpcScheduleEntry(BaseModel):
     resolved_at: AwareDatetime | None = None
     resolution_event_id: str | None = Field(default=None, max_length=160)
     resolution_reason: str | None = Field(default=None, min_length=1, max_length=300)
+    arrival_record_id: str | None = Field(
+        default=None, pattern=r"^npc-conversation-[0-9a-f]{32}$", exclude_if=lambda v: v is None,
+    )
 
     @model_validator(mode="after")
     def consistent_resolution(self) -> Self:
+        if self.arrival_record_id and self.status != "executed":
+            raise ValueError("只有已执行的日程可以关联到场交谈。")
         if self.expected_origin_scene_id == self.target_scene_id:
             raise ValueError("日程出发地和目的地不能相同。")
         if self.status == "pending":
@@ -94,6 +101,25 @@ def npc_schedule_is_due(session: SessionState, entry: NpcScheduleEntry) -> bool:
 def npc_schedule_is_due_at(clock: WorldTimeState | None, entry: NpcScheduleEntry) -> bool:
     return bool(entry.status == "pending" and clock and clock.clock_configured
                 and (clock.game_day, clock.minute_of_day) >= (entry.game_day, entry.minute_of_day))
+
+
+class ScheduleStop(NamedTuple):
+    minutes: int
+    entries: tuple[NpcScheduleEntry, ...]
+
+
+def next_schedule_stop(clock: WorldTimeState | None, entries: list[NpcScheduleEntry]) -> ScheduleStop | None:
+    """Stop once per future instant, even if the Keeper leaves earlier moves pending."""
+    if not clock or not clock.clock_configured:
+        return None
+    future = [
+        (entry, (entry.game_day - clock.game_day) * MINUTES_PER_DAY + entry.minute_of_day - clock.minute_of_day)
+        for entry in entries if entry.status == "pending"
+    ]
+    first = min((minutes for _, minutes in future if minutes > 0), default=None)
+    if first is None:
+        return None
+    return ScheduleStop(first, tuple(entry for entry, minutes in future if minutes == first))
 
 
 def validate_npc_schedule_registration(session: SessionState, entry: NpcScheduleEntry) -> None:

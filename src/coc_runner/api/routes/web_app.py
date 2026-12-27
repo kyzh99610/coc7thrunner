@@ -569,6 +569,7 @@ from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
+from coc_runner.domain.npc_arrival import scheduled_audiences
 from coc_runner.domain.npc_investigation import joint_searches, next_joint_pause
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
@@ -800,6 +801,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-schedule-registered": "NPC 日程已登记；不会自动移动人物，到点后仍需逐项确认。",
     "npc-schedule-cancelled": "NPC 日程已取消，人物没有移动，原记录保留。",
     "npc-schedule-executed": "NPC 日程已执行；地点与日程回执一并保存，调查员位置未改变。",
+    "npc-schedule-addressed": "人物已按日程到场，单独交谈已交给指定调查员，等待本人回应。",
     "timed-plot-narrated": "固定事件的叙事已按确认范围发布；未移动人物或发放线索。",
     "timed-plot-skipped": "已跳过固定事件；跳过理由仅 Keeper 可见。",
     "handout-delivered": "附页已单独交付。收件人可在自己的调查回顾中阅读。",
@@ -28532,6 +28534,8 @@ def _render_app_keeper_from_service(
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     offers = page_offers(session)
     isolated = service.has_role_isolation(session_id)
+    if session.npc_schedule:
+        snapshot["schedule_audiences"] = scheduled_audiences(session, isolated=isolated)
     snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
     if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         snapshot["pairing_notice_html"] = render_pairing_notice(offers)
@@ -37923,8 +37927,10 @@ async def web_app_keeper_relocate_npc(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> Response:
-    form = await _read_form_payload(request)
+    form: dict[str, str] = {}
     try:
+        form = await _read_form_payload(request, reject_duplicates=True)
+        listener = _normalize_form_text(form.get("arrival_listener_id")) or None
         service.relocate_keeper_npc(session_id, npc_id, KeeperNpcRelocationRequest(
             operator_id=_normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
@@ -37935,9 +37941,13 @@ async def web_app_keeper_relocate_npc(
             witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
             relocation_confirmed=form.get("relocation_confirmed") == "true",
             schedule_id=_normalize_form_text(form.get("schedule_id")) or None,
+            arrival_listener_id=listener,
+            arrival_words=_normalize_form_text(form.get("arrival_words")) or None,
+            arrival_conversation_confirmed=form.get("arrival_conversation_confirmed") == "true",
         ))
+        result = "npc-schedule-executed" if form.get("schedule_id") else "keeper-npc-relocated"
         return _demo_loop_redirect(
-            f"/app/sessions/{session_id}/keeper", result="npc-schedule-executed" if form.get("schedule_id") else "keeper-npc-relocated",
+            f"/app/sessions/{session_id}/keeper", result="npc-schedule-addressed" if listener else result,
             fragment="keeper-npc-schedule" if form.get("schedule_id") else "keeper-npc-state-control",
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
