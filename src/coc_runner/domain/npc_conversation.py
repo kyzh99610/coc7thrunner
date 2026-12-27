@@ -10,6 +10,8 @@ from coc_runner.domain.canonical_state import CanonicalVisibilityScope, NpcRunti
 
 
 ReportDelivery = Literal["in_person", "remote", "rendezvous"]
+PledgeOutcome = Literal["fulfilled", "broken", "closed"]
+PLEDGE_LABELS = {"open": "待赴约", "fulfilled": "已兑现", "broken": "失约", "closed": "已解除"}
 
 
 class NpcConversationKind(StrEnum):
@@ -22,6 +24,7 @@ class NpcConversationStatus(StrEnum):
     CORROBORATED = "corroborated"
     DISPUTED = "disputed"
     FULFILLED = "fulfilled"
+    BROKEN = "broken"
     CLOSED = "closed"
 
 
@@ -31,6 +34,7 @@ STATUS_LABELS = {
     NpcConversationStatus.CORROBORATED: "已有佐证",
     NpcConversationStatus.DISPUTED: "存在矛盾",
     NpcConversationStatus.FULFILLED: "约定已履行",
+    NpcConversationStatus.BROKEN: "未能守约",
     NpcConversationStatus.CLOSED: "Keeper 已结束跟进",
 }
 
@@ -91,6 +95,8 @@ class VisibleNpcConversation(BaseModel):
     created_at: datetime
     relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
     addressed_to_you: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    pledged_words: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -144,6 +150,9 @@ class NpcConversationRecord(BaseModel):
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
     private_address: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    pledged_words: str | None = Field(default=None, min_length=1, max_length=1200, exclude_if=lambda v: v is None)
+    pledged_by: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda v: v is None)
+    pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
     approach_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
@@ -176,6 +185,21 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if (self.pledged_words is None) != (self.pledged_by is None) or (
+            self.pledged_by and self.heard_by_actor_ids != [self.pledged_by]
+        ):
+            raise ValueError("不能把私约交给另一名调查员。")
+        if self.is_pledge_exchange:
+            if (len(self.heard_by_actor_ids) != 1 or self.investigation_plan_id or self.shares
+                    or self.report_delivery or self.briefed_clue_id or self.private_address):
+                raise ValueError("个人约定只属于声明本人，不兼作查访、转述或出示记录。")
+            if self.pledged_words is not None:
+                if (self.kind != NpcConversationKind.PROMISE or not self.pledged_words.strip()
+                        or self.pledge_outcome or self.reply_to_record_id or len(self.follow_ups) > 1
+                        or any(f.status == NpcConversationStatus.OPEN for f in self.follow_ups)):
+                    raise ValueError("个人约定需要本人承诺的原话，只能裁定一次。")
+            elif self.kind != NpcConversationKind.STATEMENT or not self.reply_to_record_id or self.follow_ups:
+                raise ValueError("履约回应须接续一条个人约定。")
         if self.approach_plan_id and (not self.private_address or self.kind != NpcConversationKind.STATEMENT):
             raise ValueError("主动搭话只能记作单独交谈，不是约定。")
         if self.private_address and (len(self.heard_by_actor_ids) != 1 or self.report_delivery
@@ -198,7 +222,8 @@ class NpcConversationRecord(BaseModel):
             not actor_id.strip() for actor_id in self.heard_by_actor_ids
         ):
             raise ValueError("对话知情范围必须是唯一的调查员 ID。")
-        if any(item.status not in allowed_conversation_statuses(self.kind) for item in self.follow_ups):
+        if any(item.status not in allowed_conversation_statuses(self.kind)
+               and not (self.pledged_words and item.status == NpcConversationStatus.BROKEN) for item in self.follow_ups):
             raise ValueError("证言核验与约定履行不能混用。")
         if self.status != (self.follow_ups[-1].status if self.follow_ups else NpcConversationStatus.OPEN):
             raise ValueError("对话状态必须来自 Keeper 的跟进记录。")
@@ -211,7 +236,7 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
             snapshot = share.snapshot
-            if snapshot.addressed_to_you:
+            if snapshot.addressed_to_you or snapshot.pledged_words is not None or snapshot.pledge_outcome:
                 raise ValueError("转述不能冒充人物当面发起的单独交谈。")
             if snapshot.report_delivery != self.report_delivery:
                 raise ValueError("转述不能改变原始查访的联络方式。")
@@ -247,6 +272,10 @@ class NpcConversationRecord(BaseModel):
                 raise ValueError("转述副本只能包含转述者当时已获知的记录。")
         return self
 
+    @property
+    def is_pledge_exchange(self) -> bool:
+        return self.pledged_words is not None or self.pledge_outcome is not None
+
 
 def _known_conversation(
     record: NpcConversationRecord, actor_id: str
@@ -281,7 +310,9 @@ def project_npc_conversations(
         elif viewer_id is not None and (known := _known_conversation(record, viewer_id)):
             # Addressing is a property of the original audience, not of a shareable quote.
             direct = record.private_address and viewer_id in record.heard_by_actor_ids
-            projected.append(known[0].model_copy(update={"addressed_to_you": direct}))
+            projected.append(known[0].model_copy(update={
+                "addressed_to_you": direct, "pledged_words": record.pledged_words, "pledge_outcome": record.pledge_outcome,
+            }))
     visible_ids = {record.record_id for record in projected}
     replies = {record.record_id: record.reply_to_record_id for record in records}
     # A reply can be shared alone; its private parent must not appear even as an ID.
@@ -302,7 +333,7 @@ def project_common_npc_conversations(
     common_ids = set(views[0]).intersection(*(set(view) for view in views[1:]))
     result: list[CommonNpcConversation] = []
     for record in records:
-        if record.record_id not in common_ids:
+        if record.record_id not in common_ids or record.is_pledge_exchange:
             continue
         known = [view[record.record_id] for view in views]
         first = known[0]
@@ -326,7 +357,7 @@ def prepare_npc_conversation_share(
     colocated_actor_ids: list[str],
 ) -> tuple[VisibleNpcConversation, datetime]:
     known = _known_conversation(record, actor_id)
-    if known is None:
+    if known is None or record.is_pledge_exchange:
         raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
     if actor_id not in colocated_actor_ids or any(target not in colocated_actor_ids for target in target_actor_ids):
         raise ValueError("面对面转述需要所有对象在同一地点；请会合后再申请。")
@@ -376,7 +407,7 @@ def npc_conversation_action_reference(
         *(witness for witness in candidate_witness_ids
           if (other := _known_conversation(record, witness)) and other[1] >= known[1]),
     ]))
-    if record.private_address and actor_id in record.heard_by_actor_ids:
+    if record.is_pledge_exchange or record.private_address and actor_id in record.heard_by_actor_ids:
         audience = [actor_id]
     reference = known[0]
     # The full history remains in the record; an action carries only the latest follow-up.
@@ -390,7 +421,8 @@ def npc_conversation_reference_payload(structured_action: Mapping[str, Any]) -> 
     # Re-project imported metadata rather than forwarding arbitrary nested fields.
     projected = VisibleNpcConversation.model_validate(reference)
     return {"npc_conversation_reference": projected.model_copy(
-        update={"follow_up_notes": projected.follow_up_notes[-1:], "reply_to_record_id": None}
+        update={"follow_up_notes": projected.follow_up_notes[-1:], "reply_to_record_id": None,
+                "pledged_words": None, "pledge_outcome": None}
     ).model_dump(mode="json")}
 
 

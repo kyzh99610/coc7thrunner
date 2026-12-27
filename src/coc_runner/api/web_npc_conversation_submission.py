@@ -18,6 +18,7 @@ FORM_LIMITS = {
                "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160,
                "private_listener_id": 80, "approach_plan_id": 160},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
+              "pledge_stance": 120, "pledge_stance_confirmed": 5,
               "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160, "clue_seen": 5},
     "follow_up": {**COMMON_LIMITS, "status": 20, "note": 600, "follow_up_confirmed": 5},
 }
@@ -72,6 +73,7 @@ def render_npc_conversation_working_copy(
         "private_listener_id": "原拟单独交谈对象",
         "investigation_plan_id": "原选查访方案",
         "approach_plan_id": "原选主动搭话",
+        "pledge_stance": "原拟调整的个人态度",
     }
     names = {str(npc["npc_id"]): str(npc["name"])
              for npc in (snapshot.get("scenario") or {}).get("npcs") or []}
@@ -85,7 +87,8 @@ def render_npc_conversation_working_copy(
             return next((plan["title"] for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []
                          if plan["plan_id"] == value), "方案已不可用")
         if key == "kind":
-            return KIND_LABELS.get(value, value)
+            return {"accept": "接下私约", "closed": "解除私约", "fulfilled": "已兑现",
+                    "broken": "失约"}.get(value, KIND_LABELS.get(value, value))
         if key == "status":
             return STATUS_LABELS.get(value, value)
         if key == "publish_to_witnesses":

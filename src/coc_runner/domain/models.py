@@ -4733,10 +4733,12 @@ class SessionState(BaseModel):
         from coc_runner.domain.npc_agenda import search_priorities
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
         from coc_runner.domain.npc_midway import validate_midway_messages
+        from coc_runner.domain.npc_pledge import validate_personal_pledges
 
         search_priorities(self)
         validate_investigation_breaks(self)
         validate_midway_messages(self)
+        validate_personal_pledges(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
         has_statements = any(r.report_delivery for r in self.npc_conversations)
@@ -5138,6 +5140,9 @@ MAX_ACTION_CLUES = 4
 
 class PlayerActionRequest(BaseModel):
     actor_id: str
+    pledge_to_npc_id: str | None = Field(
+        default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda v: v is None,
+    )
     observation_thread: str | None = Field(
         default=None, strict=True, pattern=r"^excerpt-[0-9a-f]{32}$", exclude_if=lambda value: value is None,
     )
@@ -5173,13 +5178,16 @@ class PlayerActionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
-        if self.observation_thread and (
+        if (self.observation_thread or self.pledge_to_npc_id) and (
             self.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or self.visible_to != [self.actor_id]
             or self.expected_state_version is None or not self.action_text.strip()
             or self.structured_action != {"type": "free_text_action"} or self.effects is not None
             or self.rules_query_text is not None or self.deterministic_resolution_required or self.rationale_summary is not None
             or self.clue_id or self.npc_conversation_record_id or self.archived_clue_key or self.travel_destination_scene_id
+            or (self.pledge_to_npc_id and self.observation_thread)
         ):
+            if self.pledge_to_npc_id:
+                raise ValueError("请单独提交给在场人物的私下承诺，不附带其他材料或结果。")
             raise ValueError("引用现场对照时，请只填写本人的私密行动，不附带其他材料或结果。")
         if self.show_to_npc_id and (
             not self.clue_id or self.expected_state_version is None
@@ -9091,10 +9099,21 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     dialogue_confirmed: bool
+    pledge_decision: Literal["accept", "fulfilled", "broken", "closed"] | None = None
+    pledge_stance: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    pledge_stance_confirmed: bool = Field(default=False, strict=True)
     clue_seen: bool = Field(default=False, strict=True)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
 
     _normalize_text = field_validator("text")(conversation_text)
+
+    @model_validator(mode="after")
+    def confirm_pledge_stance(self) -> Self:
+        if bool(self.pledge_stance) != self.pledge_stance_confirmed or (
+            self.pledge_stance and self.pledge_decision not in {"fulfilled", "broken", "closed"}
+        ):
+            raise ValueError("调整个人态度时，请一并裁定原约定、填写新态度并单独确认。")
+        return self
 
 
 class InvestigatorNpcConversationShareRequest(BaseModel):

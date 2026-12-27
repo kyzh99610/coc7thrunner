@@ -97,6 +97,7 @@ from coc_runner.domain.archived_clue_reference import archived_clue_action_refer
 from coc_runner.domain.document_consultation import consultation_history
 from coc_runner.domain.document_pairing import pairing_allowed
 from coc_runner.domain.observation_citation import can_cite
+from coc_runner.domain.npc_pledge import decide_pledge
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
@@ -4307,6 +4308,8 @@ class SessionService:
                     raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
+            if {"pledge_to", "pledged_words", "pledge_decision", "pledge_outcome"} & request.structured_action.keys():
+                raise ValueError("私约只能由本人提出、由主持人裁定。")
             if {"clue_reference", "comparison_clues", "comparison_clue_ids",
                 "show_to_npc_id", "show_comparisons", "briefed_clue_id", "additional_briefed_clue_ids",
                 "clue_seen"} & request.structured_action.keys():
@@ -4343,6 +4346,25 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            personal_reference = request.npc_conversation_record_id and any(
+                record.record_id == request.npc_conversation_record_id and record.is_pledge_exchange
+                and record.heard_by_actor_ids == [request.actor_id] for record in session.npc_conversations
+            )
+            if request.pledge_to_npc_id or personal_reference:
+                if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
+                        or not self.has_role_isolation(session_id)):
+                    raise PermissionError("请由调查员本人处理私约。")
+                if (session.status != SessionStatus.ACTIVE or request.expected_state_version is None
+                        or request.clue_id or request.archived_clue_key or request.travel_destination_scene_id):
+                    raise ValueError("请在调查时单独处理私约。")
+                require_active_investigator_action(session, request.actor_id)
+                if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
+                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
+                if request.pledge_to_npc_id:
+                    target = clue_recipient(session, request.actor_id, request.pledge_to_npc_id)
+                    request = request.model_copy(update={
+                        "structured_action": {"type": "free_text_action", "pledge_to": target.model_dump(mode="json")},
+                    })
             if request.observation_thread:
                 if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
                         or not self.has_role_isolation(session_id)):
@@ -4510,8 +4532,9 @@ class SessionService:
                 language_preference=effective_language,
                 created_at=current_time,
             )
-            if request.travel_destination_scene_id is not None or request.observation_thread:
-                # Both record intent only; the Keeper decides whether anything changes.
+            if (request.travel_destination_scene_id is not None or request.observation_thread
+                    or request.pledge_to_npc_id or personal_reference):
+                # These record intent only; the Keeper decides whether anything changes.
                 authoritative_event = self._append_authoritative_fact(
                     session=session, authoritative_action=authoritative_action,
                     event_type=EventType.PLAYER_ACTION, current_time=current_time,
@@ -28388,6 +28411,13 @@ class SessionService:
         record_id = f"npc-conversation-{uuid4().hex}"
         reference = source.structured_action.get("npc_conversation_reference") or {}
         reply_to_record_id = reference.get("record_id") if reference.get("npc_id") == npc_id else None
+        pledge = decide_pledge(session, source, request, now)
+        if request.pledge_stance:
+            change = plan_personal_attitude(
+                session, npc_id=npc_id, investigator_id=source.actor_id,
+                stance=request.pledge_stance, reason="守秘人裁定本人私约时确认了交往变化。",
+            )
+            self._record_personal_npc_attitude(session, change, language=language, current_time=now)
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
@@ -28398,6 +28428,7 @@ class SessionService:
                 "control_type": "resolve_npc_dialogue", "resolves_player_actions": True,
                 "source_player_action_ids": [source.action_id], "source_actor_id": source.actor_id,
                 "npc_id": npc_id, "npc_conversation_record_id": record_id,
+                **({"pledge_decision": request.pledge_decision} if pledge else {}),
                 **briefing,
                 "rule_check_receipt_action_ids": [receipt.action_id for receipt in receipts],
                 "keeper_decided": True,
@@ -28414,6 +28445,7 @@ class SessionService:
             source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
             reply_to_record_id=reply_to_record_id,
+            **pledge,
             **briefing,
             investigation_plan_id=request.investigation_plan_id,
         ))
@@ -28441,6 +28473,8 @@ class SessionService:
         if index is None:
             raise ValueError("找不到这个 NPC 对话记录。")
         original = session.npc_conversations[index]
+        if original.is_pledge_exchange:
+            raise ValueError("个人约定须由本人引用原话、再由主持人当面裁定。")
         current_time = datetime.now(timezone.utc)
         record = follow_up_npc_conversation(original, NpcConversationFollowUp(
             session_id=session_id, operator_id=request.operator_id, status=request.status,

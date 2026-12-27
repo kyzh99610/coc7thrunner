@@ -6,6 +6,7 @@ from coc_runner.domain.models import (
     ActorType, AuthoritativeAction, AuthoritativeActionSource, EventType, ParticipantKind, SessionState, VisibilityScope,
 )
 from coc_runner.domain.npc_conversation import KIND_LABELS, NpcConversationRecord, npc_conversation_witnesses
+from coc_runner.domain.npc_pledge import check_pledge_recipient
 
 
 KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_dialogue_resolution"
@@ -142,6 +143,7 @@ def npc_dialogue_witnesses(
     if runtime is None or npc_id not in {npc.npc_id for npc in session.scenario.npcs}:
         raise ValueError("当前案件没有这个 NPC；前案人物需先带回。")
     scene_id = investigator_scene(session, source.actor_id).scene_id
+    check_pledge_recipient(session, source, npc_id, scene_id)
     quote = read_clue_reference(source.structured_action)
     if quote and quote.show_to and (npc_id != quote.show_to.npc_id or scene_id != quote.show_to.scene_id):
         raise ValueError("只能由调查员指定的人物在原地点回应出示请求。")

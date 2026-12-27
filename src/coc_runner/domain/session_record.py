@@ -16,7 +16,7 @@ from coc_runner.domain.models import (
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
 )
 from coc_runner.domain.npc_conversation import (
-    KIND_LABELS, STATUS_LABELS, VisibleNpcConversation,
+    KIND_LABELS, PLEDGE_LABELS, STATUS_LABELS, VisibleNpcConversation,
     npc_conversation_reference_payload, project_npc_conversations,
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator, is_visible_to_viewer
@@ -108,6 +108,12 @@ class SessionRecord(RecordFields):
 
 
 def _conversation(record: VisibleNpcConversation) -> RecordConversation:
+    if record.pledged_words or record.pledge_outcome:
+        return RecordConversation(
+            npc_name=record.npc_name, kind="私约" if record.pledged_words else "赴约回应",
+            text=f"我答应：{record.pledged_words}\n对方回应：{record.text}" if record.pledged_words else record.text,
+            status=PLEDGE_LABELS[record.pledge_outcome or record.status], follow_up_notes=record.follow_up_notes,
+        )
     return RecordConversation(
         npc_name=record.npc_name, kind=KIND_LABELS[record.kind], text=record.text,
         status=STATUS_LABELS[record.status], follow_up_notes=list(record.follow_up_notes),

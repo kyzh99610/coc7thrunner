@@ -153,6 +153,7 @@ from coc_runner.domain.scenario_runtime import (
 from coc_runner.api.web_npc_conversation import (
     NPC_REPLY_SCRIPT,
     PRIVATE_ADDRESS_SCRIPT, render_private_addresses, private_listener_choices, render_npc_approaches,
+    render_personal_pledges, render_pledge_selector,
     render_keeper_npc_conversations,
     render_visible_npc_conversations,
     render_npc_conversation_action_selector,
@@ -17665,6 +17666,7 @@ def _render_keeper_scenario_resolution_controls(
         <p class="helper">部分线索可以继续推动调查，但不等同于结局所需的完整证据。可沿替代路径补全线索、选择条件已满足的部分结局，或由 Keeper 明确说明理由并改写尾声。</p>
         {runtime_notice}
         {recommendation}
+        {render_personal_pledges(session) if allow_personal_epilogues else ''}
         <div class="card-list">{''.join(cards)}</div>
       </article>
     """
@@ -26019,6 +26021,7 @@ def _render_investigator_free_action_form(
     case_history: list[dict[str, Any]] | None = None,
     archived_clue_key: str | None = None,
     private_action: bool = False,
+    own_seat: bool = False,
     known_travel_scenes: list[dict[str, Any]] | None = None,
     current_scene_id: str = "",
 ) -> str:
@@ -26055,6 +26058,7 @@ def _render_investigator_free_action_form(
         </label>
         {render_travel_request_selector(known_travel_scenes or [], current_scene_id=current_scene_id)}
         {render_npc_conversation_action_selector(npc_conversations or [])}
+        {render_pledge_selector(present_npcs or []) if own_seat else ''}
         {render_clue_action_selector(clues or [], npcs=present_npcs or [])}
         {render_archived_clue_selector(case_history or [], archive_href=investigator_href(session_id, viewer_id) + '/case-history', selected_key=archived_clue_key)}
         <label class="checkbox-line">
@@ -27070,6 +27074,7 @@ def _render_investigator_workspace_page(
                     case_history=own_character_state.get("case_memory_history") or [],
                     archived_clue_key=archived_clue_key,
                     private_action=action_draft_private,
+                    own_seat=bool(view.get("attendance_reporting_allowed")),
                     known_travel_scenes=(view.get("scenario") or {}).get("scenes") or [],
                     current_scene_id=str((view.get("current_scene") or {}).get("scene_id") or ""),
                 )}
@@ -33192,11 +33197,12 @@ async def web_app_investigator_action(
                             status_code=400, headers={"Cache-Control": "no-store"})
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
+    pledge_to = _normalize_form_text(form.get("pledge_to_npc_id")) or None
     show_to = _normalize_form_text(form.get("show_to_npc_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
     archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
     travel_destination_scene_id = _normalize_form_text(form.get("travel_destination_scene_id")) or None
-    has_material = bool(clue_id or show_to or conversation_record_id or archived_clue_key or
+    has_material = bool(pledge_to or clue_id or show_to or conversation_record_id or archived_clue_key or
                         any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
     citing = "observation_thread" in form or "confirm_comparison" in form
@@ -33238,6 +33244,7 @@ async def web_app_investigator_action(
                 expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
+                pledge_to_npc_id=pledge_to,
                 observation_thread=form.get("observation_thread"),
                 show_to_npc_id=show_to,
                 show_comparisons=form.get("show_comparisons") == "true",
@@ -33245,7 +33252,7 @@ async def web_app_investigator_action(
                 comparison_clue_ids=comparison_clue_ids(form, clue_id),
                 archived_clue_key=archived_clue_key,
                 travel_destination_scene_id=travel_destination_scene_id,
-                **player_declaration_audience(session, viewer_id, private_to_keeper=private_choice == "true"),
+                **player_declaration_audience(session, viewer_id, private_to_keeper=bool(pledge_to) or private_choice == "true"),
             ),
             authenticated_investigator_id=viewer_id if authenticated_role == viewer_id else None,
         )
@@ -37706,12 +37713,17 @@ async def web_app_keeper_resolve_npc_dialogue(
     form: dict[str, str] = {}
     try:
         form = await read_npc_conversation_form(request, "reply")
+        kind = form.get("kind") or ""
+        decision = kind if kind in {"accept", "fulfilled", "broken", "closed"} else None
         service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
             investigation_plan_id=form.get("investigation_plan_id") or None,
             clue_seen=form.get("clue_seen") == "true",
-            kind=form.get("kind") or "", text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
+            kind=("promise" if decision == "accept" else "statement") if decision else kind,
+            pledge_stance=_normalize_form_text(form.get("pledge_stance")) or None,
+            pledge_stance_confirmed=form.get("pledge_stance_confirmed") == "true",
+            pledge_decision=decision, text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",
         ))
         return _demo_loop_redirect(
             f"/app/sessions/{session_id}/keeper", result="npc-dialogue-resolved",
