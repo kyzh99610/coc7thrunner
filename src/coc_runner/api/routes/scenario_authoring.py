@@ -50,7 +50,7 @@ from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY
 from coc_runner.domain.scenario_authoring_limits import (
     EXTRA_EDITIONS, INSERT_FIELDS, OBSERVATION_FIELDS,
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH,
-    MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT,
+    MAX_AFTERWORD_LENGTH, MAX_AFTERWORDS_TEXT, MAX_CONTENT_BYTES, MAX_ENDING_AFTERWORDS, MAX_ENDING_OUTCOME_ROUTES_TEXT,
     MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT,
 )
@@ -59,6 +59,7 @@ from coc_runner.domain.scenario_workcopy import (
     NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, TIMED_BRANCH_FIELDS, TIMED_SHARED_FIELDS, ScenarioWorkCopy,
 )
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
+from coc_runner.domain.scenario_resolution import unconditional_first_choice
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES, MAX_TRAVEL_ESTIMATES_TEXT
 
 
@@ -96,6 +97,8 @@ LABELS = {
     "fail_forward": "检定失败时仍能获得的方向与代价", "name": "姓名", "role": "对外身份",
     "motive": "仅 Keeper：动机与所知真相", "boundary": "仅 Keeper：底线与不会轻易承认的事",
     "outcome": "结局类型", "epilogue": "确认结局后公开的尾声", "follow_up": "后续钩子（可空）",
+    "recommendation_priority": "结局推荐顺位（可选）",
+    "personal_afterwords": "个人后日谈草稿（可选，每行一条）",
     "required_clues": "必要线索序号（逗号分隔；无前提则留空）",
     "alternative_clue_routes": "备选取证路线（可选，完成任意一条即可）",
     "required_timed_events": "必须已发布的固定事件序号（逗号分隔；无前提则留空）",
@@ -150,6 +153,20 @@ def parse_additional_clue_sources(value: str, *, clue_number: int) -> list[dict[
         scene, method = match.groups()
         entries.append({"scene": int(scene), "method": method})
     return entries
+
+
+def parse_afterwords(value: str, number: int) -> list[dict[str, int | str]]:
+    if len(value) > MAX_AFTERWORDS_TEXT:
+        raise ValueError(f"结局 {number} 的个人后日谈过长。")
+    rows = []
+    for line in value.split("\n"):
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([0-9]{1,2})[ \t]*[|｜](.+)", line.strip())
+        if not match:
+            raise ValueError(f"结局 {number} 的个人后日谈请每行填写「重大结果编号｜给本人的文字」。")
+        rows.append({"outcome": int(match[1]), "text": match[2].strip()})
+    return rows
 
 
 def parse_travel_estimates(value: str) -> list[dict[str, int]]:
@@ -407,6 +424,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["known_at_start"] = row["known_at_start"] == "true"
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
+                priority = row["recommendation_priority"]
+                if priority and not re.fullmatch(r"[0-9]{1,2}", priority):
+                    raise ValueError(f"结局 {number} 的推荐顺位请填 1 至 {ROW_LIMITS['ending']} 的整数或留空。")
+                row["recommendation_priority"] = int(priority) if priority else None
+                row["personal_afterwords"] = parse_afterwords(row["personal_afterwords"], number)
                 if row["joint_outcome"] and not row["joint_outcome"].isdecimal():
                     raise ValueError(f"结局 {number} 的多线现场决定请填写一个重大结果编号。")
                 row["joint_outcome"] = int(row["joint_outcome"]) if row["joint_outcome"] else None
@@ -491,6 +513,9 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                         values[f"timed_{row.key}_{field}"] = str(getattr(branch, field.removeprefix("shared_")))
                     continue
                 value = getattr(row, field)
+                if field == "personal_afterwords":
+                    values[f"ending_{row.key}_{field}"] = "\n".join(f"{item.outcome}｜{item.text}" for item in value)
+                    continue
                 if field == "additional_sources":
                     sources: list[AuthoredClueSource] = value
                     values[f"clue_{row.key}_{field}"] = "\n".join(f"{source.scene}｜{source.method}" for source in sources)
@@ -667,9 +692,16 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
             + '</article>'
             for beat, outcome in outcomes) + '</section>')
     searches = {p.plan_id: p.title for p in scenario.npc_investigation_plans}
-    pieces.append('<section class="surface"><h3>结局与后续</h3>' + ''.join(
+    shadow = unconditional_first_choice(scenario.conclusions)
+    warning = (f'<p class="callout warn">「{escape(shadow.title)}」没有前提，顺位靠后的结局将无法成为首选。'
+               '若是兜底结局，建议排到最后或留空顺位。</p>' if shadow else '')
+    pieces.append('<section class="surface"><h3>结局与后续</h3>' + warning + ''.join(
         f'<article class="list-card"><h4>{escape(ending.title)}</h4><p>{escape(ending.public_epilogue)}</p>'
-        f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
+        + (f'<p>推荐顺位：{ending.recommendation_priority} · 仅在满足条件时参考</p>'
+           if ending.recommendation_priority else '')
+        + ''.join(f'<p>个人后日谈草稿 · 仅声明「{escape(outcome_titles[key])}」的本人：{escape(text)}</p>'
+                  for key, text in ending.afterword_by_beat_id.items())
+        + f'<p>必要线索：{escape("、".join(next(clue.title for clue in scenario.clues if clue.clue_id == ref) for ref in ending.required_discovered_clue_ids) or "无硬性前提")}</p>'
         + (f'<p>必要固定事件（须由 Keeper 发布）：{escape("、".join(timed_titles[ref] for ref in ending.required_narrated_timed_plot_ids))}</p>'
            if ending.required_narrated_timed_plot_ids else '')
         + (f'<p>必要重大结果（须由 Keeper 确认）：{escape("、".join(outcome_titles[ref] for ref in ending.required_completed_beat_ids))}</p>'
@@ -855,6 +887,16 @@ def render_editor(
                     default = "true" if item == "core_clue_flag" else "" if item == "initial_scene" else "keeper" if item == "entry_policy" else "resolved" if item == "outcome" else ("1" if item == "primary_scene" else "2")
                     controls.append(f'<label>{LABELS[item]}<select name="{name}">' + ''.join(
                         f'<option value="{option}" {"selected" if values.get(name, default) == option else ""}>{escape(text)}</option>' for option, text in options.items()) + '</select></label>')
+                elif item == "recommendation_priority":
+                    controls.append(field(name, LABELS[item], limit=len(str(ROW_LIMITS["ending"])))
+                                    + f'<p class="helper">1 至 {ROW_LIMITS["ending"]}，数字越小越优先，不能重复。'
+                                    '只推荐已满足条件的结局；留空仍可手选。不会自动结案。</p>')
+                elif item == "personal_afterwords":
+                    controls.append(field(name, LABELS[item], large=True, limit=MAX_AFTERWORDS_TEXT)
+                                    + '<p class="helper">例：2｜次日，你收到那封迟来的回信。'
+                                    '编号指向<a href="#authoring-result">单人或现场小组声明结果</a>。'
+                                    '只给本次结局中亲自声明且已获裁定的人提供草稿，不作为结案条件。'
+                                    f'每条最多 {MAX_AFTERWORD_LENGTH} 字，共 {MAX_ENDING_AFTERWORDS} 条。守秘人选用后才发送。</p>')
                 elif item == "simultaneous_outcomes":
                     controls.append(field(name, LABELS[item], limit=MAX_OUTCOME_REFERENCES_TEXT)
                                     + '<p class="helper">如 1,3：选 2–4 个不同地点的<a href="#authoring-result">现场小组结果</a>。'

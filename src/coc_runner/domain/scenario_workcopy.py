@@ -11,7 +11,7 @@ from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.scenario_authoring import normalize_clue_handout
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES_TEXT
 from coc_runner.domain.scenario_authoring_limits import (
-    INSERT_FIELDS,
+    INSERT_FIELDS, MAX_AFTERWORDS_TEXT,
     MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
     MAX_SCENE_CLUE_ROUTES_TEXT, MAX_TIMED_EVENT_REFERENCES_TEXT, ROW_LIMITS,
 )
@@ -47,7 +47,8 @@ ROW_FIELDS = {
                "earliest_day", "earliest_time", "latest_day", "latest_time", "reply_delay_minutes"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
-    "ending": ("title", "outcome", "epilogue", "follow_up", "keeper_notes", "required_clues", "required_timed_events",
+    "ending": ("title", "outcome", "recommendation_priority", "epilogue", "personal_afterwords",
+               "follow_up", "keeper_notes", "required_clues", "required_timed_events",
                "required_outcomes", "alternative_outcome_routes", "excluded_outcomes",
                "simultaneous_outcomes", "joint_outcome", "joint_successes", "joint_failures"),
     "track": ("title", "maximum", "initial", "keeper_note"),
@@ -73,6 +74,8 @@ def workcopy_field_limits() -> dict[str, int]:
                     "required_timed_events": MAX_TIMED_EVENT_REFERENCES_TEXT,
                     "required_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
                     "simultaneous_outcomes": MAX_OUTCOME_REFERENCES_TEXT,
+                    "recommendation_priority": len(str(ROW_LIMITS["ending"])),
+                    "personal_afterwords": MAX_AFTERWORDS_TEXT,
                     "joint_outcome": len(str(ROW_LIMITS["result"])),
                     "joint_successes": MAX_OUTCOME_REFERENCES_TEXT, "joint_failures": MAX_OUTCOME_REFERENCES_TEXT,
                     "excluded_outcomes": MAX_OUTCOME_REFERENCES_TEXT,

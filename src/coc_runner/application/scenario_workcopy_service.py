@@ -42,7 +42,9 @@ class ScenarioWorkCopyService:
         optional_fields = ("_keeper_note", "_additional_sources", "_player_handout", "_previous_search", "_after_result",
                            "_earliest_day", "_earliest_time", "_latest_day", "_latest_time", "_reply_delay_minutes",
                            "_briefing_clue", "_briefing_routes", "_guarded_reply", "_ready_reply", "_midway_message",
-                           "_approach_line", "_approach_wait_minutes", "_approach_personal_stance")
+                           "_approach_line", "_approach_wait_minutes", "_approach_personal_stance",
+                           "_recommendation_priority", "_personal_afterwords", "_simultaneous_outcomes",
+                           "_alternative_outcome_routes", "_excluded_outcomes")
         content = ScenarioWorkCopy(fields={
             key: value for key, value in form.items() if key in allowed
             and (value or "_insert_" not in key and not key.endswith(optional_fields) and not (

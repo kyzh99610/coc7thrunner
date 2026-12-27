@@ -100,7 +100,7 @@ from coc_runner.api.web_keeper_narration_copy import (
     keeper_narration_validation_message, read_keeper_narration_form, render_keeper_narration_working_copy,
 )
 from coc_runner.api.web_keeper_ending_copy import (
-    KEEPER_ENDING_COPY_SCRIPT, KeeperEndingWorkingCopy, keeper_ending_validation_message,
+    KEEPER_AFTERWORD_SCRIPT, KEEPER_ENDING_COPY_SCRIPT, KeeperEndingWorkingCopy, keeper_ending_validation_message,
     human_ending_recipients, personal_epilogues_from_form, read_keeper_ending_form,
     render_keeper_ending_working_copy, render_personal_epilogue_fields, render_saved_personal_epilogues,
 )
@@ -734,7 +734,7 @@ from coc_runner.domain.scenario_beat_outcome import (
 from coc_runner.domain.scenario_resolution import (
     EXCLUDED_OUTCOME_BLOCKER_PREFIX,
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
-    assess_scenario_conclusion,
+    keeper_afterword_suggestions, keeper_ending_options,
 )
 from coc_runner.api.web_keeper_beat_outcomes import render_joint_progress, render_keeper_beat_outcome_fields
 from coc_runner.api.web_simultaneous_narration import read_split_review, render_split_review, split_link
@@ -17502,21 +17502,27 @@ def _render_keeper_scenario_resolution_controls(
     timed_titles = {plan.plan_id: plan.title for plan in session.scenario.timed_plot}
     timed_entries = {entry.plan_id: entry for entry in session.timed_plot}
     world_clock = session.canonical_state.world_time_state if session.canonical_state else None
-    conclusion_by_id = {
-        conclusion.conclusion_id: conclusion
-        for conclusion in session.scenario.conclusions
-    }
     cards: list[str] = []
-    personal_fields = render_personal_epilogue_fields(investigators) if allow_personal_epilogues else (
-        f'<p class="helper">旧团只支持公开尾声。如需个人尾声，请先<a href="/app/sessions/'
-        f'{escape(quote(session_id, safe=""), quote=True)}/access">创建启用角色隔离的副本</a>。</p>'
-    )
-    for payload in conclusions:
-        conclusion_id = str(payload.get("conclusion_id") or "")
-        conclusion = conclusion_by_id.get(conclusion_id)
-        if conclusion is None:
-            continue
-        assessment = assess_scenario_conclusion(session, conclusion)
+    options = keeper_ending_options(session)
+    ranked = [e for e, a in options if a.eligible and e.recommendation_priority is not None]
+    recommendation = ""
+    if ranked and not disabled:
+        recommendation = (
+            f'<p class="callout"><strong>按剧本顺位，先看「{escape(ranked[0].title)}」</strong>。'
+            '只比较条件已满足且填有顺位的结局。仍可改选，不会自动结案。</p>'
+        )
+    for conclusion, assessment in options:
+        priority = conclusion.recommendation_priority
+        priority_label = f'<p class="meta-line">剧本推荐顺位：{priority}</p>' if priority else ''
+        if allow_personal_epilogues:
+            personal_fields = render_personal_epilogue_fields(
+                investigators, keeper_afterword_suggestions(session, conclusion) if assessment.eligible else {},
+            )
+        else:
+            personal_fields = (
+                f'<p class="helper">旧团只支持公开尾声。如需个人尾声，请先<a href="/app/sessions/'
+                f'{escape(quote(session_id, safe=""), quote=True)}/access">创建启用角色隔离的副本</a>。</p>'
+            )
         missing_labels = [
             "未完成节点：" + beat_title_by_id.get(beat_id, beat_id)
             for beat_id in assessment.missing_completed_beat_ids
@@ -17618,6 +17624,7 @@ def _render_keeper_scenario_resolution_controls(
                 <h4>{escape(conclusion.title)}</h4>
                 {readiness_html}
               </div>
+              {priority_label}
               <p>{escape(conclusion.public_epilogue)}</p>
               {sync_note}
               {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
@@ -17657,6 +17664,7 @@ def _render_keeper_scenario_resolution_controls(
         <p>选择结局、核对公开尾声并显式确认。结局走向不会由 AI、倒计时或普通 lifecycle 自动决定。</p>
         <p class="helper">部分线索可以继续推动调查，但不等同于结局所需的完整证据。可沿替代路径补全线索、选择条件已满足的部分结局，或由 Keeper 明确说明理由并改写尾声。</p>
         {runtime_notice}
+        {recommendation}
         <div class="card-list">{''.join(cards)}</div>
       </article>
     """
@@ -22925,7 +22933,8 @@ def _render_keeper_workspace_page(
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
         page_script=(KEEPER_TOOLS_SCRIPT + KEEPER_ARRIVALS_SCRIPT + KEEPER_REVIEW_COPY_SCRIPT
-                     + KEEPER_NARRATION_COPY_SCRIPT + TRACK_PREVIEW_SCRIPT + KEEPER_ENDING_COPY_SCRIPT + NPC_REPLY_SCRIPT),
+                     + KEEPER_NARRATION_COPY_SCRIPT + TRACK_PREVIEW_SCRIPT + KEEPER_ENDING_COPY_SCRIPT
+                     + KEEPER_AFTERWORD_SCRIPT + NPC_REPLY_SCRIPT),
     )
 
 

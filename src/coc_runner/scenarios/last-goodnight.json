@@ -25,8 +25,20 @@
     {"key": 3, "scene": 1, "title": "撤下代签，把笔递进窗内", "requires_player_declaration": true, "keeper_note": "让玩家说如何取得母亲同意。看到窗内人亲笔签退再确认。"}
   ],
   "endings": [
-    {"key": 1, "title": "一声铃响", "simultaneous_outcomes": [1, 2], "epilogue": "两道门闩一起弹开。一个穿便衣的姑娘跑过院子，扑进母亲怀里。你们听见她们同时说了一声晚安。", "follow_up": "明早，拆厂的工人会在铃里找到一张捏皱的请假条。"},
-    {"key": 2, "title": "她自己的字", "required_outcomes": [3], "epilogue": "签退簿上多出一行向左倾的小字。窗外传来饭盒盖扣紧的响声。母亲手挽着一个人，慢慢走上了回家的坡道。"},
+    {"key": 1, "title": "一声铃响", "recommendation_priority": 1, "simultaneous_outcomes": [1, 2],
+     "epilogue": "两道门闩一起弹开。一个穿便衣的姑娘跑过院子，扑进母亲怀里。你们听见她们同时说了一声晚安。",
+     "personal_afterwords": [
+       {"outcome": 1, "text": "回去取外套时，你在东门的镜子里看见一排空衣钩。最末那枚还轻轻晃着。那半件工作服终于有人穿走了。"},
+       {"outcome": 2, "text": "西门的秤针回到了零。你松开手，才发觉蓝绳的另一头有人打了个小小的蝴蝶结。"}
+     ],
+     "follow_up": "明早，拆厂的工人会在铃里找到一张捏皱的请假条。"},
+    {"key": 2, "title": "她自己的字", "recommendation_priority": 2, "required_outcomes": [3],
+     "epilogue": "签退簿上多出一行向左倾的小字。窗外传来饭盒盖扣紧的响声。母亲手挽着一个人，慢慢走上了回家的坡道。",
+     "personal_afterwords": [
+       {"outcome": 1, "text": "夜里，东门铃在你梦中又响了一次。隔着薄薄的窗纸，有人应了一声：「来啦。」"},
+       {"outcome": 2, "text": "第二天，老裴托人捎了张磅单给你。重量一栏空着，盖章的地方写着「已交班」。"},
+       {"outcome": 3, "text": "你拔开那支从窗缝里退回来的笔。笔帽里藏着一小卷纸，上面只有两个向左倾的字：谢谢。"}
+     ]},
     {"key": 3, "title": "留一扇门", "outcome": "abandoned", "epilogue": "你们把传达窗前的灯留着。回到街口时，风里又有了梭子来去的声音。", "keeper_notes": "只在大家决定离开、仍有人没能下班时使用。"}
   ]
 }

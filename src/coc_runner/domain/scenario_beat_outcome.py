@@ -10,10 +10,12 @@ from coc_runner.domain.models import (
     AuthoritativeAction,
     AuthoritativeActionSource,
     ClueProgressState,
+    EventType,
     KeeperOutcomeSpec,
     ParticipantKind,
     ScenarioBeat,
     SessionCharacterState,
+    SessionEvent,
     SessionState,
     VisibilityScope,
 )
@@ -190,6 +192,24 @@ def _confirmed_declaration_actors(session: SessionState, action: AuthoritativeAc
     return tuple(actors) if not required else ()
 
 
+def matches_keeper_narration(
+    session: SessionState, action: AuthoritativeAction, event: SessionEvent | None, beat_id: str,
+) -> bool:
+    if event is None:
+        return False
+    payload = event.structured_payload
+    return (
+        event.is_authoritative and event.event_type == EventType.MANUAL_ACTION
+        and event.actor_type == ActorType.KEEPER and event.actor_id == session.keeper_id
+        and event.created_at == action.created_at and event.text == action.text
+        and event.visibility_scope == action.visibility_scope and event.visible_to == action.visible_to
+        and payload.get("type") == "keeper_narration"
+        and payload.get("authoritative_action_id") == action.action_id
+        and payload.get(KEEPER_CONFIRMED_BEAT_KEY) == beat_id
+        and payload.get("source_player_action_ids") == action.structured_action.get("source_player_action_ids")
+    )
+
+
 def action_confirms_beat(session: SessionState, action: AuthoritativeAction, beat_id: str) -> bool:
     if not _keeper_record_confirms_beat(session, action, beat_id):
         return False
@@ -257,6 +277,35 @@ def personal_endings_by_investigator(session: SessionState) -> dict[str, list[st
     for (actor, _), receipt in investigator_personal_ending_choices(session).items():
         endings.setdefault(actor, []).append(receipt.narration)
     return endings
+
+
+def afterword_declarants(session: SessionState, requested: set[str]) -> dict[str, set[str]]:
+    """Match the original declarations, never the current location or a later listener."""
+    if not requested:
+        return {}
+    outcomes = {beat.beat_id: beat.keeper_outcome for beat in session.scenario.beats
+                if beat.beat_id in requested and beat.keeper_outcome}
+    events = {event.event_id: event for event in session.timeline}
+    personal = investigator_personal_ending_choices(session)
+    result: dict[str, set[str]] = {}
+    for action in session.authoritative_actions:
+        key = action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
+        if not isinstance(key, str) or key not in outcomes:
+            continue
+        if not matches_keeper_narration(session, action, events.get(action.canonical_event_id or ""), key):
+            continue
+        outcome = outcomes[key]
+        actors = _confirmed_declaration_actors(session, action)
+        if outcome.personal_ending_group:
+            if len(actors) != 1 or not _keeper_record_confirms_beat(session, action, key):
+                continue
+            choice = personal.get((actors[0], outcome.personal_ending_group))
+            if not choice or choice.beat_id != key or choice.narration != action.text:
+                continue
+        elif key not in session.progress_state.completed_beats or not action_confirms_beat(session, action, key):
+            continue
+        result.setdefault(key, set()).update(actors)
+    return result
 
 
 def has_archived_personal_endings(character_states: Mapping[str, SessionCharacterState]) -> bool:

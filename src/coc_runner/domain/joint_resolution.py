@@ -7,7 +7,7 @@ from coc_runner.domain.joint_fronts import JointFronts
 from coc_runner.domain.models import ActorType, AuditActionType, EventType, SessionEvent, SessionState, VisibilityScope
 from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_investigation import NpcInvestigation
-from coc_runner.domain.scenario_beat_outcome import KEEPER_CONFIRMED_BEAT_KEY, action_confirms_beat
+from coc_runner.domain.scenario_beat_outcome import KEEPER_CONFIRMED_BEAT_KEY, action_confirms_beat, matches_keeper_narration
 
 
 @dataclass(frozen=True)
@@ -43,12 +43,7 @@ def confirmed_together(session: SessionState, beat_ids: list[str]) -> bool:
                     or not action.visible_to or actors.intersection(action.visible_to)):
                 break
             event = events.get(action.canonical_event_id or "")
-            if (not event or not _keeper_event(session, event, "keeper_narration")
-                    or event.created_at != entry.created_at or event.text != action.text
-                    or event.visibility_scope != action.visibility_scope or event.visible_to != action.visible_to
-                    or event.structured_payload.get("authoritative_action_id") != key
-                    or event.structured_payload.get(KEEPER_CONFIRMED_BEAT_KEY) != beat_id
-                    or event.structured_payload.get("source_player_action_ids") != action.structured_action.get("source_player_action_ids")):
+            if not matches_keeper_narration(session, action, event, beat_id):
                 break
             actors.update(action.visible_to)
         else:

@@ -154,6 +154,11 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
         scene["summary"] = "窗外的雨沿着电线滴下来。" * 30
     for clue in payload["clues"]:
         clue["text"] = "交接记录留下了可以核对的时间。" * 20
+    payload["keeper_outcomes"][-1]["requires_player_declaration"] = True
+    payload["endings"][-1].update(
+        recommendation_priority=1,
+        personal_afterwords=[{"outcome": ROW_LIMITS["result"], "text": "写给签字人的私信。"}],
+    )
     draft = ScenarioAuthoringDraft.model_validate(payload)
     imported = client.post("/app/scenarios/import", files={"scenario_file": (
         "long.json", draft.model_dump_json().encode("utf-8"), "application/json")})
@@ -191,7 +196,7 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
         for number in range(1, 5):
             view = restarted.app.state.session_service.get_session_view(
                 session_id, viewer_id=f"investigator-{number}", viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
-            for secret in ("隐藏真相标记", "NPC 私密动机标记", "结局私密标记", "两张凭条时间不同", "authoring_source"):
+            for secret in ("隐藏真相标记", "NPC 私密动机标记", "结局私密标记", "两张凭条时间不同", "写给签字人的私信", "authoring_source"):
                 assert secret not in view
 
 

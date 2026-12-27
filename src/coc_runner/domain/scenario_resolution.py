@@ -18,6 +18,7 @@ from coc_runner.domain.models import (
     SessionState,
 )
 from coc_runner.domain.scenario_beat_outcome import (
+    afterword_declarants,
     keeper_confirmed_beat_ids,
     requires_keeper_outcome,
 )
@@ -54,6 +55,46 @@ class ScenarioConclusionAssessment:
     @property
     def incomplete_fronts(self) -> bool:
         return any(not front.satisfied for front in self.joint_progress)
+
+
+@dataclass(frozen=True, slots=True)
+class AfterwordSuggestion:
+    choice_title: str
+    text: str
+
+
+def unconditional_first_choice(endings: list[ScenarioConclusion]) -> ScenarioConclusion | None:
+    """Warn authors about an unconditional option shadowing a later recommendation."""
+    ranked = sorted((e for e in endings if e.recommendation_priority is not None),
+                    key=lambda e: e.recommendation_priority)
+    return next((e for e in ranked[:-1] if not (
+        e.required_completed_beat_ids or e.required_discovered_clue_ids or e.required_narrated_timed_plot_ids
+        or e.alternative_keeper_outcome_routes or e.excluded_keeper_outcome_ids
+        or e.required_current_scene_ids or e.required_clock_outcome
+    )), None)
+
+
+def keeper_ending_options(session: SessionState) -> list[tuple[ScenarioConclusion, ScenarioConclusionAssessment]]:
+    """Rank only explicitly ordered, eligible endings. Preserve other cards in authored order."""
+    options = [(ending, assess_scenario_conclusion(session, ending)) for ending in session.scenario.conclusions]
+    return sorted(options, key=lambda pair: (
+        pair[0].recommendation_priority if pair[1].eligible and pair[0].recommendation_priority is not None
+        else float("inf")
+    ))
+
+
+def keeper_afterword_suggestions(
+    session: SessionState, ending: ScenarioConclusion,
+) -> dict[str, list[AfterwordSuggestion]]:
+    declarants = afterword_declarants(session, set(ending.afterword_by_beat_id))
+    if not declarants:
+        return {}
+    titles = {beat.beat_id: beat.title for beat in session.scenario.beats}
+    suggestions: dict[str, list[AfterwordSuggestion]] = {}
+    for key, text in ending.afterword_by_beat_id.items():
+        for actor in declarants.get(key, ()):
+            suggestions.setdefault(actor, []).append(AfterwordSuggestion(titles[key], text))
+    return suggestions
 
 
 def keeper_narrated_timed_plot_ids(session: SessionState) -> set[str]:

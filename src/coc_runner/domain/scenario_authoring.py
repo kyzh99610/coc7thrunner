@@ -13,10 +13,13 @@ from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack, ScenarioSharedTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
-    MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES,
+    MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_AFTERWORDS, MAX_ENDING_OUTCOME_ROUTES,
     MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_INSERT_TITLE, MAX_OBSERVATIONS, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
+from coc_runner.domain.scenario_epilogue import (
+    AfterwordText, EndingPriority, check_afterword_refs, check_ending_priorities,
+)
 from coc_runner.domain.npc_schedule import NpcScheduleTemplate, validate_npc_schedule_templates
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.npc_investigation import (
@@ -233,11 +236,20 @@ class AuthoredNPC(AuthoringFields):
 SearchRef = Annotated[int, Field(ge=1, le=ROW_LIMITS["search"], strict=True)]
 
 
+class AuthoredAfterword(AuthoringFields):
+    outcome: int = Field(ge=1, le=ROW_LIMITS["result"], strict=True)
+    text: AfterwordText
+
+
 class AuthoredEnding(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["ending"])
     title: str = Field(min_length=1, max_length=120)
     outcome: Literal["resolved", "failed", "partial", "abandoned"] = "resolved"
     epilogue: str = Field(min_length=1, max_length=1200)
+    recommendation_priority: EndingPriority | None = Field(default=None, exclude_if=lambda value: value is None)
+    personal_afterwords: list[AuthoredAfterword] = Field(
+        default_factory=list, max_length=MAX_ENDING_AFTERWORDS, exclude_if=lambda value: not value,
+    )
     follow_up: str = Field(default="", max_length=600)
     keeper_notes: str = Field(default="", max_length=1200)
     required_clues: list[int] = Field(default_factory=list, max_length=ROW_LIMITS["clue"])
@@ -551,9 +563,12 @@ class ScenarioAuthoringDraft(AuthoringFields):
             if len(set(outcome.required_clues)) != len(outcome.required_clues) or set(outcome.required_clues) - core_clues:
                 raise ValueError(f"重大结果 {outcome.key} 的必要证据须引用已填写且不重复的核心线索。")
         group_sites = {row.key: row.scene for row in self.keeper_outcomes if row.requires_scene_player_declarations}
+        choices = set(group_sites) | {row.key for row in self.keeper_outcomes if row.requires_player_declaration}
+        check_ending_priorities(ending.recommendation_priority for ending in self.endings)
         if all(ending.simultaneous_outcomes for ending in self.endings):
             raise ValueError("请为单人或错过同步的队伍保留至少一个不要求同次揭晓的结局。")
         for ending in self.endings:
+            check_afterword_refs([row.outcome for row in ending.personal_afterwords], choices, ending.excluded_outcomes)
             check_simultaneous_sites(ending.simultaneous_outcomes, group_sites)
             if len(set(ending.required_clues)) != len(ending.required_clues) or not set(ending.required_clues).issubset(clues):
                 raise ValueError(f"结局 {ending.key} 的必要线索无效或重复。")
@@ -674,6 +689,10 @@ class ScenarioAuthoringDraft(AuthoringFields):
             conclusions=[ScenarioConclusion(
                 conclusion_id=f"{prefix}.ending.{ending.key}", title=ending.title,
                 outcome=ending.outcome, public_epilogue=ending.epilogue,
+                recommendation_priority=ending.recommendation_priority,
+                afterword_by_beat_id={
+                    f"{prefix}.outcome.{row.outcome}": row.text for row in ending.personal_afterwords
+                },
                 public_follow_up_hook=ending.follow_up or None,
                 keeper_notes=[ending.keeper_notes] if ending.keeper_notes else [],
                 required_discovered_clue_ids=[clue_id(key) for key in ending.required_clues],

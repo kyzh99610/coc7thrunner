@@ -142,11 +142,15 @@ from coc_runner.domain.npc_investigation import (
     check_independent_investigation, validate_investigation_sequence, validate_npc_investigation_plans,
 )
 from coc_runner.domain.scenario_authoring_limits import (
+    MAX_ENDING_AFTERWORDS,
     MAX_ARCHIVED_HANDOUT_LENGTH, MAX_ENDING_OUTCOME_ROUTES, MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_OBSERVATIONS, MAX_PERSONAL_ENDING_GROUP, ROW_LIMITS,
     MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE,
 )
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
-from coc_runner.domain.scenario_epilogue import PersonalEpilogues, PersonalEpilogueText, validate_personal_epilogue_recipients
+from coc_runner.domain.scenario_epilogue import (
+    AfterwordText, EndingPriority, PersonalEpilogues, PersonalEpilogueText, check_afterword_refs,
+    check_ending_priorities, validate_personal_epilogue_recipients,
+)
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -1163,6 +1167,10 @@ class ScenarioConclusion(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     outcome: ScenarioConclusionOutcome
     public_epilogue: str = Field(min_length=1, max_length=1200)
+    recommendation_priority: EndingPriority | None = Field(default=None, exclude_if=lambda value: value is None)
+    afterword_by_beat_id: dict[str, AfterwordText] = Field(
+        default_factory=dict, max_length=MAX_ENDING_AFTERWORDS, exclude_if=lambda value: not value,
+    )
     public_follow_up_hook: str | None = Field(
         default=None,
         min_length=1,
@@ -3898,7 +3906,11 @@ class ScenarioScaffold(BaseModel):
         }
         if self.conclusions and all(c.simultaneous_beat_ids for c in self.conclusions):
             raise ValueError("请为单人或错过同步的队伍保留至少一个不要求同次揭晓的结局。")
+        choices = {beat.beat_id for beat in self.beats if beat.keeper_confirmation_required and beat.keeper_outcome
+                   and (beat.keeper_outcome.requires_player_declaration or beat.keeper_outcome.requires_scene_player_declarations)}
+        check_ending_priorities(c.recommendation_priority for c in self.conclusions)
         for conclusion in self.conclusions:
+            check_afterword_refs(list(conclusion.afterword_by_beat_id), choices, conclusion.excluded_keeper_outcome_ids)
             check_simultaneous_sites(conclusion.simultaneous_beat_ids, group_sites)
             if not set(conclusion.simultaneous_beat_ids).issubset(conclusion.required_completed_beat_ids):
                 raise ValueError("同次揭晓的各组结果必须是必要结果。")
