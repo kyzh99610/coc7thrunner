@@ -5,12 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from coc_runner.domain.document_consultation import ComparisonSource
 from coc_runner.domain.models import InvestigatorView, LanguagePreference, ViewerRole
 from coc_runner.domain.npc_conversation import KIND_LABELS, STATUS_LABELS
 
 
-MapNodeKind = Literal["scene", "npc", "clue", "conversation"]
-MapRelation = Literal["scene_clue", "npc_present", "npc_statement", "reply"]
+MapNodeKind = Literal["scene", "npc", "clue", "conversation", "comparison"]
+MapRelation = Literal["scene_clue", "npc_present", "npc_statement", "reply", "quoted_from"]
 
 
 class InvestigationMapNode(BaseModel):
@@ -47,7 +48,9 @@ def map_node_id(kind: MapNodeKind, source_id: str) -> str:
     return "map-" + sha256(f"{kind}:{source_id}".encode("utf-8")).hexdigest()[:32]
 
 
-def build_investigation_map(view: InvestigatorView) -> InvestigationMap:
+def build_investigation_map(
+    view: InvestigatorView, *, comparisons: dict[str, ComparisonSource] | None = None,
+) -> InvestigationMap:
     """Project only the supplied role-scoped view, never the raw session or draft."""
     nodes: dict[str, InvestigationMapNode] = {}
     edges: dict[tuple[str, str, MapRelation], InvestigationMapEdge] = {}
@@ -111,6 +114,15 @@ def build_investigation_map(view: InvestigatorView) -> InvestigationMap:
         connect(map_node_id("npc", record.npc_id), source, "npc_statement", "说过 / 作出约定")
         if record.reply_to_record_id:
             connect(source, map_node_id("conversation", record.reply_to_record_id), "reply", "回应旧记录")
+    if comparisons and view.viewer_role == ViewerRole.INVESTIGATOR:
+        names = {p.actor_id: p.display_name for p in view.participants}
+        for receipt in view.visible_notebook_communications:
+            ref = comparisons.get(receipt.share_id)
+            if not ref or ref.reader != view.viewer_id or receipt.source_session_id != view.session_id:
+                continue
+            node = add_node("comparison", ref.thread, title=f'{names.get(ref.peer, "队友")} · {receipt.title}',
+                            text=receipt.text, status="两人私下核对 · 看法未经证实")
+            connect(node, map_node_id("clue", ref.own_clue), "quoted_from", "我出示的摘句来自")
     return InvestigationMap(
         session_id=view.session_id, state_version=view.state_version, title=view.scenario.title,
         viewer_role=view.viewer_role, viewer_id=view.viewer_id, language_preference=view.language_preference,

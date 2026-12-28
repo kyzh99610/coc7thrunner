@@ -31,6 +31,17 @@ class Counterquote(BaseModel):
     quote: str = Field(min_length=1, max_length=120)
 
 
+class OriginalQuote(BaseModel):
+    """The source key is private. Neither participant learns the other's document identity."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    clue_id: str = Field(min_length=1, max_length=160)
+    quote: str = Field(min_length=1, max_length=120)
+
+    def matches(self, originals: dict[str, str]) -> bool:
+        return _fragment(self.quote, originals.get(self.clue_id, ""))
+
+
 class Passage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -53,7 +64,7 @@ class ConsultationStep(BaseModel):
     choice: Literal["ask", "show", "reject", "withdraw", "reply", "decline", "retract", "relay", "return"]
     passage: Passage | None = None
     message: str = Field(default="", max_length=200)
-    counterquote: Counterquote | None = Field(default=None, exclude_if=lambda v: v is None)
+    counterquote: Counterquote | OriginalQuote | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("message")
     @classmethod
@@ -87,7 +98,7 @@ class Consultation:
     status: Literal["pending", "open", "answering", "answered", "declined", "withdrawn", "rejected"] = "pending"
     reply: str = ""
     returned_reply: str = ""
-    counterquote: Counterquote | None = None
+    counterquote: Counterquote | OriginalQuote | None = None
 
     @property
     def audience(self) -> tuple[str, str]:
@@ -137,9 +148,13 @@ class Consultation:
             text = f"提问人所见 · {self.passage.observed_at}\n{self.passage.quote}"
             if asking:
                 text += f"\n提问：{self.question}"
-            elif self.counterquote:
+            elif isinstance(self.counterquote, Counterquote):
                 title = "双方现场对照"
                 text += f"\n答复人所见 · {self.counterquote.observed_at}\n{self.counterquote.quote}"
+        elif not asking and isinstance(self.counterquote, OriginalQuote):
+            # Both players already have the question. Keep this receipt under 600 characters.
+            title = "双方原件对照"
+            text = f"提问人摘句：{self.passage.quote}\n答复人摘句：{self.counterquote.quote}"
         if not asking:
             text += f"\n答复：{self.reply}"
         return SharedNotebookExcerpt(
@@ -166,7 +181,11 @@ def advance_consultation(
         threads[step.step_id] = thread
         return thread
     if thread := threads.get(step.thread):
-        if other := step.counterquote:
+        other = step.counterquote
+        if isinstance(other, OriginalQuote):
+            if thread.passage.observed_at or not other.matches(originals):
+                raise ValueError("请用自己的资料原件回答摘句问题，只摘录一段连续原文。")
+        elif other:
             source = observations.get((step.actor, thread.passage.clue_id, other.observed_at), "")
             if not thread.passage.observed_at or not _fragment(other.quote, source):
                 raise ValueError("只能对照同一份资料中本人所见的一段原话。")
@@ -198,7 +217,7 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
     # Only receipts already issued at the time of the question/reply count, even after rollback.
     observations: ObservationTexts = {}
     evidence = observation_receipts(session) if any(
-        s.counterquote or (s.passage and s.passage.observed_at) for s in steps
+        isinstance(s.counterquote, Counterquote) or (s.passage and s.passage.observed_at) for s in steps
     ) else {}
     audit = iter(session.audit_log)
     for step, record in zip(steps, records, strict=True):
@@ -243,6 +262,34 @@ def consultation_targets(session: SessionState, actor: str) -> dict[str, str]:
             if p.actor_id != actor and p.actor_id in present and p.kind == ParticipantKind.HUMAN}
 
 
+@dataclass(frozen=True)
+class ComparisonSource:
+    thread: str
+    reader: str
+    peer: str
+    own_clue: str
+
+
+def comparison_sources(session: SessionState, actor: str) -> dict[str, ComparisonSource]:
+    """Bind final receipts to this reader's own source, never infer a source from words."""
+    if not session.document_consultations:
+        return {}
+    threads = consultation_history(session)
+    result = {}
+    for step in session.document_consultations:
+        if step.choice != "relay":
+            continue
+        thread = threads[step.thread]
+        if actor not in thread.audience or not thread.counterquote:
+            continue
+        asker, respondent = thread.audience
+        key = thread.passage.clue_id
+        if actor == respondent and isinstance(thread.counterquote, OriginalQuote):
+            key = thread.counterquote.clue_id
+        result[step.step_id] = ComparisonSource(step.thread, actor, respondent if actor == asker else asker, key)
+    return result
+
+
 def unseen_consultation_steps(session: SessionState, actor: str) -> int:
     """Count effect-free updates outside this seat's view, including drafts pending review."""
     unseen = 0
@@ -279,6 +326,8 @@ def may_pass(session: SessionState, thread: Consultation) -> bool:
         source = personal_observations(session, asker).get((asker, key, thread.passage.observed_at), "")
         return thread.passage.matches(source)
     if thread.status == "answering" and (reply := thread.counterquote):
+        if isinstance(reply, OriginalQuote):
+            return reply.matches(investigator_originals(session, target))
         source = personal_observations(session, target).get((target, key, reply.observed_at), "")
         return _fragment(reply.quote, source)
     # Once shown, the other player may discuss what they saw even if the original is no longer held.

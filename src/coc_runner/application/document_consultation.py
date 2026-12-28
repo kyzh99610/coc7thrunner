@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from coc_runner.domain.document_consultation import (
-    MAX_STEPS, ConsultationStep, advance_consultation, consultation_history, may_pass, personal_observations,
+    MAX_STEPS, ConsultationStep, Counterquote, OriginalQuote, advance_consultation, consultation_history,
+    may_pass, personal_observations,
 )
 from coc_runner.domain.models import AuditActionType, ParticipantKind
 from coc_runner.domain.notebook_communication import MAX_COMMUNICATIONS
@@ -34,8 +35,9 @@ def submit_consultation(
         raise ValueError("没有可处理的摘句求助，请刷新后核对。")
     if current and step.choice in {"show", "relay", "reply"} and not may_pass(session, current):
         raise ValueError("请在双方都能当面交流时再试；出示前还需要核对原件。")
-    originals = investigator_originals(session, step.actor) if step.passage else {}
-    citing = step.counterquote or (step.passage and step.passage.observed_at)
+    uses_original = isinstance(step.counterquote, OriginalQuote) or (step.passage and not step.passage.observed_at)
+    originals = investigator_originals(session, step.actor) if uses_original else {}
+    citing = isinstance(step.counterquote, Counterquote) or (step.passage and step.passage.observed_at)
     observations = personal_observations(session, step.actor) if citing else {}
     thread = advance_consultation(threads, step, session.keeper_id, humans, originals, observations)
     if step.passage and not may_pass(session, thread):

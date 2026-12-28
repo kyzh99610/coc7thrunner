@@ -9,8 +9,7 @@ if TYPE_CHECKING:
 
 
 def can_cite(thread: Consultation | None, actor: str) -> bool:
-    return bool(thread and actor in thread.audience and thread.status == "answered"
-                and thread.passage.observed_at and thread.counterquote)
+    return bool(thread and actor in thread.audience and thread.status == "answered" and thread.counterquote)
 
 
 def validate_citations(session: SessionState, threads: dict[str, Consultation]) -> None:

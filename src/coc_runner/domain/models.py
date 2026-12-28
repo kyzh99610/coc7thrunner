@@ -5190,7 +5190,7 @@ class PlayerActionRequest(BaseModel):
         ):
             if self.pledge_to_npc_id:
                 raise ValueError("请单独提交给在场人物的私下承诺，不附带其他材料或结果。")
-            raise ValueError("引用现场对照时，请只填写本人的私密行动，不附带其他材料或结果。")
+            raise ValueError("引用对照记录时，请只填写本人的私密行动，不附带其他材料或结果。")
         if self.show_to_npc_id and (
             not self.clue_id or self.expected_state_version is None
             or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id

@@ -19,6 +19,7 @@ from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper
 from coc_runner.api.web_recovery_receipts import RECOVERY_CONTROL_RECEIPTS, recovery_receipt_lines
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
 from coc_runner.domain.investigation_map import build_investigation_map
+from coc_runner.domain.document_consultation import comparison_sources
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
@@ -26298,7 +26299,7 @@ def _render_investigator_turn_status(
         citation = ""
         if thread := own_current_action.get("observation_thread"):
             url = investigator_href(str(view["session_id"]), viewer_id) + "/consultations#" + thread
-            citation = f'<a class="button-link secondary" href="{escape(url)}">已私下引用 · 查看现场对照</a>'
+            citation = f'<a class="button-link secondary" href="{escape(url)}">已私下引用 · 查看双方对照</a>'
         draft_in_progress = own_action_id in {
             str(source_id)
             for source_id in generic_turn_status.get("pending_draft_source_ids") or []
@@ -32905,11 +32906,12 @@ def web_app_investigation_map(
 ) -> Response:
     headers = {"Cache-Control": "no-store", "Vary": "Cookie", "Referrer-Policy": "no-referrer"}
     try:
-        view = service.get_session_view(
-            session_id, viewer_id=viewer_id,
-            viewer_role=ViewerRole.INVESTIGATOR if viewer_id is not None else ViewerRole.KEEPER,
-        )
-        graph = build_investigation_map(view)
+        if viewer_id is None:
+            view = service.get_session_view(session_id, viewer_id=None, viewer_role=ViewerRole.KEEPER)
+            graph = build_investigation_map(view)
+        else:
+            session, view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
+            graph = build_investigation_map(view, comparisons=comparison_sources(session, viewer_id))
     except (LookupError, ValueError) as exc:
         return JSONResponse({"message": "当前角色的调查资料不可用，请从自己的会话重新进入。"},
                             status_code=_exception_status_code(exc), headers=headers)
@@ -36409,7 +36411,7 @@ def _consultation_page(
         ),
         body_html=_page_head(
             eyebrow="当面交流", title="摘句求助",
-            summary="问答分别交给守秘人确认。只出示选中的文字，不会解锁整条线索或附页。队友的看法不等于检定结果。",
+            summary="各从自己的资料摘一句，或只说看法。问答分别由守秘人确认。双方都出示后，可以私下提出下一步行动，不会解锁整条线索或附页。",
             actions=[("返回我的调查", url, ""), ("查看已交付的交流", url + "#investigator-notebook-communications", "ghost")],
         ) + (_detail_block(error, heading="这次没有发送") if error else "")
         + (f'<label>未提交的行动（仅供复制）<textarea readonly>{escape(unsent)}</textarea></label>' if unsent else "")

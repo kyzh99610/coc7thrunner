@@ -4318,7 +4318,7 @@ class SessionService:
             if "archived_clue_reference" in request.structured_action:
                 raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
             if {"observation_thread", "observation_citations", "observation_reference"} & request.structured_action.keys():
-                raise ValueError("现场对照只能从本人已交付的问答中引用。")
+                raise ValueError("对照只能从本人已交付的问答中引用。")
             if TRAVEL_REQUEST_KEY in request.structured_action:
                 raise ValueError("目的地引用由存档生成，不能由请求改写。")
             if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
@@ -4374,7 +4374,7 @@ class SessionService:
                 if not pairing_allowed(session) or not can_cite(
                     consultation_history(session).get(request.observation_thread), request.actor_id,
                 ):
-                    raise ValueError("请在调查时引用本人已收到双方摘句的现场对照。")
+                    raise ValueError("请在调查时引用本人已收到双方摘句的对照记录。")
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
                     raise ConflictError("已有待裁定声明；请先处理或撤回。")
             if request.travel_destination_scene_id is not None:

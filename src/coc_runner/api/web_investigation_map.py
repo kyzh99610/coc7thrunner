@@ -7,9 +7,9 @@ from coc_runner.domain.investigation_map import InvestigationMap, InvestigationM
 
 
 _KINDS: dict[MapNodeKind, str] = {
-    "scene": "地点", "npc": "人物", "clue": "线索", "conversation": "证言与约定",
+    "scene": "地点", "npc": "人物", "clue": "线索", "conversation": "证言与约定", "comparison": "与队友核对",
 }
-_COLORS = {"scene": "#f4ead7", "npc": "#e2eeea", "clue": "#f9dfbf", "conversation": "#eee5db"}
+_COLORS = {"scene": "#f4ead7", "npc": "#e2eeea", "clue": "#f9dfbf", "conversation": "#eee5db", "comparison": "#dae9ec"}
 
 
 def investigation_map_href(session_id: str, actor_id: str | None = None) -> str:
@@ -24,7 +24,10 @@ def _matches(node: InvestigationMapNode, query: str) -> bool:
 def _diagram(graph: InvestigationMap, selected: str) -> str:
     positions: dict[str, tuple[int, int]] = {}
     labels = []
-    for column, (kind, label) in enumerate(_KINDS.items()):
+    columns = [kind for kind in _KINDS if kind != "comparison" or any(n.kind == kind for n in graph.nodes)]
+    width = 24 + 290 * len(columns)
+    for column, kind in enumerate(columns):
+        label = _KINDS[kind]
         x = 24 + column * 290
         labels.append(f'<text x="{x}" y="30" fill="#513d31" font-size="19">{label}</text>')
         for row, node in enumerate(item for item in graph.nodes if item.kind == kind):
@@ -63,10 +66,10 @@ def _diagram(graph: InvestigationMap, selected: str) -> str:
         )
     return (
         '<div class="investigation-map-scroll" tabindex="0" role="region" aria-label="调查关系图，可横向和纵向滚动">'
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="1184" height="{height}" '
-        f'viewBox="0 0 1184 {height}" role="group" aria-labelledby="map-diagram-title map-diagram-desc">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="group" aria-labelledby="map-diagram-title map-diagram-desc">'
         '<title id="map-diagram-title">本局调查关系图</title>'
-        '<desc id="map-diagram-desc">按地点、人物、线索、证言分列。点击节点跳到下方完整资料；每条关系也在文字区列出。</desc>'
+        '<desc id="map-diagram-desc">按资料类型分列。点击节点跳到下方完整资料；每条关系也在文字区列出。</desc>'
         '<defs><marker id="map-edge-arrow" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">'
         '<path d="M 0 0 L 6 3 L 0 6" fill="none" stroke="#7b6757"/></marker></defs>'
         + "".join(labels + lines + boxes) + '</svg></div>'
@@ -97,10 +100,15 @@ def render_investigation_map(graph: InvestigationMap, *, base_href: str, query: 
             label = edge.label if edge.source == node.node_id else {
                 "scene_clue": "关联地点（资料登记，不代表发现位置）", "npc_present": "当前在场人物",
                 "npc_statement": "发言者", "reply": "后续回应",
+                "quoted_from": "我曾用这份资料核对",
             }[edge.relation]
             related.append(f'<li>{escape(label)}：<a href="#{other.node_id}">{escape(other.title)}</a></li>')
         notes = "".join(f'<li>{escape(note)}</li>' for note in node.notes)
         historical = '<p class="helper">来自先前案件的已知记录；不是本局新发生的对话。</p>' if node.from_previous_case else ""
+        follow = ""
+        if node.kind == "comparison":
+            url = base_href.removesuffix("/investigation-map") + "/consultations#" + node.node_id
+            follow = f'<a class="button-link secondary" href="{escape(url)}">回到问答，继续调查</a> '
         cards.append(
             f'<article id="{node.node_id}" class="list-card investigation-map-detail" tabindex="-1">'
             f'<div class="list-head"><h3>{escape(node.title)}</h3><span class="tag">{_KINDS[node.kind]}</span></div>'
@@ -108,6 +116,7 @@ def render_investigation_map(graph: InvestigationMap, *, base_href: str, query: 
             f'<p class="map-source-text">{escape(node.text)}</p>'
             + (f'<ul>{notes}</ul>' if notes else "")
             + (f'<ul aria-label="已登记关系">{"".join(related)}</ul>' if related else '<p class="helper">暂无可见的明确关联；不自动推断关系。</p>')
+            + follow
             + '<a href="#investigation-map-top">返回关系图</a></article>'
         )
     directory = "".join(
@@ -133,7 +142,7 @@ def render_investigation_map(graph: InvestigationMap, *, base_href: str, query: 
         <p class="helper">当前视图：{len(graph.nodes)} 项资料 · {len(graph.edges)} 条明确关联。点击节点查看完整正文；窄屏可在图内滚动，或使用文字目录。</p>
         {_diagram(graph, selected.node_id if selected else '') if graph.nodes else '<p class="empty">尚无可绘制的资料；等待主持人开场或明确公开信息。</p>'}
         <details><summary>文字目录</summary><ul class="map-directory">{directory}</ul></details>
-        <p class="helper">虚线表示地点资料关联，不代表在此发现；实线表示已登记的在场或对话关系。人物在场与上次见面分开记录。证言及约定不是自动裁定结果。</p>
+        <p class="helper">虚线表示地点资料关联，不代表在此发现；实线表示已登记的在场、对话或摘句关系。人物在场与上次见面分开记录。证言及约定不是自动裁定结果。</p>
         <a href="{escape(base_href, quote=True)}.json">查看当前角色的结构化关系图 JSON</a>
       </section>
       <section class="surface"><h2>资料与关系详情</h2><div class="card-list">{''.join(cards) or '<p class="empty">目前没有可见资料。</p>'}</div></section>
