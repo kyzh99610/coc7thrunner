@@ -9,6 +9,7 @@ from coc_runner.domain.investigator_location import (
 )
 from coc_runner.domain.joint_resolution import FrontProgress, assess_fronts
 from coc_runner.domain.models import ParticipantKind, SessionState
+from coc_runner.domain.personal_decision import ANSWER_TO, matches_decision
 from coc_runner.domain.scenario_beat_outcome import (
     KEEPER_OUTCOME_REPORT_KEY,
     action_confirms_beat,
@@ -74,7 +75,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     personal_choices = investigator_personal_ending_choices(session)
     personal_pending: dict[str, set[str]] = defaultdict(set)
     for action in pending_actions:
-        if is_authenticated_player_declaration(session, action):
+        if is_authenticated_player_declaration(session, action) and ANSWER_TO not in action.structured_action:
             personal_pending[investigator_scene(session, action.actor_id).scene_id].add(action.actor_id)
     available = {
         *session.progress_state.unlocked_beats,
@@ -152,12 +153,17 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 group = outcome.personal_ending_group
                 candidates = personal_pending[outcome.scene_id]
                 if group:
-                    available_actors = {
-                        actor for actor in candidates if (actor, group) not in personal_choices
+                    candidates = {
+                        a.actor_id for a in pending_actions
+                        if a.actor_id in witnesses and (a.actor_id, group) not in personal_choices
+                        and is_authenticated_player_declaration(session, a) and matches_decision(session, a, group)
                     }
-                    candidates = available_actors
-                    status = "个人结局：只勾选本人声明、私下发送" if available_actors else "没有待确认个人结局的声明"
-                    disabled = "" if available_actors else " disabled"
+                    status = "个人结局：只勾选本人声明、私下发送" if candidates else "没有待确认个人结局的声明"
+                    if any(p.decision_group == group for p in session.scenario.timed_plot):
+                        status = "等待本人从私下遭遇回应"
+                        if candidates:
+                            status = "可单独确认：" + "、".join(escape(actor_names[a]) for a in sorted(candidates))
+                    disabled = "" if candidates else " disabled"
                 elif not personal_pending[outcome.scene_id]:
                     status = "等待在场玩家本人提交声明"
                     disabled = " disabled"

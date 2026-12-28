@@ -14,6 +14,7 @@ from coc_runner.domain.investigator_location import personal_timed_plot_recipien
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.npc_investigation import NpcInvestigation, next_investigation_pause
 from coc_runner.domain.npc_schedule import NpcScheduleEntry, next_schedule_stop, npc_schedule_is_due_at
+from coc_runner.domain.scenario_authoring_limits import MAX_PERSONAL_ENDING_GROUP
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACK_VALUE
 from coc_runner.domain.timed_plot import (
     TimedPlotEntry, TimedPlotPlan, TimedPlotStop, next_clock_checkpoint, next_timed_plot_stop, timed_plot_is_due,
@@ -76,6 +77,15 @@ def render_timed_plot_fields(
     note = escape(values.get(prefix + "keeper_note", ""))
     checked = " checked" if values.get(prefix + "clock_checkpoint") == "true" else ""
     individual = " checked" if values.get(prefix + "individual_narration") == "true" else ""
+    decision = escape(values.get(prefix + "decision_group", ""), quote=True)
+    decision_field = '<p class="helper">如需本人抉择，勾选逐人私下发布，保存草稿或更新预览后可关联个人结局组。</p>'
+    if individual or decision:
+        decision_field = (
+            f'<label>请本人抉择 · 对应个人结局组（可选）<input name="{prefix}decision_group" '
+            f'maxlength="{MAX_PERSONAL_ENDING_GROUP}" value="{decision}" /></label>'
+            '<p class="helper">填入同一地点的个人结局组名，并勾选逐人私下发布。收到叙事的人可私下自由回应。'
+            '守秘人只能用这份回应确认该组结果，留空则照常发布。</p>'
+        )
     numbers = "".join(
         f'<label>{label}<input type="number" name="{prefix}{key}" min="{minimum}" max="{maximum}" '
         f'value="{escape(values.get(prefix + key, str(minimum)), quote=True)}" /></label>'
@@ -87,6 +97,7 @@ def render_timed_plot_fields(
             '到点必须停：处理事件前不能继续推进时钟（不会自动发布）</label>'
             f'<label class="checkbox-row"><input type="checkbox" name="{prefix}individual_narration" value="true"{individual} />'
             '逐人私下发布：每次只发给一名在场真人。选定地点时，接收者也须在该处。</label>'
+            f'{decision_field}'
             f'<label>仅 Keeper：发生条件、取消条件与临场提示<textarea name="{prefix}keeper_note" '
             f'maxlength="600" rows="3">{note}</textarea></label>'
             '<p class="helper">要按数值分支，请先增加<a href="#authoring-track">个人计量</a>或'
@@ -115,7 +126,9 @@ def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeStat
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
     if plan.individual_narration:
         location = scenes.get(plan.scene_id, "指定场景") if plan.scene_id else "不限地点"
-        return f"{location} · 逐人私下发布，每名真人只收一次"
+        prompt = (f"。个人抉择「{plan.decision_group}」：写给本人一个问题，不代替玩家作答。"
+                  "收到私下回应后，在正式叙事中单独确认。" if plan.decision_group else "")
+        return f"{location} · 逐人私下发布，每名真人只收一次{prompt}"
     return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
 
 

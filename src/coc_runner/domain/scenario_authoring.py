@@ -26,7 +26,7 @@ from coc_runner.domain.npc_investigation import (
     MAX_REPLY_DELAY, InvestigationBranch, InvestigationStart, NpcApproach, NpcInvestigationPlan,
     validate_npc_investigation_plans,
 )
-from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch
+from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch, validate_decision_groups
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
 
 if TYPE_CHECKING:
@@ -364,6 +364,7 @@ class AuthoredTimedPlot(AuthoringFields):
     keeper_note: str = Field(min_length=1, max_length=600)
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -372,6 +373,7 @@ class AuthoredTimedPlot(AuthoringFields):
             plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
             clock_checkpoint=self.clock_checkpoint, individual_narration=self.individual_narration,
+            decision_group=self.decision_group,
             track_branch=self.track_branch, shared_branch=self.shared_branch,
         )
 
@@ -496,6 +498,13 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 plan.track_branch.track(self.investigator_tracks)
             if plan.shared_branch:
                 plan.shared_branch.track(self.shared_tracks)
+        if any(p.decision_group for p in self.timed_plot):
+            validate_decision_groups(
+                [p.compile("authoring") for p in self.timed_plot],
+                ((o.personal_ending_group, f"authoring.scene.{o.scene}",
+                  f"authoring.timed.{o.deadline_timed_event}" if o.deadline_timed_event else None)
+                 for o in self.keeper_outcomes),
+            )
         validate_npc_schedule_templates(
             [plan.compile("authoring") for plan in self.npc_schedule],
             scene_ids={f"authoring.scene.{key}" for key in scenes},

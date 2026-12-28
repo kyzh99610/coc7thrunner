@@ -894,6 +894,7 @@ from coc_runner.domain.scenario_resolution import (
     find_scenario_conclusion,
 )
 from coc_runner.domain.scenario_epilogue import validate_personal_epilogue_recipients
+from coc_runner.domain.personal_decision import ANSWER_TO, matches_decision, received_questions, response_blocker
 from coc_runner.domain.scenario_beat_outcome import (
     BEAT_OUTCOME_CONFIRMED_KEY,
     KEEPER_CONFIRMED_BEAT_KEY,
@@ -4321,6 +4322,8 @@ class SessionService:
                 raise ValueError("对照只能从本人已交付的问答中引用。")
             if TRAVEL_REQUEST_KEY in request.structured_action:
                 raise ValueError("目的地引用由存档生成，不能由请求改写。")
+            if ANSWER_TO in request.structured_action:
+                raise ValueError("私下回应只能从本人收到的叙事发起。")
             if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
                 raise ValueError("调查员本人声明的凭据由工作区生成，不能由请求指定。")
             if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
@@ -4366,6 +4369,19 @@ class SessionService:
                     request = request.model_copy(update={
                         "structured_action": {"type": "free_text_action", "pledge_to": target.model_dump(mode="json")},
                     })
+            if request.personal_answer_to:
+                if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
+                        or not self.has_role_isolation(session_id)):
+                    raise PermissionError("请用调查员本人身份回应。")
+                entry = received_questions(session, request.actor_id).get(request.personal_answer_to)
+                if not entry:
+                    raise ValueError("请从本人收到的私下叙事选择回应。")
+                if (request.actor_id, entry.decision_group) in investigator_personal_ending_choices(session):
+                    raise ConflictError("你的选择已经由守秘人裁定。")
+                if reason := response_blocker(session, request.actor_id, entry):
+                    raise ConflictError(reason)
+                if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
+                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
             if request.observation_thread:
                 if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
                         or not self.has_role_isolation(session_id)):
@@ -4517,6 +4533,8 @@ class SessionService:
                 )
 
             structured_action = request.structured_action
+            if request.personal_answer_to:
+                structured_action = {**structured_action, ANSWER_TO: request.personal_answer_to}
             if authenticated_investigator_id == request.actor_id and action_type == "free_text_action":
                 structured_action = {**structured_action, PLAYER_DECLARATION_ROLE_PROOF: True}
             authoritative_action = self._build_authoritative_action(
@@ -4533,7 +4551,7 @@ class SessionService:
                 language_preference=effective_language,
                 created_at=current_time,
             )
-            if (request.travel_destination_scene_id is not None or request.observation_thread
+            if (request.travel_destination_scene_id is not None or request.observation_thread or request.personal_answer_to
                     or request.pledge_to_npc_id or personal_reference):
                 # These record intent only; the Keeper decides whether anything changes.
                 authoritative_event = self._append_authoritative_fact(
@@ -21817,6 +21835,13 @@ class SessionService:
             visible_to = list(recipients)
 
         if source_player_action_ids:
+            for source_id in source_player_action_ids:
+                source = pending_action_by_id[source_id]
+                if ANSWER_TO in source.structured_action and (
+                    len(source_player_action_ids) != 1 or request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE
+                    or visible_to != [source.actor_id]
+                ):
+                    raise ValueError("个人回应只能单独向本人裁定，不可转公开或并入全队决定。")
             expands_audience = expands_source_action_audience(
                 [pending_action_by_id[source_id] for source_id in source_player_action_ids],
                 result_scope=request.visibility_scope,
@@ -21995,6 +22020,9 @@ class SessionService:
         selected_declaration_only = False
         local_check_scene_id: str | None = None
         outcome = beat.keeper_outcome
+        if any(not matches_decision(session, action, outcome.personal_ending_group if outcome else "")
+               for action in pending_actions if action.action_id in source_ids):
+            raise ValueError("个人抉择必须对应本人从这次遭遇提交的私下回应，不能用其他行动代替。")
         report = request.beat_outcome_report
         if report is not None and (outcome is None or outcome.reporter_npc_id is None):
             raise ValueError("该结果未授权 NPC 异地回报；请按现场见证确认。")

@@ -134,7 +134,7 @@ from coc_runner.domain.npc_schedule import (
 )
 from coc_runner.domain.timed_plot import (
     MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
-    branch_scopes, validate_timed_plot_plans,
+    branch_scopes, decision_scopes, validate_decision_groups, validate_timed_plot_plans,
 )
 from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.npc_investigation import (
@@ -3645,6 +3645,10 @@ class ScenarioScaffold(BaseModel):
             shared_tracks=self.authoring_source.shared_tracks if self.authoring_source else (),
         )
         timed_plot_ids = {plan.plan_id for plan in self.timed_plot}
+        validate_decision_groups(self.timed_plot, (
+            (o.personal_ending_group, o.scene_id, o.deadline_timed_plot_id)
+            for beat in self.beats if (o := beat.keeper_outcome)
+        ))
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
                 raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
@@ -4685,7 +4689,11 @@ class SessionState(BaseModel):
 
     @model_validator(mode="after")
     def validate_personal_timed_plot_receipts(self) -> Self:
+        from coc_runner.domain.personal_decision import validate_personal_answers
+
         if self.timed_plot:
+            if decision_scopes(self.scenario.timed_plot) != decision_scopes(self.timed_plot):
+                raise ValueError("本案个人抉择与固定事件的绑定不符。")
             if branch_scopes(self.scenario.timed_plot) != branch_scopes(self.timed_plot):
                 raise ValueError("计量分支或接收范围与本案固定事件不一致。")
             source = self.scenario.authoring_source
@@ -4699,6 +4707,7 @@ class SessionState(BaseModel):
                     if any(value > track.maximum for value in entry.track_at_delivery.values()):
                         raise ValueError("固定事件的发布时计量超过上限。")
         receipts = [(actor, event_id) for entry in self.timed_plot for actor, event_id in entry.personal_receipts.items()]
+        validate_personal_answers(self)
         if not any(entry.individual_narration for entry in self.timed_plot):
             return self
         events = {event.event_id: event for event in self.timeline
@@ -5142,6 +5151,9 @@ MAX_ACTION_CLUES = 4
 
 class PlayerActionRequest(BaseModel):
     actor_id: str
+    personal_answer_to: str | None = Field(
+        default=None, strict=True, pattern=r"^event-[0-9a-f]{32}$", exclude_if=lambda v: v is None,
+    )
     pledge_to_npc_id: str | None = Field(
         default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda v: v is None,
     )
@@ -5180,14 +5192,17 @@ class PlayerActionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
-        if (self.observation_thread or self.pledge_to_npc_id) and (
+        private_refs = sum(bool(value) for value in (self.observation_thread, self.pledge_to_npc_id, self.personal_answer_to))
+        if private_refs and (
             self.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or self.visible_to != [self.actor_id]
             or self.expected_state_version is None or not self.action_text.strip()
             or self.structured_action != {"type": "free_text_action"} or self.effects is not None
             or self.rules_query_text is not None or self.deterministic_resolution_required or self.rationale_summary is not None
             or self.clue_id or self.npc_conversation_record_id or self.archived_clue_key or self.travel_destination_scene_id
-            or (self.pledge_to_npc_id and self.observation_thread)
+            or private_refs > 1
         ):
+            if self.personal_answer_to:
+                raise ValueError("请只填写你自己的私下回应，不附带其他行动或结果。")
             if self.pledge_to_npc_id:
                 raise ValueError("请单独提交给在场人物的私下承诺，不附带其他材料或结果。")
             raise ValueError("引用对照记录时，请只填写本人的私密行动，不附带其他材料或结果。")

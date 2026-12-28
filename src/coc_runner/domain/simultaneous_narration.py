@@ -53,6 +53,8 @@ class NarrationGroup:
 
 
 def narration_groups(session: SessionState, pending: Sequence[AuthoritativeAction]) -> list[NarrationGroup]:
+    from coc_runner.domain.personal_decision import ANSWER_TO
+
     scenes = {}
     for person in session.participants:
         if person.kind == ParticipantKind.HUMAN:
@@ -69,7 +71,8 @@ def narration_groups(session: SessionState, pending: Sequence[AuthoritativeActio
         members = {p.actor_id: p.display_name for p in session.participants if p.actor_id in seats}
         sources = {
             action.actor_id: action for action in pending
-            if action.actor_id in seats and is_authenticated_player_declaration(session, action)
+            if action.actor_id in seats and ANSWER_TO not in action.structured_action
+            and is_authenticated_player_declaration(session, action)
         }
         outcomes = {
             beat.beat_id: beat.title for beat in session.scenario.beats

@@ -18,8 +18,10 @@ from coc_runner.api.web_session_record import render_record_downloads
 from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper_history, HistoryKind, HistoryScope
 from coc_runner.api.web_recovery_receipts import RECOVERY_CONTROL_RECEIPTS, recovery_receipt_lines
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
+from coc_runner.api.web_personal_decision import decision_link, keeper_decision_context, render_decisions
 from coc_runner.domain.investigation_map import build_investigation_map
 from coc_runner.domain.document_consultation import comparison_sources
+from coc_runner.domain.personal_decision import ANSWER_TO
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance, render_keeper_conflict_guidance
 from coc_runner.api.web_session_autosaves import autosaves_href, render_autosaves, render_unreadable_sessions
 from coc_runner.application.session_autosaves import SessionAutosaveService
@@ -14962,6 +14964,7 @@ def _render_keeper_narration_controls(
         npc_outcome_fields = ""
         track_fields = ""
     private_citations = keeper_citations(narration_session)
+    private_citations.update(keeper_decision_context(narration_session))
     participants = [
         participant
         for participant in snapshot.get("participants") or []
@@ -26977,6 +26980,7 @@ def _render_investigator_workspace_page(
         + (f'<a class="button-link secondary" href="{escape(investigator_href(session_id, viewer_id))}/recap#investigator-inserts">'
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
         + view.get("reading_invitations_html", "")
+        + view.get("decision_link", "")
         + view.get("consultation_link", "")
         + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
@@ -29407,6 +29411,8 @@ def _load_investigator_web_view(
             session, viewer_id, investigator_href(session_id, viewer_id),
             observations=any(page.observations for page in inserts.values()),
         )
+        if link := decision_link(session, viewer_id, investigator_href(session_id, viewer_id)):
+            view["decision_link"] = link
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
@@ -33215,11 +33221,18 @@ async def web_app_investigator_action(
                         any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
     citing = "observation_thread" in form or "confirm_comparison" in form
+    answering = ANSWER_TO in form or "confirm_answer" in form
     demo_session = False
     try:
         access = request.app.state.session_role_access
         protected = access.is_protected(session_id)
         authenticated_role = session_role_from_request(request, access, session_id) if protected else None
+        if answering:
+            if not protected or authenticated_role != viewer_id:
+                return HTMLResponse("请用调查员本人身份回应。", status_code=403, headers={"Cache-Control": "no-store"})
+            if (set(form) != {"action_text", "private_action", "expected_state_version", ANSWER_TO, "confirm_answer"}
+                    or private_choice != "true" or form.get("confirm_answer") != "true"):
+                raise ValueError("请核对私下回应。")
         if citing:
             if not protected or authenticated_role != viewer_id:
                 return HTMLResponse("请用调查员本人身份引用对照。", status_code=403, headers={"Cache-Control": "no-store"})
@@ -33254,6 +33267,7 @@ async def web_app_investigator_action(
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
                 pledge_to_npc_id=pledge_to,
+                personal_answer_to=form.get(ANSWER_TO),
                 observation_thread=form.get("observation_thread"),
                 show_to_npc_id=show_to,
                 show_comparisons=form.get("show_comparisons") == "true",
@@ -33276,8 +33290,13 @@ async def web_app_investigator_action(
             receipt_action_id=response.authoritative_action.action_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if answering:
+            return _private_exchange_page(
+                service, session_id, viewer_id, decisions=True, code=_exception_status_code(exc),
+                error="回应未送出。请核对最新进度、接收的私下叙事和确认框，再决定是否回应。", unsent=action_text,
+            )
         if citing:
-            return _consultation_page(
+            return _private_exchange_page(
                 service, session_id, viewer_id, code=_exception_status_code(exc),
                 error="这次行动没有送出，请核对最新记录与待裁定行动，再决定是否提交。", unsent=action_text,
             )
@@ -36393,9 +36412,9 @@ async def web_app_keeper_pair_readers(
     return await _submit_handout(session_id, clue_id, request, service, operation="pair")
 
 
-def _consultation_page(
+def _private_exchange_page(
     service: SessionService, session_id: str, viewer_id: str, *, error: str = "", code: int = 200,
-    unsent: str = "",
+    unsent: str = "", decisions: bool = False,
 ) -> HTMLResponse:
     try:
         session, scoped = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
@@ -36404,22 +36423,36 @@ def _consultation_page(
     except (LookupError, PermissionError, ValueError) as exc:
         return HTMLResponse("请重新核对你的角色。", status_code=_exception_status_code(exc))
     url = investigator_href(session_id, viewer_id)
+    title = "我的个人抉择" if decisions else "摘句求助"
+    summary = ("只有你和守秘人能看见。你可以稍后再答；没有回应不代表同意，也不替其他人决定。"
+               if decisions else "各从自己的资料摘一句，或只说看法。问答分别由守秘人确认。双方都出示后，可以私下提出下一步行动，不会解锁整条线索或附页。")
+    actions = [("返回我的调查", url, "")]
+    if not decisions:
+        actions.append(("查看已交付的交流", url + "#investigator-notebook-communications", "ghost"))
     response = render_web_app_shell(
-        title="摘句求助",
+        title=title,
         sidebar_html=render_investigator_sidebar(
             session_id=session_id, viewer_id=viewer_id, view=scoped.model_dump(mode="json"), active_section="recap",
         ),
         body_html=_page_head(
-            eyebrow="当面交流", title="摘句求助",
-            summary="各从自己的资料摘一句，或只说看法。问答分别由守秘人确认。双方都出示后，可以私下提出下一步行动，不会解锁整条线索或附页。",
-            actions=[("返回我的调查", url, ""), ("查看已交付的交流", url + "#investigator-notebook-communications", "ghost")],
+            eyebrow="私下遭遇" if decisions else "当面交流", title=title, summary=summary, actions=actions,
         ) + (_detail_block(error, heading="这次没有发送") if error else "")
         + (f'<label>未提交的行动（仅供复制）<textarea readonly>{escape(unsent)}</textarea></label>' if unsent else "")
-        + render_consultations(session, viewer_id),
+        + (render_decisions(session, viewer_id, url) if decisions else render_consultations(session, viewer_id)),
         status_code=code,
     )
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/personal-decisions", response_class=HTMLResponse)
+def web_app_personal_decisions(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("请用调查员本人身份查看。", status_code=403, headers={"Cache-Control": "no-store"})
+    return _private_exchange_page(service, session_id, viewer_id, decisions=True)
 
 
 @router.get("/sessions/{session_id}/investigator/{viewer_id}/consultations", response_class=HTMLResponse)
@@ -36431,14 +36464,14 @@ async def web_app_investigator_consultations(
     if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
         return HTMLResponse("请用本人身份加入后再求助。", status_code=403)
     if request.method == "GET":
-        return await run_in_threadpool(_consultation_page, service, session_id, viewer_id)
+        return await run_in_threadpool(_private_exchange_page, service, session_id, viewer_id)
     try:
         step, version = await read_consultation(request, viewer_id, keeper=False)
         await run_in_threadpool(submit_consultation, service, session_id, step, version=version, keeper=False)
         return RedirectResponse(investigator_href(session_id, viewer_id) + "/consultations#my-consultations", status_code=303)
     except (ValueError, LookupError, PermissionError, ConflictError) as exc:
         return await run_in_threadpool(
-            _consultation_page, service, session_id, viewer_id, code=_exception_status_code(exc),
+            _private_exchange_page, service, session_id, viewer_id, code=_exception_status_code(exc),
             error="请核对收件人、摘句和你的文字。" if isinstance(exc, ValidationError) else str(exc),
         )
 

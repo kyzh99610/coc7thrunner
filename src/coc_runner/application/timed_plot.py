@@ -78,6 +78,8 @@ def resolve_timed_plot(
 
     narrated = request.decision == "narrate"
     personal = narrated and entry.individual_narration
+    if personal and entry.decision_group and not service.has_role_isolation(session_id):
+        raise PermissionError("请先启用角色隔离，再向本人发布个人抉择。")
     recipient = request.recipient_actor_id
     if recipient is not None and not personal:
         raise ValueError("只有个人事件的发布可以填写单独接收者。")

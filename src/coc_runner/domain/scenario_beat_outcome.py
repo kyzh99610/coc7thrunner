@@ -19,6 +19,7 @@ from coc_runner.domain.models import (
     SessionState,
     VisibilityScope,
 )
+from coc_runner.domain.personal_decision import matches_decision
 from coc_runner.domain.timed_plot import TimedPlotEntry
 from coc_runner.domain.world_time import MINUTES_PER_DAY
 
@@ -182,11 +183,15 @@ def _confirmed_declaration_actors(session: SessionState, action: AuthoritativeAc
     required = set(links)
     if len(required) != len(links):
         return ()
+    key = action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
+    group = next((beat.keeper_outcome.personal_ending_group for beat in session.scenario.beats
+                  if beat.beat_id == key and beat.keeper_outcome), "")
     actors: list[str] = []
     for previous in session.authoritative_actions:
         if previous.action_id == action.action_id:
             break
-        if previous.action_id in required and is_authenticated_player_declaration(session, previous):
+        if (previous.action_id in required and is_authenticated_player_declaration(session, previous)
+                and matches_decision(session, previous, group)):
             required.remove(previous.action_id)
             actors.append(previous.actor_id)
     return tuple(actors) if not required else ()
@@ -236,6 +241,7 @@ def action_confirms_beat(session: SessionState, action: AuthoritativeAction, bea
 class PersonalEndingReceipt:
     beat_id: str
     narration: str
+    source_action_id: str
 
 
 def _personal_ending_groups(session: SessionState) -> dict[str, str]:
@@ -246,6 +252,8 @@ def _personal_ending_groups(session: SessionState) -> dict[str, str]:
 
 
 def has_personal_ending_history(session: SessionState) -> bool:
+    if any(entry.decision_group and entry.personal_receipts for entry in session.timed_plot):
+        return True
     groups = _personal_ending_groups(session)
     # A backup may retain private narration invalidated by rollback.
     return bool(groups) and any(
@@ -267,7 +275,8 @@ def investigator_personal_ending_choices(session: SessionState) -> dict[tuple[st
         actors = _confirmed_declaration_actors(session, action)
         if len(actors) == 1 and action.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE and action.visible_to == list(actors):
             actor = actors[0]
-            choices.setdefault((actor, groups[beat_id]), PersonalEndingReceipt(beat_id, action.text))
+            source_id, = action.structured_action["source_player_action_ids"]
+            choices.setdefault((actor, groups[beat_id]), PersonalEndingReceipt(beat_id, action.text, source_id))
     return choices
 
 

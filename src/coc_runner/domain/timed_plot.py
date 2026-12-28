@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from coc_runner.domain.scenario_authoring_limits import MAX_PERSONAL_ENDING_GROUP
 from coc_runner.domain.scenario_investigator_tracks import (
     MAX_INVESTIGATOR_TRACK_VALUE, ScenarioInvestigatorTrack, ScenarioSharedTrack, ScenarioTrack, TrackKey, TrackValue,
 )
@@ -77,14 +78,40 @@ class TimedPlotPlan(BaseModel):
     keeper_note: str = Field(min_length=1, max_length=600)
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def private_branch(self) -> Self:
+        if self.decision_group and (not self.individual_narration or not self.scene_id):
+            raise ValueError("个人抉择须选定地点并勾选逐人私下发布。")
         if self.track_branch and not self.individual_narration:
             raise ValueError("按个人计量分支的固定事件必须勾选逐人私下发布。")
         return self
+
+
+def validate_decision_groups(
+    plans: Sequence[TimedPlotPlan], outcomes: Iterable[tuple[str, str, str | None]],
+) -> None:
+    """One private encounter per choice group, at the place where the answer can be judged."""
+    linked = [p for p in plans if p.decision_group]
+    if not linked:
+        return
+    if len({p.decision_group for p in linked}) != len(linked):
+        raise ValueError("同一组个人结局只能关联一次个人抉择。")
+    rows = list(outcomes)
+    times = {p.plan_id: (p.game_day, p.minute_of_day) for p in plans}
+    for plan in linked:
+        branches = [(scene, deadline) for group, scene, deadline in rows if group == plan.decision_group]
+        if not branches or any(scene != plan.scene_id for scene, _ in branches):
+            raise ValueError("个人抉择须关联已填写的个人结局组，且所有分支都在发布地点。")
+        if any(key in times and times[key] <= times[plan.plan_id] for _, key in branches if key):
+            raise ValueError("个人抉择须安排在关联分支的截止时间之前。")
+
+
+def decision_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[str, str | None, int, int]]:
+    return {p.plan_id: (p.decision_group, p.scene_id, p.game_day, p.minute_of_day) for p in plans if p.decision_group}
 
 
 def branch_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[TimedTrackBranch | None, TimedSharedBranch | None, bool, str | None]]:
