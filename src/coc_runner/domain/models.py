@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.case_ties import CaseTieBrief, CaseTieDistribution, TieKey, resolve_case_tie_keys
+from coc_runner.domain.personal_memory import MemoryId, PersonalMemory, validate_personal_memories
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.companion_care import CareChoice, CompanionCare, CompanionRestRule
 from coc_runner.domain.scenario_investigator_tracks import (
@@ -326,6 +327,7 @@ class AuditActionType(StrEnum):
     NOTEBOOK_COMMUNICATION = "notebook_communication"
     DOCUMENT_PAIRING = "document_pairing"
     DOCUMENT_CONSULTATION = "document_consultation"
+    PERSONAL_MEMORY = "personal_memory"
     OBSERVATION_CITED = "observation_cited"
     SIMULTANEOUS_OUTCOMES = "simultaneous_outcomes"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
@@ -4500,6 +4502,9 @@ class SessionState(BaseModel):
     notebook_share_requests: list[NotebookShareRecord] = Field(
         default_factory=list, max_length=128, exclude_if=lambda value: not value
     )
+    personal_memories: dict[str, PersonalMemory] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda value: not value,
+    )
     document_consultations: list[ConsultationStep] = Field(
         default_factory=list, max_length=MAX_CONSULTATION_STEPS, exclude_if=lambda value: not value
     )
@@ -4722,6 +4727,7 @@ class SessionState(BaseModel):
                         raise ValueError("固定事件的发布时计量超过上限。")
         receipts = [(actor, event_id) for entry in self.timed_plot for actor, event_id in entry.personal_receipts.items()]
         validate_personal_answers(self)
+        validate_personal_memories(self)
         if not any(entry.individual_narration for entry in self.timed_plot):
             return self
         events = {event.event_id: event for event in self.timeline
@@ -8902,6 +8908,7 @@ class KeeperTimedPlotRequest(KeeperLiveControlRequest):
     recipient_actor_id: RecipientId | None = None
     expected_track_value: TrackValue | None = None
     expected_shared_value: TrackValue | None = None
+    recall_revision: MemoryId | None = None
 
 
 class KeeperNextTimedPlotRequest(KeeperLiveControlRequest):

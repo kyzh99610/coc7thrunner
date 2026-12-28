@@ -345,34 +345,49 @@ def render_timed_plot_notice(count: int) -> str:
             '核对、发布或跳过</a></div></section>')
 
 
-def _branch_forms(
+def _individual_forms(
     session: SessionState, entry: TimedPlotEntry, recipients: list[str], names: Mapping[str, str],
     action: str, hidden: str, values: Mapping[str, str],
 ) -> str:
     branch = entry.track_branch
     source = session.scenario.authoring_source
-    if not branch or not source:
+    if branch and not source:
         return ""
-    track = branch.track(source.investigator_tracks)
-    parts = ['<p class="helper">按发布时的个人计量提示。请每次只写一人，发送后页面会刷新。主持提示不会发出。</p>']
+    track = branch.track(source.investigator_tracks) if branch and source else None
+    intro = "按发布时的个人计量提示。" if branch else ""
+    parts = [f'<p class="helper">{intro}请每次只写一人，发送后页面会刷新。主持提示不会发出。</p>']
     if values.get("decision") == "narrate" and values.get("text"):
         parts.append('<details open><summary>上次未送出的草稿 · 请重新核对接收人和提示</summary>'
                      f'<p>{escape(values["text"])}</p></details>')
     for actor in recipients:
         name = escape(names[actor])
-        value = branch.current_value(session, actor)
-        comparison = "达到" if value >= branch.threshold else "低于"
+        title = name
+        note = track_field = recall_field = ""
+        if branch and track:
+            value = branch.current_value(session, actor)
+            comparison = "达到" if value >= branch.threshold else "低于"
+            title += f" · {escape(track.title)} {value}（{comparison}阈值 {branch.threshold}）"
+            note = f'<p>仅 Keeper：{escape(branch.note_for(value))}</p>'
+            track_field = f'<input type="hidden" name="expected_track_value" value="{value}" />'
+        memory = session.personal_memories.get(actor)
+        if memory and memory.status == "offered":
+            note += (f'<p><a href="/app/sessions/{quote(session.session_id, safe="")}/keeper/memories">'
+                     f'先核对{name}的私人伏笔</a>。正文只写此刻的情景。</p>')
+            recall_field = (f'<label class="checkbox-row"><input type="checkbox" name="recall_revision" '
+                            f'value="{memory.revision}">一并唤起回忆（仅一次）</label>')
+        confirm = "已核对分支和接收人，只发给" if branch else "确认只发给"
         parts.append(f"""
           <article class="list-card">
-            <h4>{name} · {escape(track.title)} {value}（{comparison}阈值 {branch.threshold}）</h4>
-            <p>仅 Keeper：{escape(branch.note_for(value))}</p>
+            <h4>{title}</h4>
+            {note}
             <form method="post" action="{action}" class="form-stack">
               {hidden}
               <input type="hidden" name="decision" value="narrate" />
               <input type="hidden" name="recipient_actor_id" value="{escape(actor, quote=True)}" />
-              <input type="hidden" name="expected_track_value" value="{value}" />
+              {track_field}
               <label>仅 {name} 可见的叙事<textarea name="text" maxlength="1200" rows="3" required></textarea></label>
-              <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />已核对分支和接收人，只发给 {name}</label>
+              {recall_field}
+              <label class="checkbox-row"><input type="checkbox" name="confirmed" value="true" required />{confirm} {name}</label>
               <button type="submit" class="button-button secondary">私下发布给 {name}</button>
             </form>
           </article>
@@ -461,10 +476,14 @@ def render_keeper_timed_plot(
                 if decision == "narrate" and not due:
                     continue
                 fields = hidden + shared_field if decision == "narrate" else hidden
-                if decision == "narrate" and entry.track_branch:
+                has_memory = entry.individual_narration and session and any(
+                    actor in (witnesses or ()) and memory.status == "offered"
+                    for actor, memory in session.personal_memories.items()
+                )
+                if decision == "narrate" and (entry.track_branch or has_memory):
                     if session is not None:
-                        forms.append(_branch_forms(session, entry, witnesses or [], names, action, fields,
-                                                   values if current else {}))
+                        forms.append(_individual_forms(session, entry, witnesses or [], names, action, fields,
+                                                       values if current else {}))
                     continue
                 draft = values.get("text", "") if current and values.get("decision") == decision else ""
                 disabled = ' disabled' if decision == "narrate" and witnesses == [] else ''

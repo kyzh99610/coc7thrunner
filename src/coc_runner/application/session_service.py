@@ -4045,6 +4045,8 @@ class SessionService:
         if independent_copy or restore_copy_receipt is not None:
             # A recovery copy keeps historical evidence but is not another live child of the old case.
             restored_session.continuity = None
+        if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份包含私人回忆，只能恢复到已启用角色隔离的副本。")
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
             raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")

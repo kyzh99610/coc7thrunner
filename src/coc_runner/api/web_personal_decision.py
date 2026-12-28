@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from html import escape
 
+from coc_runner.api.web_personal_memory import memory_for_event
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.personal_decision import ANSWER_TO, received_questions, response_blocker
@@ -57,7 +58,8 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
                 这是我自己的决定，只交给守秘人，可能决定我的结局。</label>
               <button class="button-button" type="submit">私下回应</button>
             </form>"""
-        cards.append(f'<article class="surface"><h2>守秘人对你说</h2><p class="personal-prose">{escape(event.text)}</p>'
+        cards.append(f'<article class="surface">{memory_for_event(session, actor, event.event_id)}'
+                     f'<h2>守秘人对你说</h2><p class="personal-prose">{escape(event.text)}</p>'
                      + controls + '</article>')
     return ('<style>.personal-prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}</style>'
             + "".join(cards)) if cards else '<p class="empty">还没有收到需要你亲自回应的遭遇。</p>'

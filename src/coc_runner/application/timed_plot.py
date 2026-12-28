@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.application.personal_memory import link_recall
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
 from coc_runner.domain.models import (
@@ -140,6 +141,10 @@ def resolve_timed_plot(
         "personal_receipts": receipts, "track_at_delivery": readings, "shared_at_delivery": shared,
     })
     session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
+    if request.recall_revision:
+        if not personal or not recipient:
+            raise ValueError("私人回忆只能随逐人发布的事件送达本人。")
+        link_recall(service, session, recipient, request.recall_revision, event)
     session.timeline.append(event)
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,

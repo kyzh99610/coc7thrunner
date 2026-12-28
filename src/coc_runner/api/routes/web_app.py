@@ -19,6 +19,7 @@ from coc_runner.api.web_keeper_history import keeper_history_href, render_keeper
 from coc_runner.api.web_recovery_receipts import RECOVERY_CONTROL_RECEIPTS, recovery_receipt_lines
 from coc_runner.api.web_investigation_map import investigation_map_href, render_investigation_map
 from coc_runner.api.web_personal_decision import decision_link, keeper_decision_context, render_decisions
+from coc_runner.api.web_personal_memory import memory_cards, memory_link, read_memory_form
 from coc_runner.domain.investigation_map import build_investigation_map
 from coc_runner.domain.document_consultation import comparison_sources
 from coc_runner.domain.personal_decision import ANSWER_TO
@@ -172,6 +173,7 @@ from coc_runner.api.web_document_consultation import (
     consultation_link, keeper_citations, keeper_consultations, read_consultation, render_consultations,
 )
 from coc_runner.application.document_consultation import submit_consultation
+from coc_runner.application.personal_memory import change_memory
 from coc_runner.api.web_handout_delivery import (
     investigator_reading_hints, read_delivery_form, read_study_form, read_study_check_form,
     personal_pair_notes, read_pair_form, read_reply_form, render_delivery_controls, render_reading_hints,
@@ -22515,6 +22517,7 @@ def _render_keeper_workspace_page(
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
         + str(snapshot.get("pairing_notice_html") or "")
         + str(snapshot.get("consultations_notice_html") or "")
+        + str(snapshot.get("memory_link") or "")
         + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
         + (
             '<div class="local-safety-banner">'
@@ -26981,6 +26984,7 @@ def _render_investigator_workspace_page(
            f'阅读我收到的资料附页（{view["insert_count"]}）</a>' if view.get("insert_count") else "")
         + view.get("reading_invitations_html", "")
         + view.get("decision_link", "")
+        + view.get("memory_link", "")
         + view.get("consultation_link", "")
         + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
@@ -28542,6 +28546,8 @@ def _render_app_keeper_from_service(
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
     offers = page_offers(session)
     isolated = service.has_role_isolation(session_id)
+    if isolated and (session.status != SessionStatus.COMPLETED or session.personal_memories):
+        snapshot["memory_link"] = memory_link(session, f"/app/sessions/{quote(session_id, safe='')}/keeper")
     if session.npc_schedule:
         snapshot["schedule_audiences"] = scheduled_audiences(session, isolated=isolated)
     snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
@@ -29413,6 +29419,8 @@ def _load_investigator_web_view(
         )
         if link := decision_link(session, viewer_id, investigator_href(session_id, viewer_id)):
             view["decision_link"] = link
+        if viewer_id in session.personal_memories:
+            view["memory_link"] = memory_link(session, investigator_href(session_id, viewer_id), viewer_id)
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
@@ -36410,6 +36418,81 @@ async def web_app_keeper_pair_readers(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
     return await _submit_handout(session_id, clue_id, request, service, operation="pair")
+
+
+def _memory_page(
+    service: SessionService, session_id: str, viewer: str | None, url: str, error: str, code: int, unsent: str,
+) -> HTMLResponse:
+    if viewer is None:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        title = "私人伏笔"
+        description = "每位玩家可留下一件小事。只问角色，不问现实隐私。重现时只能发回本人一次，不能代替玩家做决定。"
+        sidebar = _render_sidebar(active_section="keeper", session_snapshot=session.model_dump(mode="json"))
+    else:
+        session, scoped = service.get_investigator_workspace(session_id, viewer_id=viewer)
+        title = "我的私下回忆"
+        description = "只写角色的经历。你可以不答；重现之前可修改或撤回。不影响行动或结局。"
+        sidebar = render_investigator_sidebar(session_id=session_id, viewer_id=viewer,
+                                              view=scoped.model_dump(mode="json"), active_section="recap")
+    page = render_web_app_shell(
+        title=title, sidebar_html=sidebar, status_code=code,
+        body_html=_page_head(
+            eyebrow="仅本人和守秘人", title=title, summary=description,
+            actions=[("返回主持台" if viewer is None else "返回我的调查", url.removesuffix("/memories"), "")],
+        ) + (_detail_block(error, heading="没有发送") if error else "")
+        + (f'<label>尚未发送的文字（仅供本人复制）<textarea readonly rows="4">{escape(unsent)}</textarea></label>'
+           if unsent else "")
+        + '<p class="helper">内容随本场存档保存，旧备份可能保留修改前的文字。不写入公开介绍。</p>'
+        + memory_cards(session, url, viewer),
+    )
+    page.headers["Cache-Control"] = "no-store"
+    return page
+
+
+async def _memory_exchange(
+    request: Request, service: SessionService, session_id: str, viewer: str | None,
+) -> Response:
+    access = request.app.state.session_role_access
+    role = "keeper" if viewer is None else viewer
+    headers = {"Cache-Control": "no-store"}
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != role:
+        return HTMLResponse("请以本场对应身份查看。", status_code=403, headers=headers)
+    base = (f"/app/sessions/{quote(session_id, safe='')}/keeper" if viewer is None
+            else investigator_href(session_id, viewer))
+    url = base + "/memories"
+    error, code, unsent = "", 200, ""
+    fields: dict[str, str] = {}
+    if request.method == "POST":
+        try:
+            version, fields = await read_memory_form(request, viewer)
+            await run_in_threadpool(change_memory, service, session_id, version=version, **fields)
+            return RedirectResponse(url, status_code=303, headers=headers)
+        except (LookupError, PermissionError, ValueError, ConflictError) as exc:
+            error = ("请检查字数，并填写所有必填内容。" if isinstance(exc, ValidationError)
+                     else extract_error_detail(exc))
+            code = _exception_status_code(exc)
+            if code == 409:
+                unsent = "\n".join(fields[k] for k in ("question", "subject", "detail", "narration") if k in fields)
+    try:
+        return await run_in_threadpool(_memory_page, service, session_id, viewer, url, error, code, unsent)
+    except (LookupError, PermissionError, ValueError) as exc:
+        return HTMLResponse("请重新核对你的角色。", status_code=_exception_status_code(exc), headers=headers)
+
+
+@router.get("/sessions/{session_id}/keeper/memories", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/keeper/memories", response_class=HTMLResponse)
+async def keeper_private_memories(
+    request: Request, session_id: str, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _memory_exchange(request, service, session_id, None)
+
+
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/memories", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/memories", response_class=HTMLResponse)
+async def investigator_private_memory(
+    request: Request, session_id: str, viewer_id: str, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _memory_exchange(request, service, session_id, viewer_id)
 
 
 def _private_exchange_page(
