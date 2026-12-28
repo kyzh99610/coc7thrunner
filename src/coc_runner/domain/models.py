@@ -328,6 +328,7 @@ class AuditActionType(StrEnum):
     DOCUMENT_PAIRING = "document_pairing"
     DOCUMENT_CONSULTATION = "document_consultation"
     PERSONAL_MEMORY = "personal_memory"
+    NPC_MIDWAY_REPLY = "npc_midway_reply"
     OBSERVATION_CITED = "observation_cited"
     SIMULTANEOUS_OUTCOMES = "simultaneous_outcomes"
     PLAYER_DECLARATION_WITHDRAWN = "player_declaration_withdrawn"
@@ -8966,6 +8967,12 @@ class KeeperNpcMidwayRequest(KeeperNpcInvestigationDecisionRequest):
     recipient_actor_ids: list[str] = Field(min_length=1, max_length=4)
     message: str = Field(min_length=1, max_length=400)
     contact_confirmed: bool = Field(strict=True)
+
+
+class KeeperMidwayReplyRequest(KeeperNpcInvestigationDecisionRequest):
+    revision: str = Field(strict=True, pattern=r"^reply-[a-f0-9]{32}$")
+    decision: Literal["missed", "delivered", "helped"]
+    feedback: str = Field(strict=True, min_length=1, max_length=400)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):

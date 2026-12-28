@@ -6,16 +6,17 @@ from fastapi import APIRouter, Depends, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_session_service
+from coc_runner.api.local_web_trust import session_role_from_request
 from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, dispatch_npc_searches, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
     resume_npc_investigation, review_companion_care, send_npc_midway_message, suspend_npc_investigation,
-    set_search_priority, start_prepared_npc_investigation, withhold_npc_investigation,
+    review_midway_reply, set_search_priority, start_prepared_npc_investigation, withhold_npc_investigation,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperNpcDispatchRequest,
+    KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperMidwayReplyRequest, KeeperNpcDispatchRequest,
     KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest, KeeperNpcMidwayRequest,
 )
@@ -29,6 +30,7 @@ BASE_FIELDS = {"operator_id", "expected_state_version", "confirmed"}
 STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "difficulty", "dice_modifier", "duration_minutes",
                          "reply_delay_minutes", "clue_id", "midway_message"},
                "midway": {"message", "contact_confirmed"},
+               "reply": {"revision", "decision", "feedback"},
                "suspend": {"reason"}, "resume": set(),
                "prioritize": set(), "unprioritize": set(), "dispatch": set(),
                "prepared": set(), "roll": set(), "cancel": {"reason"}, "withhold": {"reason"},
@@ -64,7 +66,9 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
                   confirmed=fields.get("confirmed") == "true")
     recipients = [key.removeprefix("recipient__") for key, value in fields.items()
                   if key.startswith("recipient__") and value == "true"]
-    if step in {"care", "rest-rule"}:
+    if step == "reply":
+        review_midway_reply(service, session_id, task_id, KeeperMidwayReplyRequest.model_validate({**fields, **common}))
+    elif step in {"care", "rest-rule"}:
         model = KeeperCompanionCareRequest if step == "care" else KeeperCompanionRuleRequest
         review_companion_care(service, session_id, model.model_validate({**fields, **common}))
     elif step == "start":
@@ -149,7 +153,11 @@ async def care_form(session_id: str, request: Request, service: SessionService =
 @router.post(PREFIX + "/{task_id}/{step}")
 async def decision_form(session_id: str, task_id: str, step: str, request: Request,
                         service: SessionService = Depends(get_session_service)) -> Response:
-    if step not in {"prepared", "roll", "midway", "report", "cancel", "withhold", "suspend", "resume",
+    if step == "reply":
+        access = request.app.state.session_role_access
+        if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != "keeper":
+            return Response(status_code=403, headers={"Cache-Control": "no-store"})
+    if step not in {"prepared", "roll", "midway", "reply", "report", "cancel", "withhold", "suspend", "resume",
                     "prioritize", "unprioritize"}:
         return Response(status_code=404)
     return await _submit(request, service, session_id, task_id, step)

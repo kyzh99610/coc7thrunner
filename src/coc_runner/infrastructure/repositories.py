@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
 from coc_runner.domain.keeper_review_workcopy import KeeperReviewCopyExpectation
 from coc_runner.domain.personal_memory import reset_stale_offers
+from coc_runner.domain.npc_midway import reset_stale_replies
 from coc_runner.domain.models import (
     ActorType,
     AuditActionType,
@@ -359,6 +360,7 @@ class SqlAlchemySessionRepository:
             restored = read_stored_session(snapshot_record.session_json, session_id=session_id,
                                            state_version=target_version)
             reset_stale_offers(current_session, restored)
+            reset_stale_replies(current_session, restored)
             restored.audit_log = list(current_session.audit_log)
             new_version = record.current_version + 1
             now = datetime.now(timezone.utc)

@@ -44,13 +44,14 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
     clock = _clock(snapshot)
     return sum((task.status == "rolled" and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
                or task.can_send_midway(clock)
+               or bool(task.midway_receipt and task.midway_receipt.has_pending)
                or (task.status == "suspended" and snapshot.get("resume_blockers", {}).get(task.task_id, True) is None)
                for task in map(NpcInvestigation.model_validate, snapshot["npc_investigations"]))
 
 
 def render_npc_investigation_notice(count: int, agenda: Mapping[str, Any] | None = None) -> str:
     ready = sum(row["priority"] and not row["blocker"] for row in (agenda or {}).values())
-    notice = (f'<p>{count} 项 NPC 调查待核对：续办、中途报信、结算或回报。 '
+    notice = (f'<p>{count} 项 NPC 调查待核对：续办、中途报信、回信、结算或回报。 '
               '<a href="#keeper-npc-investigation">核对分头调查</a></p>') if count else ""
     if ready:
         notice += f'<p>{ready} 项优先待办可以出发。<a href="#keeper-npc-agenda">核对同伴安排</a></p>'
@@ -87,6 +88,10 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     due = sum(at <= now for at, *_ in points)
     hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访已到点或即将截止</a>，'
             '请先核对。</p>' if due else "")
+    if any(t.midway_receipt and t.midway_receipt.has_pending and t.status == "pending"
+           and t.in_midway_window(now) for t in tasks):
+        hint += ('<p class="helper"><a href="#keeper-npc-investigation">还有调查员的回信待裁定</a>。'
+                 '若要送达，请在推进到查访结束前处理。</p>')
     joint_ids = snapshot.get("joint_search_ids", ())
     if any(t.source_plan_id in joint_ids and t.status == "pending" and t.due_elapsed == now for t in tasks):
         hint += ('<p class="helper">多线协同已到点：若要同步，请在结算或继续推进前'
@@ -138,9 +143,12 @@ def _check_parameters(spec: NpcInvestigationSpec) -> str:
     note = (investigation_roll_note(spec.investigation_rule, spec.roll.total if spec.roll else None)
             if isinstance(spec, NpcInvestigation) else "")
     delay = f' · 办完后等回信 {format_elapsed_minutes(spec.reply_delay_minutes)}' if spec.reply_delay_minutes else ""
+    adjustment = ""
+    if isinstance(spec, NpcInvestigation) and spec.effective_modifier != spec.dice_modifier:
+        adjustment = f' → {spec.effective_modifier:+}（采纳回信，奖励一骰）'
     return (f'{spec.duration_minutes} 分钟{delay} · {escape(spec.skill)} {spec.skill_value} · '
             f'{difficulty_label(spec.difficulty)}（阈值 {difficulty_target(spec.skill_value, spec.difficulty)}） · '
-            f'净奖惩骰 {spec.dice_modifier:+}' + (f' · {note}' if note else ''))
+            f'净奖惩骰 {spec.dice_modifier:+}{adjustment}' + (f' · {note}' if note else ''))
 
 
 def briefing_options(paths: tuple[tuple[str, ...], ...], titles: Mapping[str, str]) -> str:
@@ -564,7 +572,15 @@ def render_keeper_npc_investigations(
                 report_values = current if current.get("step") == "report" else {}
                 task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), report_values, clue)
             task_info += _close_form(action, hidden, current, withhold=True)
-        opened = "open" if current or (active and (midway or due or task.status in {"rolled", "suspended"})) else ""
+        correspondence = task.midway_receipt
+        show_replies = False
+        if active and correspondence and correspondence.replies:
+            if correspondence.has_pending:
+                label += " · 有回信待裁定"
+            elif task.status == "pending":
+                label += " · 回信已裁定"
+            show_replies = correspondence.has_pending or task.status == "pending"
+        opened = "open" if current or show_replies or (active and (midway or due or task.status in {"rolled", "suspended"})) else ""
         title = plan.title if plan else None
         npc_name = npcs.get(task.npc_id, "NPC")
         name = npc_name

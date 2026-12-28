@@ -174,8 +174,9 @@ from coc_runner.api.web_document_consultation import (
 )
 from coc_runner.application.document_consultation import submit_consultation
 from coc_runner.application.personal_memory import change_memory
+from coc_runner.application.npc_investigation import propose_midway_reply
 from coc_runner.api.web_handout_delivery import (
-    investigator_reading_hints, read_delivery_form, read_study_form, read_study_check_form,
+    investigator_reading_hints, read_delivery_form, read_handout_fields, read_study_form, read_study_check_form,
     personal_pair_notes, read_pair_form, read_reply_form, render_delivery_controls, render_reading_hints,
     render_pairing_notice, render_reading_invitations,
 )
@@ -571,7 +572,7 @@ from coc_runner.api.web_timed_plot import (
     render_timed_plot_notice, timed_plot_due_count,
 )
 from coc_runner.api.web_companion_care import pending_care_count
-from coc_runner.api.web_npc_midway import midway_choices, render_midway_letters
+from coc_runner.api.web_npc_midway import midway_choices, personal_reply_controls, render_midway_letters, reply_blockers
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
 from coc_runner.domain.npc_arrival import scheduled_audiences
@@ -831,6 +832,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-investigation-withhold": "已将 NPC 查访结果仅留私档；未发送回报或交付线索。",
     "npc-investigation-report": "已向所选调查员发送 NPC 回报。",
     "npc-investigation-midway": "已送出中途来信。查访仍在进行，未掷骰或交付线索。",
+    "npc-investigation-reply": "已私下告知回信人裁定。没有掷骰或公开查访结果。",
     "npc-investigation-suspend": "已暂停这项查访。保留已查用时，同伴可另办急事。",
     "npc-investigation-resume": "已续办剩余查访，完成和回信时间已顺延。不会重复报信。",
     "npc-conversation-recorded": "已登记 NPC 对话；原听众已固定，内容仍需核验。",
@@ -28530,6 +28532,7 @@ def _render_app_keeper_from_service(
     snapshot["npc_approach_html"] = render_npc_approaches(session, cues)
     snapshot["npc_approach_pause"] = next_approach_pause(cues)
     snapshot["midway_choices"] = midway_choices(session)
+    snapshot["midway_reply_blockers"] = reply_blockers(session)
     snapshot["departure_warnings"] = departure_warnings(session)
     snapshot["npc_search_agenda"] = {
         row.plan.plan_id: {"priority": row.priority, "reason": row.reason, "blocker": row.blocker}
@@ -29421,6 +29424,8 @@ def _load_investigator_web_view(
             view["decision_link"] = link
         if viewer_id in session.personal_memories:
             view["memory_link"] = memory_link(session, investigator_href(session_id, viewer_id), viewer_id)
+        if session.npc_investigations:
+            view["midway_reply_controls"] = personal_reply_controls(session, viewer_id, investigator_href(session_id, viewer_id))
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
         if hints := investigator_reading_hints(session, viewer_id, offers):
@@ -36418,6 +36423,42 @@ async def web_app_keeper_pair_readers(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
     return await _submit_handout(session_id, clue_id, request, service, operation="pair")
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/midway-reply")
+async def investigator_midway_reply(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    headers = {"Cache-Control": "no-store"}
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("请以收信人的身份回复。", status_code=403, headers=headers)
+    back = investigator_href(session_id, viewer_id) + "#midway-letters"
+    words = ""
+    try:
+        form = await read_handout_fields(request)
+        choice = form.get("choice")
+        keys = {"letter_id", "revision", "expected_state_version", "choice", "confirmed"}
+        if choice == "write":
+            keys.add("words")
+            words = form.get("words", "").replace("\r\n", "\n").replace("\r", "\n")
+        if choice not in {"write", "withdraw"} or form.keys() != keys or form["confirmed"] != "true":
+            raise ValueError("请核对原信和操作。")
+        await run_in_threadpool(
+            propose_midway_reply, service, session_id, actor=viewer_id, letter_id=form["letter_id"],
+            version=keeper_prompt_version(form), revision=form["revision"], words=words if choice == "write" else None,
+        )
+    except (LookupError, PermissionError, ValueError, ConflictError) as exc:
+        response = render_web_app_shell(
+            title="回信未保存", sidebar_html="",
+            body_html='<section class="surface"><h1>回信未保存</h1><p>请核对本人来信、最新进度和确认框。</p>'
+                      + (f'<label>尚未发送的文字<textarea readonly>{escape(words)}</textarea></label>' if words else "")
+                      + f'<a href="{escape(back)}">回到同伴来信</a></section>',
+            status_code=_exception_status_code(exc),
+        )
+        response.headers.update(headers)
+        return response
+    return RedirectResponse(back, status_code=303, headers=headers)
 
 
 def _memory_page(

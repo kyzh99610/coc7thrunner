@@ -67,6 +67,7 @@ from coc_runner.application.npc_schedule import register_npc_schedule, cancel_np
 from coc_runner.application.npc_investigation import pause_departed_npc_searches
 from coc_runner.domain.npc_schedule import next_schedule_stop, require_due_npc_schedule
 from coc_runner.domain.npc_agenda import next_priority_stop
+from coc_runner.domain.npc_midway import MIDWAY_KIND, REPLY_KIND
 from coc_runner.domain.npc_arrival import arrival_listeners
 from coc_runner.domain.npc_investigation import next_investigation_pause, next_joint_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues, next_approach_pause
@@ -954,6 +955,8 @@ from knowledge.terminology import extract_term_matches, normalize_chinese_text
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
 _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
     {
+        MIDWAY_KIND,
+        REPLY_KIND,
         PLAYER_DECLARATION_WITHDRAWAL,
         COMPANION_RELIEF_RECEIPT,
         DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -4047,6 +4050,9 @@ class SessionService:
             restored_session.continuity = None
         if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份包含私人回忆，只能恢复到已启用角色隔离的副本。")
+        if (any(t.midway_receipt and t.midway_receipt.replies for t in restored_session.npc_investigations)
+                and not self.has_role_isolation(restored_session.session_id)):
+            raise ValueError("备份包含同伴回信，只能恢复到已启用角色隔离的副本。")
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
             raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")

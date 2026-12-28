@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 from uuid import uuid4
 
@@ -280,6 +281,26 @@ def validate_npc_investigation_plans(
                 raise ValueError(f"「{plan.title}」最晚出发时间早于前置查访最早可能取得结果的时间。")
 
 
+class MidwayReply(BaseModel):
+    """One recipient's proposed words. The Keeper's private event records what happened."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, str_strip_whitespace=True)
+    revision: str = Field(default_factory=lambda: f"reply-{uuid4().hex}", pattern=r"^reply-[a-f0-9]{32}$")
+    words: str = Field(min_length=1, max_length=240)
+    decision: Literal["pending", "missed", "delivered", "helped"] = "pending"
+    event_id: str | None = Field(default=None, pattern=r"^event-[a-f0-9]{32}$")
+
+    @model_validator(mode="after")
+    def require_review(self) -> Self:
+        if (self.decision == "pending") != (self.event_id is None):
+            raise ValueError("回信须与守秘人裁定一一对应。")
+        return self
+
+    def evidence(self, letter_id: str) -> dict[str, str]:
+        return {"letter": letter_id, "revision": self.revision,
+                "digest": sha256(self.words.encode()).hexdigest()}
+
+
 class MidwayReceipt(BaseModel):
     """Keeper-side link to exactly one message, independent of the eventual result."""
 
@@ -288,6 +309,11 @@ class MidwayReceipt(BaseModel):
     elapsed: int = Field(ge=1, strict=True)
     recipients: tuple[str, ...] = Field(min_length=1, max_length=4)
     text: str = Field(min_length=1, max_length=400)
+    replies: dict[str, MidwayReply] = Field(default_factory=dict, max_length=4, exclude_if=lambda v: not v)
+
+    @property
+    def has_pending(self) -> bool:
+        return any(r.decision == "pending" for r in self.replies.values())
 
 
 class InvestigationBreak(BaseModel):
@@ -346,6 +372,9 @@ class NpcInvestigation(NpcInvestigationSpec):
         if receipt and (not self.midway_message or not self.in_midway_window(receipt.elapsed)
                         or len(set(receipt.recipients)) != len(receipt.recipients)):
             raise ValueError("中途报信的接收者或时间不符。")
+        if receipt and (not receipt.replies.keys() <= set(receipt.recipients)
+                        or self.effective_modifier > min(2, self.dice_modifier + 1)):
+            raise ValueError("每封信只能由收件人回复，同一查访至多采纳一次奖励，净奖励不超过两骰。")
         if ((self.roll is not None) != (self.status in {"rolled", "reported", "withheld"})
                 or (self.resolution_event_id is not None) != (self.status not in {"pending", "suspended"})
                 or (self.report_event_id is not None) != (self.status == "reported")
@@ -356,12 +385,21 @@ class NpcInvestigation(NpcInvestigationSpec):
         if self.report_elapsed is not None and self.report_elapsed < self.reply_elapsed:
             raise ValueError("不能在收到回信前回报查访结果。")
         if self.roll and (self.roll.target != self.skill_value
-                          or self.roll.bonus_dice != max(0, self.dice_modifier)
-                          or self.roll.penalty_dice != max(0, -self.dice_modifier)
+                          or self.roll.bonus_dice != max(0, self.effective_modifier)
+                          or self.roll.penalty_dice != max(0, -self.effective_modifier)
                           or self.roll.outcome != evaluate_d100_roll(
                               self.roll.total, self.skill_value, rule=self.investigation_rule)):
             raise ValueError("NPC 调查的骰点与已登记的检定不一致。")
         return self
+
+    @property
+    def effective_modifier(self) -> int:
+        replies = self.midway_receipt.replies if self.midway_receipt else {}
+        return self.dice_modifier + sum(r.decision == "helped" for r in replies.values())
+
+    @property
+    def can_reward_reply(self) -> bool:
+        return self.effective_modifier == self.dice_modifier and self.dice_modifier < 2
 
     @property
     def succeeded(self) -> bool:

@@ -7,10 +7,12 @@ from uuid import uuid4
 from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.document_pairing import pairing_allowed
+from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.investigator_location import present_investigators_at_scene
 from coc_runner.domain.models import (
     ActionEffects, ActorType, AuditActionType, AuthoritativeActionSource, ClueProgressState, ClueStateEffect,
-    KeeperCompanionCareRequest, KeeperCompanionRuleRequest,
+    KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperMidwayReplyRequest, ParticipantKind,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
     KeeperNpcDispatchRequest, KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
@@ -20,9 +22,11 @@ from coc_runner.domain.models import (
 from coc_runner.domain.npc_agenda import CHOICE, choice_text, next_searches, search_priorities
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_chronology import dialogue_time
-from coc_runner.domain.npc_midway import MIDWAY_KIND, midway_recipients, midway_text
+from coc_runner.domain.npc_midway import (
+    DECISIONS, MIDWAY_KIND, REPLY_KIND, contact_blocker, midway_recipients, midway_text, review_evidence,
+)
 from coc_runner.domain.npc_investigation import (
-    MAX_NPC_INVESTIGATIONS, MidwayReceipt, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
+    MAX_NPC_INVESTIGATIONS, MidwayReceipt, MidwayReply, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
     investigation_briefing, report_text, require_investigation_promise,
 )
@@ -334,6 +338,80 @@ def send_npc_midway_message(
     return _save(service, session, updated, event, kind=MIDWAY_KIND, expected=expected, language=language)
 
 
+def propose_midway_reply(
+    service: SessionService, session_id: str, *, actor: str, letter_id: str, version: int, revision: str,
+    words: str | None,
+) -> None:
+    """A pending note is private preparation, not an action or a signal about a hidden task's status."""
+    if not service.has_role_isolation(session_id):
+        raise PermissionError("请用本场独立身份回信。")
+    session = service.repository.get(session_id)
+    if session is None:
+        raise LookupError("找不到本场。")
+    service._resolve_mutation_expected_version(session, version, language=session.language_preference)
+    letter = next((t.midway_receipt for t in session.npc_investigations
+                   if t.midway_receipt and t.midway_receipt.event_id == letter_id), None)
+    if (not letter or actor not in letter.recipients
+            or not any(p.actor_id == actor and p.kind == ParticipantKind.HUMAN for p in session.participants)):
+        raise PermissionError("请从本人收到的来信回复。")
+    current = letter.replies.get(actor)
+    if (session.status == SessionStatus.COMPLETED or (current and current.decision != "pending")
+            or revision != (current.revision if current else "")):
+        raise ConflictError("回信已处理或已变更，请核对最新内容。")
+    if words is None:
+        if not current:
+            raise ValueError("没有待撤回的回信。")
+        del letter.replies[actor]
+        details = {"withdrawn": revision}
+    else:
+        if not pairing_allowed(session) or active_action_block_reason(session, actor):
+            raise ConflictError("请在可以自由调查时回信。")
+        reply = MidwayReply(words=words)
+        letter.replies[actor] = reply
+        details = reply.evidence(letter_id)
+    now = datetime.now(timezone.utc)
+    service._append_audit_log(session, action=AuditActionType.NPC_MIDWAY_REPLY, actor_id=actor, subject_id=letter_id,
+                              current_time=now, details=details)
+    session.state_version += 1
+    session.updated_at = now
+    service._save_session(session, expected_version=version, reason="npc_midway_reply", language=session.language_preference)
+
+
+def review_midway_reply(
+    service: SessionService, session_id: str, task_id: str, request: KeeperMidwayReplyRequest,
+) -> None:
+    session, language, expected = _context(service, session_id, request)
+    if not service.has_role_isolation(session_id):
+        raise PermissionError("请先核对本场身份。")
+    task = next((t for t in session.npc_investigations if t.task_id == task_id), None)
+    letter = task.midway_receipt if task else None
+    actor = next((a for a, r in letter.replies.items() if r.revision == request.revision), None) if letter else None
+    if not task or not letter or not actor or letter.replies[actor].decision != "pending":
+        raise ConflictError("回信已撤回、改写或处理，请核对原信。")
+    if request.decision != "missed":
+        if reason := contact_blocker(session, task, actor):
+            raise ConflictError(reason)
+        if request.decision == "helped" and not task.can_reward_reply:
+            raise ConflictError("本次查访已经计入帮助，或净奖励已达上限。")
+    name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
+    event = SessionEvent(
+        actor_id=session.keeper_id, actor_type=ActorType.KEEPER, event_type=EventType.MANUAL_ACTION,
+        language_preference=language, recorded_world_time=dialogue_time(session),
+        visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor],
+        text=f"给{name}的回信 · {DECISIONS[request.decision]}：{request.feedback}",
+        structured_payload={"type": REPLY_KIND},
+    )
+    reviewed = MidwayReply.model_validate(letter.replies[actor].model_dump() | {
+        "decision": request.decision, "event_id": event.event_id,
+    })
+    letter.replies[actor] = reviewed
+    session.timeline.append(event)
+    service._append_audit_log(session, action=AuditActionType.NPC_MIDWAY_REPLY, actor_id=session.keeper_id,
+                              subject_id=reviewed.revision, current_time=event.created_at,
+                              details=review_evidence(reviewed, letter.event_id, event))
+    _save(service, session, task, event, kind=REPLY_KIND, expected=expected, language=language)
+
+
 def roll_npc_investigation(
     service: SessionService, session_id: str, task_id: str, request: KeeperNpcInvestigationDecisionRequest,
 ) -> KeeperNpcInvestigationResponse:
@@ -345,7 +423,7 @@ def roll_npc_investigation(
     require_investigation_promise(session, task.source_plan_id)
     if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
         raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
-    roll = roll_d100(task.skill_value, bonus_dice=max(0, task.dice_modifier), penalty_dice=max(0, -task.dice_modifier))
+    roll = roll_d100(task.skill_value, bonus_dice=max(0, task.effective_modifier), penalty_dice=max(0, -task.effective_modifier))
     roll = roll.for_investigation(task.investigation_rule, task.skill_value)
     if session.companion_care:
         name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
