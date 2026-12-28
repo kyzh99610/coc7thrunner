@@ -354,10 +354,14 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 line = row.pop("approach_line")
                 wait = row.pop("approach_wait_minutes")
                 stance = row.pop("approach_personal_stance")
-                if line or wait or stance:
+                kept = row.pop("approach_requires_kept_pledge")
+                if kept not in {"", "true"}:
+                    raise ValueError(f"查访方案 {number} 的主动搭话守约条件无效。")
+                if line or wait or stance or kept:
                     if not line or not wait.isdecimal() or len(wait) > 5 or int(wait) > 10080:
                         raise ValueError(f"查访方案 {number} 的主动搭话请填写台词和等待分钟数（0 至 10080）。")
-                    row["approach"] = {"line": line, "wait_minutes": int(wait), "personal_stance": stance or None}
+                    row["approach"] = {"line": line, "wait_minutes": int(wait), "personal_stance": stance or None,
+                                       "requires_kept_pledge": kept == "true"}
                 if row["previous_search"] and not row["previous_search"].isdecimal():
                     raise ValueError(f"查访方案 {number} 请核对上一项查访编号。")
                 row["previous_search"] = int(row["previous_search"]) if row["previous_search"] else None
@@ -505,6 +509,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if kind == "search" and field.startswith("approach_"):
                     if row.approach:
                         value = getattr(row.approach, field.removeprefix("approach_"))
+                        if field == "approach_requires_kept_pledge":
+                            value = "true" if value else ""
                         values[f"search_{row.key}_{field}"] = "" if value is None else str(value)
                     continue
                 if kind == "timed" and (field in TIMED_BRANCH_FIELDS or field in TIMED_SHARED_FIELDS):

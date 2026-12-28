@@ -12,12 +12,14 @@ from coc_runner.domain.npc_pledge import check_pledge_recipient
 KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_dialogue_resolution"
 
 
-def private_listeners(session: SessionState, npc_id: str) -> list[str]:
+def private_listeners(session: SessionState, npc_id: str, *, scene_id: str | None = None) -> list[str]:
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     if not runtime or session.status.value not in {"active", "paused"}:
         return []
     humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
-    scene_id = session.current_scene.scene_id
+    scene_id = scene_id or session.current_scene.scene_id
+    if (runtime.active_scene_id or session.current_scene.scene_id) != scene_id:
+        return []
     local = [actor for actor in present_investigators_at_scene(session, scene_id) if actor in humans]
     try:
         return npc_conversation_witnesses(runtime, current_scene_id=scene_id, scene_witness_ids=local)

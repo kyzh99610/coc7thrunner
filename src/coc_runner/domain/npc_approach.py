@@ -11,7 +11,6 @@ from coc_runner.domain.npc_dialogue import private_listeners
 from coc_runner.domain.npc_investigation import (
     NpcInvestigationPlan, available_npc_for_investigation, investigation_branch_blocker,
 )
-from coc_runner.domain.world_time import RecordedWorldTime
 
 
 @dataclass(frozen=True)
@@ -20,24 +19,31 @@ class ApproachCue:
     listener_id: str
     waiting_minutes: int
     needs_stance: bool
+    needs_clock: bool = False
 
     @property
     def ready(self) -> bool:
-        return self.waiting_minutes == 0 and not self.needs_stance
+        return self.waiting_minutes == 0 and not self.needs_stance and not self.needs_clock
 
 
 def _opportunities(
     plan: NpcInvestigationPlan, exchanges: list[tuple[NpcConversationRecord, int]],
 ) -> dict[str, int]:
-    """Only contributors to a complete path qualify. Repeat showings do not reset its timer."""
+    """A joint briefing may complete a path, but a personal favour is never pooled."""
     first_seen: dict[str, int] = {}
+    kept: dict[str, int] = {}
     due: dict[str, int] = {}
     if not plan.approach:
         return due
     for record, minute in exchanges:
         if record.npc_id == plan.npc_id:
+            if record.pledge_outcome == "fulfilled":
+                actor, = record.heard_by_actor_ids
+                kept[actor] = min(kept.get(actor, minute), minute)
             for key in record.briefed_clue_ids:
-                first_seen.setdefault(key, minute)
+                first_seen[key] = min(first_seen.get(key, minute), minute)
+    if not plan.briefing_paths and plan.personal_invitation:
+        return {actor: minute + plan.approach.wait_minutes for actor, minute in kept.items()}
     for path in plan.briefing_paths:
         if not set(path).issubset(first_seen):
             continue
@@ -46,20 +52,31 @@ def _opportunities(
             if record.npc_id != plan.npc_id or set(path).isdisjoint(record.briefed_clue_ids):
                 continue
             listener, = record.heard_by_actor_ids
+            if plan.personal_invitation:
+                if listener not in kept:
+                    continue
+                minute = max(minute, kept[listener])
             when = max(complete, minute) + plan.approach.wait_minutes
             due[listener] = min(due.get(listener, when), when)
     return due
 
 
-def _dialogue_minutes(session: SessionState, now: RecordedWorldTime) -> dict[str, int]:
-    ids = {r.source_event_id for r in session.npc_conversations if r.briefed_clue_id or r.approach_plan_id}
-    return event_minutes(session, now, ids)
+def _exchanges(session: SessionState) -> dict[str, NpcConversationRecord]:
+    # A sequel carries personal memories, not the previous case's invitation clock.
+    current = {event.event_id for event in session.timeline}
+    return {r.source_event_id: r for r in session.npc_conversations
+            if r.source_event_id in current and (r.briefed_clue_id or r.pledge_outcome == "fulfilled")}
+
+
+def next_approach_pause(cues: list[ApproachCue]) -> int | None:
+    return min((c.waiting_minutes for c in cues if c.waiting_minutes and not c.needs_stance
+                and not c.needs_clock), default=None)
 
 
 def approach_cues(session: SessionState) -> list[ApproachCue]:
     now = dialogue_time(session)
     phase = session.active_development_phase
-    if (not now or session.status != SessionStatus.ACTIVE or not session.canonical_state
+    if (session.status != SessionStatus.ACTIVE or not session.canonical_state
             or phase is not None and phase.status == DevelopmentPhaseStatus.OPEN):
         return []
     plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
@@ -69,12 +86,13 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
     registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
     busy = {task.npc_id for task in session.npc_investigations if task.status == "pending"}
     spent = {r.approach_plan_id or r.investigation_plan_id for r in session.npc_conversations}
-    times = _dialogue_minutes(session, now)
-    exchanges = [(r, times[r.source_event_id]) for r in session.npc_conversations if r.briefed_clue_id]
+    records = _exchanges(session)
+    times = event_minutes(session, now, set(records)) if now else {}
+    exchanges = [(r, times.get(key, 0)) for key, r in records.items()]
     personal = session.personal_npc_attitudes()
     cues = []
     for key, plan in plans.items():
-        if (not plan.approach or plan.scene_id != session.current_scene.scene_id
+        if (not plan.approach or (not now and not plan.personal_invitation)
                 or key in registered or key in spent or plan.npc_id in busy
                 or plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, plans=plans, clock=clock)):
             continue
@@ -83,12 +101,16 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
         except (ValueError, LookupError):
             continue
         opportunities = _opportunities(plan, exchanges)
-        for actor in private_listeners(session, plan.npc_id):
+        for actor in private_listeners(session, plan.npc_id, scene_id=plan.scene_id):
             if actor not in opportunities or active_action_block_reason(session, actor):
                 continue
             required = plan.approach.personal_stance
-            cues.append(ApproachCue(plan, actor, max(0, opportunities[actor] - absolute_minute(now)),
-                                    required is not None and personal.get(plan.npc_id, {}).get(actor) != required))
+            wait = max(0, opportunities[actor] - absolute_minute(now)) if now else 0
+            if now and plan.latest_start and clock.elapsed_minutes_total + wait > plan.latest_start.elapsed_at(clock):
+                continue
+            cues.append(ApproachCue(plan, actor, wait,
+                                    required is not None and personal.get(plan.npc_id, {}).get(actor) != required,
+                                    needs_clock=not now))
     return cues
 
 
@@ -101,8 +123,8 @@ def validate_approach_history(session: SessionState, addresses: list[NpcConversa
     if not clock:
         raise ValueError("主动搭话缺少游戏时钟。")
     plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
-    times = _dialogue_minutes(session, clock)
-    exchanges = {r.source_event_id: r for r in session.npc_conversations if r.briefed_clue_id}
+    exchanges = _exchanges(session)
+    times = event_minutes(session, clock, set(exchanges) | set(sent))
     heard: list[tuple[NpcConversationRecord, int]] = []
     used: set[str] = set()
     personal: dict[tuple[str, str], str | None] = {}
@@ -124,5 +146,5 @@ def validate_approach_history(session: SessionState, addresses: list[NpcConversa
         stance = plan.approach.personal_stance
         if (not stamp or when is None or not when <= absolute_minute(stamp) <= absolute_minute(clock)
                 or stance is not None and personal.get((plan.npc_id, actor)) != stance):
-            raise ValueError("主动搭话与当时的出示记录、时间或个人态度不符。")
+            raise ValueError("主动搭话与当时的出示记录、守约人、时间或个人态度不符。")
         used.add(plan.plan_id)

@@ -200,13 +200,19 @@ def render_keeper_clock_plan(
     pause = next_investigation_pause(clock, tasks, priority_minutes=priority.get("minutes"), joint_minutes=joint)
     moves = [NpcScheduleEntry.model_validate(row) for row in snapshot.get("npc_schedule") or []]
     stop = next_schedule_stop(clock, moves)
+    approach = snapshot.get("npc_approach_pause")
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
-    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop)):
-        return ""
+    talk = ('<p><a href="#keeper-npc-approaches">核对人物交谈机会</a>，也可以跳过。</p>'
+            if snapshot.get("npc_approach_html") else "")
+    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop and not approach)):
+        return talk
     reminder = ""
-    limits = [n for n in (pause, stop.minutes if stop else None, checkpoint.elapsed_minutes if checkpoint else None,
+    limits = [n for n in (pause, approach, stop.minutes if stop else None, checkpoint.elapsed_minutes if checkpoint else None,
                           plan.remaining_minutes if plan else None) if n is not None]
     first = min(limits, default=None)
+    if approach and first == approach:
+        reminder = (f'<p class="helper">{format_elapsed_minutes(approach)}后停表，核对'
+                    '<a href="#keeper-npc-approaches">NPC 主动搭话</a>。不会自动发言。</p>')
     if pause is not None and pause == first:
         reason = (f'<a href="#keeper-npc-agenda">优先待办：{escape(priority["title"])}</a> · '
                   f'{escape(priority["reason"])}。停下后请核对条件，不自动出发。'
@@ -215,7 +221,9 @@ def render_keeper_clock_plan(
         if joint == pause:
             reason = (reason if priority.get("minutes") == pause else "") + (
                 '多线协同：到点先核对<a href="#keeper-beat-outcomes">现场决定</a>或同伴回信。不会自动结算。')
-        reminder = f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。{reason}</p>'
+        reminder += f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。{reason}</p>'
+    if not approach or first != approach:
+        reminder += talk
     if stop and stop.minutes == first:
         when = stop.entries[0]
         stamp = format_world_time(game_day=when.game_day, minute_of_day=when.minute_of_day)

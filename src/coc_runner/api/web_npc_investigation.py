@@ -159,8 +159,14 @@ def render_npc_investigation_plan(
                       f'<p>材料不足：{escape(plan.guarded_reply)}</p><p>材料齐备：{escape(plan.ready_reply)}</p></details>')
     if plan.approach:
         stance = plan.approach.personal_stance
-        condition += (f'<p>看齐材料 {plan.approach.wait_minutes} 分钟后，可主动找出示者私下交谈。'
-                      + (f'仅对个人态度为「{escape(stance)}」的人。' if stance else '') + '</p>')
+        if plan.personal_invitation:
+            extra = '并亲自出示过齐备组合中的材料' if plan.briefing_paths else ''
+            condition += (f'<p>只找本案中向此人兑现过私约{extra}的调查员。'
+                          f'条件满足后等 {plan.approach.wait_minutes} 分钟，再核对「NPC 主动搭话」。'
+                          '等本人在此地引用邀约私下回应，才可另记人物答应查访。')
+        else:
+            condition += f'<p>看齐材料 {plan.approach.wait_minutes} 分钟后，可主动找出示者私下交谈。'
+        condition += (f'仅对个人态度为「{escape(stance)}」的人。' if stance else '') + '</p>'
     if plan.midway_message:
         condition += (f'<details><summary>出发 {plan.halfway_minutes} 分钟后可报信 · 仅主持人</summary>'
                       f'<blockquote>{escape(plan.midway_message)}</blockquote></details>')

@@ -64,6 +64,22 @@ def decide_pledge(
     return {"pledge_outcome": decision}
 
 
+def answered_invitation(
+    session: SessionState, source: AuthoritativeAction, scene_id: str,
+) -> NpcConversationRecord | None:
+    """Only the original listener can take up an offer, not a recipient of a retelling."""
+    quote = source.structured_action.get("npc_conversation_reference")
+    if (not isinstance(quote, dict) or not is_authenticated_player_declaration(session, source)
+            or source.visible_to != [source.actor_id] or source.visibility_scope not in {
+                VisibilityScope.SHARED_SUBSET, VisibilityScope.INVESTIGATOR_PRIVATE,
+            }):
+        return None
+    return next((r for r in session.npc_conversations if r.approach_plan_id
+                 and r.record_id == quote.get("record_id") and r.npc_id == quote.get("npc_id")
+                 and r.source_scene_id == scene_id and r.heard_by_actor_ids == [source.actor_id]
+                 and r.text == quote.get("text") and r.created_at <= source.created_at), None)
+
+
 def _validate_receipt(
     session: SessionState, record: NpcConversationRecord, event: SessionEvent, *,
     actions: dict[str, AuthoritativeAction], events: dict[str, SessionEvent],
@@ -95,10 +111,18 @@ def _validate_receipt(
         raise ValueError("个人约定的参与人、回答或可见范围不符。")
     expected = {"source_player_action_ids": ids, "source_actor_id": actor, "npc_id": record.npc_id,
                 "npc_conversation_record_id": record.record_id, "control_type": "resolve_npc_dialogue",
-                "pledge_decision": record.pledge_outcome or "accept"}
+                "pledge_decision": None if record.investigation_plan_id else record.pledge_outcome or "accept"}
     if any(data.get(k) != v for data in (payload, answer.structured_action) for k, v in expected.items()):
         raise ValueError("个人约定与主持人确认不符。")
-    if record.pledged_words:
+    if record.investigation_plan_id:
+        invitation = answered_invitation(session, source, record.source_scene_id)
+        if (not invitation or invitation.approach_plan_id != record.investigation_plan_id
+                or invitation.record_id != record.reply_to_record_id or invitation.npc_id != record.npc_id
+                or positions.get(invitation.source_event_id, len(events)) >= positions[question.event_id]
+                or source.structured_action["npc_conversation_reference"]
+                != question.structured_payload.get("npc_conversation_reference")):
+            raise ValueError("查访约定缺少守约者本人对邀约的回应。")
+    elif record.pledged_words:
         target = {"npc_id": record.npc_id, "name": record.npc_name, "scene_id": record.source_scene_id}
         if record.pledged_words != source.text or any(
             data.get("pledge_to") != target for data in (source.structured_action, question.structured_payload)
@@ -116,10 +140,12 @@ def _validate_receipt(
 
 
 def validate_personal_pledges(session: SessionState) -> None:
+    personal = {p.plan_id for p in session.scenario.npc_investigation_plans if p.personal_invitation}
+    promises = [r for r in session.npc_conversations if r.investigation_plan_id in personal]
     exchanges = [r for r in session.npc_conversations if r.is_pledge_exchange]
     receipts = {e.event_id for e in session.timeline if e.actor_type == ActorType.KEEPER
                 and e.structured_payload.get("pledge_decision") is not None}
-    if not exchanges and not receipts:
+    if not exchanges and not receipts and not promises:
         return
     # Prior cases carry the actual conversations but not their old timeline or actions.
     archives = {m.source_session_id for m in session.campaign_world_memory_history}
@@ -156,3 +182,8 @@ def validate_personal_pledges(session: SessionState) -> None:
         _validate_receipt(session, record, event, actions=actions, events=events, positions=positions, used=used)
     if receipts or settled != {r.record_id for r in opened.values() if r.follow_ups}:
         raise ValueError("个人约定缺少配对记录。")
+    for promise in promises:
+        event = events.get(promise.source_event_id)
+        if not event or len(promise.heard_by_actor_ids) != 1:
+            raise ValueError("查访约定缺少本场单独交谈。")
+        _validate_receipt(session, promise, event, actions=actions, events=events, positions=positions, used=used)

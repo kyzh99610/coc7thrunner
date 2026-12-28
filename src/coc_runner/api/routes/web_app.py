@@ -571,6 +571,7 @@ from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
 from coc_runner.domain.npc_arrival import scheduled_audiences
 from coc_runner.domain.npc_investigation import joint_searches, next_joint_pause
+from coc_runner.domain.npc_approach import approach_cues, next_approach_pause
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
     npc_investigation_attention, render_investigation_clock_hint, render_keeper_npc_investigations, render_npc_investigation_notice,
@@ -28516,7 +28517,9 @@ def _render_app_keeper_from_service(
     snapshot["personal_npc_attitudes"] = session.personal_npc_attitudes()
     snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
     snapshot["private_listener_choices"] = private_listener_choices(session)
-    snapshot["npc_approach_html"] = render_npc_approaches(session)
+    cues = approach_cues(session)
+    snapshot["npc_approach_html"] = render_npc_approaches(session, cues)
+    snapshot["npc_approach_pause"] = next_approach_pause(cues)
     snapshot["midway_choices"] = midway_choices(session)
     snapshot["departure_warnings"] = departure_warnings(session)
     snapshot["npc_search_agenda"] = {

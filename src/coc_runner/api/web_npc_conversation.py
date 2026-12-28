@@ -9,8 +9,9 @@ from coc_runner.api.web_npc_investigation import briefing_options
 from coc_runner.domain.clue_action_reference import ClueActionReference, read_clue_reference
 from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
-from coc_runner.domain.npc_approach import approach_cues
-from coc_runner.domain.npc_pledge import referenced_pledge
+from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.npc_approach import ApproachCue
+from coc_runner.domain.npc_pledge import answered_invitation, referenced_pledge
 from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses, private_listeners
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
@@ -98,7 +99,9 @@ def _conversation_connections(
     return ''.join(links)
 
 
-def _promise_selector(snapshot: dict[str, Any], *, speakers: set[str] | None = None) -> str:
+def _promise_selector(
+    snapshot: dict[str, Any], *, speakers: set[str] | None = None, invitation: NpcConversationRecord | None = None,
+) -> str:
     scenario = snapshot.get("scenario") or {}
     names = {npc["npc_id"]: npc["name"] for npc in scenario.get("npcs") or []}
     linked = {r.get("investigation_plan_id") for r in snapshot.get("npc_conversations") or []}
@@ -107,6 +110,8 @@ def _promise_selector(snapshot: dict[str, Any], *, speakers: set[str] | None = N
         f'{escape(plan["title"])}</option>'
         for plan in scenario.get("npc_investigation_plans") or []
         if plan.get("requires_witnessed_promise") and plan["plan_id"] not in linked
+        and (not (plan.get("approach") or {}).get("requires_kept_pledge")
+             or invitation and invitation.approach_plan_id == plan["plan_id"])
         and (speakers is None or plan["npc_id"] in speakers)
     )
     if not options:
@@ -124,12 +129,12 @@ def private_listener_choices(session: SessionState) -> dict[str, list[str]]:
             if (listeners := private_listeners(session, npc.npc_id))}
 
 
-def render_npc_approaches(session: SessionState) -> str:
-    cues = approach_cues(session)
+def render_npc_approaches(session: SessionState, cues: list[ApproachCue]) -> str:
     if not cues:
         return ""
     names = {p.actor_id: p.display_name for p in session.participants}
     speakers = {npc.npc_id: npc.name for npc in session.scenario.npcs}
+    places = {s.scene_id: s.title for s in session.scenario.scenes}
     cards: list[str] = []
     for cue in cues:
         plan = cue.plan
@@ -138,11 +143,16 @@ def render_npc_approaches(session: SessionState) -> str:
             continue
         listener = escape(names[cue.listener_id])
         heading = (f'<strong>{escape(speakers[plan.npc_id])} 想单独找 {listener} 谈</strong>'
-                   f' · {escape(plan.title)}')
+                   f' · {escape(places[plan.scene_id])} · {escape(plan.title)}')
+        if plan.personal_invitation:
+            heading += f'<br>{listener} 向此人兑现了私约。是否回报这份信任，由你决定。'
         if not cue.ready:
             blockers = []
+            if cue.needs_clock:
+                blockers.append('<a href="#keeper-world-time">先确认游戏时间，再按剧本等候</a>')
             if cue.waiting_minutes:
-                blockers.append(f"还要等 {cue.waiting_minutes} 个游戏分钟")
+                blockers.append(f'还要等 {cue.waiting_minutes} 个游戏分钟。'
+                                '<a href="#keeper-world-time">查看时间和推进计划</a>')
             if cue.needs_stance:
                 blockers.append(f"对这位调查员的个人态度须为「{escape(draft.personal_stance or '')}」")
             cards.append(f'<p>{heading}<br>{"；".join(blockers)}</p>')
@@ -156,6 +166,7 @@ def render_npc_approaches(session: SessionState) -> str:
             <input type="hidden" name="private_listener_id" value="{escape(cue.listener_id)}">
             <input type="hidden" name="approach_plan_id" value="{escape(plan.plan_id)}">
             <input type="hidden" name="kind" value="statement">
+            <p class="helper">仅主持人参考：{escape(plan.assignment)}</p>
             <label>{heading}<textarea name="text" maxlength="600" rows="3" required>{escape(draft.line)}</textarea></label>
             <label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required>
               我已核对原话与听众，只让 {listener} 听见</label>
@@ -219,6 +230,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     names = {str(actor["actor_id"]): str(actor["display_name"]) for actor in snapshot.get("participants") or []}
     plans = {plan["plan_id"]: plan["title"]
              for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []}
+    replies = {row.reply_to_record_id for row in records if row.investigation_plan_id}
     cards: list[str] = []
     clues = {row["clue_id"]: row["title"] for row in (snapshot.get("scenario") or {}).get("clues") or []}
     for record in reversed(records):
@@ -247,6 +259,11 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         if record.private_address:
             provenance = "单独交谈"
         assignment = ""
+        if record.pledge_outcome == "fulfilled" and snapshot.get("npc_approach_html"):
+            assignment = '<p><a href="#keeper-npc-approaches">核对当前的主动搭话机会</a>，守约不等于对方已答应。</p>'
+        if record.approach_plan_id in plans and record.record_id not in replies:
+            assignment = (f'<p>仅 Keeper · {escape(plans[record.approach_plan_id])}：'
+                          f'「{escape(witnesses)}」可引用原话私下回应，也可以不接。尚未登记查访。</p>')
         if record.investigation_plan_id in plans:
             provenance = "本场约定"
             assignment = (
@@ -363,6 +380,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         reminders: list[str] = []
         offer = source.structured_action.get("pledge_to")
         prior = referenced_pledge(session, source)
+        invitation = answered_invitation(session, source, investigator_scene(session, source.actor_id).scene_id)
         referenced_npc = (source.structured_action.get("npc_conversation_reference") or {}).get("npc_id")
         for npc in session.scenario.npcs:
             try:
@@ -438,7 +456,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 {show_control}
                 <label>回答类型<select name="kind" aria-label="回答类型">{kinds}</select></label>
                 <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
-                {'' if offer or prior else _promise_selector(snapshot, speakers=eligible_npc_ids)}
+                {'' if offer or prior else _promise_selector(snapshot, speakers=eligible_npc_ids, invitation=invitation)}
                 {stance}
                 <label class="checkbox-row"><input type="checkbox" name="dialogue_confirmed" value="true" required /> 我已核对提问、规则结果与听众；记录原话并结束这条声明，不改变人物动机或公开其他秘密</label>
                 <button class="button-button secondary" type="submit">确认回答并结束提问</button>

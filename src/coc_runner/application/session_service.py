@@ -69,7 +69,7 @@ from coc_runner.domain.npc_schedule import next_schedule_stop, require_due_npc_s
 from coc_runner.domain.npc_agenda import next_priority_stop
 from coc_runner.domain.npc_arrival import arrival_listeners
 from coc_runner.domain.npc_investigation import next_investigation_pause, next_joint_pause, validate_promise_assignment
-from coc_runner.domain.npc_approach import approach_cues
+from coc_runner.domain.npc_approach import approach_cues, next_approach_pause
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.companion_check import (
     CompanionOffer, chosen_companion, companion_result, lock_companion, lock_relief,
@@ -98,7 +98,7 @@ from coc_runner.domain.archived_clue_reference import archived_clue_action_refer
 from coc_runner.domain.document_consultation import consultation_history
 from coc_runner.domain.document_pairing import pairing_allowed
 from coc_runner.domain.observation_citation import can_cite
-from coc_runner.domain.npc_pledge import decide_pledge
+from coc_runner.domain.npc_pledge import answered_invitation, decide_pledge
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
@@ -20620,6 +20620,8 @@ class SessionService:
         )
         if stop := next_schedule_stop(clock, session.npc_schedule):
             elapsed = min(elapsed, stop.minutes)
+        if wait := next_approach_pause(approach_cues(session)):
+            elapsed = min(elapsed, wait)
         return min(elapsed, pause) if pause is not None else elapsed
 
     def _checked_world_time_advance(
@@ -28323,16 +28325,20 @@ class SessionService:
         runtime = session.canonical_state.npc_runtime.get(npc_id)
         if runtime is None:
             raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
+        scene_id = session.current_scene.scene_id
         if request.approach_plan_id:
             self._require_no_active_development_phase(session, language)
-            if (request.investigation_plan_id or request.kind != NpcConversationKind.STATEMENT
-                    or not any(cue.ready and cue.plan.npc_id == npc_id
-                               and cue.plan.plan_id == request.approach_plan_id
-                               and cue.listener_id == request.private_listener_id for cue in approach_cues(session))):
-                raise ValueError("不能按这条提示主动搭话，请重新核对人物、听众、材料、个人态度与游戏时间。")
+            ready = next((cue for cue in approach_cues(session) if cue.ready and cue.plan.npc_id == npc_id
+                          and cue.plan.plan_id == request.approach_plan_id
+                          and cue.listener_id == request.private_listener_id), None)
+            if request.investigation_plan_id or request.kind != NpcConversationKind.STATEMENT or not ready:
+                raise ValueError("不能按这条提示主动搭话，请重新核对人物、听众、守约、材料、个人态度与游戏时间。")
+            scene_id = ready.plan.scene_id
         heard_by = []
         if request.private_listener_id:
-            if request.publish_to_witnesses or request.private_listener_id not in private_listeners(session, npc_id):
+            if request.publish_to_witnesses or request.private_listener_id not in private_listeners(
+                session, npc_id, scene_id=scene_id,
+            ):
                 raise ValueError("单独交谈只能选一名在场且认识此人的调查员，不能同时发送给其他听众。")
             heard_by = [request.private_listener_id]
         elif request.publish_to_witnesses:
@@ -28345,7 +28351,7 @@ class SessionService:
                                         kind=request.kind, witnesses=heard_by)
         event, record = self._prepare_npc_conversation(
             session, request, npc_id=npc_id, npc_name=npc.name, heard_by=heard_by,
-            scene_id=session.current_scene.scene_id, language=language, current_time=datetime.now(timezone.utc),
+            scene_id=scene_id, language=language, current_time=datetime.now(timezone.utc),
         )
         session.npc_conversations.append(record)
         self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
@@ -28413,9 +28419,13 @@ class SessionService:
         briefing: dict[str, Any] = {"briefed_clue_id": briefed[0]} if briefed else {}
         if len(briefed) > 1:
             briefing["additional_briefed_clue_ids"] = list(briefed[1:])
+        scene_id = investigator_scene(session, source.actor_id).scene_id
         if request.investigation_plan_id:
+            if briefed and source.structured_action.get("npc_conversation_reference"):
+                raise ValueError("请分开确认出示材料与引用旧话的查访约定。")
             validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
-                                        kind=request.kind, witnesses=heard_by)
+                                        kind=request.kind, witnesses=heard_by,
+                                        invitation=answered_invitation(session, source, scene_id))
         if len(session.npc_conversations) >= 512:
             raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
@@ -28450,11 +28460,11 @@ class SessionService:
         # Recording speech closes only this declaration; it cannot trigger scene/clue effects.
         event = self._append_authoritative_fact(session=session, authoritative_action=action,
                                                 event_type=EventType.MANUAL_ACTION, current_time=now)
-        if briefed:
+        if briefed or request.pledge_decision == "fulfilled":
             event.recorded_world_time = dialogue_time(session)
         session.npc_conversations.append(NpcConversationRecord(
             record_id=record_id, npc_id=npc_id, npc_name=npc.name, kind=request.kind, text=request.text,
-            source_session_id=session_id, source_scene_id=investigator_scene(session, source.actor_id).scene_id,
+            source_session_id=session_id, source_scene_id=scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
             reply_to_record_id=reply_to_record_id,
             **pledge,

@@ -19,6 +19,18 @@
     {"key": 1, "name": "秦阿姨", "role": "守窗的母亲", "initial_scene": 1, "motive": "想在女儿下班前把饭热好，十七年来每晚替她签退。", "boundary": "不许烧簿子。听见女儿亲手敲窗，会舍得把笔放下。"},
     {"key": 2, "name": "裴冬生", "role": "退休司磅员", "initial_scene": 3, "motive": "一直想纠正当年催人回去加班的那两声铃。", "boundary": "愿意教人试铃，不肯替任何人选下班的时刻。"}
   ],
+  "npc_investigation_plans": [
+    {
+      "key": 1, "npc": 1, "scene": 1, "clue": 1, "title": "窗灯下核笔迹",
+      "assignment": "她想认出女儿自己写的字。只在收发室借窗灯比对领料条和复写联，不拆簿、不代签。回报前先问她愿意让谁听。即使她拒绝，仍可去更衣间找领料条。",
+      "skill": "侦查", "skill_value": 55, "duration_minutes": 10, "requires_witnessed_promise": true,
+      "midway_message": "帮我把灯移开一点。玻璃上全是我的影子……我想看看她写的那个「满」字。",
+      "approach": {
+        "requires_kept_pledge": true, "wait_minutes": 5,
+        "line": "你倒真记得答应我的事。小满小时候写字，总把纸抵在窗玻璃上。要不，我也照她的法子，替你对一对这两张纸？"
+      }
+    }
+  ],
   "keeper_outcomes": [
     {"key": 1, "scene": 2, "title": "东门拉下红绳", "requires_scene_player_declarations": true, "keeper_note": "核对东门每人的声明。试铃不算，问清是否等西门。"},
     {"key": 2, "scene": 3, "title": "西门拉下蓝绳", "requires_scene_player_declarations": true, "keeper_note": "核对西门每人的声明。问清拉绳时机，不替另一组回答。"},

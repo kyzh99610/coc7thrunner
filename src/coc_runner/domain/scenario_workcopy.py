@@ -43,7 +43,7 @@ ROW_FIELDS = {
     "search": ("title", "npc", "scene", "clue", "assignment", "skill", "skill_value", "difficulty", "dice_modifier",
                "duration_minutes", "requires_witnessed_promise", "briefing_clue", "briefing_routes",
                "guarded_reply", "ready_reply", "midway_message", "approach_line", "approach_wait_minutes",
-               "approach_personal_stance", "previous_search", "after_result",
+               "approach_personal_stance", "approach_requires_kept_pledge", "previous_search", "after_result",
                "earliest_day", "earliest_time", "latest_day", "latest_time", "reply_delay_minutes"),
     "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
@@ -93,6 +93,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "briefing_routes": MAX_SCENE_CLUE_ROUTES_TEXT, "guarded_reply": 600, "ready_reply": 600,
                     "midway_message": 400,
                     "approach_line": 600, "approach_wait_minutes": 5, "approach_personal_stance": 120,
+                    "approach_requires_kept_pledge": 5,
                     "previous_search": len(str(ROW_LIMITS["search"])), "after_result": 6,
                     "earliest_day": 4, "earliest_time": 5, "latest_day": 4, "latest_time": 5, "reply_delay_minutes": 5}
     field_limits.update(NPC_COMBAT_LIMITS)

@@ -91,6 +91,7 @@ class NpcApproach(BaseModel):
     line: str = Field(min_length=1, max_length=600)
     wait_minutes: int = Field(ge=0, le=MAX_REPLY_DELAY, strict=True)
     personal_stance: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
+    requires_kept_pledge: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
 
 
 class NpcInvestigationPlan(NpcInvestigationSpec):
@@ -119,11 +120,15 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
         common = [self.required_briefing_clue_id] if self.required_briefing_clue_id else []
         return complete_clue_routes(common, self.briefing_routes)
 
+    @property
+    def personal_invitation(self) -> bool:
+        return bool(self.approach and self.approach.requires_kept_pledge)
+
     @model_validator(mode="after")
     def paired_condition(self) -> Self:
         paths = self.briefing_paths
-        if self.approach and (not paths or not self.requires_witnessed_promise):
-            raise ValueError("主动搭话须指定出示材料并勾选须当面约定，搭话本身不算答应。")
+        if self.approach and (not (paths or self.personal_invitation) or not self.requires_witnessed_promise):
+            raise ValueError("主动搭话须指定出示材料或要求本人守约，并勾选须当面约定。搭话本身不算答应。")
         if len(paths) == 1 and len(set(paths[0])) != len(paths[0]):
             raise ValueError("同组出示材料不能重复。")
         if len(paths) > 1 and not distinct_clue_routes([], paths):
@@ -151,12 +156,17 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
 
 def validate_promise_assignment(
     session: SessionState, plan_id: str, *, npc_id: str, kind: NpcConversationKind, witnesses: list[str],
+    invitation: NpcConversationRecord | None = None,
 ) -> None:
     plan = next((plan for plan in session.scenario.npc_investigation_plans if plan.plan_id == plan_id), None)
     if not plan or not plan.requires_witnessed_promise or plan.npc_id != npc_id:
         raise ValueError("请选择这位 NPC 在本场需要当面约定的查访方案。")
     if kind != NpcConversationKind.PROMISE or not witnesses:
         raise ValueError("请将本人答复记为约定，并确认有调查员在场听到；证言或私档不能授权查访。")
+    if plan.personal_invitation and (
+        not invitation or invitation.approach_plan_id != plan_id or invitation.heard_by_actor_ids != witnesses
+    ):
+        raise ValueError("请先由守约者本人在原地私下引用这次邀约，再确认人物是否答应查访。")
     if any(record.investigation_plan_id == plan_id for record in session.npc_conversations):
         raise ValueError("本次查访已有约定，请在原记录下跟进，不要重复登记。")
 
@@ -522,15 +532,19 @@ def _validate_report_statements(session: SessionState, origins: set[str]) -> Non
 
 def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigationPlan]) -> None:
     """Later conversations cannot retroactively satisfy an earlier departure."""
-    required = {p.plan_id for p in plans.values() if p.briefing_paths}
+    required = {p.plan_id for p in plans.values() if p.briefing_paths or p.personal_invitation}
     if not required:
         return
     departures = {task.task_id: task for task in session.npc_investigations if task.source_plan_id in required}
     if not departures:
         return
     by_event = {r.source_event_id: r for r in session.npc_conversations if r.briefed_clue_id}
+    promises = {r.source_event_id: r.investigation_plan_id for r in session.npc_conversations if r.investigation_plan_id}
+    agreed: set[str] = set()
     heard: list[NpcConversationRecord] = []
     for event in session.timeline:
+        if key := promises.get(event.event_id):
+            agreed.add(key)
         if event.event_id in by_event:
             heard.append(by_event[event.event_id])
         payload = event.structured_payload
@@ -540,6 +554,8 @@ def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigatio
         if task is None:
             continue
         plan = plans[task.source_plan_id]
+        if plan.personal_invitation and plan.plan_id not in agreed:
+            raise ValueError("查访出发前缺少守约者回应后的人物约定。")
         proof = investigation_briefing(plan, heard)
         receipt = {key: payload[key] for key in ("briefing_record_id", "briefing_record_ids") if key in payload}
         if (proof.missing or receipt != proof.receipt
@@ -548,6 +564,8 @@ def _validate_departures(session: SessionState, plans: dict[str, NpcInvestigatio
                 or event.visibility_scope.value != "kp_only" or payload.get("source_plan_id") != plan.plan_id):
             raise ValueError("查访出发前缺少该人物对应的当面出示记录。")
     if departures:
+        if any(plans[task.source_plan_id].personal_invitation for task in departures.values()):
+            raise ValueError("守约邀约的查访缺少出发记录。")
         raise ValueError("需要当面出示的查访缺少出发记录。")
 
 
