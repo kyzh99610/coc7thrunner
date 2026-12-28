@@ -25,8 +25,10 @@ from tests.test_authored_npc_schedule import clock
 from tests.test_authored_timed_plot_ending import conclude
 from tests.test_document_consultation import A, B, C, D, root, seat, state
 from tests.test_investigator_navigation_and_recap import _join
+from tests.test_keeper_npc_schedule import _advance
 from tests.test_keeper_timed_plot import event_path, move, request_data
 from tests.test_long_scenario_authoring import EditorForm
+from tests.test_original_scenario_follow_up import _create_follow_up
 from tests.test_simultaneous_endings import gates
 
 
@@ -40,6 +42,27 @@ def open_desk(client: TestClient, count: int) -> SessionState:
     sid = gates(client, count)
     assert clock(client, sid, 1).status_code == 201
     return state(client, sid)
+
+
+def test_decisions_follow_the_case_opening_day_across_midnight_and_follow_up(client: TestClient) -> None:
+    sid = gates(client, 2)
+    assert clock(client, sid, 5).status_code == 201
+    assert state(client, sid).timed_plot[0].game_day == 5
+    _advance(client, sid, minutes=60)
+    today = state(client, sid)
+    assert today.canonical_state.world_time_state.game_day == 6
+    assert today.timed_plot[0].game_day == 5
+    tampered = today.model_dump(mode="json")
+    tampered["timed_plot"][0]["game_day"] = 6
+    with pytest.raises(ValidationError, match="个人抉择"):
+        SessionState.model_validate(tampered)
+    assert conclude(client, today, 2).status_code == 201
+    fields = draft_form_values(read_last_goodnight()) | {
+        "authoring_confirmed": "true", "carryover_confirmed": "true",
+        "expected_state_version": str(state(client, sid).state_version),
+    }
+    child = state(client, _create_follow_up(client, sid, fields))
+    assert child.timed_plot[0].game_day == 6
 
 
 def ask(client: TestClient, current: SessionState, actor: str, question: str) -> SessionState:

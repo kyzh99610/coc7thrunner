@@ -110,8 +110,11 @@ def validate_decision_groups(
             raise ValueError("个人抉择须安排在关联分支的截止时间之前。")
 
 
-def decision_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[str, str | None, int, int]]:
-    return {p.plan_id: (p.decision_group, p.scene_id, p.game_day, p.minute_of_day) for p in plans if p.decision_group}
+def decision_scopes(
+    plans: Sequence[TimedPlotPlan], *, opening_day: int = 1,
+) -> dict[str, tuple[str, str | None, int, int]]:
+    return {p.plan_id: (p.decision_group, p.scene_id, opening_day + p.game_day - 1, p.minute_of_day)
+            for p in plans if p.decision_group}
 
 
 def branch_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[TimedTrackBranch | None, TimedSharedBranch | None, bool, str | None]]:

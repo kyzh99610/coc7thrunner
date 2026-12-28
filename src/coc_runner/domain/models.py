@@ -4692,7 +4692,21 @@ class SessionState(BaseModel):
         from coc_runner.domain.personal_decision import validate_personal_answers
 
         if self.timed_plot:
-            if decision_scopes(self.scenario.timed_plot) != decision_scopes(self.timed_plot):
+            # Authored days are relative to this case, not the campaign's first day or today's date.
+            opening_day = 1
+            if any(p.decision_group for p in self.scenario.timed_plot):
+                if self.campaign_world_memory_history:
+                    opening_day = self.campaign_world_memory_history[-1].final_world_day
+                for event in self.timeline:
+                    if (event.is_authoritative and event.actor_type == ActorType.KEEPER
+                            and event.structured_payload.get("control_type") in {
+                                "keeper_world_time_initialized", "keeper_campaign_world_time_adopted",
+                            }):
+                        opening_day = event.structured_payload.get("game_day")
+                        break
+                if type(opening_day) is not int or opening_day < 1:
+                    raise ValueError("个人抉择缺少本案开场日期。")
+            if decision_scopes(self.scenario.timed_plot, opening_day=opening_day) != decision_scopes(self.timed_plot):
                 raise ValueError("本案个人抉择与固定事件的绑定不符。")
             if branch_scopes(self.scenario.timed_plot) != branch_scopes(self.timed_plot):
                 raise ValueError("计量分支或接收范围与本案固定事件不一致。")
