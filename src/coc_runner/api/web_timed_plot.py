@@ -78,9 +78,13 @@ def render_timed_plot_fields(
     checked = " checked" if values.get(prefix + "clock_checkpoint") == "true" else ""
     individual = " checked" if values.get(prefix + "individual_narration") == "true" else ""
     decision = escape(values.get(prefix + "decision_group", ""), quote=True)
-    decision_field = '<p class="helper">如需本人抉择，勾选逐人私下发布，保存草稿或更新预览后可关联个人结局组。</p>'
-    if individual or decision:
+    question = escape(values.get(prefix + "memory_question", ""))
+    decision_field = '<p class="helper">勾选逐人私下发布，保存草稿或更新预览后可预埋私人伏笔、关联个人结局组。</p>'
+    if individual or decision or question:
         decision_field = (
+            f'<label>私人伏笔 · 开场时问角色的一件小事（可选）<textarea name="{prefix}memory_question" '
+            f'maxlength="240" rows="2" placeholder="不写这场戏的时间、地点或谜底。">{question}</textarea></label>'
+            '<p class="helper">每案只选一幕。守秘人逐人改写并确认提问，玩家可以不答。到这一幕时，再决定是否私下唤起。</p>'
             f'<label>请本人抉择 · 对应个人结局组（可选）<input name="{prefix}decision_group" '
             f'maxlength="{MAX_PERSONAL_ENDING_GROUP}" value="{decision}" /></label>'
             '<p class="helper">填入同一地点的个人结局组名，并勾选逐人私下发布。收到叙事的人可私下自由回应。'
@@ -128,6 +132,8 @@ def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
         location = scenes.get(plan.scene_id, "指定场景") if plan.scene_id else "不限地点"
         prompt = (f"。个人抉择「{plan.decision_group}」：写给本人一个问题，不代替玩家作答。"
                   "收到私下回应后，在正式叙事中单独确认。" if plan.decision_group else "")
+        if plan.memory_question:
+            prompt += f" · 私人伏笔 · 开场建议问：{plan.memory_question}"
         return f"{location} · 逐人私下发布，每名真人只收一次{prompt}"
     return f'{scenes.get(plan.scene_id, "指定场景")} · 仅确认时在场的调查员' if plan.scene_id else "全桌消息（不限地点）"
 
@@ -370,11 +376,17 @@ def _individual_forms(
             note = f'<p>仅 Keeper：{escape(branch.note_for(value))}</p>'
             track_field = f'<input type="hidden" name="expected_track_value" value="{value}" />'
         memory = session.personal_memories.get(actor)
-        if memory and memory.status == "offered":
+        if memory and memory.can_recall_at(entry.plan_id):
             note += (f'<p><a href="/app/sessions/{quote(session.session_id, safe="")}/keeper/memories">'
                      f'先核对{name}的私人伏笔</a>。正文只写此刻的情景。</p>')
             recall_field = (f'<label class="checkbox-row"><input type="checkbox" name="recall_revision" '
                             f'value="{memory.revision}">一并唤起回忆（仅一次）</label>')
+            if memory.recall_plan_id:
+                recall_field += '<p class="helper">不勾选就只发叙事，之后不能再用这段回忆。</p>'
+        elif entry.memory_question:
+            status = ("还没问过" if not memory else
+                      {"asked": "尚未答复", "declined": "本人不提供", "recalled": "已经用过"}.get(memory.status, "本幕不使用"))
+            note += f'<p class="helper">私人伏笔：{status}。可以只发现场叙事。</p>'
         confirm = "已核对分支和接收人，只发给" if branch else "确认只发给"
         parts.append(f"""
           <article class="list-card">
@@ -436,9 +448,12 @@ def render_keeper_timed_plot(
                          '跳过不会满足这些结局的条件。</p>' if endings else '')
         witnesses: list[str] | None = None
         if entry.individual_narration:
+            if entry.memory_question and entry.status == "pending" and snapshot.get("memory_link"):
+                audience_html += (f'<p><a href="/app/sessions/{quote(session_id, safe="")}/keeper/memories">'
+                                  '逐人核对私人伏笔</a> · 只用本人愿意提供的细节。跳过即结束余下邀请。</p>')
             if entry.personal_receipts:
                 sent = "、".join(names.get(actor, actor) for actor in entry.personal_receipts)
-                audience_html = f'<p>已私下发布给：{escape(sent)}。</p>'
+                audience_html += f'<p>已私下发布给：{escape(sent)}。</p>'
                 if entry.track_branch:
                     for actor, value in entry.track_at_delivery.items():
                         note = entry.track_branch.note_for(value)
@@ -477,10 +492,10 @@ def render_keeper_timed_plot(
                     continue
                 fields = hidden + shared_field if decision == "narrate" else hidden
                 has_memory = entry.individual_narration and session and any(
-                    actor in (witnesses or ()) and memory.status == "offered"
+                    actor in (witnesses or ()) and memory.can_recall_at(entry.plan_id)
                     for actor, memory in session.personal_memories.items()
                 )
-                if decision == "narrate" and (entry.track_branch or has_memory):
+                if decision == "narrate" and (entry.track_branch or entry.memory_question or has_memory):
                     if session is not None:
                         forms.append(_individual_forms(session, entry, witnesses or [], names, action, fields,
                                                        values if current else {}))

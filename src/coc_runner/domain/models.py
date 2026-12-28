@@ -135,7 +135,7 @@ from coc_runner.domain.npc_schedule import (
 )
 from coc_runner.domain.timed_plot import (
     MAX_TIMED_PLOT_ENTRIES, TIMED_PLOT_PRIVATE_NARRATION, RecipientId, TimedPlotEntry, TimedPlotPlan,
-    branch_scopes, decision_scopes, validate_decision_groups, validate_timed_plot_plans,
+    branch_scopes, private_plot_scopes, validate_decision_groups, validate_timed_plot_plans,
 )
 from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.npc_investigation import (
@@ -3651,6 +3651,10 @@ class ScenarioScaffold(BaseModel):
             (o.personal_ending_group, o.scene_id, o.deadline_timed_plot_id)
             for beat in self.beats if (o := beat.keeper_outcome)
         ))
+        if self.authoring_source:
+            authored = [p.compile(self.scenario_id) for p in self.authoring_source.timed_plot if p.memory_question]
+            if authored != [p for p in self.timed_plot if p.memory_question]:
+                raise ValueError("私人伏笔的回收事件与剧本原稿不符。")
         for npc in self.npcs:
             if npc.initial_scene_id is not None and npc.initial_scene_id not in scene_id_set:
                 raise ValueError(f"scenario NPC {npc.npc_id} initial scene was not found: {npc.initial_scene_id}")
@@ -4699,7 +4703,7 @@ class SessionState(BaseModel):
         if self.timed_plot:
             # Authored days are relative to this case, not the campaign's first day or today's date.
             opening_day = 1
-            if any(p.decision_group for p in self.scenario.timed_plot):
+            if any(p.decision_group or p.memory_question for p in self.scenario.timed_plot):
                 if self.campaign_world_memory_history:
                     opening_day = self.campaign_world_memory_history[-1].final_world_day
                 for event in self.timeline:
@@ -4711,8 +4715,8 @@ class SessionState(BaseModel):
                         break
                 if type(opening_day) is not int or opening_day < 1:
                     raise ValueError("个人抉择缺少本案开场日期。")
-            if decision_scopes(self.scenario.timed_plot, opening_day=opening_day) != decision_scopes(self.timed_plot):
-                raise ValueError("本案个人抉择与固定事件的绑定不符。")
+            if private_plot_scopes(self.scenario.timed_plot, opening_day=opening_day) != private_plot_scopes(self.timed_plot):
+                raise ValueError("本案个人抉择或私人伏笔与固定事件的绑定不符。")
             if branch_scopes(self.scenario.timed_plot) != branch_scopes(self.timed_plot):
                 raise ValueError("计量分支或接收范围与本案固定事件不一致。")
             source = self.scenario.authoring_source

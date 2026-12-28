@@ -79,6 +79,7 @@ class TimedPlotPlan(BaseModel):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
+    memory_question: str = Field(default="", strict=True, max_length=240, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -86,6 +87,8 @@ class TimedPlotPlan(BaseModel):
     def private_branch(self) -> Self:
         if self.decision_group and (not self.individual_narration or not self.scene_id):
             raise ValueError("个人抉择须选定地点并勾选逐人私下发布。")
+        if self.memory_question and not self.individual_narration:
+            raise ValueError("私人伏笔只能用于逐人私下发布的事件。")
         if self.track_branch and not self.individual_narration:
             raise ValueError("按个人计量分支的固定事件必须勾选逐人私下发布。")
         return self
@@ -110,11 +113,16 @@ def validate_decision_groups(
             raise ValueError("个人抉择须安排在关联分支的截止时间之前。")
 
 
-def decision_scopes(
+def private_plot_scopes(
     plans: Sequence[TimedPlotPlan], *, opening_day: int = 1,
-) -> dict[str, tuple[str, str | None, int, int]]:
-    return {p.plan_id: (p.decision_group, p.scene_id, opening_day + p.game_day - 1, p.minute_of_day)
-            for p in plans if p.decision_group}
+) -> dict[str, tuple[str, str, str | None, int, int]]:
+    return {p.plan_id: (p.decision_group, p.memory_question, p.scene_id, opening_day + p.game_day - 1, p.minute_of_day)
+            for p in plans if p.decision_group or p.memory_question}
+
+
+def validate_memory_prompt(plans: Sequence[TimedPlotPlan]) -> None:
+    if sum(bool(p.memory_question) for p in plans) > 1:
+        raise ValueError("每人每案只问一件小事，私人伏笔只能关联一次。")
 
 
 def branch_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[TimedTrackBranch | None, TimedSharedBranch | None, bool, str | None]]:
@@ -130,6 +138,7 @@ def validate_timed_plot_plans(
 ) -> None:
     if len({plan.plan_id for plan in plans}) != len(plans):
         raise ValueError("固定事件编号不能重复。")
+    validate_memory_prompt(plans)
     if any(plan.scene_id is not None and plan.scene_id not in scene_ids for plan in plans):
         raise ValueError("固定事件引用了未填写的场景。")
     for plan in plans:

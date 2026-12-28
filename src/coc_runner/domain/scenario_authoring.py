@@ -26,7 +26,9 @@ from coc_runner.domain.npc_investigation import (
     MAX_REPLY_DELAY, InvestigationBranch, InvestigationStart, NpcApproach, NpcInvestigationPlan,
     validate_npc_investigation_plans,
 )
-from coc_runner.domain.timed_plot import TimedPlotPlan, TimedSharedBranch, TimedTrackBranch, validate_decision_groups
+from coc_runner.domain.timed_plot import (
+    TimedPlotPlan, TimedSharedBranch, TimedTrackBranch, validate_decision_groups, validate_memory_prompt,
+)
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
 
 if TYPE_CHECKING:
@@ -365,15 +367,21 @@ class AuthoredTimedPlot(AuthoringFields):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
+    memory_question: str = Field(default="", strict=True, max_length=240, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("memory_question", mode="before")
+    @classmethod
+    def normalize_question(cls, value: object) -> object:
+        return normalize_clue_handout(value) if isinstance(value, str) else value
 
     def compile(self, prefix: str) -> TimedPlotPlan:
         return TimedPlotPlan(
             plan_id=f"{prefix}.timed.{self.key}", scene_id=f"{prefix}.scene.{self.scene}" if self.scene is not None else None,
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
             clock_checkpoint=self.clock_checkpoint, individual_narration=self.individual_narration,
-            decision_group=self.decision_group,
+            decision_group=self.decision_group, memory_question=self.memory_question,
             track_branch=self.track_branch, shared_branch=self.shared_branch,
         )
 
@@ -498,9 +506,11 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 plan.track_branch.track(self.investigator_tracks)
             if plan.shared_branch:
                 plan.shared_branch.track(self.shared_tracks)
-        if any(p.decision_group for p in self.timed_plot):
+        if any(p.decision_group or p.memory_question for p in self.timed_plot):
+            plans = [p.compile("authoring") for p in self.timed_plot]
+            validate_memory_prompt(plans)
             validate_decision_groups(
-                [p.compile("authoring") for p in self.timed_plot],
+                plans,
                 ((o.personal_ending_group, f"authoring.scene.{o.scene}",
                   f"authoring.timed.{o.deadline_timed_event}" if o.deadline_timed_event else None)
                  for o in self.keeper_outcomes),

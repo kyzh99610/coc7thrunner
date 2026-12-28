@@ -25,6 +25,9 @@ class PersonalMemory(BaseModel):
     subject: str = Field(default="", max_length=60)
     detail: str = Field(default="", max_length=240)
     event_id: str | None = Field(default=None, pattern=r"^event-[a-f0-9]{32}$")
+    # Omit unbound invitations so their existing signed-off wording still verifies on load.
+    recall_plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$",
+                                       exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -36,18 +39,24 @@ class PersonalMemory(BaseModel):
         return self
 
     @classmethod
-    def ask(cls, question: str) -> Self:
+    def ask(cls, question: str, *, recall_plan_id: str | None = None) -> Self:
         identity = f"memory-{uuid4().hex}"
-        return cls(invitation=identity, revision=identity, question=question, status="asked")
+        return cls(invitation=identity, revision=identity, question=question, status="asked",
+                   recall_plan_id=recall_plan_id)
 
     def original(self) -> Self:
-        return type(self)(invitation=self.invitation, revision=self.invitation, question=self.question, status="asked")
+        return type(self)(invitation=self.invitation, revision=self.invitation, question=self.question,
+                          status="asked", recall_plan_id=self.recall_plan_id)
 
     def respond(self, *, decline: bool, subject: str = "", detail: str = "") -> Self:
         if self.status == "recalled" or (decline and self.status == "declined"):
             raise ValueError("这段回忆已经处理，请刷新核对。")
         return type(self)(invitation=self.invitation, revision=f"memory-{uuid4().hex}", question=self.question,
+                          recall_plan_id=self.recall_plan_id,
                           status="declined" if decline else "offered", subject=subject, detail=detail)
+
+    def can_recall_at(self, plan_id: str | None) -> bool:
+        return self.status == "offered" and (self.recall_plan_id is None or self.recall_plan_id == plan_id)
 
     def recall(self, event_id: str) -> Self:
         if self.status != "offered":
@@ -58,6 +67,16 @@ class PersonalMemory(BaseModel):
         # Bind the exact wording to this revision without duplicating it in audit summaries.
         return {"status": self.status, "revision": self.revision,
                 "digest": sha256(self.model_dump_json().encode()).hexdigest()}
+
+
+def memory_window_open(session: SessionState, actor: str, plan_id: str) -> bool:
+    """The invitation may precede clock setup, but not this seat's delivery or a skip."""
+    if not any(p.plan_id == plan_id and p.memory_question for p in session.scenario.timed_plot):
+        return False
+    return not session.timed_plot or any(
+        p.plan_id == plan_id and p.status == "pending" and actor not in p.personal_receipts
+        for p in session.timed_plot
+    )
 
 
 def reset_stale_offers(current: SessionState, restored: SessionState) -> None:
@@ -79,6 +98,10 @@ def validate_personal_memories(session: SessionState) -> None:
         raise ValueError("私人回忆与本场接收人不符。")
     events = {e.event_id: e for e in session.timeline}
     for actor, memory in records.items():
+        if memory.recall_plan_id and not any(
+            p.plan_id == memory.recall_plan_id and p.memory_question for p in session.scenario.timed_plot
+        ):
+            raise ValueError("私人回忆找不到指定的回收事件。")
         receipts = [a for a in session.audit_log if a.action == AuditActionType.PERSONAL_MEMORY and a.subject_id == actor]
         evidence = memory.evidence()
         receipt = next((a for a in reversed(receipts) if a.details == evidence), None)
@@ -101,7 +124,9 @@ def validate_personal_memories(session: SessionState) -> None:
             raise ValueError("回忆必须只交付给原调查员。")
         kind = event.structured_payload.get("type")
         if kind == TIMED_PLOT_PRIVATE_NARRATION:
-            if not any(p.personal_receipts.get(actor) == memory.event_id for p in session.timed_plot):
+            if not any(p.personal_receipts.get(actor) == memory.event_id
+                       and (memory.recall_plan_id is None or p.plan_id == memory.recall_plan_id)
+                       for p in session.timed_plot):
                 raise ValueError("私人回忆缺少对应的个人事件。")
-        elif kind != MEMORY_RECALL:
+        elif kind != MEMORY_RECALL or memory.recall_plan_id:
             raise ValueError("回忆对应的事件不正确。")

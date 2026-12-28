@@ -144,7 +144,7 @@ def resolve_timed_plot(
     if request.recall_revision:
         if not personal or not recipient:
             raise ValueError("私人回忆只能随逐人发布的事件送达本人。")
-        link_recall(service, session, recipient, request.recall_revision, event)
+        link_recall(service, session, recipient, request.recall_revision, event, plan_id=entry.plan_id)
     session.timeline.append(event)
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
