@@ -83,7 +83,7 @@ def companion_candidates(session: SessionState, source: AuthoritativeAction) -> 
     scene_id = session.current_scene.scene_id
     if source.actor_id not in present_investigators_at_scene(session, scene_id):
         return {}
-    busy = {task.npc_id for task in session.npc_investigations if task.status == "pending"}
+    busy = session.active_npc_searches
     candidates: dict[str, str] = {}
     for npc in session.scenario.npcs:
         if npc.npc_id in busy:

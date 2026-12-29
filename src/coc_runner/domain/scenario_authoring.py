@@ -389,6 +389,7 @@ class AuthoredTimedPlot(AuthoringFields):
 class AuthoredNpcInvestigation(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["search"], strict=True)
     npc: int = Field(ge=1, le=ROW_LIMITS["npc"], strict=True)
+    partner: int | None = Field(default=None, ge=1, le=ROW_LIMITS["npc"], strict=True, exclude_if=lambda v: v is None)
     scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
     clue: int | None = Field(default=None, ge=1, le=ROW_LIMITS["clue"], strict=True)
     title: str = Field(min_length=1, max_length=120)
@@ -417,6 +418,7 @@ class AuthoredNpcInvestigation(AuthoringFields):
     def compile(self, prefix: str) -> NpcInvestigationPlan:
         return NpcInvestigationPlan(
             plan_id=f"{prefix}.search.{self.key}", npc_id=f"{prefix}.npc.{self.npc}", scene_id=f"{prefix}.scene.{self.scene}",
+            partner_id=f"{prefix}.npc.{self.partner}" if self.partner else None,
             clue_id=f"{prefix}.clue.{self.clue}" if self.clue is not None else None,
             title=self.title, assignment=self.assignment, skill=self.skill, skill_value=self.skill_value,
             difficulty=self.difficulty, dice_modifier=self.dice_modifier, duration_minutes=self.duration_minutes,

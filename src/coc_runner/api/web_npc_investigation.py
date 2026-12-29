@@ -33,8 +33,8 @@ def departure_warnings(session: SessionState) -> dict[str, str]:
     if not clock or not clock.clock_configured:
         return {}
     return {
-        task.npc_id: f"离开会暂停查访，还需 {format_elapsed_minutes(task.due_elapsed - clock.elapsed_minutes_total)}，回到原地后可续办。"
-        for task in session.npc_investigations if task.status == "pending" and not npc_investigation_is_due(clock, task)
+        npc: f"离开会暂停查访，还需 {format_elapsed_minutes(task.due_elapsed - clock.elapsed_minutes_total)}，回到原地后可续办。"
+        for npc, task in session.active_npc_searches.items() if not npc_investigation_is_due(clock, task)
     }
 
 
@@ -156,10 +156,14 @@ def briefing_options(paths: tuple[tuple[str, ...], ...], titles: Mapping[str, st
 
 
 def render_npc_investigation_plan(
-    plan: NpcInvestigationPlan, *, npc: str, place: str, clue: str | None, titles: Mapping[str, str],
+    plan: NpcInvestigationPlan, *, npcs: Mapping[str, str], place: str, clue: str | None, titles: Mapping[str, str],
     clue_titles: Mapping[str, str], clock: WorldTimeState | None = None,
 ) -> str:
+    npc = npcs[plan.npc_id]
     condition = '<p>须当面约定：本人须在本场向调查员明确答应此事。好感与社交检定不能代替约定。</p>' if plan.requires_witnessed_promise else ""
+    if plan.partner_id:
+        condition += (f'<p><strong>双人查访 · {escape(npcs[plan.partner_id])}协作</strong>。两人都要在场，'
+                      f'任一人提前离开就暂停。只由{escape(npc)}检定和回报。</p>')
     if plan.briefing_paths:
         condition += f'<p>出发前须向{escape(npc)}当面出示{briefing_options(plan.briefing_paths, clue_titles)}。</p>'
     if plan.ready_reply:
@@ -217,10 +221,11 @@ def _agenda(
         plan = plans[plan_id]
         name = npcs[plan.npc_id]
         title = plan.title if plan.title.startswith(name) else f"{name} · {plan.title}"
+        pair = f'和{escape(npcs[plan.partner_id])}一起' if plan.partner_id else ''
         status = f'<strong>{escape(row["blocker"])}</strong>' if row["blocker"] else ""
         select = ("" if row["blocker"] else
                   f'<label class="checkbox-line"><input type="checkbox" name="assign__{escape(plan_id)}" value="true" />'
-                  f'让{escape(name)}出发</label>')
+                  f'让{escape(name)}{pair}出发</label>')
         items.append(f'<li><a href="#npc-plan-{escape(plan_id)}">{escape(title)}</a>'
                      f'<div>{escape(scenes[plan.scene_id]["title"])} · {format_elapsed_minutes(plan.duration_minutes)}'
                      f' · {escape(row["reason"])}</div>{status}'
@@ -242,7 +247,7 @@ def _prepared_cards(
     clock: WorldTimeState | None, can_start: bool, placed: dict[str, str], runtime: Mapping[str, Any], npcs: Mapping[str, str],
     scenes: Mapping[str, Any], clues: Mapping[str, Any], values: Mapping[str, str],
     promises: Mapping[str, NpcConversationRecord], notes: Mapping[str, list[str]], recovering: set[str],
-    briefings: list[NpcConversationRecord], agenda: Mapping[str, Any], active: bool,
+    briefings: list[NpcConversationRecord], agenda: Mapping[str, Any], active: bool, partner_blocks: Mapping[str, str],
 ) -> str:
     if not plans:
         return ""
@@ -269,18 +274,23 @@ def _prepared_cards(
             label = "等 NPC 实际到达查访地点"
         elif plan.npc_id not in placed:
             label = "等 NPC 可用并完成手头查访"
+        elif plan.plan_id in partner_blocks:
+            label = partner_blocks[plan.plan_id]
         else:
             label = "可核对后登记"
         allowed = label == "可核对后登记"
         plan_id = quote(plan.plan_id, safe="")
+        confirm = "我已核对人物地点和查访条件，确认按剧本参数登记"
+        if plan.partner_id:
+            confirm = f"我已确认{escape(npcs[plan.npc_id])}和{escape(npcs[plan.partner_id])}都在场，愿意一起查访"
         button = (
             f'<form method="post" action="{prefix}/{plan_id}/prepared" class="form-stack">{hidden}'
-            + _confirm("我已核对人物地点和查访条件，确认按剧本参数登记")
+            + _confirm(confirm)
             + '<button type="submit" class="button-button secondary">按方案登记查访</button></form>'
             if allowed else ""
         )
         detail = render_npc_investigation_plan(
-            plan, npc=npcs.get(plan.npc_id, "NPC"), place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
+            plan, npcs=npcs, place=scenes.get(plan.scene_id, {}).get("title", "指定地点"),
             clue=clues.get(plan.clue_id, {}).get("title") if plan.clue_id else None, titles=titles, clock=clock,
             clue_titles=clue_titles,
         )
@@ -292,6 +302,9 @@ def _prepared_cards(
                        '<a href="#keeper-npc-conversations">回应时确认对方确实看过</a>；只引用材料不算。</p>')
         if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
             detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">核对人物位置与行程</a></p>'
+        if plan.partner_id and plan.plan_id not in used:
+            detail += (f'<p><a href="#keeper-npc-card-{escape(plan.partner_id)}">'
+                       f'核对{escape(npcs[plan.partner_id])}的去向与意愿</a></p>')
         if plan.requires_witnessed_promise:
             stance = runtime.get(plan.npc_id, {}).get("stance")
             if stance and stance != "neutral":
@@ -393,7 +406,7 @@ def _report_form(
     scenes = {s["scene_id"]: s["title"] for s in snapshot["scenario"].get("scenes") or []}
     meetings: dict[str, list[str]] = {}
     npc_scene = runtime.get("active_scene_id") if runtime.get("present_in_scene") else None
-    busy = any(other["npc_id"] == task.npc_id and other["status"] == "pending"
+    busy = any(task.npc_id in (other["npc_id"], other.get("partner_id")) and other["status"] == "pending"
                for other in snapshot.get("npc_investigations") or [])
     labels = []
     if runtime.get("known_to_investigators"):
@@ -476,7 +489,7 @@ def render_keeper_npc_investigations(
                 for row in snapshot.get("npc_conversations") or []
                 if row.get("investigation_plan_id")}
     notes = {row["npc_id"]: row.get("keeper_notes") or [] for row in scenario.get("npcs") or []}
-    pending_npcs = {task.npc_id for task in tasks if task.status == "pending"}
+    pending_npcs = {npc for task in tasks if task.status == "pending" for npc in task.npc_ids}
     care = CompanionCare.model_validate(snapshot["companion_care"]) if snapshot.get("companion_care") else None
     recovering = {key for key, condition in care.conditions.items()
                   if not clock or condition.unavailable(clock.elapsed_minutes_total)} if care else set()
@@ -505,6 +518,9 @@ def render_keeper_npc_investigations(
             label = "伤势暂停 · " + label
         elif blocker:
             label = "约定暂停 · " + label
+        elif task.task_id in snapshot.get("active_partner_blockers", {}):
+            blocker = snapshot["active_partner_blockers"][task.task_id]
+            label = "待核对协作人 · " + label
         current = values if values.get("task_id") == task.task_id else {}
         clue = clues.get(task.clue_id) if task.clue_id else None
         action = f"{prefix}/{task.task_id}"
@@ -523,6 +539,10 @@ def render_keeper_npc_investigations(
         task_info = (f'<p>{escape(place)} · {_check_parameters(task)}</p>'
                      f'<p>仅 Keeper：{escape(task.assignment)}</p>')
         task_info += _break_history(task, clock)
+        if task.partner_id:
+            task_info += (f'<p>执行人：{escape(npcs[task.npc_id])} · '
+                          f'<a href="#keeper-npc-card-{escape(task.partner_id)}">'
+                          f'协作人：{escape(npcs[task.partner_id])}</a></p>')
         if task.reply_delay_minutes and task.status not in {"cancelled", "suspended"}:
             task_info += f'<p>预计回信：{task.reply_label()}。</p>'
             if waiting and clock:
@@ -563,8 +583,9 @@ def render_keeper_npc_investigations(
                 task_info += (f'<p>{escape(reason)} '
                               f'<a href="#keeper-npc-card-{escape(task.npc_id)}">核对同伴去向</a></p>')
             else:
+                who = "两位同伴都" if task.partner_id else "同伴"
                 task_info += (f'<form method="post" action="{action}/resume" class="form-stack" data-resume-search>{hidden}'
-                              + _confirm(f"已核对同伴回到{escape(place)}，愿意接着查。{at}。")
+                              + _confirm(f"已核对{who}回到{escape(place)}，愿意接着查。{at}。")
                               + '<button type="submit" class="button-button secondary">续办查访</button></form>')
             task_info += _close_form(action, hidden, current)
         if active and task.status == "rolled" and not waiting:
@@ -604,7 +625,7 @@ def render_keeper_npc_investigations(
         start = '<p>先确认游戏内时钟，并安排可用 NPC 到调查地点。每位 NPC 同时只登记一项待结算调查。</p>'
     agenda = snapshot.get("npc_search_agenda", {}) if active else {}
     prepared = _prepared_cards(plans_by_id, registered, clock=clock, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
-                               agenda=agenda, active=active,
+                               agenda=agenda, active=active, partner_blocks=snapshot.get("npc_partner_blockers", {}),
                                runtime=runtime, npcs=npcs, scenes=scenes, clues=clues, values=values,
                                promises=promises, notes=notes, recovering=recovering,
                                briefings=[NpcConversationRecord.model_validate(row)

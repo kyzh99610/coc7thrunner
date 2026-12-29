@@ -10,7 +10,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_investigation import (
-    MidwayReply, NpcInvestigation, available_npc_for_investigation, require_investigation_promise,
+    MidwayReply, NpcInvestigation, available_npc_for_investigation, partner_blocker, require_investigation_promise,
 )
 
 
@@ -57,6 +57,8 @@ def midway_text(npc_name: str, message: str) -> str:
 
 def midway_recipients(session: SessionState, task: NpcInvestigation) -> list[str]:
     """Do not introduce an unknown NPC, even via a private message."""
+    if blocker := partner_blocker(session, task):
+        raise ValueError(blocker)
     runtime = available_npc_for_investigation(session, task.npc_id)
     if not runtime.present_in_scene or runtime.active_scene_id != task.scene_id:
         raise ValueError("同伴已经不在查访地点，请先核对去向。")

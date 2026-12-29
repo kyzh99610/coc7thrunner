@@ -95,7 +95,17 @@ class NpcApproach(BaseModel):
     requires_kept_pledge: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
 
 
-class NpcInvestigationPlan(NpcInvestigationSpec):
+class NpcSearchTeam(NpcInvestigationSpec):
+    """A partner contributes time and presence, not another roll or a new audience."""
+
+    partner_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
+
+    @property
+    def npc_ids(self) -> tuple[str, ...]:
+        return (self.npc_id, self.partner_id) if self.partner_id else (self.npc_id,)
+
+
+class NpcInvestigationPlan(NpcSearchTeam):
     """Private module preparation, not a registered or timed task."""
 
     plan_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
@@ -127,6 +137,8 @@ class NpcInvestigationPlan(NpcInvestigationSpec):
 
     @model_validator(mode="after")
     def paired_condition(self) -> Self:
+        if self.partner_id == self.npc_id:
+            raise ValueError("执行人和协作人须是两位不同的 NPC。")
         paths = self.briefing_paths
         if self.approach and (not (paths or self.personal_invitation) or not self.requires_witnessed_promise):
             raise ValueError("主动搭话须指定出示材料或要求本人守约，并勾选须当面约定。搭话本身不算答应。")
@@ -229,10 +241,10 @@ def check_independent_investigation(
 ) -> None:
     """An improvised task must not silently replace a reserved clue search."""
     for plan in plans:
-        if not (plan.briefing_paths or plan.requires_witnessed_promise or plan.previous_plan_id
+        if not (plan.partner_id or plan.briefing_paths or plan.requires_witnessed_promise or plan.previous_plan_id
                 or plan.earliest_start or plan.latest_start or plan.reply_delay_minutes):
             continue
-        if plan.npc_id != spec.npc_id or plan.scene_id != scene_id:
+        if spec.npc_id not in plan.npc_ids or plan.scene_id != scene_id:
             continue
         if ((plan.clue_id is not None and spec.clue_id == plan.clue_id)
                 or "".join(spec.assignment.split()) == "".join(plan.assignment.split())):
@@ -240,6 +252,8 @@ def check_independent_investigation(
                 raise ValueError("这项查访或指定线索已有出发或回信时间约定，请按原方案登记。")
             if plan.previous_plan_id:
                 raise ValueError("这项查访或指定线索有前置查访条件，请按原方案登记。")
+            if plan.partner_id:
+                raise ValueError("这项查访需两人配合，请按原方案核对双方意愿和地点。")
             if plan.briefing_paths:
                 raise ValueError("这项查访或指定线索须核对当面出示记录，请按原方案登记。")
             raise ValueError("该人物在此地的这项查访或指定线索已有当面约定要求，请按原方案登记。")
@@ -253,7 +267,7 @@ def validate_npc_investigation_plans(
     if len(by_id) != len(plans):
         raise ValueError("NPC 查访方案编号不能重复。")
     for plan in plans:
-        if plan.npc_id not in npc_ids or plan.scene_id not in scene_clue_ids:
+        if not npc_ids.issuperset(plan.npc_ids) or plan.scene_id not in scene_clue_ids:
             raise ValueError("NPC 查访方案须引用本剧本已登记的人物和场景。")
         if plan.clue_id is not None and plan.clue_id not in scene_clue_ids[plan.scene_id]:
             raise ValueError("NPC 查访方案关联的线索须在该场景已有查访路径。")
@@ -334,7 +348,7 @@ class InvestigationBreak(BaseModel):
         return self
 
 
-class NpcInvestigation(NpcInvestigationSpec):
+class NpcInvestigation(NpcSearchTeam):
     investigation_rule: InvestigationRule = Field(
         default=InvestigationRule.STANDARD, exclude_if=lambda value: value == InvestigationRule.STANDARD,
     )
@@ -355,6 +369,8 @@ class NpcInvestigation(NpcInvestigationSpec):
 
     @model_validator(mode="after")
     def consistent_result(self) -> Self:
+        if self.partner_id and (not self.source_plan_id or self.partner_id == self.npc_id):
+            raise ValueError("协作查访须来自指定不同人物的模组方案。")
         cursor = self.start_elapsed
         remaining = self.duration_minutes
         for index, gap in enumerate(self.breaks):
@@ -450,7 +466,8 @@ class NpcInvestigation(NpcInvestigationSpec):
         )
 
     def validate_timing(self, plan: NpcInvestigationPlan | None, clock: WorldTimeState | None) -> None:
-        if not self.breaks and not self.midway_message and not self.reply_delay_minutes and not (plan and (plan.earliest_start or plan.latest_start)):
+        if not (self.partner_id or self.breaks or self.midway_message or self.reply_delay_minutes
+                or plan and (plan.earliest_start or plan.latest_start)):
             return
         if not clock or not clock.clock_configured or self.start_elapsed > clock.elapsed_minutes_total:
             raise ValueError("查访出发时间与本场时钟不符。")
@@ -614,8 +631,9 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
     _validate_departures(session, plans)
     parents = {plan.previous_plan_id for plan in plans.values() if plan.previous_plan_id}
     parents.update(joint_searches(session))
+    verified_rolls = parents | {p.plan_id for p in plans.values() if p.partner_id}
     clock = session.canonical_state.world_time_state if session.canonical_state else None
-    events = {event.event_id: event for event in session.timeline} if parents else {}
+    events = {event.event_id: event for event in session.timeline} if verified_rolls else {}
     earlier: dict[str, NpcInvestigation] = {}
     for task in session.npc_investigations:
         plan = plans.get(task.source_plan_id or "")
@@ -628,7 +646,7 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
             parent = earlier[plan.previous_plan_id]
             if task.start_elapsed < parent.reply_elapsed:
                 raise ValueError("后续查访不能早于前置查访到点。")
-        if plan.plan_id in parents and task.roll:
+        if plan.plan_id in verified_rolls and task.roll:
             event = events.get(task.resolution_event_id or "")
             if (not event or not event.is_authoritative or event.actor_id != session.keeper_id
                     or event.actor_type.value != "keeper" or event.visibility_scope.value != "kp_only"
@@ -637,7 +655,8 @@ def validate_investigation_sequence(session: SessionState, *, origins: set[str])
                     or event.structured_payload.get("task_id") != task.task_id
                     or event.structured_payload.get("source_plan_id") != plan.plan_id
                     or event.structured_payload.get("roll_total") != task.roll.total):
-                raise ValueError("前置查访缺少匹配的 Keeper 私有检定记录。")
+                raise ValueError("前置查访缺少匹配的 Keeper 私有检定记录。" if plan.plan_id in parents
+                                 else "双人查访缺少匹配的 Keeper 私有检定记录。")
         earlier[plan.plan_id] = task
 
 
@@ -662,3 +681,20 @@ def available_npc_for_investigation(session: SessionState, npc_id: str) -> NpcRu
             and chase.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION}):
         raise ValueError("此 NPC 正在冲突中或已失去行动能力，不能进行调查或回报。")
     return runtime
+
+
+def partner_blocker(session: SessionState, search: NpcInvestigationPlan | NpcInvestigation) -> str | None:
+    partner = search.partner_id
+    if not partner:
+        return None
+    name = next(n.name for n in session.scenario.npcs if n.npc_id == partner)
+    assigned = session.active_npc_searches.get(partner)
+    if assigned and (not isinstance(search, NpcInvestigation) or assigned.task_id != search.task_id):
+        return f"协作人{name}另有查访，请先暂停、结算或取消那一项"
+    try:
+        runtime = available_npc_for_investigation(session, partner)
+    except (ValueError, LookupError) as exc:
+        return f"协作人{name}：{exc}"
+    if not runtime.present_in_scene or runtime.active_scene_id != search.scene_id:
+        return f"协作人{name}不在查访地点，请先核对去向"
+    return None

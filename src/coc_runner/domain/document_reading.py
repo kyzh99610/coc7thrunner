@@ -149,7 +149,9 @@ def reading_options(
     interpreters: dict[int, str] = {}
     for key in rule.interpreters if include_interpreters else ():
         npc_id = f"{session.scenario.scenario_id}.npc.{key}"
-        if any(t.npc_id == npc_id and t.status in {"pending", "rolled"} for t in session.npc_investigations):
+        if npc_id in session.active_npc_searches or any(
+            t.status == "rolled" and t.npc_id == npc_id for t in session.npc_investigations
+        ):
             continue
         try:
             runtime = available_npc_for_investigation(session, npc_id)

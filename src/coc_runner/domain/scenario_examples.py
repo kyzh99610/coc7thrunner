@@ -1474,6 +1474,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 after_result="missed",
                 title="沈青请阿岚核对柜台原册",
                 npc_id="npc.fog_harbor.shen",
+                partner_id="npc.fog_harbor.alan",
                 scene_id="scene.fog_harbor_inn",
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(

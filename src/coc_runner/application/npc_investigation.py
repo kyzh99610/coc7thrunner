@@ -28,6 +28,7 @@ from coc_runner.domain.npc_midway import (
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, MidwayReceipt, MidwayReply, NpcInvestigation, NpcInvestigationPlan, NpcInvestigationSpec, NpcSearchChoice,
     available_npc_for_investigation, check_independent_investigation, investigation_branch_blocker, npc_investigation_is_due,
+    partner_blocker,
     investigation_briefing, report_text, require_investigation_promise,
 )
 from coc_runner.domain.npc_investigation_breaks import CONTINUE, INTERRUPT, break_payload, interrupt, resume
@@ -192,6 +193,9 @@ def dispatch_npc_searches(
         raise ValueError("只能勾选当前可出发的同伴建议，不能重复或替换。请重新核对。")
     if len(session.npc_investigations) + len(chosen) > MAX_NPC_INVESTIGATIONS:
         raise ValueError("本案剩余查访名额不足，请减少勾选人数。")
+    people = [npc for key in chosen for npc in ready[key].npc_ids]
+    if len(set(people)) != len(people):
+        raise ValueError("同一位同伴不能同时参加两项查访，请核对执行人和协作人后再选。")
     # Use the reviewed agenda order, not the order a browser submitted the checkboxes.
     for key, plan in ready.items():
         if key in chosen:
@@ -225,16 +229,18 @@ def _stage_start(
         raise ValueError("请先确认游戏内时钟，再登记 NPC 调查。")
     if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
         raise ValueError("本案已达 NPC 调查记录上限，不会覆盖旧记录。")
-    if any(task.npc_id == spec.npc_id and task.status == "pending" for task in session.npc_investigations):
+    if spec.npc_id in session.active_npc_searches:
         raise ValueError("这位 NPC 已有进行中的调查，请先结算或取消。")
     runtime = available_npc_for_investigation(session, spec.npc_id)
     scene = next((scene for scene in session.scenario.scenes if scene.scene_id == runtime.active_scene_id), None)
-    if scene is None:
+    if scene is None or not runtime.present_in_scene:
         raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
     if plan is None:
         check_independent_investigation(session.scenario.npc_investigation_plans, spec, scene.scene_id)
     if plan is not None and plan.scene_id != scene.scene_id:
         raise ValueError("NPC 尚未到达方案指定的查访地点；请先按实际情况安排移动。")
+    if plan and (blocker := partner_blocker(session, plan)):
+        raise ValueError(blocker)
     proof = investigation_briefing(plan, session.npc_conversations) if plan else None
     if proof and proof.missing:
         raise ValueError("请先确认有调查员向这位 NPC 当面出示了指定材料。")
@@ -244,13 +250,16 @@ def _stage_start(
         raise ValueError("关联线索须在此场景已有可查路径。请核对地点，或选择不关联线索。")
     days, minute = divmod(clock.minute_of_day + spec.duration_minutes, 1440)
     task = NpcInvestigation(**spec.model_dump(include=set(NpcInvestigationSpec.model_fields)),
+                            partner_id=plan.partner_id if plan else None,
                             investigation_rule=session.investigation_rule,
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
     event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
     if plan:
         event.structured_payload.update(task_id=task.task_id, source_plan_id=plan.plan_id)
-    if task.midway_message:
+    if task.partner_id:
+        event.structured_payload.update(npc_id=task.npc_id, partner_id=task.partner_id, scene_id=task.scene_id)
+    if task.midway_message or task.partner_id:
         event.structured_payload["task_id"] = task.task_id
         event.recorded_world_time = dialogue_time(session)
     if proof and proof.record_ids:
@@ -277,10 +286,10 @@ def pause_departed_npc_searches(
     if not state or not state.world_time_state.clock_configured:
         return
     for task in session.npc_investigations:
-        if task.status != "pending" or (moved is not None and task.npc_id not in moved):
+        if task.status != "pending" or (moved is not None and moved.isdisjoint(task.npc_ids)):
             continue
-        runtime = state.npc_runtime.get(task.npc_id)
-        if runtime and runtime.present_in_scene and runtime.active_scene_id == task.scene_id:
+        if all((runtime := state.npc_runtime.get(npc)) and runtime.present_in_scene
+               and runtime.active_scene_id == task.scene_id for npc in task.npc_ids):
             continue
         if npc_investigation_is_due(state.world_time_state, task):
             continue
@@ -423,6 +432,8 @@ def roll_npc_investigation(
     require_investigation_promise(session, task.source_plan_id)
     if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
         raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
+    if blocker := partner_blocker(session, task):
+        raise ValueError(blocker)
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.effective_modifier), penalty_dice=max(0, -task.effective_modifier))
     roll = roll.for_investigation(task.investigation_rule, task.skill_value)
     if session.companion_care:

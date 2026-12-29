@@ -40,6 +40,9 @@ def render_npc_investigation_fields(
     return (
         f'<label>方案标题<input name="{prefix}title" maxlength="120" value="{value("title")}" /></label>'
         + select("npc", "执行 NPC", {"": "请选择人物", **people})
+        + select("partner", "协作人（可选）", {"": "单人查访", **people})
+        + '<p class="helper">例如一人查账，一人辨认笔迹。两人都要在场，任一人提前离开就暂停。'
+          '约定、出示材料、检定和回报仍由执行人负责。</p>'
         + select("scene", "查访场景", {"": "请选择地点", **places})
         + select("clue", "关联线索（可空，须在查访地点已有路径）", {"": "无关联线索", **clues})
         + '<fieldset><legend>当面交涉（可选）</legend>'
@@ -91,7 +94,7 @@ def render_npc_investigation_run_sheet(scenario: ScenarioScaffold, *, session_id
     titles = {plan.plan_id: plan.title for plan in scenario.npc_investigation_plans}
     cards = "".join(
         f'<article class="list-card"><h4>{escape(plan.title)}</h4>'
-        + render_npc_investigation_plan(plan, npc=people[plan.npc_id], place=places[plan.scene_id],
+        + render_npc_investigation_plan(plan, npcs=people, place=places[plan.scene_id],
                                         clue=clues.get(plan.clue_id) if plan.clue_id else None,
                                         clue_titles=clues,
                                         titles=titles) + '</article>'

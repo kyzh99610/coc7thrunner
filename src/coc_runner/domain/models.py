@@ -4749,13 +4749,18 @@ class SessionState(BaseModel):
     @field_validator("npc_investigations")
     @classmethod
     def validate_npc_investigation_ids(cls, records: list[NpcInvestigation]) -> list[NpcInvestigation]:
-        active = [record.npc_id for record in records if record.status == "pending"]
+        active = [npc for record in records if record.status == "pending" for npc in record.npc_ids]
         if len({record.task_id for record in records}) != len(records) or len(set(active)) != len(active):
             raise ValueError("NPC 调查编号重复，或同一人物已有进行中的任务。")
         sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
         if len(set(sources)) != len(sources):
             raise ValueError("同一模组 NPC 查访方案不能重复登记。")
         return records
+
+    @property
+    def active_npc_searches(self) -> dict[str, NpcInvestigation]:
+        """Both seats are occupied until a pause, cancellation or private roll."""
+        return {npc: task for task in self.npc_investigations if task.status == "pending" for npc in task.npc_ids}
 
     @property
     def investigation_rule(self) -> InvestigationRule:
@@ -4767,7 +4772,7 @@ class SessionState(BaseModel):
     def validate_investigation_promises(self) -> Self:
         from coc_runner.domain.npc_agenda import search_priorities
         from coc_runner.domain.npc_arrival import validate_arrival_conversations
-        from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
+        from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks, validate_team_departures
         from coc_runner.domain.npc_midway import validate_midway_messages
         from coc_runner.domain.npc_pledge import validate_personal_pledges
         from coc_runner.domain.npc_recognition import validate_recognition
@@ -4775,6 +4780,7 @@ class SessionState(BaseModel):
 
         search_priorities(self)
         validate_investigation_breaks(self)
+        validate_team_departures(self)
         validate_midway_messages(self)
         validate_personal_pledges(self)
         validate_recognition(self)
@@ -4836,7 +4842,7 @@ class SessionState(BaseModel):
                 check_independent_investigation(self.scenario.npc_investigation_plans, task, task.scene_id)
             else:
                 plan = next((p for p in self.scenario.npc_investigation_plans if p.plan_id == key), None)
-                if not plan or plan.scene_id != task.scene_id or any(
+                if not plan or plan.scene_id != task.scene_id or task.partner_id != plan.partner_id or any(
                     getattr(task, name) != getattr(plan, name) for name in NpcInvestigationSpec.model_fields
                 ):
                     raise ValueError("已登记查访与原方案不一致。")

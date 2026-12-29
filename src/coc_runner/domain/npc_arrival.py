@@ -14,7 +14,7 @@ def arrival_listeners(session: SessionState, entry: NpcScheduleEntry) -> list[st
     runtime = session.canonical_state.npc_runtime.get(entry.npc_id)
     if (not runtime or runtime.combat_status == NpcCombatStatus.DEFEATED or runtime.current_hit_points == 0
             or len(session.npc_conversations) >= 512
-            or any(task.npc_id == entry.npc_id and task.status == "pending" for task in session.npc_investigations)):
+            or entry.npc_id in session.active_npc_searches):
         return []
     humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
     return [

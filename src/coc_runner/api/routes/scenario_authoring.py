@@ -341,6 +341,9 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"固定事件 {number} 请明确选择场景或全桌消息，并填写整数时间。") from exc
             if kind == "search":
+                if row["partner"] and not row["partner"].isdecimal():
+                    raise ValueError(f"查访方案 {number} 请核对协作人编号。")
+                row["partner"] = int(row["partner"]) if row["partner"] else None
                 if row["requires_witnessed_promise"] not in {"", "true"}:
                     raise ValueError(f"查访方案 {number} 的当面约定选项无效。")
                 row["requires_witnessed_promise"] = row["requires_witnessed_promise"] == "true"

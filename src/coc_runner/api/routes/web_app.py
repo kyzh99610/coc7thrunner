@@ -578,7 +578,7 @@ from coc_runner.api.web_npc_midway import midway_choices, personal_reply_control
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
 from coc_runner.domain.npc_arrival import scheduled_audiences
-from coc_runner.domain.npc_investigation import joint_searches, next_joint_pause
+from coc_runner.domain.npc_investigation import joint_searches, next_joint_pause, partner_blocker
 from coc_runner.domain.npc_approach import approach_cues, next_approach_pause
 from coc_runner.api.web_npc_investigation import (
     departure_warnings,
@@ -28544,6 +28544,14 @@ def _render_app_keeper_from_service(
     snapshot["midway_choices"] = midway_choices(session)
     snapshot["midway_reply_blockers"] = reply_blockers(session)
     snapshot["departure_warnings"] = departure_warnings(session)
+    snapshot["npc_partner_blockers"] = {
+        p.plan_id: reason for p in session.scenario.npc_investigation_plans
+        if p.partner_id and (reason := partner_blocker(session, p))
+    }
+    snapshot["active_partner_blockers"] = {
+        t.task_id: reason for t in session.npc_investigations
+        if t.status == "pending" and t.partner_id and (reason := partner_blocker(session, t))
+    }
     snapshot["npc_search_agenda"] = {
         row.plan.plan_id: {"priority": row.priority, "reason": row.reason, "blocker": row.blocker}
         for row in next_searches(session)

@@ -158,6 +158,15 @@ def test_shen_can_follow_the_mail_route_or_salvage_the_ledger(
             "operator_id": keeper, "expected_state_version": rolled.state_version,
             "target_scene_id": plan.scene_id, "reason": "沈青抵达钟楼广场。", "relocation_confirmed": True,
         }).status_code == 201
+    else:
+        assert plan.partner_id == "npc.fog_harbor.alan"
+        blocked_start = start_prepared(client, rolled, allowed)
+        assert blocked_start.status_code == 400 and "协作人阿岚不在查访地点" in blocked_start.text
+        assert state(client, sid) == rolled
+        assert client.post(f"/sessions/{sid}/keeper/npcs/{plan.partner_id}/location", json={
+            "operator_id": keeper, "expected_state_version": rolled.state_version,
+            "target_scene_id": INN, "reason": "阿岚回来交班，愿意帮忙核对。", "relocation_confirmed": True,
+        }).status_code == 201
     assert start_prepared(client, state(client, sid), allowed).status_code == 303
     follow_up = state(client, sid)
     assert follow_up.investigator_scenes == rolled.investigator_scenes

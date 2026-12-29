@@ -85,7 +85,7 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
         return []
     clock = session.canonical_state.world_time_state
     registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
-    busy = {task.npc_id for task in session.npc_investigations if task.status == "pending"}
+    busy = session.active_npc_searches
     spent = {r.approach_plan_id or r.investigation_plan_id for r in session.npc_conversations}
     records = _exchanges(session)
     times = event_minutes(session, now, set(records)) if now else {}

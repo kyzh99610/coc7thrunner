@@ -5,7 +5,7 @@ from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.models import ActorType, EventType, SessionState, VisibilityScope
 from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_investigation import (
-    InvestigationBreak, NpcInvestigation, available_npc_for_investigation, require_investigation_promise,
+    InvestigationBreak, NpcInvestigation, available_npc_for_investigation, partner_blocker, require_investigation_promise,
 )
 from coc_runner.domain.world_time import MINUTES_PER_DAY
 
@@ -16,7 +16,8 @@ CONTINUE = "keeper_npc_investigation_resumed"
 
 def break_payload(task: NpcInvestigation, kind: str) -> dict[str, str | int]:
     return {"type": kind, "task_id": task.task_id, "npc_id": task.npc_id, "scene_id": task.scene_id,
-            "started": task.start_elapsed, "duration": task.duration_minutes}
+            "started": task.start_elapsed, "duration": task.duration_minutes,
+            **({"partner_id": task.partner_id} if task.partner_id else {})}
 
 
 def interrupt(
@@ -32,7 +33,7 @@ def interrupt(
 
 
 def resume_blocker(session: SessionState, task: NpcInvestigation) -> str | None:
-    if any(other.npc_id == task.npc_id and other.status == "pending" for other in session.npc_investigations):
+    if task.npc_id in session.active_npc_searches:
         return "同伴另有查访在进行，请先暂停、结算或取消那一项。"
     try:
         runtime = available_npc_for_investigation(session, task.npc_id)
@@ -41,7 +42,7 @@ def resume_blocker(session: SessionState, task: NpcInvestigation) -> str | None:
         return str(exc)
     if not runtime.present_in_scene or runtime.active_scene_id != task.scene_id:
         return "同伴尚未回到原查访地点，请先核对实际地点。"
-    return None
+    return partner_blocker(session, task)
 
 
 def resume(session: SessionState, task: NpcInvestigation, *, event_id: str) -> NpcInvestigation:
@@ -60,6 +61,32 @@ def resume(session: SessionState, task: NpcInvestigation, *, event_id: str) -> N
         **task.model_dump(), "breaks": (*task.breaks[:-1], gap), "status": "pending",
         "due_day": clock.game_day + days, "due_minute": minute,
     })
+
+
+def validate_team_departures(session: SessionState) -> None:
+    teams = {t.task_id: t for t in session.npc_investigations if t.partner_id}
+    starts = [e for e in session.timeline if e.structured_payload.get("type") == "keeper_npc_investigation_started"
+              and ("partner_id" in e.structured_payload or str(e.structured_payload.get("task_id")) in teams)]
+    if not starts and not teams:
+        return
+    now = dialogue_time(session)
+    if not now or not session.canonical_state or len(starts) != len(teams):
+        raise ValueError("双人查访须逐项核对出发记录与游戏时钟。")
+    origin = absolute_minute(now) - session.canonical_state.world_time_state.elapsed_minutes_total
+    order = {e.event_id: i for i, e in enumerate(session.timeline)}
+    times = event_minutes(session, now, {e.event_id for e in starts})
+    for event in starts:
+        payload = event.structured_payload
+        task = teams.pop(str(payload.get("task_id")), None)
+        if (not task or event.actor_type != ActorType.KEEPER or event.actor_id != session.keeper_id
+                or not event.is_authoritative or event.event_type != EventType.MANUAL_ACTION
+                or event.visibility_scope != VisibilityScope.KP_ONLY or event.visible_to
+                or not event.recorded_world_time or times[event.event_id] - origin != task.start_elapsed
+                or payload.get("source_plan_id") != task.source_plan_id or payload.get("scene_id") != task.scene_id
+                or payload.get("npc_id") != task.npc_id or payload.get("partner_id") != task.partner_id
+                or task.breaks and order[event.event_id] >= order[task.breaks[0].stop_event_id]
+                or task.resolution_event_id and order[event.event_id] >= order.get(task.resolution_event_id, -1)):
+            raise ValueError("双人查访与主持人确认的人物、地点或出发时间不符。")
 
 
 def validate_investigation_breaks(session: SessionState) -> None:

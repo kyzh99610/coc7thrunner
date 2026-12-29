@@ -7,7 +7,7 @@ from typing import Iterator
 from coc_runner.domain.models import ActorType, DevelopmentPhaseStatus, EventType, SessionState, SessionStatus, VisibilityScope
 from coc_runner.domain.npc_investigation import (
     MAX_NPC_INVESTIGATIONS, NpcInvestigation, NpcInvestigationPlan, NpcSearchChoice, available_npc_for_investigation,
-    investigation_branch_blocker, investigation_briefing, investigation_promise_blocker,
+    investigation_branch_blocker, investigation_briefing, investigation_promise_blocker, partner_blocker,
 )
 
 
@@ -90,7 +90,7 @@ def _blocked(
     promise = next((r for r in session.npc_conversations if r.investigation_plan_id == plan.plan_id), None)
     if reason := investigation_promise_blocker(plan, promise):
         return reason
-    if any(t.status == "pending" and t.npc_id == plan.npc_id for t in session.npc_investigations):
+    if plan.npc_id in session.active_npc_searches:
         return "手头还有查访，须先处理或暂停"
     try:
         runtime = available_npc_for_investigation(session, plan.npc_id)
@@ -98,7 +98,7 @@ def _blocked(
         return str(exc)
     if not runtime.present_in_scene or runtime.active_scene_id != plan.scene_id:
         return "尚未到达查访地点"
-    return None
+    return partner_blocker(session, plan)
 
 
 def next_searches(session: SessionState) -> list[SearchOption]:
@@ -138,8 +138,8 @@ def _priority_stops(session: SessionState) -> Iterator[PriorityStop]:
     now = clock.elapsed_minutes_total
     plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
     tasks = {t.source_plan_id: t for t in session.npc_investigations if t.source_plan_id}
-    busy = {t.npc_id: t for t in session.npc_investigations if t.status == "pending"}
-    for npc_id, key in choices.items():
+    busy = session.active_npc_searches
+    for key in choices.values():
         plan = plans[key]
         until = plan.latest_start.elapsed_at(clock) if plan.latest_start else None
         if until is not None and until < now:
@@ -168,11 +168,12 @@ def _priority_stops(session: SessionState) -> Iterator[PriorityStop]:
             yield PriorityStop(opening - now, plan.title, "到达出发时段")
         if until is not None and until > now:
             yield PriorityStop(until - now, plan.title, "最晚出发")
-        if npc_id in busy and busy[npc_id].due_elapsed > now:
-            yield PriorityStop(busy[npc_id].due_elapsed - now, plan.title, "手头查访可结算")
-        if session.companion_care and (care := session.companion_care.conditions.get(npc_id)):
-            if remaining := care.remaining(now):
-                yield PriorityStop(remaining, plan.title, "休息结束")
+        for npc_id in plan.npc_ids:
+            if npc_id in busy and busy[npc_id].due_elapsed > now:
+                yield PriorityStop(busy[npc_id].due_elapsed - now, plan.title, "手头查访可结算")
+            if session.companion_care and (care := session.companion_care.conditions.get(npc_id)):
+                if remaining := care.remaining(now):
+                    yield PriorityStop(remaining, plan.title, "休息结束")
 
 
 def next_priority_stop(session: SessionState) -> PriorityStop | None:
