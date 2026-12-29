@@ -7,6 +7,8 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.api.web_clue_reference import render_keeper_clue_review
 from coc_runner.api.web_npc_investigation import briefing_options
 from coc_runner.api.web_npc_recognition import LABELS as RECOGNITION_LABELS, personal_gaps, reminder_cards
+from coc_runner.api.web_npc_encounters import encounter_cards, encounter_label
+from coc_runner.domain.npc_encounters import encounter_history, reunion_candidate
 from coc_runner.domain.clue_action_reference import ClueActionReference, read_clue_reference
 from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
@@ -55,6 +57,9 @@ def render_personal_pledges(session: SessionState) -> str:
 
 
 def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -> str:
+    if record.encounter:
+        return (f'<p><strong>当时 · {escape(encounter_label(record))}</strong></p>'
+                f'<blockquote style="overflow-wrap:anywhere">{escape(record.text)}</blockquote>')
     if record.recognition:
         label = RECOGNITION_LABELS[record.recognition.kind]
         if isinstance(record, NpcConversationRecord):
@@ -245,7 +250,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         witnesses = "、".join(names[actor_id] for actor_id in record.heard_by_actor_ids if actor_id in names)
         audience = f"原听众：{witnesses}" if witnesses else "仅 Keeper 可见（当前无原听众）"
         follow_up_form = ""
-        if active and not (record.is_pledge_exchange or record.recognition):
+        if active and not (record.is_pledge_exchange or record.recognition or record.encounter):
             status_options = "".join(
                 f'<option value="{status.value}" {"selected" if status == record.status else ""}>{STATUS_LABELS[status]}</option>'
                 for status in allowed_conversation_statuses(record.kind)
@@ -314,6 +319,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         <p class="helper">原听众固定保存，晚到或另处行动的调查员不会自动获得旧对话。跨场次继续时保留记录与跟进历史。</p>
         <p class="helper">引用旧证言后由同一 NPC 回答，会保留接续关系；新回答不自动改写旧话或核验状态。</p>
         {render_keeper_npc_dialogue(session_id, snapshot)}
+        {snapshot.get("encounter_controls", "")}
         {snapshot.get("recognition_controls", "")}
         {creation_form}
         <div class="card-list">{''.join(cards) or '<p class="empty">尚无登记的 NPC 对话。</p>'}</div>
@@ -465,6 +471,22 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                     )
             if reminder_matches(related, source):
                 kinds += '<option value="recognize">确认两人重新相认，不改变私约或好感</option>'
+            if referenced_npc in eligible_npc_ids and (pair := reunion_candidate(session, source, referenced_npc)):
+                old, last = pair
+                if old.encounter:
+                    _, latest = encounter_history(session.npc_conversations)[old.npc_id, old.encounter.peer_id]
+                    newer = (
+                        f'<p>另有提问者没见过的后续：{escape(encounter_label(latest))}。不要代其回忆。</p>'
+                    ) if last.record_id != latest.record_id else ""
+                    reminder += (
+                        '<aside class="list-card" style="overflow-wrap:anywhere">'
+                        f'<strong>提问者随后还见过：{escape(encounter_label(last))}</strong>'
+                        f'<blockquote>{escape(last.text)}</blockquote>{newer}'
+                        f'<p>若这次{escape(old.npc_name)}当面认出了{escape(old.encounter.peer_name)}，'
+                        '可选「当面认出」。只答话可保留疑问。</p>'
+                        '<strong>这次回答只告诉提问者。</strong></aside>'
+                    )
+                    kinds += '<option value="reunite">当面认出 · 记录这次碰面</option>'
             response_form = f"""
               <form class="form-stack npc-dialogue-response-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-dialogue-resolution">
                 <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
@@ -499,6 +521,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
 
 def render_private_addresses(records: list[dict[str, Any]], *, present: set[str] | None = None) -> str:
     recognition = reminder_cards(records, present or set())
+    encounters = encounter_cards(records, present or set())
     anchors = {r["recognition"]["memory_id"] for r in personal_gaps(records).values()}
     promises = ''.join(
         f'<article class="list-card" style="overflow-wrap:anywhere"><strong>你答应过{escape(item["npc_name"])}</strong>'
@@ -511,7 +534,7 @@ def render_private_addresses(records: list[dict[str, Any]], *, present: set[str]
     pending = [item for item in reversed(records) if item.get("addressed_to_you") and item["status"] == "open"
                and item["record_id"] not in answered and item["kind"] == "statement"
                and not item.get("recognition") and item["record_id"] not in anchors]
-    if not pending and not promises and not recognition:
+    if not pending and not promises and not recognition and not encounters:
         return ""
     cards = "".join(
         f'<article class="list-card"><strong>{escape(item["npc_name"])} 单独找你谈</strong>'
@@ -519,7 +542,7 @@ def render_private_addresses(records: list[dict[str, Any]], *, present: set[str]
         f'<button type="button" class="button-button secondary" data-address-reference="{escape(item["record_id"])}">'
         '引用原话，私下回应</button></article>' for item in pending[:3]
     )
-    return ('<aside data-private-addresses>' + recognition + promises + cards
+    return ('<aside data-private-addresses>' + encounters + recognition + promises + cards
             + '<p class="helper" role="status">可以稍后再谈，或继续别的行动。引用只选中原话，如何回应由你决定。</p></aside>')
 
 
@@ -569,7 +592,8 @@ def render_visible_npc_conversations(
     cards: list[str] = []
     for record in reversed(projected):
         share_form = ""
-        if view.get("session_status") == "active" and target_options and not (record.pledged_words or record.pledge_outcome or record.recognition):
+        if (view.get("session_status") == "active" and target_options
+                and not (record.pledged_words or record.pledge_outcome or record.recognition or record.encounter)):
             share_form = f"""
               <details><summary>向队友转述这段对话</summary>
                 <form class="form-stack" method="post" action="/app/sessions/{escape(str(view['session_id']))}/investigator/{escape(str(view['viewer_id']))}/npc-conversations/{escape(record.record_id)}/share">
@@ -598,7 +622,7 @@ def render_npc_conversation_action_selector(records: list[dict[str, Any]]) -> st
         return ""
     options = "".join(
         f'<option value="{escape(record.record_id, quote=True)}">'
-        f'{escape(record.npc_name)} · {("私约 · " + PLEDGE_LABELS[record.status]) if record.pledged_words else KIND_LABELS[record.kind]}'
+        f'{escape(encounter_label(record) or record.npc_name)} · {("私约 · " + PLEDGE_LABELS[record.status]) if record.pledged_words else KIND_LABELS[record.kind]}'
         f' · {escape((record.pledged_words or record.text)[:80])}</option>'
         for record in (VisibleNpcConversation.model_validate(item) for item in reversed(records))
     )

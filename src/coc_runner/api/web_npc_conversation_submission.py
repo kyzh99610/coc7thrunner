@@ -13,8 +13,11 @@ from coc_runner.domain.npc_conversation import KIND_LABELS, STATUS_LABELS
 
 NpcConversationOperation = Literal["record", "reply", "follow_up"]
 COMMON_LIMITS = {"operator_id": 80, "expected_state_version": 12, "language_preference": 10}
+WITNESS_FIELDS = tuple(f"witness_{i}" for i in range(1, 5))
+ENCOUNTER_FIELDS = {"peer_npc_id": 120, "encounter_manner": 12, "encounter_confirmed": 5,
+                    **dict.fromkeys(WITNESS_FIELDS, 80)}
 FORM_LIMITS = {
-    "record": {**COMMON_LIMITS, "npc_id": 120, "kind": 20, "text": 600,
+    "record": {**COMMON_LIMITS, **ENCOUNTER_FIELDS, "npc_id": 120, "kind": 20, "text": 600,
                "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160,
                "private_listener_id": 80, "approach_plan_id": 160, "recognition_change": 16,
                "memory_record_id": 80, "recognition_confirmed": 5},
@@ -46,13 +49,21 @@ async def read_npc_conversation_form(
         encoded = body.decode("utf-8")
         if re.search(r"%(?![0-9a-fA-F]{2})", encoded):
             raise ValueError("Invalid percent encoding")
-        pairs = parse_qsl(encoded, errors="strict", keep_blank_values=True, max_num_fields=10)
+        pairs = parse_qsl(encoded, errors="strict", keep_blank_values=True, max_num_fields=13)
     except (UnicodeError, ValueError) as exc:
         raise ValueError("NPC 对话表单编码或字段数量无效。") from exc
     limits = FORM_LIMITS[operation]
     if any(key == "clue_seen" and value not in {"true", "false"} for key, value in pairs):
         raise ValueError("出示确认无效。请重新核对材料。")
     values = dict(pairs)
+    if operation == "record" and ENCOUNTER_FIELDS.keys() & values.keys():
+        if (not values.get("peer_npc_id") or not values.get("encounter_manner")
+                or not values.get("encounter_confirmed")
+                or values.keys() - ENCOUNTER_FIELDS.keys() - COMMON_LIMITS.keys()
+                - {"npc_id", "kind", "text", "record_confirmed"}):
+            raise ValueError("请使用独立的碰面表单，核对双方、目击者与当时的表现。")
+    elif len(pairs) > 10:
+        raise ValueError("NPC 对话表单编码或字段数量无效。")
     recognition = {"recognition_change", "recognition_confirmed", "memory_record_id"}
     if operation == "record" and recognition & values.keys() and not all(values.get(k) for k in recognition):
         raise ValueError("请核对相认的旧话和本人意愿。")
@@ -76,6 +87,8 @@ def render_npc_conversation_working_copy(
         "text": "未提交的原话 / 回答", "note": "未提交的证据或处理说明",
         "publish_to_witnesses": "原拟发布给现场听众",
         "private_listener_id": "原拟单独交谈对象",
+        "peer_npc_id": "当面遇见", "encounter_manner": "当时的表现",
+        **dict.fromkeys(WITNESS_FIELDS, "原拟目击者"),
         "investigation_plan_id": "原选查访方案",
         "approach_plan_id": "原选主动搭话",
         "pledge_stance": "原拟调整的个人态度",
@@ -84,15 +97,17 @@ def render_npc_conversation_working_copy(
              for npc in (snapshot.get("scenario") or {}).get("npcs") or []}
 
     def display(key: str, value: str) -> str:
-        if key == "npc_id":
+        if key in {"npc_id", "peer_npc_id"}:
             return names.get(value, value)
-        if key == "private_listener_id":
+        if key == "encounter_manner":
+            return {"familiar": "认得", "stranger": "没认出"}.get(value, value)
+        if key == "private_listener_id" or key in WITNESS_FIELDS:
             return next((p["display_name"] for p in snapshot["participants"] if p["actor_id"] == value), "对象已不可用")
         if key in {"investigation_plan_id", "approach_plan_id"}:
             return next((plan["title"] for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []
                          if plan["plan_id"] == value), "方案已不可用")
         if key == "kind":
-            return {"accept": "接下私约", "closed": "解除私约", "fulfilled": "已兑现",
+            return {"reunite": "当面认出另一人", "accept": "接下私约", "closed": "解除私约", "fulfilled": "已兑现",
                     "broken": "失约"}.get(value, KIND_LABELS.get(value, value))
         if key == "status":
             return STATUS_LABELS.get(value, value)

@@ -186,6 +186,7 @@ from coc_runner.application.handout_delivery import (
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
 from coc_runner.api.web_npc_recognition import LABELS as RECOGNITION_LABELS, keeper_recognition, personal_gaps
+from coc_runner.api.web_npc_encounters import keeper_encounters
 from coc_runner.domain.scenario_handouts import (
     authored_clue_handouts, investigator_clue_handouts, page_offers, received_pages,
 )
@@ -195,7 +196,7 @@ from coc_runner.api.web_archived_clue_reference import (
 )
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 from coc_runner.api.web_npc_conversation_submission import (
-    NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
+    WITNESS_FIELDS, NpcConversationWorkingCopy, read_npc_conversation_form, render_npc_conversation_working_copy,
 )
 from coc_runner.api.web_development_history import render_keeper_development_history
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
@@ -28535,6 +28536,7 @@ def _render_app_keeper_from_service(
     snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
     if service.has_role_isolation(session_id):
         snapshot["recognition_controls"] = keeper_recognition(session)
+        snapshot["encounter_controls"] = keeper_encounters(session)
     snapshot["private_listener_choices"] = private_listener_choices(session)
     cues = approach_cues(session)
     snapshot["npc_approach_html"] = render_npc_approaches(session, cues)
@@ -37853,7 +37855,7 @@ async def web_app_keeper_record_npc_conversation(
     form: dict[str, str] = {}
     try:
         form = await read_npc_conversation_form(request, "record")
-        if form.get("recognition_change") and session_role_from_request(
+        if (form.get("recognition_change") or form.get("peer_npc_id")) and session_role_from_request(
             request, request.app.state.session_role_access, session_id
         ) != "keeper":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
@@ -37869,6 +37871,11 @@ async def web_app_keeper_record_npc_conversation(
                 recognition={"kind": form["recognition_change"], "memory_id": form["memory_record_id"]}
                 if form.get("recognition_change") else None,
                 recognition_confirmed=form.get("recognition_confirmed") == "true",
+                encounter={
+                    "peer_npc_id": form["peer_npc_id"], "manner": form["encounter_manner"],
+                    "witnesses": [form[key] for key in WITNESS_FIELDS if key in form],
+                    "confirmed": form["encounter_confirmed"] == "true",
+                } if form.get("peer_npc_id") else None,
                 investigation_plan_id=form.get("investigation_plan_id") or None,
                 record_confirmed=form.get("record_confirmed") == "true",
             ),
@@ -37895,7 +37902,7 @@ async def web_app_keeper_resolve_npc_dialogue(
     try:
         form = await read_npc_conversation_form(request, "reply")
         kind = form.get("kind") or ""
-        if kind == "recognize" and session_role_from_request(
+        if kind in {"recognize", "reunite"} and session_role_from_request(
             request, request.app.state.session_role_access, session_id
         ) != "keeper":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
@@ -37905,8 +37912,9 @@ async def web_app_keeper_resolve_npc_dialogue(
             source_player_action_id=form.get("source_player_action_id") or "",
             investigation_plan_id=form.get("investigation_plan_id") or None,
             clue_seen=form.get("clue_seen") == "true",
-            kind=("promise" if decision == "accept" else "statement") if decision or kind == "recognize" else kind,
+            kind=("promise" if decision == "accept" else "statement") if decision or kind in {"recognize", "reunite"} else kind,
             restore_recognition=kind == "recognize",
+            reunite_npcs=kind == "reunite",
             pledge_stance=_normalize_form_text(form.get("pledge_stance")) or None,
             pledge_stance_confirmed=form.get("pledge_stance_confirmed") == "true",
             pledge_decision=decision, text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",

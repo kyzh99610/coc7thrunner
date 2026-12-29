@@ -114,13 +114,15 @@ def _validate_receipt(
                 "pledge_decision": record.pledge_outcome or ("accept" if record.pledged_words else None)}
     if any(data.get(k) != v for data in (payload, answer.structured_action) for k, v in expected.items()):
         raise ValueError("个人约定与主持人确认不符。")
-    if record.recognition:
+    if record.recognition or record.encounter:
         quote = source.structured_action.get("npc_conversation_reference")
         prior = next((r for r in session.npc_conversations if r.record_id == record.reply_to_record_id), None)
         if (not prior or not isinstance(quote, dict) or quote.get("record_id") != prior.record_id
                 or quote.get("text") != prior.text or quote.get("npc_id") != record.npc_id
                 or quote != question.structured_payload.get("npc_conversation_reference")
-                or answer.structured_action.get("recognition_change") != "recognized"):
+                or record.recognition and answer.structured_action.get("recognition_change") != "recognized"
+                or record.encounter and (answer.structured_action.get("npc_encounter") != record.encounter.model_dump()
+                                         or quote.get("encounter") != record.encounter.model_dump())):
             raise ValueError("相认答复没有引用原来亲耳听到的那句话。")
     elif record.investigation_plan_id:
         invitation = answered_invitation(session, source, record.source_scene_id)
@@ -151,7 +153,7 @@ def validate_personal_pledges(session: SessionState) -> None:
     personal = {p.plan_id for p in session.scenario.npc_investigation_plans if p.personal_invitation}
     promises = [r for r in session.npc_conversations if r.investigation_plan_id in personal]
     exchanges = [r for r in session.npc_conversations if r.is_pledge_exchange]
-    reminders = [r for r in session.npc_conversations if r.recognition and r.reply_to_record_id]
+    reminders = [r for r in session.npc_conversations if (r.recognition or r.encounter) and r.reply_to_record_id]
     receipts = {e.event_id for e in session.timeline if e.actor_type == ActorType.KEEPER
                 and e.structured_payload.get("pledge_decision") is not None}
     if not exchanges and not receipts and not promises and not reminders:

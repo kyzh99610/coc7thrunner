@@ -30,7 +30,8 @@ def forgot_listener(gap: NpcConversationRecord | None) -> bool:
 
 
 def firsthand(record: NpcConversationRecord, actor: str) -> bool:
-    return actor in record.heard_by_actor_ids and not record.recognition and not record.report_delivery
+    return (actor in record.heard_by_actor_ids and not record.recognition
+            and not record.encounter and not record.report_delivery)
 
 
 def _verify_change(

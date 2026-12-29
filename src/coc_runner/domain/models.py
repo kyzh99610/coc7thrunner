@@ -4771,12 +4771,14 @@ class SessionState(BaseModel):
         from coc_runner.domain.npc_midway import validate_midway_messages
         from coc_runner.domain.npc_pledge import validate_personal_pledges
         from coc_runner.domain.npc_recognition import validate_recognition
+        from coc_runner.domain.npc_encounters import validate_encounters
 
         search_priorities(self)
         validate_investigation_breaks(self)
         validate_midway_messages(self)
         validate_personal_pledges(self)
         validate_recognition(self)
+        validate_encounters(self)
         validate_arrival_conversations(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
@@ -9130,6 +9132,14 @@ class KeeperNpcHealthRequest(KeeperLiveControlRequest):
         return " ".join(value.split()) if isinstance(value, str) else value
 
 
+class WitnessedEncounter(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    peer_npc_id: str = Field(min_length=1, max_length=120)
+    manner: Literal["familiar", "stranger"]
+    witnesses: list[str] = Field(min_length=1, max_length=4)
+    confirmed: bool
+
+
 class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid")
     expected_state_version: int = Field(ge=1)
@@ -9142,6 +9152,7 @@ class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     record_confirmed: bool
     recognition: RecognitionBeat | None = None
     recognition_confirmed: bool = Field(default=False, strict=True)
+    encounter: WitnessedEncounter | None = None
 
     _normalize_text = field_validator("text")(conversation_text)
 
@@ -9164,6 +9175,7 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     text: str = Field(min_length=1, max_length=600)
     dialogue_confirmed: bool
     restore_recognition: bool = Field(default=False, strict=True)
+    reunite_npcs: bool = Field(default=False, strict=True)
     pledge_decision: Literal["accept", "fulfilled", "broken", "closed"] | None = None
     pledge_stance: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
     pledge_stance_confirmed: bool = Field(default=False, strict=True)
