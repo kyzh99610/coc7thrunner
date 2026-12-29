@@ -111,10 +111,18 @@ def _validate_receipt(
         raise ValueError("个人约定的参与人、回答或可见范围不符。")
     expected = {"source_player_action_ids": ids, "source_actor_id": actor, "npc_id": record.npc_id,
                 "npc_conversation_record_id": record.record_id, "control_type": "resolve_npc_dialogue",
-                "pledge_decision": None if record.investigation_plan_id else record.pledge_outcome or "accept"}
+                "pledge_decision": record.pledge_outcome or ("accept" if record.pledged_words else None)}
     if any(data.get(k) != v for data in (payload, answer.structured_action) for k, v in expected.items()):
         raise ValueError("个人约定与主持人确认不符。")
-    if record.investigation_plan_id:
+    if record.recognition:
+        quote = source.structured_action.get("npc_conversation_reference")
+        prior = next((r for r in session.npc_conversations if r.record_id == record.reply_to_record_id), None)
+        if (not prior or not isinstance(quote, dict) or quote.get("record_id") != prior.record_id
+                or quote.get("text") != prior.text or quote.get("npc_id") != record.npc_id
+                or quote != question.structured_payload.get("npc_conversation_reference")
+                or answer.structured_action.get("recognition_change") != "recognized"):
+            raise ValueError("相认答复没有引用原来亲耳听到的那句话。")
+    elif record.investigation_plan_id:
         invitation = answered_invitation(session, source, record.source_scene_id)
         if (not invitation or invitation.approach_plan_id != record.investigation_plan_id
                 or invitation.record_id != record.reply_to_record_id or invitation.npc_id != record.npc_id
@@ -143,9 +151,10 @@ def validate_personal_pledges(session: SessionState) -> None:
     personal = {p.plan_id for p in session.scenario.npc_investigation_plans if p.personal_invitation}
     promises = [r for r in session.npc_conversations if r.investigation_plan_id in personal]
     exchanges = [r for r in session.npc_conversations if r.is_pledge_exchange]
+    reminders = [r for r in session.npc_conversations if r.recognition and r.reply_to_record_id]
     receipts = {e.event_id for e in session.timeline if e.actor_type == ActorType.KEEPER
                 and e.structured_payload.get("pledge_decision") is not None}
-    if not exchanges and not receipts and not promises:
+    if not exchanges and not receipts and not promises and not reminders:
         return
     # Prior cases carry the actual conversations but not their old timeline or actions.
     archives = {m.source_session_id for m in session.campaign_world_memory_history}
@@ -159,6 +168,12 @@ def validate_personal_pledges(session: SessionState) -> None:
     opened: dict[str, NpcConversationRecord] = {}
     settled: set[str] = set()
     used: set[str] = set()
+    for record in reminders:
+        if record.source_session_id in origins:
+            event = events.get(record.source_event_id)
+            if not event:
+                raise ValueError("相认经过缺少本人声明的答复。")
+            _validate_receipt(session, record, event, actions=actions, events=events, positions=positions, used=used)
     for record in exchanges:
         if record.pledged_words:
             opened[record.record_id] = record

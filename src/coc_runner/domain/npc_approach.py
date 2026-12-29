@@ -8,6 +8,7 @@ from coc_runner.domain.models import DevelopmentPhaseStatus, SessionState, Sessi
 from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_conversation import NpcConversationRecord
 from coc_runner.domain.npc_dialogue import private_listeners
+from coc_runner.domain.npc_recognition import forgot_listener, recognition_gaps
 from coc_runner.domain.npc_investigation import (
     NpcInvestigationPlan, available_npc_for_investigation, investigation_branch_blocker,
 )
@@ -90,6 +91,7 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
     times = event_minutes(session, now, set(records)) if now else {}
     exchanges = [(r, times.get(key, 0)) for key, r in records.items()]
     personal = session.personal_npc_attitudes()
+    gaps = recognition_gaps(session)
     cues = []
     for key, plan in plans.items():
         if (not plan.approach or (not now and not plan.personal_invitation)
@@ -103,6 +105,8 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
         opportunities = _opportunities(plan, exchanges)
         for actor in private_listeners(session, plan.npc_id, scene_id=plan.scene_id):
             if actor not in opportunities or active_action_block_reason(session, actor):
+                continue
+            if plan.personal_invitation and forgot_listener(gaps.get((plan.npc_id, actor))):
                 continue
             required = plan.approach.personal_stance
             wait = max(0, opportunities[actor] - absolute_minute(now)) if now else 0

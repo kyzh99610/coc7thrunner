@@ -16,7 +16,8 @@ COMMON_LIMITS = {"operator_id": 80, "expected_state_version": 12, "language_pref
 FORM_LIMITS = {
     "record": {**COMMON_LIMITS, "npc_id": 120, "kind": 20, "text": 600,
                "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160,
-               "private_listener_id": 80, "approach_plan_id": 160},
+               "private_listener_id": 80, "approach_plan_id": 160, "recognition_change": 16,
+               "memory_record_id": 80, "recognition_confirmed": 5},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
               "pledge_stance": 120, "pledge_stance_confirmed": 5,
               "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160, "clue_seen": 5},
@@ -51,6 +52,10 @@ async def read_npc_conversation_form(
     limits = FORM_LIMITS[operation]
     if any(key == "clue_seen" and value not in {"true", "false"} for key, value in pairs):
         raise ValueError("出示确认无效。请重新核对材料。")
+    values = dict(pairs)
+    recognition = {"recognition_change", "recognition_confirmed", "memory_record_id"}
+    if operation == "record" and recognition & values.keys() and not all(values.get(k) for k in recognition):
+        raise ValueError("请核对相认的旧话和本人意愿。")
     if len({key for key, _ in pairs}) != len(pairs) or any(
         key not in limits or len(value) > limits[key] for key, value in pairs
     ):

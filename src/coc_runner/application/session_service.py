@@ -100,6 +100,7 @@ from coc_runner.domain.document_consultation import consultation_history
 from coc_runner.domain.document_pairing import pairing_allowed
 from coc_runner.domain.observation_citation import can_cite
 from coc_runner.domain.npc_pledge import answered_invitation, decide_pledge
+from coc_runner.domain.npc_recognition import check_encounter, recognition_audit, recognition_gaps, recognition_reply
 from coc_runner.domain.npc_conversation import (
     KIND_LABELS,
     NpcConversationFollowUp,
@@ -4050,6 +4051,8 @@ class SessionService:
             restored_session.continuity = None
         if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份包含私人回忆，只能恢复到已启用角色隔离的副本。")
+        if any(r.recognition for r in restored_session.npc_conversations) and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份包含私下相认经过，只能恢复到已启用角色隔离的副本。")
         if (any(t.midway_receipt and t.midway_receipt.replies for t in restored_session.npc_investigations)
                 and not self.has_role_isolation(restored_session.session_id)):
             raise ValueError("备份包含同伴回信，只能恢复到已启用角色隔离的副本。")
@@ -4318,6 +4321,8 @@ class SessionService:
                     raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
                 raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
+            if {"recognition", "recognition_change", "restore_recognition"} & request.structured_action.keys():
+                raise ValueError("相认经过必须由守秘人确认。")
             if {"pledge_to", "pledged_words", "pledge_decision", "pledge_outcome"} & request.structured_action.keys():
                 raise ValueError("私约只能由本人提出、由主持人裁定。")
             if {"clue_reference", "comparison_clues", "comparison_clue_ids",
@@ -4362,13 +4367,17 @@ class SessionService:
                 record.record_id == request.npc_conversation_record_id and record.is_pledge_exchange
                 and record.heard_by_actor_ids == [request.actor_id] for record in session.npc_conversations
             )
-            if request.pledge_to_npc_id or personal_reference:
+            reminder = request.npc_conversation_record_id and any(
+                actor == request.actor_id and gap.recognition and gap.recognition.memory_id == request.npc_conversation_record_id
+                for (_, actor), gap in recognition_gaps(session).items()
+            )
+            if request.pledge_to_npc_id or personal_reference or reminder:
                 if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
                         or not self.has_role_isolation(session_id)):
-                    raise PermissionError("请由调查员本人处理私约。")
+                    raise PermissionError("请由调查员本人处理私约或相认。")
                 if (session.status != SessionStatus.ACTIVE or request.expected_state_version is None
                         or request.clue_id or request.archived_clue_key or request.travel_destination_scene_id):
-                    raise ValueError("请在调查时单独处理私约。")
+                    raise ValueError("请在调查时单独处理私约或相认。")
                 require_active_investigator_action(session, request.actor_id)
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
                     raise ConflictError("已有待裁定声明；请先处理或撤回。")
@@ -4444,6 +4453,8 @@ class SessionService:
                         actor_id=request.actor_id, candidate_witness_ids=candidates,
                     )
                     references["npc_conversation_reference"] = reference.model_dump(mode="json")
+                    if reminder:
+                        candidates = [request.actor_id]
                 if request.clue_id is not None:
                     clue_reference, candidates = clue_action_reference(
                         session.scenario.clues, clue_id=request.clue_id,
@@ -28362,6 +28373,11 @@ class SessionService:
         if runtime is None:
             raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
         scene_id = session.current_scene.scene_id
+        if request.recognition or request.recognition_confirmed:
+            if not self.has_role_isolation(session_id):
+                raise PermissionError("私下相认需要独立的角色身份。")
+            self._require_no_active_development_phase(session, language)
+            check_encounter(session, npc_id, npc.name, request)
         if request.approach_plan_id:
             self._require_no_active_development_phase(session, language)
             ready = next((cue for cue in approach_cues(session) if cue.ready and cue.plan.npc_id == npc_id
@@ -28390,7 +28406,8 @@ class SessionService:
             scene_id=scene_id, language=language, current_time=datetime.now(timezone.utc),
         )
         session.npc_conversations.append(record)
-        self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language)
+        self._save_keeper_npc_conversation(session, event, record.record_id, expected_version, language,
+                                           original=record)
         return event
 
     def _prepare_npc_conversation(
@@ -28404,6 +28421,7 @@ class SessionService:
             text=f"{conversation_text(npc_name)} · {KIND_LABELS[request.kind]}：{request.text}",
             payload={"control_type": "record_npc_approach" if request.approach_plan_id else "record_npc_conversation",
                      "npc_id": npc_id,
+                     **({"recognition_change": request.recognition.kind} if request.recognition else {}),
                      **({"private_address": True} if request.private_listener_id else {})},
             language=language, current_time=current_time,
         )
@@ -28415,6 +28433,7 @@ class SessionService:
             source_scene_id=scene_id, source_event_id=event.event_id,
             heard_by_actor_ids=heard_by, created_at=current_time,
             private_address=bool(request.private_listener_id),
+            recognition=request.recognition,
             approach_plan_id=request.approach_plan_id,
             investigation_plan_id=request.investigation_plan_id,
         )
@@ -28451,6 +28470,9 @@ class SessionService:
             )):
                 raise ConflictError("孤注一掷尚未结束；不能先用对话关闭检定。")
         heard_by = npc_dialogue_witnesses(session, source, npc_id)
+        if request.restore_recognition and not self.has_role_isolation(session_id):
+            raise PermissionError("私下相认需要独立的角色身份。")
+        recognition = recognition_reply(session, npc_id, source, request)
         briefed = confirmed_briefing(session, source, npc_id) if request.clue_seen else ()
         briefing: dict[str, Any] = {"briefed_clue_id": briefed[0]} if briefed else {}
         if len(briefed) > 1:
@@ -28486,6 +28508,7 @@ class SessionService:
                 "control_type": "resolve_npc_dialogue", "resolves_player_actions": True,
                 "source_player_action_ids": [source.action_id], "source_actor_id": source.actor_id,
                 "npc_id": npc_id, "npc_conversation_record_id": record_id,
+                **({"recognition_change": recognition.kind} if recognition else {}),
                 **({"pledge_decision": request.pledge_decision} if pledge else {}),
                 **briefing,
                 "rule_check_receipt_action_ids": [receipt.action_id for receipt in receipts],
@@ -28503,6 +28526,7 @@ class SessionService:
             source_session_id=session_id, source_scene_id=scene_id,
             source_event_id=event.event_id, heard_by_actor_ids=heard_by, created_at=now,
             reply_to_record_id=reply_to_record_id,
+            recognition=recognition,
             **pledge,
             **briefing,
             investigation_plan_id=request.investigation_plan_id,
@@ -28510,6 +28534,7 @@ class SessionService:
         self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
             actor_id=request.operator_id, subject_id=record_id, current_time=now,
             details={"control_type": "resolve_npc_dialogue", "record_id": record_id,
+                     **recognition_audit(session, session.npc_conversations[-1]),
                      "source_player_action_id": source.action_id})
         session.state_version += 1
         session.updated_at = now
@@ -28531,6 +28556,8 @@ class SessionService:
         if index is None:
             raise ValueError("找不到这个 NPC 对话记录。")
         original = session.npc_conversations[index]
+        if original.recognition:
+            raise ValueError("相认经过不能改为证言核验。请保留原话，另行确认当下是否认得。")
         if original.is_pledge_exchange:
             raise ValueError("个人约定须由本人引用原话、再由主持人当面裁定。")
         current_time = datetime.now(timezone.utc)
@@ -28818,12 +28845,14 @@ class SessionService:
         self, session: SessionState, event: SessionEvent, record_id: str,
         expected_version: int, language: LanguagePreference,
         *, audit_action: AuditActionType = AuditActionType.KEEPER_LIVE_CONTROL,
+        original: NpcConversationRecord | None = None,
     ) -> None:
         session.timeline.append(event)
         self._append_audit_log(
             session, action=audit_action, actor_id=event.actor_id,
             subject_id=record_id, current_time=event.created_at,
-            details={"control_type": event.structured_payload["control_type"], "record_id": record_id},
+            details={"control_type": event.structured_payload["control_type"], "record_id": record_id,
+                     **(recognition_audit(session, original) if original else {})},
         )
         session.state_version += 1
         session.updated_at = event.created_at

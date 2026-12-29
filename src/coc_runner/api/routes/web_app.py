@@ -185,6 +185,7 @@ from coc_runner.application.handout_delivery import (
 )
 from coc_runner.api.web_case_ties import parse_opening_ties, render_investigator_opening, render_keeper_ties
 from coc_runner.api.web_personal_npc_attitude import keeper_attitude_controls
+from coc_runner.api.web_npc_recognition import LABELS as RECOGNITION_LABELS, keeper_recognition, personal_gaps
 from coc_runner.domain.scenario_handouts import (
     authored_clue_handouts, investigator_clue_handouts, page_offers, received_pages,
 )
@@ -26062,7 +26063,7 @@ def _render_investigator_free_action_form(
             if player_turn_token
             else ''
         }
-        {render_private_addresses(npc_conversations or [])}
+        {render_private_addresses(npc_conversations or [], present={n["npc_id"] for n in (present_npcs or []) if n.get("present_in_scene")})}
         <label>
           <strong>你这一轮要做什么？</strong>
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
@@ -26498,6 +26499,7 @@ def _render_investigator_financial_summary(
 
 def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
     canonical = view.get("canonical_projection") or {}
+    gaps = personal_gaps(view.get("visible_npc_conversations") or [])
     known_npcs = [
         npc
         for npc in canonical.get("npcs") or []
@@ -26505,6 +26507,9 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
     ]
     cards = []
     for npc in known_npcs:
+        gap = gaps.get(npc.get("npc_id"))
+        recognition = (f'<p><strong>{RECOGNITION_LABELS[gap["recognition"]["kind"]]}</strong> · '
+                       '旧记录仍可查阅，只有你与守秘人知道这次变化。</p>') if gap else ""
         name = str(npc.get("name") or "未命名 NPC")
         role = str(npc.get("role") or "身份尚未确认")
         stance = str(npc.get("stance") or "态度尚不明确")
@@ -26558,6 +26563,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
               <div class="list-head"><h4>{escape(name)}</h4><span class="tag">{escape(presence)}</span></div>
               <p>{escape(role)}</p>
               <p class="meta-line">当前可感知态度：{escape(stance)}</p>
+              {recognition}
               {personal}
               {last_seen}
               {combat_condition}
@@ -28527,6 +28533,8 @@ def _render_app_keeper_from_service(
     snapshot["personal_epilogue_available"] = service.can_deliver_personal_epilogues(session_id)
     snapshot["personal_npc_attitudes"] = session.personal_npc_attitudes()
     snapshot["personal_attitude_controls"] = keeper_attitude_controls(session)
+    if service.has_role_isolation(session_id):
+        snapshot["recognition_controls"] = keeper_recognition(session)
     snapshot["private_listener_choices"] = private_listener_choices(session)
     cues = approach_cues(session)
     snapshot["npc_approach_html"] = render_npc_approaches(session, cues)
@@ -37845,6 +37853,10 @@ async def web_app_keeper_record_npc_conversation(
     form: dict[str, str] = {}
     try:
         form = await read_npc_conversation_form(request, "record")
+        if form.get("recognition_change") and session_role_from_request(
+            request, request.app.state.session_role_access, session_id
+        ) != "keeper":
+            return Response(status_code=403, headers={"Cache-Control": "no-store"})
         service.record_keeper_npc_conversation(
             session_id, _normalize_form_text(form.get("npc_id")) or "",
             KeeperNpcConversationRequest(
@@ -37854,6 +37866,9 @@ async def web_app_keeper_record_npc_conversation(
                 publish_to_witnesses=form.get("publish_to_witnesses") == "true",
                 private_listener_id=form.get("private_listener_id") or None,
                 approach_plan_id=form.get("approach_plan_id") or None,
+                recognition={"kind": form["recognition_change"], "memory_id": form["memory_record_id"]}
+                if form.get("recognition_change") else None,
+                recognition_confirmed=form.get("recognition_confirmed") == "true",
                 investigation_plan_id=form.get("investigation_plan_id") or None,
                 record_confirmed=form.get("record_confirmed") == "true",
             ),
@@ -37880,13 +37895,18 @@ async def web_app_keeper_resolve_npc_dialogue(
     try:
         form = await read_npc_conversation_form(request, "reply")
         kind = form.get("kind") or ""
+        if kind == "recognize" and session_role_from_request(
+            request, request.app.state.session_role_access, session_id
+        ) != "keeper":
+            return Response(status_code=403, headers={"Cache-Control": "no-store"})
         decision = kind if kind in {"accept", "fulfilled", "broken", "closed"} else None
         service.resolve_keeper_npc_dialogue(session_id, form.get("npc_id") or "", KeeperNpcDialogueResolutionRequest(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
             investigation_plan_id=form.get("investigation_plan_id") or None,
             clue_seen=form.get("clue_seen") == "true",
-            kind=("promise" if decision == "accept" else "statement") if decision else kind,
+            kind=("promise" if decision == "accept" else "statement") if decision or kind == "recognize" else kind,
+            restore_recognition=kind == "recognize",
             pledge_stance=_normalize_form_text(form.get("pledge_stance")) or None,
             pledge_stance_confirmed=form.get("pledge_stance_confirmed") == "true",
             pledge_decision=decision, text=form.get("text") or "", dialogue_confirmed=form.get("dialogue_confirmed") == "true",

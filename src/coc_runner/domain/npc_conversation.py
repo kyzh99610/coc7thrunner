@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal, Mapping
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.canonical_state import CanonicalVisibilityScope, NpcRuntimeState
@@ -83,6 +83,14 @@ class NpcConversationFollowUp(BaseModel):
     _normalize_note = field_validator("note")(conversation_text)
 
 
+class RecognitionBeat(BaseModel):
+    """A change in personal recognition, not a change in who witnessed the original words."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    kind: Literal["forgot_you", "unfamiliar", "recognized"]
+    memory_id: str = Field(min_length=1, max_length=80)
+
+
 class VisibleNpcConversation(BaseModel):
     record_id: str
     npc_id: str
@@ -95,6 +103,7 @@ class VisibleNpcConversation(BaseModel):
     created_at: datetime
     relayed_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
     addressed_to_you: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    recognition: RecognitionBeat | None = Field(default=None, exclude_if=lambda v: v is None)
     pledged_words: str | None = Field(default=None, exclude_if=lambda v: v is None)
     pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
     report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -150,6 +159,7 @@ class NpcConversationRecord(BaseModel):
     source_scene_id: str = Field(min_length=1, max_length=120)
     source_event_id: str = Field(min_length=1, max_length=80)
     private_address: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    recognition: RecognitionBeat | None = Field(default=None, exclude_if=lambda v: v is None)
     pledged_words: str | None = Field(default=None, min_length=1, max_length=1200, exclude_if=lambda v: v is None)
     pledged_by: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda v: v is None)
     pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -185,6 +195,14 @@ class NpcConversationRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "NpcConversationRecord":
+        if self.recognition and (
+            len(self.heard_by_actor_ids) != 1 or self.kind != NpcConversationKind.STATEMENT
+            or self.is_pledge_exchange or self.shares or self.approach_plan_id or self.investigation_plan_id
+            or self.report_delivery or self.briefed_clue_id or self.follow_ups
+            or self.reply_to_record_id and (self.recognition.kind != "recognized"
+                                            or self.reply_to_record_id != self.recognition.memory_id)
+        ):
+            raise ValueError("相认经过只能单独留给当事人，不兼作私约、查访或转述。")
         if (self.pledged_words is None) != (self.pledged_by is None) or (
             self.pledged_by and self.heard_by_actor_ids != [self.pledged_by]
         ):
@@ -236,7 +254,7 @@ class NpcConversationRecord(BaseModel):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
             snapshot = share.snapshot
-            if snapshot.addressed_to_you or snapshot.pledged_words is not None or snapshot.pledge_outcome:
+            if snapshot.addressed_to_you or snapshot.pledged_words is not None or snapshot.pledge_outcome or snapshot.recognition:
                 raise ValueError("转述不能冒充人物当面发起的单独交谈。")
             if snapshot.report_delivery != self.report_delivery:
                 raise ValueError("转述不能改变原始查访的联络方式。")
@@ -312,6 +330,7 @@ def project_npc_conversations(
             direct = record.private_address and viewer_id in record.heard_by_actor_ids
             projected.append(known[0].model_copy(update={
                 "addressed_to_you": direct, "pledged_words": record.pledged_words, "pledge_outcome": record.pledge_outcome,
+                "recognition": record.recognition,
             }))
     visible_ids = {record.record_id for record in projected}
     replies = {record.record_id: record.reply_to_record_id for record in records}
@@ -333,7 +352,7 @@ def project_common_npc_conversations(
     common_ids = set(views[0]).intersection(*(set(view) for view in views[1:]))
     result: list[CommonNpcConversation] = []
     for record in records:
-        if record.record_id not in common_ids or record.is_pledge_exchange:
+        if record.record_id not in common_ids or record.is_pledge_exchange or record.recognition:
             continue
         known = [view[record.record_id] for view in views]
         first = known[0]
@@ -357,7 +376,7 @@ def prepare_npc_conversation_share(
     colocated_actor_ids: list[str],
 ) -> tuple[VisibleNpcConversation, datetime]:
     known = _known_conversation(record, actor_id)
-    if known is None or record.is_pledge_exchange:
+    if known is None or record.is_pledge_exchange or record.recognition:
         raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
     if actor_id not in colocated_actor_ids or any(target not in colocated_actor_ids for target in target_actor_ids):
         raise ValueError("面对面转述需要所有对象在同一地点；请会合后再申请。")
@@ -407,7 +426,7 @@ def npc_conversation_action_reference(
         *(witness for witness in candidate_witness_ids
           if (other := _known_conversation(record, witness)) and other[1] >= known[1]),
     ]))
-    if record.is_pledge_exchange or record.private_address and actor_id in record.heard_by_actor_ids:
+    if record.is_pledge_exchange or record.recognition or record.private_address and actor_id in record.heard_by_actor_ids:
         audience = [actor_id]
     reference = known[0]
     # The full history remains in the record; an action carries only the latest follow-up.

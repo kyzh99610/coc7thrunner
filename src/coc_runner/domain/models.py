@@ -124,6 +124,7 @@ from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
     NpcConversationStatus,
+    RecognitionBeat,
     ReportDelivery,
     VisibleNpcConversation,
     conversation_text,
@@ -4769,11 +4770,13 @@ class SessionState(BaseModel):
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks
         from coc_runner.domain.npc_midway import validate_midway_messages
         from coc_runner.domain.npc_pledge import validate_personal_pledges
+        from coc_runner.domain.npc_recognition import validate_recognition
 
         search_priorities(self)
         validate_investigation_breaks(self)
         validate_midway_messages(self)
         validate_personal_pledges(self)
+        validate_recognition(self)
         validate_arrival_conversations(self)
         # Restored copies get a new session ID but keep their original events.
         linked = [r for r in self.npc_conversations if r.investigation_plan_id]
@@ -9137,6 +9140,8 @@ class KeeperNpcConversationRequest(KeeperLiveControlRequest):
     approach_plan_id: str | None = Field(default=None, min_length=1, max_length=160, strict=True)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
     record_confirmed: bool
+    recognition: RecognitionBeat | None = None
+    recognition_confirmed: bool = Field(default=False, strict=True)
 
     _normalize_text = field_validator("text")(conversation_text)
 
@@ -9158,6 +9163,7 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     kind: NpcConversationKind
     text: str = Field(min_length=1, max_length=600)
     dialogue_confirmed: bool
+    restore_recognition: bool = Field(default=False, strict=True)
     pledge_decision: Literal["accept", "fulfilled", "broken", "closed"] | None = None
     pledge_stance: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
     pledge_stance_confirmed: bool = Field(default=False, strict=True)
