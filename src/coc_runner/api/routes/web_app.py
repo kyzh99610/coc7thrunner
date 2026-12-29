@@ -173,6 +173,9 @@ from coc_runner.api.web_document_consultation import (
     consultation_link, keeper_citations, keeper_consultations, read_consultation, render_consultations,
 )
 from coc_runner.application.document_consultation import submit_consultation
+from coc_runner.application.handout_recovery import record_copy_change
+from coc_runner.api.web_handout_recovery import investigator_recovery, keeper_recovery, read_copy_form
+from coc_runner.domain.handout_recovery import missing_copies
 from coc_runner.application.personal_memory import change_memory
 from coc_runner.application.npc_investigation import propose_midway_reply
 from coc_runner.api.web_handout_delivery import (
@@ -818,6 +821,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "pairing-cancelled": "共读已取消。没有发放译文。",
     "pairing-replied": "共读答复已登记。未自动交付译文。",
     "excerpt-updated": "已处理摘句求助。完整资料与附页的持有人未改变。",
+    "copy-updated": "已更新原件记录，仅当事人和守秘人可见。",
     "study-completed": "本段查阅时间已足。请核对检定要求和当前版本，译文尚未交付。",
     "study-requested": "已私下请求查阅检定，等待本人掷骰。尚未交付译文。",
     "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
@@ -972,6 +976,7 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "push-check-already-consumed": "这条孤注一掷授权已经执行，未重复掷骰。",
     "push-check-waiting": "仍有孤注一掷请求等待 Keeper 决定或调查员执行，尚未准备本轮草稿。",
     "clue-share-not-visible": "你当前看不到这条线索，不能请求分享。",
+    "clue-share-original-missing": "请先找回这份原件，再分享完整资料。",
     "clue-share-human-required": "只有人类调查员本人可以发起定向线索分享请求。",
     "clue-share-duplicate": "同一线索和目标已有等待 Keeper 决定的分享请求。",
     "clue-share-not-found": "未找到对应的线索分享请求，状态没有改变。",
@@ -1429,6 +1434,8 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "rule-check-finalized"
     if "clue_share_state_conflict" in marker:
         return "stale-state"
+    if "clue_share_original_missing" in marker:
+        return "clue-share-original-missing"
     if "clue_share_clue_not_visible" in marker:
         return "clue-share-not-visible"
     if "clue_share_human_investigator_required" in marker:
@@ -18668,6 +18675,7 @@ def _render_keeper_clue_share_controls(
             or source_actor_id
             or "调查员"
         )
+        unavailable = (source_actor_id, item.get("clue_id")) in snapshot.get("missing_originals", ())
         target_names = [
             str(
                 (participant_by_id.get(str(actor_id)) or {}).get("display_name")
@@ -18683,7 +18691,7 @@ def _render_keeper_clue_share_controls(
               <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
               {render_clue_remote_contact(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []))}
               {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []), requested_scene_ids=item.get('requested_scene_ids'))}
-              <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
+              <button class="button-button secondary" type="submit" name="decision" value="approve"{" disabled" if unavailable else ""}>{"请先找回原件" if unavailable else "批准定向分享"}</button>
             </form>
             <details><summary>拒绝这次分享</summary>
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/clue-share-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision" class="form-stack">
@@ -22445,8 +22453,10 @@ def _render_keeper_workspace_page(
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
             _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
             str(snapshot.get("consultations_html") or ""),
+            str(snapshot.get("recovery_html") or ""),
             str(snapshot.get("handout_delivery_html") or ""),
         )), expanded=tool_defaults["investigation"] or bool(snapshot.get("pairing_notice_html")
+                                                          or snapshot.get("recovery_notice_html")
                                                           or snapshot.get("consultations_html"))),
         render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
             render_keeper_check_requests(session_id, snapshot),
@@ -22521,6 +22531,7 @@ def _render_keeper_workspace_page(
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
         + str(snapshot.get("pairing_notice_html") or "")
         + str(snapshot.get("consultations_notice_html") or "")
+        + str(snapshot.get("recovery_notice_html") or "")
         + str(snapshot.get("memory_link") or "")
         + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
         + (
@@ -24831,7 +24842,7 @@ def _render_clue_share_recheck(
     if session_role_from_request(request, access, session_id) != viewer_id:
         return None
     try:
-        view = service.get_session_view(session_id, viewer_id=viewer_id, viewer_role=ViewerRole.INVESTIGATOR)
+        session, view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     except StoredSessionUnreadable:
         raise
     except (LookupError, PermissionError, ValueError):
@@ -24845,12 +24856,16 @@ def _render_clue_share_recheck(
         title="重新核对线索分享",
         summary="桌面状态已更新，刚才没有发送。请核对最新范围；不提交就不会创建分享请求。",
         actions=[("返回我的工作区", investigator_href(session_id, viewer_id), "ghost")],
-    ) + _render_investigator_clue_share_controls(
-        session_id=session_id, viewer_id=viewer_id, session_status=payload["session_status"],
-        state_version=payload["state_version"], participants=payload["participants"],
-        visible_clues=scenario.get("clues") or [], known_scenes=scenario.get("scenes") or [],
-        workflow={}, retry=submission,
     )
+    if (viewer_id, submission.clue_id) in missing_copies(session):
+        body += "<p>请先找回这份原件，再分享完整资料。</p>"
+    else:
+        body += _render_investigator_clue_share_controls(
+            session_id=session_id, viewer_id=viewer_id, session_status=payload["session_status"],
+            state_version=payload["state_version"], participants=payload["participants"],
+            visible_clues=scenario.get("clues") or [], known_scenes=scenario.get("scenes") or [],
+            workflow={}, retry=submission,
+        )
     response = render_web_app_shell(
         title="重新核对线索分享",
         sidebar_html=render_investigator_sidebar(
@@ -26995,6 +27010,7 @@ def _render_investigator_workspace_page(
         + view.get("decision_link", "")
         + view.get("memory_link", "")
         + view.get("consultation_link", "")
+        + view.get("recovery_html", "")
         + render_reading_hints(view.get("reading_hints", []))
         + render_midway_letters(view)
         + _render_investigator_first_turn_human_surface(
@@ -27048,7 +27064,7 @@ def _render_investigator_workspace_page(
                 session_status=session_status,
                 state_version=int(view.get('state_version') or 0),
                 participants=participants,
-                visible_clues=visible_clues,
+                visible_clues=[c for c in visible_clues if c.get("clue_id") not in view.get("missing_originals", ())],
                 known_scenes=list((view.get('scenario') or {}).get('scenes') or []),
                 workflow=clue_share_workflow,
             )}
@@ -28574,6 +28590,8 @@ def _render_app_keeper_from_service(
     snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
     if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         snapshot["pairing_notice_html"] = render_pairing_notice(offers)
+        snapshot["recovery_notice_html"], snapshot["recovery_html"] = keeper_recovery(session)
+        snapshot["missing_originals"] = list(missing_copies(session))
         snapshot["consultations_notice_html"], snapshot["consultations_html"] = keeper_consultations(session)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
@@ -29433,6 +29451,9 @@ def _load_investigator_web_view(
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
         offers = page_offers(session, reader=viewer_id)
+        if session.handout_changes:
+            view["recovery_html"] = investigator_recovery(session, viewer_id)
+            view["missing_originals"] = [key for actor, key in missing_copies(session) if actor == viewer_id]
         inserts = received_pages(session, actor_id=viewer_id)
         view["consultation_link"] = consultation_link(
             session, viewer_id, investigator_href(session_id, viewer_id),
@@ -32453,6 +32474,7 @@ def _render_prompt_queue_from_service(
             body_html=_detail_block(extract_error_detail(exc)), status_code=404)
     snapshot = session.model_dump(mode="json")
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
+    snapshot["missing_originals"] = list(missing_copies(session))
     payload = view.model_dump(mode="json")
     prompts = (payload.get('progress_state') or {}).get('queued_kp_prompts') or []
     prompts = [*prompts, *collaboration_queue_items(snapshot)]
@@ -33208,6 +33230,7 @@ def web_app_investigator_recap(
         + (render_received_inserts(view["received_inserts"], clues, view.get("reading_pair_notes"))
            if not clue_q and not q and view.get("received_inserts") else "")
         + view.get("consultation_link", "")
+        + view.get("recovery_html", "")
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
                                     history_query=q, history_page=page, handouts=view.get("own_clue_handouts"))
         + _render_investigator_case_memory(view.get("own_character_state") or {}, archive_href=workspace + "/case-history")
@@ -36635,6 +36658,47 @@ async def web_app_keeper_consultations(
             detail="请核对本次交付。" if isinstance(exc, ValidationError) else extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+async def _record_retrace(
+    request: Request, service: SessionService, session_id: str, player: str | None,
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != (player or "keeper"):
+        return HTMLResponse("请以对应角色加入后再处理原件。", status_code=403, headers={"Cache-Control": "no-store"})
+    try:
+        change, operator, version = await read_copy_form(request, player)
+        await run_in_threadpool(record_copy_change, service, session_id, change, operator=operator,
+                                keeper=player is None, version=version)
+        if player is not None:
+            return _demo_loop_redirect(investigator_href(session_id, player), result="copy-updated", fragment="my-retrace")
+        return _demo_loop_redirect(f"/app/sessions/{quote(session_id, safe='')}/keeper",
+                                   result="copy-updated", fragment="keeper-retrace")
+    except (ValueError, LookupError, PermissionError, ConflictError) as exc:
+        detail = "请核对出处、当事人和填写的文字。" if isinstance(exc, ValidationError) else extract_error_detail(exc)
+        if player is not None:
+            return await run_in_threadpool(
+                _render_app_investigator_from_service, service=service, session_id=session_id, viewer_id=player,
+                detail=detail, status_code=_exception_status_code(exc),
+            )
+        return await run_in_threadpool(
+            _render_app_keeper_from_service, service=service, session_id=session_id,
+            detail=detail, status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/retrace")
+async def web_app_keeper_retrace(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _record_retrace(request, service, session_id, None)
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/retrace")
+async def web_app_investigator_retrace(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _record_retrace(request, service, session_id, viewer_id)
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/reading-pairs/{invitation_id}")

@@ -149,6 +149,8 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
     approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">批准本次交流</button></form>'
     reason = '<label>不批准原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
     reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不批准本次交流</button></form></details>'
+    if kind == "clue_share" and (source_actor_id, item.get("clue_id")) in snapshot.get("missing_originals", ()):
+        approve = "<p>请先找回原件，再批准整份分享。</p>"
     return detail + approve + reject
 
 

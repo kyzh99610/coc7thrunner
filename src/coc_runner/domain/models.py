@@ -94,6 +94,7 @@ from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookEntry
 from coc_runner.domain.character_background import BackgroundDossier
 from coc_runner.domain.observation_citation import validate_citations
+from coc_runner.domain.handout_recovery import MAX_CHANGES as MAX_COPY_CHANGES, CopyChange, validate_copy_history
 from coc_runner.domain.document_consultation import (
     MAX_STEPS as MAX_CONSULTATION_STEPS,
     ConsultationStep,
@@ -328,6 +329,7 @@ class AuditActionType(StrEnum):
     NOTEBOOK_COMMUNICATION = "notebook_communication"
     DOCUMENT_PAIRING = "document_pairing"
     DOCUMENT_CONSULTATION = "document_consultation"
+    HANDOUT_RECOVERY = "handout_recovery"
     PERSONAL_MEMORY = "personal_memory"
     NPC_MIDWAY_REPLY = "npc_midway_reply"
     OBSERVATION_CITED = "observation_cited"
@@ -4514,6 +4516,9 @@ class SessionState(BaseModel):
     document_consultations: list[ConsultationStep] = Field(
         default_factory=list, max_length=MAX_CONSULTATION_STEPS, exclude_if=lambda value: not value
     )
+    handout_changes: list[CopyChange] = Field(
+        default_factory=list, max_length=MAX_COPY_CHANGES, exclude_if=lambda value: not value,
+    )
     observation_citations: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     notebook_communications: dict[str, list[SharedNotebookExcerpt]] = Field(
         default_factory=dict, max_length=8, exclude_if=lambda value: not value
@@ -4610,6 +4615,7 @@ class SessionState(BaseModel):
     def validate_handout_deliveries(self) -> Self:
         from coc_runner.domain.scenario_handouts import delivered_pages
 
+        validate_copy_history(self)
         delivered_pages(self)
         return self
 

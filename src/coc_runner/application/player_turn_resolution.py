@@ -193,6 +193,7 @@ def build_player_turn_token(session: SessionState, *, actor_id: str | None = Non
         # Consultations never change eligibility or world state. Only visible steps
         # should invalidate a declaration already being composed by this player.
         normalized_state_version -= unseen_consultation_steps(session, actor_id)
+        normalized_state_version -= sum(step.owner != actor_id for step in session.handout_changes)
         normalized_state_version -= sum(
             1 for event in session.timeline
             if event.handout_delivery and actor_id not in event.handout_delivery.readers

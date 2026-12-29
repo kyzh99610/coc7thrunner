@@ -43,6 +43,9 @@ def keeper_outcome_evidence_sources(
     """Use full clues already known to the witnesses, never raw Keeper preparation."""
     if not outcome.required_evidence_clue_ids:
         return {}
+    from coc_runner.domain.handout_recovery import missing_copies
+
+    missing = missing_copies(session)
     witnesses = sorted(set(witness_ids))
     required = set(outcome.required_evidence_clue_ids)
     sources: dict[str, str] = {}
@@ -53,6 +56,8 @@ def keeper_outcome_evidence_sources(
             continue
         viewers = set(clue.visible_to)
         for actor_id in witnesses:
+            if (actor_id, clue.clue_id) in missing:
+                continue
             if clue.visibility_scope == VisibilityScope.PUBLIC or (
                 clue.visibility_scope in {VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET}
                 and actor_id in viewers

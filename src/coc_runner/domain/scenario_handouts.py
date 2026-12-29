@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from coc_runner.domain.document_pairing import Invitation, PairHistory, ReadingPair, pairing_history, possible_pairs
 from coc_runner.domain.document_reading import ReadingOptions, reading_options, reading_progress, validate_reading_receipt
 from coc_runner.domain.document_study import StudyProgress
+from coc_runner.domain.handout_recovery import missing_copies
 from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
 from coc_runner.domain.models import (
@@ -149,10 +150,16 @@ def _known(session: SessionState, actor_id: str) -> set[str]:
             and is_clue_known_to_investigator(clue, actor_id=actor_id)}
 
 
+def known_handout_ids(session: SessionState, actor_id: str) -> set[str]:
+    return _known(session, actor_id).intersection(authored_clue_handouts(session.scenario))
+
+
 def investigator_originals(session: SessionState, actor_id: str) -> dict[str, str]:
     """Only complete original handouts, never the separately delivered inserts."""
     known = _known(session, actor_id)
-    return {key: text for key, text in authored_clue_handouts(session.scenario).items() if key in known}
+    missing = missing_copies(session)
+    return {key: text for key, text in authored_clue_handouts(session.scenario).items()
+            if key in known and (actor_id, key) not in missing}
 
 
 def _requires(session: SessionState, page: HandoutInsert) -> str | None:
@@ -198,6 +205,7 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     history = _history(session)
     deliveries, progress = history.deliveries, history.progress
+    missing = missing_copies(session)
     offers = {}
     for key, page in pages.items():
         if key not in titles:
@@ -238,6 +246,8 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                 blockers[actor] = "尚未完整取得正文"
             elif extra and extra not in known:
                 blockers[actor] = "缺少前置证据"
+            elif (actor, key) in missing or (extra and (actor, extra) in missing):
+                blockers[actor] = "原件待找回"
             elif actor not in local:
                 blockers[actor] = "不在当前现场"
             elif page.observation_scene and scene.scene_id != f"{session.scenario.scenario_id}.scene.{page.observation_scene}":
@@ -253,7 +263,8 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                         session, actor, page.reading, progress.get((key, actor), StudyProgress()),
                         include_interpreters=reader is None,
                     )
-        holders = {actor for actor, known in knowledge.items() if key in known and (not extra or extra in known)}
+        holders = {actor for actor, known in knowledge.items() if key in known and (actor, key) not in missing
+                   and (not extra or extra in known and (actor, extra) not in missing)}
         invitations = tuple(i for i in history.pairings.pending.values() if i.pair.clue_id == key
                             and (reader is None or reader in holders and reader in i.pair.actors))
         completed = tuple(p for p in history.pairings.completed if p.clue_id == key
@@ -307,8 +318,7 @@ def investigator_clue_handouts(session: SessionState, *, actor_id: str) -> dict[
     if actor_id not in {person.actor_id for person in session.participants}:
         return {}
     copies = investigator_originals(session, actor_id)
-    if not copies:
-        return {}
     for key, page in investigator_inserts(session, actor_id=actor_id).items():
-        copies[key] += f"\n\n{page}"
+        # Delivered translations and past observations are independent records.
+        copies[key] = f"{copies[key]}\n\n{page}" if key in copies else page
     return copies

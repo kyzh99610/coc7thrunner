@@ -97,6 +97,7 @@ from coc_runner.domain.scenario_runtime import (
 from coc_runner.domain.clue_action_reference import clue_action_reference
 from coc_runner.domain.archived_clue_reference import archived_clue_action_reference
 from coc_runner.domain.document_consultation import consultation_history
+from coc_runner.domain.handout_recovery import missing_copies
 from coc_runner.domain.document_pairing import pairing_allowed
 from coc_runner.domain.observation_citation import can_cite
 from coc_runner.domain.npc_pledge import answered_invitation, decide_pledge
@@ -4052,6 +4053,8 @@ class SessionService:
         if independent_copy or restore_copy_receipt is not None:
             # A recovery copy keeps historical evidence but is not another live child of the old case.
             restored_session.continuity = None
+        if restored_session.handout_changes and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份包含私人资料重查记录，只能恢复到已启用角色隔离的副本。")
         if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份包含私人回忆，只能恢复到已启用角色隔离的副本。")
         if any(r.recognition or r.encounter for r in restored_session.npc_conversations) and not self.has_role_isolation(restored_session.session_id):
@@ -6939,6 +6942,8 @@ class SessionService:
                 )
             ):
                 raise PermissionError("clue_share_clue_not_visible")
+            if (request.actor_id, request.clue_id) in missing_copies(session):
+                raise ConflictError("clue_share_original_missing")
             target_actor_ids = self._normalize_actor_ids_for_session(
                 session,
                 request.target_actor_ids,
@@ -7052,11 +7057,9 @@ class SessionService:
             ) from exc
         except ConflictError as exc:
             marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
-            code = (
-                "clue_share_duplicate_pending"
-                if marker == "clue_share_duplicate_pending"
-                else "clue_share_state_conflict"
-            )
+            code = marker if marker in {
+                "clue_share_duplicate_pending", "clue_share_original_missing",
+            } else "clue_share_state_conflict"
             raise ConflictError(
                 build_session_action_error_detail(
                     code=code,
@@ -7161,6 +7164,8 @@ class SessionService:
                 for actor_id in target_actor_ids
             ]
             approved = request.decision == KeeperClueShareDecision.APPROVE
+            if approved and (source_actor_id, clue.clue_id) in missing_copies(session):
+                raise ConflictError("clue_share_original_missing")
             scene_requests = requested_scene_introduction_ids(request_payload)
             if scene_requests is not None and not set(request.scene_introduction_ids) <= set(scene_requests):
                 raise ValueError("clue_share_scene_introduction_not_requested")
@@ -7345,6 +7350,7 @@ class SessionService:
             code = marker if marker in {
                 "clue_share_request_already_decided",
                 "clue_share_target_already_visible",
+                "clue_share_original_missing",
             } else "clue_share_state_conflict"
             raise ConflictError(
                 build_session_action_error_detail(
@@ -36898,6 +36904,7 @@ class SessionService:
             "clue_share_remote_contact_not_needed": "当前接收者均在分享者同一地点。请刷新后按现场情况重新核对；未转交线索。",
             "clue_share_self_target": "不能把自己列为线索分享目标。",
             "clue_share_state_conflict": "线索分享页面已过期，请刷新后重试。",
+            "clue_share_original_missing": "请先找回这份原件，再分享完整资料。",
             "clue_share_session_completed": "本局已结束，当前页面不再接受线索分享请求。",
             "clue_share_session_not_active": "只有进行中的会话可以请求或裁定线索分享。",
             "clue_share_invalid": "线索分享请求参数无效，状态没有改变。",
@@ -37487,6 +37494,7 @@ class SessionService:
             "clue_share_remote_contact_not_needed": "All recipients are in the same place. Reload and confirm the actual delivery; nothing was shared.",
             "clue_share_self_target": "The requesting investigator cannot be a clue-share target.",
             "clue_share_state_conflict": "The clue-share page is stale; reload and try again.",
+            "clue_share_original_missing": "Recover the original before sharing the full document.",
             "clue_share_session_completed": "This session is completed and no longer accepts clue-share requests.",
             "clue_share_session_not_active": "Clue-share requests and decisions require an active session.",
             "clue_share_invalid": "The clue-share request is invalid; state was not changed.",
