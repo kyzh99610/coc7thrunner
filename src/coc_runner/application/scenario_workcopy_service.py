@@ -40,6 +40,7 @@ class ScenarioWorkCopyService:
         allowed = workcopy_field_limits()
         # These optional writing fields have no non-empty defaults. Preserve empty row IDs via *_order.
         optional_fields = ("_keeper_note", "_additional_sources", "_player_handout", "_previous_search", "_after_result",
+                           "_revisit_scene", "_revisit_prompt",
                            "_earliest_day", "_earliest_time", "_latest_day", "_latest_time", "_reply_delay_minutes",
                            "_briefing_clue", "_briefing_routes", "_guarded_reply", "_ready_reply", "_midway_message",
                            "_approach_line", "_approach_wait_minutes", "_approach_personal_stance",

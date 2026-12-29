@@ -80,6 +80,8 @@ LABELS = {
     "primary_method": "主要方法（具体行动或信息来源）", "alternate_method": "备用方法（不同来源）",
     "additional_sources": "补充取证来源（可选）", "method": "取证方法",
     "player_handout": "随线索交付的玩家资料（可选）",
+    "revisit_scene": "现场复核地点（场景编号）",
+    "revisit_prompt": "给调查员的复核问题",
     "insert_title": "附页标题", "insert_text": "附页原文",
     "insert_requires_clue": "收件人还须完整掌握的另一条线索编号（可选）",
     "insert_day": "换版 · 本案第几日", "insert_time": "换版 · 时刻（HH:MM）",
@@ -253,6 +255,12 @@ def _last_edition(values: dict[str, str], clue: int) -> int:
 
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
+    if kind.startswith("revisit-"):
+        for clue in editor_row_keys("clue", values):
+            if kind == f"revisit-{clue}":
+                values.setdefault(f"clue_{clue}_revisit_scene", "")
+                return "clue", clue
+        raise ValueError("请先添加要复核的线索。")
     if kind.startswith("edition-"):
         for clue in editor_row_keys("clue", values):
             if kind == f"edition-{clue}":
@@ -408,6 +416,10 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 row["deadline_timed_event"] = int(deadline) if deadline else None
             if kind == "clue":
                 row["handout_insert"] = parse_insert(row, number)
+                site = row["revisit_scene"]
+                if site and (not site.isascii() or not site.isdecimal() or len(site) > 2):
+                    raise ValueError(f"线索 {number} 的现场复核地点请填写场景编号。")
+                row["revisit_scene"] = int(site) if site else None
                 if row["core_clue_flag"] not in {"", "true", "false"}:
                     raise ValueError(f"线索 {number} 的线索类型无效，请选择核心或普通线索。")
                 row["core_clue_flag"] = row["core_clue_flag"] != "false"
@@ -505,6 +517,8 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 values.update({f"clue_{row.key}_{k}": v for k, v in insert_fields(row.handout_insert).items()})
             for field in ROW_FIELDS[kind]:
                 if field in NPC_COMBAT_FIELDS or field in INSERT_FIELDS:
+                    continue
+                if field in {"revisit_scene", "revisit_prompt"} and not row.revisit_scene:
                     continue
                 if kind == "search" and field.startswith(("earliest_", "latest_")):
                     bound, part = field.split("_")
@@ -614,8 +628,16 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
     if opening_date is not None:
         opening_notice += f'<p>剧本建议开场日期：{escape(opening_date)}。未确认前不会设定日期。</p>'
     named_clue_sources: dict[str, str] = {}
+    revisits: dict[str, list[str]] = {}
     if draft is not None:
         titles = {scene.key: scene.title for scene in draft.scenes}
+        for item in draft.clues:
+            if item.revisit_scene:
+                site = f"{scenario.scenario_id}.scene.{item.revisit_scene}"
+                revisits.setdefault(site, []).append(
+                    f'<p><strong>现场复核 · {escape(item.title)}</strong>：{escape(item.revisit_prompt)}'
+                    ' 仅已获知线索的在场者可发起。按本次所见所闻私下答复，不代替首次发现。</p>'
+                )
         named_clue_sources = {f"{scenario.scenario_id}.clue.{clue.key}":
                               "；".join(f"{titles[key]}：{method}" for key, method in clue.source_pairs)
                               for clue in draft.clues}
@@ -648,6 +670,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         entry = _run_sheet_scene_entry(scenario, scene)
         pieces.append(f'<section class="surface"><h3>{escape(scene.title)}</h3><h4>到达描述</h4><p>{escape(scene.summary)}</p>'
                       + f'<p>进入条件（仅 Keeper）：{escape(entry)}</p>'
+                      + ''.join(revisits.get(scene.scene_id, ()))
                       + ''.join(f'<p>调查目标：{escape(objective.text)}</p>' for objective in scene.scene_objectives)
                       + ''.join(f'<p class="meta-line">仅 Keeper：{escape(note)}</p>' for note in scene.keeper_notes if note)
                       + (f'<p>初始驻留 NPC（仅 Keeper）：{escape("、".join(npc.name for npc in resident_npcs))}。'
@@ -934,6 +957,20 @@ def render_editor(
                     controls.append(field(name, LABELS[item], large=True, limit=MAX_ADDITIONAL_CLUE_SOURCES_TEXT)
                                     + f'<p class="helper">最多 {MAX_ADDITIONAL_CLUE_SOURCES} 条，每行写「场景编号｜方法」，例如「3｜询问夜班管理员」。'
                                     '可以在同一地点用不同办法。各来源取得的是同一条线索，不会自动交给其他调查员。</p>')
+                elif item == "revisit_scene":
+                    prefix_key = f"clue_{number}_"
+                    if name not in values and prefix_key + "revisit_prompt" not in values:
+                        controls.append(f'<button class="button-button secondary" type="submit" name="add_row" '
+                                        f'value="revisit-{number}" formaction="{prefix}/expand#revisit-{number}" '
+                                        'formnovalidate>添加现场复核点</button>')
+                        continue
+                    controls.append(f'<details id="revisit-{number}" open><summary>允许回现场核实（可选）</summary>'
+                                    + field(name, LABELS[item], limit=2)
+                                    + field(prefix_key + "revisit_prompt", LABELS["revisit_prompt"], limit=240)
+                                    + '<p class="helper">例如：风停时，玻璃背面还会起雾吗？只写玩家可读的问题。'
+                                    '完整获知线索且知道该地点后才能看到，允许反复核实。无需纸质资料，不算新的获取途径。两项清空即可取消。</p></details>')
+                elif item == "revisit_prompt":
+                    continue
                 elif item == "player_handout":
                     controls.append(field(name, LABELS[item], large=True, limit=MAX_CLUE_HANDOUT_LENGTH)
                                     + '<p class="helper">可写信件、证物抄本或目前可告诉玩家的真相。'

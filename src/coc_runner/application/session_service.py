@@ -4053,6 +4053,8 @@ class SessionService:
         if independent_copy or restore_copy_receipt is not None:
             # A recovery copy keeps historical evidence but is not another live child of the old case.
             restored_session.continuity = None
+        if restored_session.field_visits and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份含私人现场复核，只能在启用角色隔离的存档中恢复。")
         if restored_session.handout_changes and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份包含私人资料重查记录，只能恢复到已启用角色隔离的副本。")
         if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):

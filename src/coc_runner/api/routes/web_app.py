@@ -173,6 +173,8 @@ from coc_runner.api.web_document_consultation import (
     consultation_link, keeper_citations, keeper_consultations, read_consultation, render_consultations,
 )
 from coc_runner.application.document_consultation import submit_consultation
+from coc_runner.api.web_field_visit import investigator_visits, keeper_visits, read_field_form
+from coc_runner.application.field_visit import record_field_visit
 from coc_runner.application.handout_recovery import record_copy_change
 from coc_runner.api.web_handout_recovery import investigator_recovery, keeper_recovery, read_copy_form
 from coc_runner.domain.handout_recovery import missing_copies
@@ -822,6 +824,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "pairing-replied": "共读答复已登记。未自动交付译文。",
     "excerpt-updated": "已处理摘句求助。完整资料与附页的持有人未改变。",
     "copy-updated": "已更新原件记录，仅当事人和守秘人可见。",
+    "visit-updated": "现场复核已更新，仅当事人和守秘人可见。",
     "study-completed": "本段查阅时间已足。请核对检定要求和当前版本，译文尚未交付。",
     "study-requested": "已私下请求查阅检定，等待本人掷骰。尚未交付译文。",
     "study-progress": "已记录本次实际经过的查阅时间，剩余时间可稍后继续。未交付译文。",
@@ -22453,9 +22456,11 @@ def _render_keeper_workspace_page(
             _render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow, working_copy=clue_discovery_working_copy),
             _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
             str(snapshot.get("consultations_html") or ""),
+            str(snapshot.get("visits_html") or ""),
             str(snapshot.get("recovery_html") or ""),
             str(snapshot.get("handout_delivery_html") or ""),
         )), expanded=tool_defaults["investigation"] or bool(snapshot.get("pairing_notice_html")
+                                                          or snapshot.get("visits_notice_html")
                                                           or snapshot.get("recovery_notice_html")
                                                           or snapshot.get("consultations_html"))),
         render_keeper_tool_group("checks", "检定与规则查询", "发起检定，处理组合、对抗、SAN 与孤注一掷。", "".join((
@@ -22531,6 +22536,7 @@ def _render_keeper_workspace_page(
            '<a href="#keeper-companion-care">核对伤势与休息</a></aside>' if companion_pending else "")
         + str(snapshot.get("pairing_notice_html") or "")
         + str(snapshot.get("consultations_notice_html") or "")
+        + str(snapshot.get("visits_notice_html") or "")
         + str(snapshot.get("recovery_notice_html") or "")
         + str(snapshot.get("memory_link") or "")
         + render_npc_investigation_notice(npc_investigation_count, snapshot.get("npc_search_agenda", {}))
@@ -27009,6 +27015,7 @@ def _render_investigator_workspace_page(
         + view.get("reading_invitations_html", "")
         + view.get("decision_link", "")
         + view.get("memory_link", "")
+        + view.get("visits_html", "")
         + view.get("consultation_link", "")
         + view.get("recovery_html", "")
         + render_reading_hints(view.get("reading_hints", []))
@@ -28588,6 +28595,8 @@ def _render_app_keeper_from_service(
     if session.npc_schedule:
         snapshot["schedule_audiences"] = scheduled_audiences(session, isolated=isolated)
     snapshot["handout_delivery_html"] = render_delivery_controls(session, protected=isolated, offers=offers)
+    if isolated:
+        snapshot["visits_notice_html"], snapshot["visits_html"] = keeper_visits(session)
     if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         snapshot["pairing_notice_html"] = render_pairing_notice(offers)
         snapshot["recovery_notice_html"], snapshot["recovery_html"] = keeper_recovery(session)
@@ -29455,9 +29464,10 @@ def _load_investigator_web_view(
             view["recovery_html"] = investigator_recovery(session, viewer_id)
             view["missing_originals"] = [key for actor, key in missing_copies(session) if actor == viewer_id]
         inserts = received_pages(session, actor_id=viewer_id)
+        view["visits_html"], has_findings = investigator_visits(session, viewer_id)
         view["consultation_link"] = consultation_link(
             session, viewer_id, investigator_href(session_id, viewer_id),
-            observations=any(page.observations for page in inserts.values()),
+            observations=has_findings or any(page.observations for page in inserts.values()),
         )
         if link := decision_link(session, viewer_id, investigator_href(session_id, viewer_id)):
             view["decision_link"] = link
@@ -33229,6 +33239,7 @@ def web_app_investigator_recap(
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + (render_received_inserts(view["received_inserts"], clues, view.get("reading_pair_notes"))
            if not clue_q and not q and view.get("received_inserts") else "")
+        + view.get("visits_html", "")
         + view.get("consultation_link", "")
         + view.get("recovery_html", "")
         + render_investigator_clues(clues, recap_href=workspace + "/recap", query=clue_q,
@@ -36660,20 +36671,27 @@ async def web_app_keeper_consultations(
         )
 
 
-async def _record_retrace(
-    request: Request, service: SessionService, session_id: str, player: str | None,
+async def _record_private_check(
+    request: Request, service: SessionService, session_id: str, player: str | None, *, field_visit: bool,
 ) -> Response:
     access = request.app.state.session_role_access
     if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != (player or "keeper"):
-        return HTMLResponse("请以对应角色加入后再处理原件。", status_code=403, headers={"Cache-Control": "no-store"})
+        return HTMLResponse("请以对应角色加入后再处理。", status_code=403, headers={"Cache-Control": "no-store"})
     try:
-        change, operator, version = await read_copy_form(request, player)
-        await run_in_threadpool(record_copy_change, service, session_id, change, operator=operator,
-                                keeper=player is None, version=version)
+        if field_visit:
+            form, operator, version = await read_field_form(request, player)
+            await run_in_threadpool(record_field_visit, service, session_id, operator=operator,
+                                    keeper=player is None, version=version, **form.model_dump())
+            result, section = "visit-updated", "field-visits"
+        else:
+            change, operator, version = await read_copy_form(request, player)
+            await run_in_threadpool(record_copy_change, service, session_id, change, operator=operator,
+                                    keeper=player is None, version=version)
+            result, section = "copy-updated", "retrace"
         if player is not None:
-            return _demo_loop_redirect(investigator_href(session_id, player), result="copy-updated", fragment="my-retrace")
+            return _demo_loop_redirect(investigator_href(session_id, player), result=result, fragment=f"my-{section}")
         return _demo_loop_redirect(f"/app/sessions/{quote(session_id, safe='')}/keeper",
-                                   result="copy-updated", fragment="keeper-retrace")
+                                   result=result, fragment=f"keeper-{section}")
     except (ValueError, LookupError, PermissionError, ConflictError) as exc:
         detail = "请核对出处、当事人和填写的文字。" if isinstance(exc, ValidationError) else extract_error_detail(exc)
         if player is not None:
@@ -36691,14 +36709,28 @@ async def _record_retrace(
 async def web_app_keeper_retrace(
     session_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
-    return await _record_retrace(request, service, session_id, None)
+    return await _record_private_check(request, service, session_id, None, field_visit=False)
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/retrace")
 async def web_app_investigator_retrace(
     session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
-    return await _record_retrace(request, service, session_id, viewer_id)
+    return await _record_private_check(request, service, session_id, viewer_id, field_visit=False)
+
+
+@router.post("/sessions/{session_id}/keeper/field-visits")
+async def web_app_keeper_field_visit(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _record_private_check(request, service, session_id, None, field_visit=True)
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/field-visits")
+async def web_app_investigator_field_visit(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    return await _record_private_check(request, service, session_id, viewer_id, field_visit=True)
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/reading-pairs/{invitation_id}")

@@ -144,19 +144,19 @@ def delivered_pages(session: SessionState) -> dict[tuple[str, str], HandoutDeliv
     return _history(session).deliveries
 
 
-def _known(session: SessionState, actor_id: str) -> set[str]:
+def known_clue_ids(session: SessionState, actor_id: str) -> set[str]:
     return {clue.clue_id for clue in session.scenario.clues
             if clue.status not in {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
             and is_clue_known_to_investigator(clue, actor_id=actor_id)}
 
 
 def known_handout_ids(session: SessionState, actor_id: str) -> set[str]:
-    return _known(session, actor_id).intersection(authored_clue_handouts(session.scenario))
+    return known_clue_ids(session, actor_id).intersection(authored_clue_handouts(session.scenario))
 
 
 def investigator_originals(session: SessionState, actor_id: str) -> dict[str, str]:
     """Only complete original handouts, never the separately delivered inserts."""
-    known = _known(session, actor_id)
+    known = known_clue_ids(session, actor_id)
     missing = missing_copies(session)
     return {key: text for key, text in authored_clue_handouts(session.scenario).items()
             if key in known and (actor_id, key) not in missing}
@@ -200,7 +200,7 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
     titles = {c.clue_id: c.title for c in session.scenario.clues}
     scene = investigator_scene(session, reader) if reader else session.current_scene
     local = present_investigators_at_scene(session, scene.scene_id)
-    knowledge = {p.actor_id: _known(session, p.actor_id) for p in session.participants
+    knowledge = {p.actor_id: known_clue_ids(session, p.actor_id) for p in session.participants
                  if p.kind == ParticipantKind.HUMAN and (reader is None or p.actor_id == reader)}
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     history = _history(session)
@@ -298,7 +298,7 @@ def received_pages(session: SessionState, *, actor_id: str) -> dict[str, Receive
     if not pages:
         return {}
     history = _history(session)
-    known = _known(session, actor_id)
+    known = known_clue_ids(session, actor_id)
     copies = {}
     for key, page in pages.items():
         receipt = history.deliveries.get((key, actor_id))

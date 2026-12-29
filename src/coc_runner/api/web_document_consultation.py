@@ -10,6 +10,7 @@ from coc_runner.api.web_handout_delivery import read_handout_fields
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.document_consultation import (
     Consultation, ConsultationStep, Counterquote, OriginalQuote, consultation_history, consultation_targets, may_pass,
+    observation_sources,
 )
 from coc_runner.domain.document_pairing import pairing_allowed
 from coc_runner.domain.investigation_map import map_node_id
@@ -17,7 +18,7 @@ from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.models import ParticipantKind, SessionState, SessionStatus
 from coc_runner.domain.observation_citation import can_cite
 from coc_runner.domain.scenario_handouts import (
-    Observation, ReceivedPage, authored_clue_handouts, investigator_originals, received_pages,
+    Observation, ReceivedPage, authored_clue_handouts, investigator_originals,
 )
 
 
@@ -67,7 +68,7 @@ def consultation_link(session: SessionState, actor: str, workspace: str, *, obse
     if sum(p.kind == ParticipantKind.HUMAN for p in session.participants) < 2:
         return ""
     visible = [t for t in consultation_history(session).values() if _visible(t, actor)]
-    if not visible and not investigator_originals(session, actor):
+    if not visible and not observations and not investigator_originals(session, actor):
         return ""
     count = sum(t.passage.target == actor and t.status == "open" for t in visible)
     label = "摘句求助 · 和队友对照原件"
@@ -114,7 +115,7 @@ def _ask_form(
 ) -> str:
     options = "".join(f'<option value="{escape(actor)}">{escape(name)}</option>' for actor, name in targets.items())
     caption = f"{title} · {observed_at}" if observed_at else title
-    disclosure = "出示这次的观察时间、摘句和问题，先请守秘人核对" if observed_at else "只出示这段原话和我的问题，先请守秘人核对"
+    disclosure = "出示上方记录标注、摘句和问题，先请守秘人核对" if observed_at else "只出示这段原话和我的问题，先请守秘人核对"
     return f"""<details class="list-card"><summary>{escape(caption)}</summary>
       <form class="form-stack" method="post" autocomplete="off">
         {_hidden("expected_state_version", version)}{_hidden("clue_id", key)}
@@ -144,7 +145,7 @@ def _comparison_reply(start: str, item: Observation) -> str:
     return (f'<details class="list-card"><summary>用我在 {escape(item.when)} 的记录答复</summary>'
             + start + _pick_quote(item.text, item.when)
             + '<label>我的看法<textarea name="message" maxlength="200" rows="2" required></textarea></label>'
-            + _control("仅向提问人出示该时刻、摘句和答复，先请守秘人核对", "提交对照答复", "reply")
+            + _control("仅向提问人出示记录标注、摘句和答复，先请守秘人核对", "提交对照答复", "reply")
             + '</form></details>')
 
 
@@ -264,7 +265,7 @@ def render_consultations(session: SessionState, actor: str) -> str:
     names = {p.actor_id: p.display_name for p in session.participants}
     threads = [t for t in reversed(consultation_history(session).values()) if _visible(t, actor)]
     threads.sort(key=lambda t: not (t.status == "open" and actor == t.passage.target))
-    pages = received_pages(session, actor_id=actor)
+    pages = observation_sources(session, actor)
     sources = investigator_originals(session, actor)
     titles = {c.clue_id: c.title for c in session.scenario.clues}
     pending = {a.action_id for a in inspect_player_turn(session).source_actions if a.actor_id == actor}
@@ -283,7 +284,7 @@ def render_consultations(session: SessionState, actor: str) -> str:
                          for key, page in pages.items() for item in page.observations
                          if targets and len(item.text.strip()) > 1)
         comparisons = ('<section class="surface" id="compare-visits"><h2>和队友对照现场记录</h2>'
-                       '<p>选一次亲眼所见，只分享时刻、摘句和问题。队友可以拿自己的记录回应，也可以不出示。</p>'
+                       '<p>选一次亲历的记录，只分享标注、摘句和问题。标注包含当时的时间或复核结论与序号。队友可以拿自己的记录回应，也可以不出示。</p>'
                        + (visits or '<p>需有可摘录的记录和能当面交流的队友。</p>') + '</section>')
     return ('<section class="surface" id="my-consultations"><h2>本场问答</h2>'
             + (cards or "<p>暂时没有问答。</p>") + '</section>'
@@ -310,7 +311,7 @@ def keeper_consultations(session: SessionState) -> tuple[str, str]:
                 proof += ('<details><summary>核对答复人的原件（不转发）</summary>'
                           f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{source}</p></details>')
         elif t.passage.observed_at:
-            proof = '<p>已核实本人当时的记录。只出示时刻、摘句和问题。</p>'
+            proof = '<p>摘句来自本人的记录。只出示记录标注、摘句和问题。</p>'
         else:
             source = escape(originals[t.passage.clue_id])
             proof = (f'<details><summary>核对整份原件（不转发）</summary>'

@@ -179,6 +179,8 @@ class AuthoredClue(AuthoringFields):
     text: str = Field(min_length=1, max_length=1200)
     player_handout: str = Field(default="", max_length=MAX_CLUE_HANDOUT_LENGTH, exclude_if=lambda value: not value)
     handout_insert: HandoutInsert | None = Field(default=None, exclude_if=lambda v: v is None)
+    revisit_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"], strict=True, exclude_if=lambda v: v is None)
+    revisit_prompt: str = Field(default="", max_length=240, exclude_if=lambda v: not v)
     core_clue_flag: bool = Field(default=True, strict=True)
     primary_scene: int = Field(ge=1, le=ROW_LIMITS["scene"])
     alternate_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
@@ -206,6 +208,10 @@ class AuthoredClue(AuthoringFields):
 
     @model_validator(mode="after")
     def distinct_paths(self) -> Self:
+        if bool(self.revisit_prompt) != bool(self.revisit_scene):
+            raise ValueError("现场复核需要同时填写地点和给玩家的问题。")
+        if self.revisit_scene and self.handout_insert and self.handout_insert.observation_scene:
+            raise ValueError("同一条线索请在自由现场复核和定时换版观察中选择一种。")
         if self.handout_insert and not self.player_handout:
             raise ValueError("请先填写随线索交付的玩家资料，再添加附页。")
         if self.core_clue_flag and (self.alternate_scene is None or not self.alternate_method or not self.fail_forward):
@@ -488,6 +494,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
         clue_locations = {clue.key: clue.source_scene_keys for clue in self.clues}
         npc_keys = {npc.key for npc in self.npcs}
         for clue in self.clues:
+            if clue.revisit_scene and clue.revisit_scene not in scenes:
+                raise ValueError(f"线索 {clue.key} 的现场复核地点指向了未填写的场景。")
             if clue.handout_insert and (location := clue.handout_insert.observation_scene) and location not in scenes:
                 raise ValueError(f"线索 {clue.key} 的现场复查地点指向了未填写的场景。")
             if clue.handout_insert and (reading := clue.handout_insert.reading):

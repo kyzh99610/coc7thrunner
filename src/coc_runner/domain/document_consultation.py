@@ -10,10 +10,12 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from coc_runner.domain.notebook_communication import SharedNotebookExcerpt
+from coc_runner.domain.field_visit import field_history
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import SessionState
     from coc_runner.domain.scenario_handouts import ObservationTexts
+    from coc_runner.domain.scenario_handouts import ReceivedPage
 
 MAX_STEPS = 512
 
@@ -219,6 +221,9 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
     evidence = observation_receipts(session) if any(
         isinstance(s.counterquote, Counterquote) or (s.passage and s.passage.observed_at) for s in steps
     ) else {}
+    for visit in field_history(session):
+        if visit.observed_at and (reply := visit.response):
+            evidence[reply.step_id] = {(reply.owner, reply.clue_id, visit.observed_at): reply.text}
     audit = iter(session.audit_log)
     for step, record in zip(steps, records, strict=True):
         if record.actor_id != step.actor or record.subject_id != (step.thread or step.step_id):
@@ -229,6 +234,8 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
                     break
                 if event.details.get("control_type") == DELIVERY:
                     observations.update(evidence.get(event.details["event_id"], {}))
+                elif event.action == AuditActionType.FIELD_VISIT:
+                    observations.update(evidence.get(event.subject_id, {}))
         thread = advance_consultation(threads, step, session.keeper_id, humans, originals, observations)
         receipt = None
         if step.choice in {"show", "relay"}:
@@ -307,11 +314,27 @@ def unseen_consultation_steps(session: SessionState, actor: str) -> int:
     return unseen
 
 
+def observation_sources(session: SessionState, actor: str) -> dict[str, ReceivedPage]:
+    """Only personal findings, not the method, coach's hint or unfinished attempts."""
+    from coc_runner.domain.scenario_handouts import Observation, ReceivedPage, known_clue_ids, received_pages
+
+    pages = {key: page for key, page in received_pages(session, actor_id=actor).items() if page.observations}
+    if session.field_visits:
+        known = known_clue_ids(session, actor)
+        seen: dict[str, list[Observation]] = {}
+        for visit in field_history(session):
+            if (visit.observed_at and (reply := visit.response) and reply.owner == actor and reply.clue_id in known):
+                seen.setdefault(reply.clue_id, []).append(Observation(visit.observed_at, reply.text))
+        for clue in session.scenario.clues:
+            if items := seen.get(clue.clue_id):
+                pages[clue.clue_id] = ReceivedPage(clue.title, "", tuple(items))
+    return pages
+
+
 def personal_observations(session: SessionState, actor: str) -> ObservationTexts:
-    from coc_runner.domain.scenario_handouts import received_pages
 
     return {(actor, key, observation.when): observation.text
-            for key, page in received_pages(session, actor_id=actor).items()
+            for key, page in observation_sources(session, actor).items()
             for observation in page.observations}
 
 
