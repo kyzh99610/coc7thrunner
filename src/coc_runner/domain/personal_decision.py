@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from coc_runner.domain.timed_plot import TIMED_PLOT_RESOLUTION, TimedPlotEntry
 
 if TYPE_CHECKING:
-    from coc_runner.domain.models import AuthoritativeAction, SessionEvent, SessionState
+    from coc_runner.domain.models import AuthoritativeAction, KeeperOutcomeSpec, SessionEvent, SessionState
 
 
 ANSWER_TO = "personal_answer_to"
@@ -17,14 +17,16 @@ def received_questions(session: SessionState, actor: str) -> dict[str, TimedPlot
             if p.decision_group and actor in p.personal_receipts}
 
 
-def matches_decision(session: SessionState, source: AuthoritativeAction, group: str) -> bool:
+def matches_decision(session: SessionState, source: AuthoritativeAction, outcome: KeeperOutcomeSpec | None) -> bool:
     # A plan exists before the Keeper starts the clock. No receipt means no consent.
-    linked = group and any(p.decision_group == group for p in session.scenario.timed_plot)
-    if not linked:
+    if not outcome or not outcome.personal_ending_group or not any(
+        p.decision_group == outcome.personal_ending_group for p in session.scenario.timed_plot
+    ):
         return ANSWER_TO not in source.structured_action
     event_id = source.structured_action.get(ANSWER_TO)
     entry = received_questions(session, source.actor_id).get(event_id) if isinstance(event_id, str) else None
-    return bool(entry and entry.decision_group == group)
+    return bool(entry and entry.decision_group == outcome.personal_ending_group
+                and entry.decision_scene_for(source.actor_id) == outcome.scene_id)
 
 
 def response_blocker(session: SessionState, actor: str, entry: TimedPlotEntry) -> str:
@@ -35,11 +37,13 @@ def response_blocker(session: SessionState, actor: str, entry: TimedPlotEntry) -
 
     if not pairing_allowed(session):
         return "请在自由调查时回应。"
-    if actor not in present_investigators_at_scene(session, entry.scene_id):
+    place = entry.decision_scene_for(actor)
+    if not place or actor not in present_investigators_at_scene(session, place):
         return "回到收到这段话的地点后再决定。"
     if reason := active_action_block_reason(session, actor):
         return reason
-    if not any(o.personal_ending_group == entry.decision_group and not keeper_outcome_deadline_blocker(session, o)
+    if not any(o.personal_ending_group == entry.decision_group and o.scene_id == place
+               and not keeper_outcome_deadline_blocker(session, o)
                for beat in session.scenario.beats if (o := beat.keeper_outcome)):
         return "这次抉择的时限已过。仍可向守秘人说明你的打算。"
     return ""
@@ -58,18 +62,32 @@ def validate_personal_answers(session: SessionState) -> None:
         return
     events: dict[str, SessionEvent] = {e.event_id: e for e in session.timeline}
     order = {e.event_id: i for i, e in enumerate(session.timeline)}
-    delivered = {(a.subject_id, a.details["event_id"], a.created_at) for a in session.audit_log
-                 if a.action == AuditActionType.KEEPER_LIVE_CONTROL and a.actor_id == session.keeper_id
-                 and isinstance(a.details.get("event_id"), str)
-                 and a.details.get("control_type") == TIMED_PLOT_RESOLUTION and a.details.get("decision") == "narrate"}
+    questions = {eid for p in session.timed_plot if p.decision_group for eid in p.personal_receipts.values()}
+    delivered = {}
+    for audit in session.audit_log:
+        eid = audit.details.get("event_id")
+        if (audit.action != AuditActionType.KEEPER_LIVE_CONTROL or audit.actor_id != session.keeper_id
+                or not isinstance(eid, str) or eid not in questions
+                or audit.details.get("control_type") != TIMED_PLOT_RESOLUTION or audit.details.get("decision") != "narrate"):
+            continue
+        if eid in delivered:
+            raise ValueError("同一次个人抉择存在重复的守秘人交付记录。")
+        delivered[eid] = audit
     for entry in session.timed_plot:
         if not entry.decision_group:
             continue
-        for eid in entry.personal_receipts.values():
+        for actor, eid in entry.personal_receipts.items():
             question = events.get(eid)
-            if (not question or question.actor_id != session.keeper_id
-                    or (entry.plan_id, eid, question.created_at) not in delivered):
+            record = delivered.get(eid)
+            if (not question or question.actor_id != session.keeper_id or not record
+                    or record.subject_id != entry.plan_id or record.created_at != question.created_at):
                 raise ValueError("个人抉择缺少对应的守秘人交付记录。")
+            receipt = record.details
+            if entry.additional_decision_scene_ids:
+                if receipt.get("decision_actor_id") != actor or receipt.get("decision_scene_id") != entry.decision_scene_for(actor):
+                    raise ValueError("个人抉择的接收人或地点与守秘人交付记录不一致。")
+            elif "decision_actor_id" in receipt or "decision_scene_id" in receipt:
+                raise ValueError("单地点个人抉择不能包含分队交付记录。")
     for source in answers.values():
         actor = source.actor_id
         eid = source.structured_action[ANSWER_TO]
@@ -86,7 +104,7 @@ def validate_personal_answers(session: SessionState) -> None:
                 or answer.structured_payload.get(ANSWER_TO) != eid
                 or answer.structured_payload.get("authoritative_action_id") != source.action_id):
             raise ValueError("个人回应须由收到该段叙事的调查员本人在交付后私下提交。")
-    branches = {b.beat_id: o.personal_ending_group for b in session.scenario.beats
+    branches = {b.beat_id: o for b in session.scenario.beats
                 if (o := b.keeper_outcome) and o.personal_ending_group in groups}
     choices = investigator_personal_ending_choices(session)
     decided: set[tuple[str, str]] = set()
@@ -97,8 +115,8 @@ def validate_personal_answers(session: SessionState) -> None:
         links = result.structured_action.get("source_player_action_ids")
         reply = answers.get(links[0]) if isinstance(links, list) and len(links) == 1 and isinstance(links[0], str) else None
         event = events.get(result.canonical_event_id or "")
-        group = branches[beat]
-        if (not reply or not matches_decision(session, reply, group) or not event
+        group = branches[beat].personal_ending_group
+        if (not reply or not matches_decision(session, reply, branches[beat]) or not event
                 or not matches_keeper_narration(session, result, event, beat)
                 or result.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or result.visible_to != [reply.actor_id]
                 or order[reply.canonical_event_id or ""] >= order[event.event_id]

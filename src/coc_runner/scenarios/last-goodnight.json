@@ -33,9 +33,10 @@
   ],
   "timed_plot": [
     {"key": 1, "scene": 1, "game_day": 1, "hour": 23, "minute": 5,
-     "title": "抽屉里的备用钥匙", "individual_narration": true, "decision_group": "最后一把钥匙",
+     "title": "最后一把钥匙", "individual_narration": true, "decision_group": "最后一把钥匙",
+     "additional_decision_scenes": [2, 3],
      "memory_question": "厂子停了半年，你为什么还留着厂门钥匙？说一件看到它就会想起的小事。",
-     "keeper_note": "可选。收发室的抽屉弹开，每人都有一把刻着自己名字的旧钥匙。若本人愿意，借一处熟悉的细节唤起回忆；否则只写名字上的锈迹。再问：明早厂门要拆了，你愿意把钥匙留给谁？让本人回答。不在场就等回来再问；无意作答，可以跳过余下的人。"}
+     "keeper_note": "可选。若本人愿意，借一处熟悉的细节唤起回忆。每人只写他所在的这一处。收发室：抽屉弹开，露出一个刻着你名字的空槽。明早拆门，你还要带走钥匙吗？东门：半件工作服的兜口缝着你的旧衣扣。明天这件衣服就没人穿了，你打算把钥匙放在哪儿？西门：饭盒从秤盘上滑到你面前，盒底刻着接班人的名字。你想把钥匙留给谁？先听本人怎么说，另有打算就另写，不必套选项。等私下回应处理完再请大家报拉铃的动作。"}
   ],
   "keeper_outcomes": [
     {"key": 1, "scene": 2, "title": "东门拉下红绳", "requires_scene_player_declarations": true, "keeper_note": "核对东门每人的声明。试铃不算，问清是否等西门。"},
@@ -44,7 +45,15 @@
     {"key": 6, "scene": 1, "title": "把钥匙带回家", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
      "keeper_note": "本人想留下时，问清他舍不得的究竟是哪一天。让钥匙在他掌心还暖一会儿。"},
     {"key": 7, "scene": 1, "title": "把钥匙交还门房", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
-     "keeper_note": "只在本人愿意交还时收下。若他另有打算，不必套进这两个选择，另写他的后日谈。"}
+     "keeper_note": "只在本人愿意交还时收下。若他另有打算，不必套进这两个选择，另写他的后日谈。"},
+    {"key": 8, "scene": 2, "title": "把钥匙缝进衣兜", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
+     "keeper_note": "本人想把钥匙留给工作服的主人时，问他愿意把兜口缝得多紧。"},
+    {"key": 9, "scene": 2, "title": "带走衣扣和钥匙", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
+     "keeper_note": "只在本人愿意把衣扣取下来留作纪念时，写线头穿过钥匙眼的手感。"},
+    {"key": 10, "scene": 3, "title": "把钥匙装进接班人的饭盒", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
+     "keeper_note": "本人愿意交班时，先问他认出了谁的名字。不要替他决定接班人是谁。"},
+    {"key": 11, "scene": 3, "title": "称过钥匙再揣回去", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
+     "keeper_note": "本人只想称一称再带走时，让他自己读出刻度。不要把放上秤盘当成交班。"}
   ],
   "endings": [
     {"key": 1, "title": "一声铃响", "recommendation_priority": 1, "simultaneous_outcomes": [1, 2],
@@ -53,7 +62,11 @@
        {"outcome": 1, "text": "回去取外套时，你在东门的镜子里看见一排空衣钩。最末那枚还轻轻晃着。那半件工作服终于有人穿走了。"},
        {"outcome": 2, "text": "西门的秤针回到了零。你松开手，才发觉蓝绳的另一头有人打了个小小的蝴蝶结。"},
        {"outcome": 6, "text": "过了好几年，你才想起口袋里的钥匙已经没门可开了。你给它配了根红绳，把它挂在了新家的门后。"},
-       {"outcome": 7, "text": "到家时你下意识摸了摸空口袋。这一晚，你没再听见厂里催人上工的铃。"}
+       {"outcome": 7, "text": "到家时你下意识摸了摸空口袋。这一晚，你没再听见厂里催人上工的铃。"},
+       {"outcome": 8, "text": "第二天有人把针线盒还到你家。针上还穿着蓝线，线尾打的是你教过她的结。"},
+       {"outcome": 9, "text": "你把衣扣系在钥匙上。往后每次掏零钱，口袋里总有两样东西轻轻碰一下。"},
+       {"outcome": 10, "text": "开春有人捎回那只饭盒。掀开盖，里面整整齐齐码着一盒你爱吃的糖糕。"},
+       {"outcome": 11, "text": "你把那晚的读数写在月历背面。后来再怎么称，都差了一点。"}
      ],
      "follow_up": "明早，拆厂的工人会在铃里找到一张捏皱的请假条。"},
     {"key": 2, "title": "她自己的字", "recommendation_priority": 2, "required_outcomes": [3],

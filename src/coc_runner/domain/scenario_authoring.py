@@ -367,6 +367,9 @@ class AuthoredTimedPlot(AuthoringFields):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
+    additional_decision_scenes: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["scene"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["scene"] - 1, exclude_if=lambda v: not v,
+    )
     memory_question: str = Field(default="", strict=True, max_length=240, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -382,6 +385,7 @@ class AuthoredTimedPlot(AuthoringFields):
             game_day=self.game_day, minute_of_day=self.hour * 60 + self.minute, title=self.title, keeper_note=self.keeper_note,
             clock_checkpoint=self.clock_checkpoint, individual_narration=self.individual_narration,
             decision_group=self.decision_group, memory_question=self.memory_question,
+            additional_decision_scene_ids=[f"{prefix}.scene.{key}" for key in self.additional_decision_scenes],
             track_branch=self.track_branch, shared_branch=self.shared_branch,
         )
 
@@ -508,7 +512,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 plan.track_branch.track(self.investigator_tracks)
             if plan.shared_branch:
                 plan.shared_branch.track(self.shared_tracks)
-        if any(p.decision_group or p.memory_question for p in self.timed_plot):
+        if any(p.decision_group or p.additional_decision_scenes or p.memory_question for p in self.timed_plot):
             plans = [p.compile("authoring") for p in self.timed_plot]
             validate_memory_prompt(plans)
             validate_decision_groups(

@@ -156,7 +156,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     candidates = {
                         a.actor_id for a in pending_actions
                         if a.actor_id in witnesses and (a.actor_id, group) not in personal_choices
-                        and is_authenticated_player_declaration(session, a) and matches_decision(session, a, group)
+                        and is_authenticated_player_declaration(session, a) and matches_decision(session, a, outcome)
                     }
                     status = "个人结局：只勾选本人声明、私下发送" if candidates else "没有待确认个人结局的声明"
                     if any(p.decision_group == group for p in session.scenario.timed_plot):

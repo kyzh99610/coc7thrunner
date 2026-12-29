@@ -320,6 +320,11 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"日程 {number} 请填写完整的人物、地点与整数时间。") from exc
             if kind == "timed":
+                places = row["additional_decision_scenes"]
+                parts = places.replace("，", ",").replace("、", ",").split(",") if places else []
+                if len(places) > 160 or not all(part.strip().isdecimal() for part in parts):
+                    raise ValueError(f"固定事件 {number} 的分队地点请用逗号分隔场景编号。")
+                row["additional_decision_scenes"] = [int(part) for part in parts]
                 for attr, prefix, label in (("track_branch", "", "个人计量"), ("shared_branch", "shared_", "全桌计量")):
                     branch = {key: row.pop(prefix + key) for key in TIMED_BRANCH_FIELDS}
                     if not any(branch.values()):

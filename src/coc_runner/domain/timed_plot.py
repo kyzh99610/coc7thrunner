@@ -24,6 +24,7 @@ TIMED_PLOT_PRIVATE_NARRATION = "keeper_timed_plot_private_narration"
 
 RecipientId = Annotated[str, Field(min_length=1, max_length=80)]
 ReceiptId = Annotated[str, Field(min_length=1, max_length=160)]
+DecisionSceneId = Annotated[str, Field(min_length=1, max_length=160)]
 
 
 class _TrackBranch(BaseModel):
@@ -79,14 +80,25 @@ class TimedPlotPlan(BaseModel):
     clock_checkpoint: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     individual_narration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     decision_group: str = Field(default="", strict=True, max_length=MAX_PERSONAL_ENDING_GROUP, exclude_if=lambda v: not v)
+    additional_decision_scene_ids: list[DecisionSceneId] = Field(
+        default_factory=list, max_length=31, exclude_if=lambda v: not v,
+    )
     memory_question: str = Field(default="", strict=True, max_length=240, exclude_if=lambda v: not v)
     track_branch: TimedTrackBranch | None = Field(default=None, exclude_if=lambda value: value is None)
     shared_branch: TimedSharedBranch | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def delivery_scenes(self) -> tuple[str, ...]:
+        return (self.scene_id, *self.additional_decision_scene_ids) if self.scene_id else ()
 
     @model_validator(mode="after")
     def private_branch(self) -> Self:
         if self.decision_group and (not self.individual_narration or not self.scene_id):
             raise ValueError("个人抉择须选定地点并勾选逐人私下发布。")
+        if self.additional_decision_scene_ids and not self.decision_group:
+            raise ValueError("只有关联个人抉择的事件可以增加分队地点。")
+        if len(set(self.delivery_scenes)) != len(self.delivery_scenes):
+            raise ValueError("个人抉择的分队地点不能重复或包含主场景。")
         if self.memory_question and not self.individual_narration:
             raise ValueError("私人伏笔只能用于逐人私下发布的事件。")
         if self.track_branch and not self.individual_narration:
@@ -107,16 +119,16 @@ def validate_decision_groups(
     times = {p.plan_id: (p.game_day, p.minute_of_day) for p in plans}
     for plan in linked:
         branches = [(scene, deadline) for group, scene, deadline in rows if group == plan.decision_group]
-        if not branches or any(scene != plan.scene_id for scene, _ in branches):
-            raise ValueError("个人抉择须关联已填写的个人结局组，且所有分支都在发布地点。")
+        if {scene for scene, _ in branches} != set(plan.delivery_scenes):
+            raise ValueError("个人抉择须关联已填写的个人结局组，且各发布地点与该组分支的地点须完全对应。")
         if any(key in times and times[key] <= times[plan.plan_id] for _, key in branches if key):
             raise ValueError("个人抉择须安排在关联分支的截止时间之前。")
 
 
 def private_plot_scopes(
     plans: Sequence[TimedPlotPlan], *, opening_day: int = 1,
-) -> dict[str, tuple[str, str, str | None, int, int]]:
-    return {p.plan_id: (p.decision_group, p.memory_question, p.scene_id, opening_day + p.game_day - 1, p.minute_of_day)
+) -> dict[str, tuple[str, str, tuple[str, ...], int, int]]:
+    return {p.plan_id: (p.decision_group, p.memory_question, p.delivery_scenes, opening_day + p.game_day - 1, p.minute_of_day)
             for p in plans if p.decision_group or p.memory_question}
 
 
@@ -139,7 +151,7 @@ def validate_timed_plot_plans(
     if len({plan.plan_id for plan in plans}) != len(plans):
         raise ValueError("固定事件编号不能重复。")
     validate_memory_prompt(plans)
-    if any(plan.scene_id is not None and plan.scene_id not in scene_ids for plan in plans):
+    if any(scene not in scene_ids for plan in plans for scene in plan.delivery_scenes):
         raise ValueError("固定事件引用了未填写的场景。")
     for plan in plans:
         if plan.track_branch:
@@ -157,10 +169,16 @@ class TimedPlotEntry(TimedPlotPlan):
     personal_receipts: dict[RecipientId, ReceiptId] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value,
     )
+    decision_locations: dict[RecipientId, DecisionSceneId] = Field(
+        default_factory=dict, max_length=4, exclude_if=lambda v: not v,
+    )
     track_at_delivery: dict[RecipientId, TrackValue] = Field(
         default_factory=dict, max_length=4, exclude_if=lambda value: not value,
     )
     shared_at_delivery: TrackValue | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def decision_scene_for(self, actor: str) -> str | None:
+        return self.decision_locations.get(actor) if self.additional_decision_scene_ids else self.scene_id
 
     def shared_reading(self, session: SessionState) -> int | None:
         # A single event can be delivered to different seats over several saves.
@@ -176,6 +194,9 @@ class TimedPlotEntry(TimedPlotPlan):
             raise ValueError("固定事件的处理状态与回执不一致。")
         if set(self.track_at_delivery) != (set(self.personal_receipts) if self.track_branch else set()):
             raise ValueError("固定事件的发布时计量与个人回执不一致。")
+        if (set(self.decision_locations) != (set(self.personal_receipts) if self.additional_decision_scene_ids else set())
+                or any(place not in self.delivery_scenes for place in self.decision_locations.values())):
+            raise ValueError("个人抉择的地点与接收回执不一致。")
         delivered = self.status == "narrated" or bool(self.personal_receipts)
         if (self.shared_at_delivery is not None) != (self.shared_branch is not None and delivered):
             raise ValueError("固定事件的全桌计量与发布记录不一致。")

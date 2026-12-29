@@ -39,14 +39,13 @@ def present_investigators_at_scene(session: SessionState, scene_id: str) -> list
 
 
 def personal_timed_plot_recipients(session: SessionState, entry: TimedPlotEntry) -> list[str]:
-    witnesses = set(present_investigators_at_scene(session, entry.scene_id)) if entry.scene_id is not None else None
     return [
         actor for participant in session.participants
         if participant.kind == ParticipantKind.HUMAN
         and (actor := participant.actor_id) not in entry.personal_receipts
         and (actor not in session.participant_attendance
              or session.participant_attendance[actor].status == ParticipantAttendanceStatus.PRESENT)
-        and (witnesses is None or actor in witnesses)
+        and (not entry.delivery_scenes or investigator_scene(session, actor).scene_id in entry.delivery_scenes)
     ]
 
 

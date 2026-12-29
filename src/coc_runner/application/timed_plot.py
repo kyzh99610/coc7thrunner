@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.personal_memory import link_recall
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
+from coc_runner.domain.investigator_location import (
+    investigator_scene, personal_timed_plot_recipients, present_investigators_at_scene,
+)
 from coc_runner.domain.models import (
     ActorType, AuditActionType, EventType, KeeperNextTimedPlotRequest, KeeperTimedPlotRequest, KeeperTimedPlotResponse, ParticipantKind,
     KeeperWorldTimeAdvanceRequest, KeeperWorldTimeResponse, SessionEvent, SessionState, SessionStatus, VisibilityScope,
@@ -131,14 +133,21 @@ def resolve_timed_plot(
         is_authoritative=True, language_preference=language, created_at=now, recorded_world_time=recorded_time,
     )
     receipts = dict(entry.personal_receipts)
+    locations = dict(entry.decision_locations)
+    delivery: dict[str, str] = {}
     status = "narrated" if narrated else "skipped"
     if personal:
-        receipts[visible_to[0]] = event.event_id
+        actor = visible_to[0]
+        receipts[actor] = event.event_id
+        if entry.additional_decision_scene_ids:
+            locations[actor] = investigator_scene(session, actor).scene_id
+            delivery = {"decision_scene_id": locations[actor], "decision_actor_id": actor}
         if any(person.kind == ParticipantKind.HUMAN and person.actor_id not in receipts for person in session.participants):
             status = "pending"
     resolved = TimedPlotEntry.model_validate({
         **entry.model_dump(), "status": status, "resolution_event_id": event.event_id if status != "pending" else None,
-        "personal_receipts": receipts, "track_at_delivery": readings, "shared_at_delivery": shared,
+        "personal_receipts": receipts, "decision_locations": locations,
+        "track_at_delivery": readings, "shared_at_delivery": shared,
     })
     session.timed_plot = [resolved if old.plan_id == plan_id else old for old in session.timed_plot]
     if request.recall_revision:
@@ -149,7 +158,7 @@ def resolve_timed_plot(
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=request.operator_id,
         subject_id=plan_id, current_time=now,
-        details={"control_type": TIMED_PLOT_RESOLUTION, "decision": request.decision, "event_id": event.event_id},
+        details={"control_type": TIMED_PLOT_RESOLUTION, "decision": request.decision, "event_id": event.event_id, **delivery},
     )
     session.state_version += 1
     session.updated_at = now

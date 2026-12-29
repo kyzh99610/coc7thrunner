@@ -115,7 +115,7 @@ def _keeper_cue(session: SessionState, plan: TimedPlotPlan) -> str:
     live = next((p for p in session.timed_plot if p.plan_id == plan.plan_id), None)
     moment = live or plan
     when = format_world_time(game_day=moment.game_day, minute_of_day=moment.minute_of_day)
-    place = next((s.title for s in session.scenario.scenes if s.scene_id == plan.scene_id), "不限地点")
+    place = "、".join(s.title for s in session.scenario.scenes if s.scene_id in plan.delivery_scenes) or "不限地点"
     return ('<aside class="list-card" style="overflow-wrap:anywhere"><p class="eyebrow">剧本建议 · 仅守秘人可见</p>'
             f'<h2>{escape(plan.title)}</h2><p>{"游戏" if live else "本案"}{when} · {escape(place)}</p>'
             '<p>先为每人改写问题，不透露后面的场景。到点后，在个人事件中勾选是否唤起。'

@@ -184,14 +184,13 @@ def _confirmed_declaration_actors(session: SessionState, action: AuthoritativeAc
     if len(required) != len(links):
         return ()
     key = action.structured_action.get(KEEPER_CONFIRMED_BEAT_KEY)
-    group = next((beat.keeper_outcome.personal_ending_group for beat in session.scenario.beats
-                  if beat.beat_id == key and beat.keeper_outcome), "")
+    outcome = next((beat.keeper_outcome for beat in session.scenario.beats if beat.beat_id == key), None)
     actors: list[str] = []
     for previous in session.authoritative_actions:
         if previous.action_id == action.action_id:
             break
         if (previous.action_id in required and is_authenticated_player_declaration(session, previous)
-                and matches_decision(session, previous, group)):
+                and matches_decision(session, previous, outcome)):
             required.remove(previous.action_id)
             actors.append(previous.actor_id)
     return tuple(actors) if not required else ()

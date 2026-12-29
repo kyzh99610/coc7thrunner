@@ -47,6 +47,7 @@ def test_only_one_individual_window_and_no_silent_change_to_compiled_story() -> 
     data = draft.model_dump(mode="json")
     first = data["timed_plot"][0]
     first.pop("decision_group")
+    first.pop("additional_decision_scenes")
     for edit in ({"individual_narration": False}, {"memory_question": "物" * 241}, {"memory_question": 123}):
         with pytest.raises(ValidationError):
             ScenarioAuthoringDraft.model_validate(data | {"timed_plot": [first | edit]})
@@ -62,6 +63,7 @@ def _two_windows(client: TestClient) -> str:
     data = read_last_goodnight().model_dump(mode="json")
     first = data["timed_plot"][0]
     first.pop("decision_group")
+    first.pop("additional_decision_scenes")
     data["timed_plot"].append(first | {"key": 2, "title": "另一个抽屉", "memory_question": ""})
     draft = ScenarioAuthoringDraft.model_validate(data)
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("case.json", draft.portable_json())})

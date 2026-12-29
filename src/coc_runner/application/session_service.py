@@ -22043,7 +22043,7 @@ class SessionService:
         selected_declaration_only = False
         local_check_scene_id: str | None = None
         outcome = beat.keeper_outcome
-        if any(not matches_decision(session, action, outcome.personal_ending_group if outcome else "")
+        if any(not matches_decision(session, action, outcome)
                for action in pending_actions if action.action_id in source_ids):
             raise ValueError("个人抉择必须对应本人从这次遭遇提交的私下回应，不能用其他行动代替。")
         report = request.beat_outcome_report

@@ -10,7 +10,9 @@ from pydantic import ValidationError
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import game_calendar_date
-from coc_runner.domain.investigator_location import personal_timed_plot_recipients, present_investigators_at_scene
+from coc_runner.domain.investigator_location import (
+    investigator_scene, personal_timed_plot_recipients, present_investigators_at_scene,
+)
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.npc_investigation import NpcInvestigation, next_investigation_pause
 from coc_runner.domain.npc_schedule import NpcScheduleEntry, next_schedule_stop, npc_schedule_is_due_at
@@ -78,17 +80,21 @@ def render_timed_plot_fields(
     checked = " checked" if values.get(prefix + "clock_checkpoint") == "true" else ""
     individual = " checked" if values.get(prefix + "individual_narration") == "true" else ""
     decision = escape(values.get(prefix + "decision_group", ""), quote=True)
+    places = escape(values.get(prefix + "additional_decision_scenes", ""), quote=True)
     question = escape(values.get(prefix + "memory_question", ""))
     decision_field = '<p class="helper">勾选逐人私下发布，保存草稿或更新预览后可预埋私人伏笔、关联个人结局组。</p>'
-    if individual or decision or question:
+    if individual or decision or question or places:
         decision_field = (
             f'<label>私人伏笔 · 开场时问角色的一件小事（可选）<textarea name="{prefix}memory_question" '
             f'maxlength="240" rows="2" placeholder="不写这场戏的时间、地点或谜底。">{question}</textarea></label>'
             '<p class="helper">每案只选一幕。守秘人逐人改写并确认提问，玩家可以不答。到这一幕时，再决定是否私下唤起。</p>'
             f'<label>请本人抉择 · 对应个人结局组（可选）<input name="{prefix}decision_group" '
             f'maxlength="{MAX_PERSONAL_ENDING_GROUP}" value="{decision}" /></label>'
-            '<p class="helper">填入同一地点的个人结局组名，并勾选逐人私下发布。收到叙事的人可私下自由回应。'
-            '守秘人只能用这份回应确认该组结果，留空则照常发布。</p>'
+            '<p class="helper">填入个人结局组名，并勾选逐人私下发布。留空则照常发布。</p>'
+            f'<label>分队地点（其他场景编号，可选）<input name="{prefix}additional_decision_scenes" '
+            f'maxlength="160" placeholder="例如 2、3" value="{places}" /></label>'
+            '<p class="helper">不重复填主场景。每个地点都要写同组的个人结局。每人只问一次，'
+            '只能用本人的私下回应确认收到问题时所在地点的分支。</p>'
         )
     numbers = "".join(
         f'<label>{label}<input type="number" name="{prefix}{key}" min="{minimum}" max="{maximum}" '
@@ -129,9 +135,11 @@ def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeStat
 
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
     if plan.individual_narration:
-        location = scenes.get(plan.scene_id, "指定场景") if plan.scene_id else "不限地点"
+        location = "、".join(scenes.get(place, "指定场景") for place in plan.delivery_scenes) or "不限地点"
         prompt = (f"。个人抉择「{plan.decision_group}」：写给本人一个问题，不代替玩家作答。"
                   "收到私下回应后，在正式叙事中单独确认。" if plan.decision_group else "")
+        if plan.additional_decision_scene_ids:
+            prompt += " 分队时每人只问一次，按收到问题时所在的地点裁定。"
         if plan.memory_question:
             prompt += f" · 私人伏笔 · 开场建议问：{plan.memory_question}"
         return f"{location} · 逐人私下发布，每名真人只收一次{prompt}"
@@ -368,6 +376,9 @@ def _individual_forms(
     for actor in recipients:
         name = escape(names[actor])
         title = name
+        if entry.additional_decision_scene_ids:
+            place = investigator_scene(session, actor).scene_id
+            title += " · " + escape(next(s.title for s in session.scenario.scenes if s.scene_id == place))
         note = track_field = recall_field = ""
         if branch and track:
             value = branch.current_value(session, actor)
@@ -452,7 +463,11 @@ def render_keeper_timed_plot(
                 audience_html += (f'<p><a href="/app/sessions/{quote(session_id, safe="")}/keeper/memories">'
                                   '逐人核对私人伏笔</a> · 只用本人愿意提供的细节。跳过即结束余下邀请。</p>')
             if entry.personal_receipts:
-                sent = "、".join(names.get(actor, actor) for actor in entry.personal_receipts)
+                sent = "、".join(
+                    names.get(actor, actor) + (f"（{scenes[entry.decision_locations[actor]]}）"
+                                              if entry.additional_decision_scene_ids else "")
+                    for actor in entry.personal_receipts
+                )
                 audience_html += f'<p>已私下发布给：{escape(sent)}。</p>'
                 if entry.track_branch:
                     for actor, value in entry.track_at_delivery.items():
@@ -495,7 +510,9 @@ def render_keeper_timed_plot(
                     actor in (witnesses or ()) and memory.can_recall_at(entry.plan_id)
                     for actor, memory in session.personal_memories.items()
                 )
-                if decision == "narrate" and (entry.track_branch or entry.memory_question or has_memory):
+                if decision == "narrate" and (
+                    entry.track_branch or entry.memory_question or entry.additional_decision_scene_ids or has_memory
+                ):
                     if session is not None:
                         forms.append(_individual_forms(session, entry, witnesses or [], names, action, fields,
                                                        values if current else {}))

@@ -99,7 +99,7 @@ def test_invalid_or_repeated_priority_in_source_and_compiled_case(value: object)
         ScenarioScaffold.model_validate(compiled)
 
 
-@pytest.mark.parametrize("value", ["0｜错号", "8｜未定义", "1｜", "1｜重复\n1｜重复", "1｜一行\n多余", "1｜" + "长"*401])
+@pytest.mark.parametrize("value", ["0｜错号", "4｜未定义", "1｜", "1｜重复\n1｜重复", "1｜一行\n多余", "1｜" + "长"*401])
 def test_invalid_editor_lines_cannot_silently_reassign_an_afterword(value: str) -> None:
     with pytest.raises(ValueError):
         parse_draft(draft_form_values(read_last_goodnight()) | {"ending_1_personal_afterwords": value})

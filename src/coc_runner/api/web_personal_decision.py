@@ -7,6 +7,7 @@ from coc_runner.api.web_personal_memory import memory_for_event
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.personal_decision import ANSWER_TO, received_questions, response_blocker
+from coc_runner.domain.timed_plot import TimedPlotEntry
 from coc_runner.domain.scenario_beat_outcome import investigator_personal_ending_choices
 
 
@@ -21,6 +22,14 @@ def decision_link(session: SessionState, actor: str, url: str) -> str:
                 for eid, entry in entries.items())
     label = f"有 {count} 段私下遭遇 · 查看抉择" if count else "查看我的个人抉择"
     return f'<a class="button-link secondary" href="{escape(url)}/personal-decisions">{label}</a>'
+
+
+def _delivery_place(session: SessionState, entry: TimedPlotEntry, actor: str) -> str:
+    if not entry.additional_decision_scene_ids:
+        return ""
+    place = entry.decision_scene_for(actor)
+    title = next(s.title for s in session.scenario.scenes if s.scene_id == place)
+    return f'<p class="personal-prose">收到问题时：{escape(title)}</p>'
 
 
 def render_decisions(session: SessionState, actor: str, url: str) -> str:
@@ -59,7 +68,8 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
               <button class="button-button" type="submit">私下回应</button>
             </form>"""
         cards.append(f'<article class="surface">{memory_for_event(session, actor, event.event_id)}'
-                     f'<h2>守秘人对你说</h2><p class="personal-prose">{escape(event.text)}</p>'
+                     f'<h2>守秘人对你说</h2>{_delivery_place(session, entry, actor)}'
+                     f'<p class="personal-prose">{escape(event.text)}</p>'
                      + controls + '</article>')
     return ('<style>.personal-prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}</style>'
             + "".join(cards)) if cards else '<p class="empty">还没有收到需要你亲自回应的遭遇。</p>'
@@ -78,6 +88,7 @@ def keeper_decision_context(session: SessionState | None) -> dict[str, str]:
                       if len(source.text) > 220 else "")
         cards[source.action_id] = (
             f'<aside class="list-card"><strong>本人私下回应 · {escape(entry.decision_group)}</strong>'
+            f'{_delivery_place(session, entry, source.actor_id)}'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">你当时问：{escape(events[eid])}</p>'
             f'{full_reply}<p>只选这一条，私下发给本人。核对原话再选个人结局；若还没决定，可以只叙事、不选结局。</p></aside>'
         )
