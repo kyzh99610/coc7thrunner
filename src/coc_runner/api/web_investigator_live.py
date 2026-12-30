@@ -119,7 +119,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
     return node.name === "action_text" && editable().some(candidate => candidate.form === node.form &&
       ((candidate.name === "private_action" && candidate.type === "checkbox" && candidate.checked) ||
         (candidate.value && (candidate.hasAttribute("data-compare-clue") ||
-          ["travel_destination_scene_id", "clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id"].includes(candidate.name)))));
+          ["travel_destination_scene_id", "clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "favor_to_npc_id"].includes(candidate.name)))));
   }
   function keepActionPrivate(target, privately) {
     if (!privately || target.name !== "action_text") return;
@@ -222,7 +222,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         !Array.from(newTravel.options || []).some(option => option.value === destination && !option.disabled)) return null;
     if (changes().some(node => node !== oldText && node !== oldPrivacy) ||
         [oldForm, newForm].some(form => Array.from(form.querySelectorAll("[data-compare-clue]")).some(node => node.value) ||
-          ["clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id"]
+          ["clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "favor_to_npc_id"]
           .some(name => Boolean(field(form, name)?.value)))) return null;
     const fresh = Array.from(root.querySelectorAll("[data-adopt-travel-destination]")).find(candidate =>
       !candidate.disabled && candidate.dataset.adoptTravelDestination === destination &&
@@ -297,7 +297,7 @@ INVESTIGATOR_LIVE_SCRIPT = r"""
         const label = node.getAttribute("aria-label") || node.labels?.[0]?.textContent.trim().slice(0, 80) || node.name;
         const archivedKey = node.name === "archived_clue_key" && node instanceof HTMLSelectElement &&
           /^[a-f0-9]{64}$/.test(node.value) ? node.value : null;
-        const value = archivedKey || node.name === "clue_id" || node.name === "show_to_npc_id" || node.name === "pledge_to_npc_id" || node.hasAttribute("data-compare-clue")
+        const value = archivedKey || node.name === "clue_id" || node.name === "show_to_npc_id" || node.name === "pledge_to_npc_id" || node.name === "favor_to_npc_id" || node.hasAttribute("data-compare-clue")
           ? (node.selectedOptions?.[0]?.textContent.trim().slice(0, 300) || "已选材料")
           : ["checkbox", "radio"].includes(node.type) ? (node.checked ? "已勾选" : "未勾选") : node.value;
         retained.set(node.form.action + "\n" + node.name, { action: node.form.action, name: node.name,

@@ -4791,6 +4791,7 @@ class SessionState(BaseModel):
     @model_validator(mode="after")
     def validate_investigation_promises(self) -> Self:
         from coc_runner.domain.npc_agenda import search_priorities
+        from coc_runner.domain.npc_favor import validate_favors
         from coc_runner.domain.npc_arrival import validate_arrival_conversations
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks, validate_team_departures
         from coc_runner.domain.npc_midway import validate_midway_messages
@@ -4800,6 +4801,7 @@ class SessionState(BaseModel):
         from coc_runner.domain.npc_encounters import validate_encounters
 
         search_priorities(self)
+        validate_favors(self)
         validate_investigation_breaks(self)
         validate_team_departures(self)
         validate_midway_messages(self)
@@ -5215,6 +5217,9 @@ class PlayerActionRequest(BaseModel):
     pledge_to_npc_id: str | None = Field(
         default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda v: v is None,
     )
+    favor_to_npc_id: str | None = Field(
+        default=None, min_length=1, max_length=120, strict=True, exclude_if=lambda v: v is None,
+    )
     observation_thread: str | None = Field(
         default=None, strict=True, pattern=r"^excerpt-[0-9a-f]{32}$", exclude_if=lambda value: value is None,
     )
@@ -5250,17 +5255,24 @@ class PlayerActionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_clue_comparison(self) -> Self:
-        private_refs = sum(bool(value) for value in (self.observation_thread, self.pledge_to_npc_id, self.personal_answer_to))
+        private_refs = sum(bool(value) for value in (
+            self.observation_thread, self.pledge_to_npc_id, self.personal_answer_to, self.favor_to_npc_id,
+        ))
+        if self.favor_to_npc_id and self.clue_id and self.show_to_npc_id != self.favor_to_npc_id:
+            raise ValueError("请明确把材料出示给受托人本人，或移除材料后再拜托。")
         if private_refs and (
             self.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or self.visible_to != [self.actor_id]
             or self.expected_state_version is None or not self.action_text.strip()
             or self.structured_action != {"type": "free_text_action"} or self.effects is not None
             or self.rules_query_text is not None or self.deterministic_resolution_required or self.rationale_summary is not None
-            or self.clue_id or self.npc_conversation_record_id or self.archived_clue_key or self.travel_destination_scene_id
+            or (self.clue_id and not self.favor_to_npc_id) or self.npc_conversation_record_id
+            or self.archived_clue_key or self.travel_destination_scene_id
             or private_refs > 1
         ):
             if self.personal_answer_to:
                 raise ValueError("请只填写你自己的私下回应，不附带其他行动或结果。")
+            if self.favor_to_npc_id:
+                raise ValueError("请单独提交私下委托，不要同时许诺、引用旧话、转场或指定结果。")
             if self.pledge_to_npc_id:
                 raise ValueError("请单独提交给在场人物的私下承诺，不附带其他材料或结果。")
             raise ValueError("引用对照记录时，请只填写本人的私密行动，不附带其他材料或结果。")
@@ -9228,6 +9240,8 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
     pledge_stance: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
     pledge_stance_confirmed: bool = Field(default=False, strict=True)
     clue_seen: bool = Field(default=False, strict=True)
+    # Omitted: ordinary dialogue. Empty: the Keeper explicitly chose not to take the job.
+    favor_plan_id: str | None = Field(default=None, max_length=160, strict=True, exclude_if=lambda v: v is None)
     investigation_plan_id: str | None = Field(default=None, min_length=1, max_length=160)
 
     _normalize_text = field_validator("text")(conversation_text)

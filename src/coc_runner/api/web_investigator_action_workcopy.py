@@ -138,7 +138,7 @@ INVESTIGATOR_ACTION_WORKCOPY_SCRIPT = r"""
       const privacy = field.form.elements.namedItem("private_action");
       if (!(privacy instanceof HTMLInputElement) || privacy.type !== "checkbox") return;
       field.form.reset();
-      for (const name of ["travel_destination_scene_id", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "clue_id", "archived_clue_key"]) {
+      for (const name of ["travel_destination_scene_id", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "favor_to_npc_id", "clue_id", "archived_clue_key"]) {
         const reference = field.form.elements.namedItem(name);
         if (reference instanceof HTMLInputElement || reference instanceof HTMLSelectElement) {
           reference.value = "";

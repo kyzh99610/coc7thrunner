@@ -9958,7 +9958,7 @@ WEB_APP_SHELL_SCRIPT = """
     }
     if (travelDestination) {
       const hasReference = Array.from(target.form.querySelectorAll("[data-compare-clue]")).some(node => node.value) ||
-        ["clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id"]
+        ["clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "favor_to_npc_id"]
         .some(name => target.form?.elements.namedItem(name)?.value);
       if (!travelSelector || travelSelector.disabled ||
           !Array.from(travelSelector.options || []).some(option => option.value === travelDestination && !option.disabled) ||

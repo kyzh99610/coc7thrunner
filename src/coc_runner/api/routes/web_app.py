@@ -33309,11 +33309,12 @@ async def web_app_investigator_action(
     action_text = _normalize_form_text(form.get("action_text")) or ""
     conversation_record_id = _normalize_form_text(form.get("npc_conversation_record_id")) or None
     pledge_to = _normalize_form_text(form.get("pledge_to_npc_id")) or None
+    favor_to = _normalize_form_text(form.get("favor_to_npc_id")) or None
     show_to = _normalize_form_text(form.get("show_to_npc_id")) or None
     clue_id = _normalize_form_text(form.get("clue_id")) or None
     archived_clue_key = _normalize_form_text(form.get("archived_clue_key")) or None
     travel_destination_scene_id = _normalize_form_text(form.get("travel_destination_scene_id")) or None
-    has_material = bool(pledge_to or clue_id or show_to or conversation_record_id or archived_clue_key or
+    has_material = bool(favor_to or pledge_to or clue_id or show_to or conversation_record_id or archived_clue_key or
                         any(key.startswith("comparison_clue") and value for key, value in form.items()))
     private_choice = form.get("private_action")
     citing = "observation_thread" in form or "confirm_comparison" in form
@@ -33323,6 +33324,10 @@ async def web_app_investigator_action(
         access = request.app.state.session_role_access
         protected = access.is_protected(session_id)
         authenticated_role = session_role_from_request(request, access, session_id) if protected else None
+        if {"favor_plan_id", "favor_response", "favor_to", "investigation_plan_id"} & form.keys():
+            raise ValueError("请写下请求，不要指定同伴的调查安排或答复。")
+        if favor_to and (not protected or authenticated_role != viewer_id):
+            return HTMLResponse("请用调查员本人身份提出委托。", status_code=403, headers={"Cache-Control": "no-store"})
         if answering:
             if not protected or authenticated_role != viewer_id:
                 return HTMLResponse("请用调查员本人身份回应。", status_code=403, headers={"Cache-Control": "no-store"})
@@ -33363,6 +33368,7 @@ async def web_app_investigator_action(
                 structured_action={"type": "free_text_action"},
                 npc_conversation_record_id=conversation_record_id,
                 pledge_to_npc_id=pledge_to,
+                favor_to_npc_id=favor_to,
                 personal_answer_to=form.get(ANSWER_TO),
                 observation_thread=form.get("observation_thread"),
                 show_to_npc_id=show_to,
@@ -33371,7 +33377,7 @@ async def web_app_investigator_action(
                 comparison_clue_ids=comparison_clue_ids(form, clue_id),
                 archived_clue_key=archived_clue_key,
                 travel_destination_scene_id=travel_destination_scene_id,
-                **player_declaration_audience(session, viewer_id, private_to_keeper=bool(pledge_to) or private_choice == "true"),
+                **player_declaration_audience(session, viewer_id, private_to_keeper=bool(favor_to or pledge_to) or private_choice == "true"),
             ),
             authenticated_investigator_id=viewer_id if authenticated_role == viewer_id else None,
         )
@@ -38094,7 +38100,11 @@ async def web_app_keeper_resolve_npc_dialogue(
     try:
         form = await read_npc_conversation_form(request, "reply")
         kind = form.get("kind") or ""
-        if kind in {"recognize", "reunite"} and session_role_from_request(
+        if "favor_plan_id" in form:
+            if "kind" in form:
+                raise ValueError("委托请只选择是否接下，不要混用其他答复。")
+            kind = "promise" if form["favor_plan_id"] else "statement"
+        if ("favor_plan_id" in form or kind in {"recognize", "reunite"}) and session_role_from_request(
             request, request.app.state.session_role_access, session_id
         ) != "keeper":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
@@ -38103,6 +38113,7 @@ async def web_app_keeper_resolve_npc_dialogue(
             operator_id=form.get("operator_id") or "", expected_state_version=int(form.get("expected_state_version") or 0),
             source_player_action_id=form.get("source_player_action_id") or "",
             investigation_plan_id=form.get("investigation_plan_id") or None,
+            favor_plan_id=form.get("favor_plan_id"),
             clue_seen=form.get("clue_seen") == "true",
             kind=("promise" if decision == "accept" else "statement") if decision or kind in {"recognize", "reunite"} else kind,
             restore_recognition=kind == "recognize",

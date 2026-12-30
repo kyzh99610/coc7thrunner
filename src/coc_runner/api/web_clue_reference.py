@@ -156,14 +156,16 @@ CLUE_COMPARISON_SCRIPT = r"""
     const keys = new Set(picked.map(field => field.value));
     const recipient = panel.querySelector('[name="show_to_npc_id"]');
     const showing = recipient?.value;
+    const favor = primary.form?.elements.namedItem("favor_to_npc_id")?.value;
     const privacy = primary.form?.elements.namedItem("private_action");
     if (privacy instanceof HTMLInputElement) {
       // Never silently make drafted text public again if the recipient is cleared.
-      if (showing) privacy.checked = true;
-      privacy.disabled = Boolean(showing);
+      if (showing || favor) privacy.checked = true;
+      privacy.disabled = Boolean(showing || favor);
     }
-    panel.querySelector("[data-reference-audience]").hidden = Boolean(showing);
+    panel.querySelector("[data-reference-audience]").hidden = Boolean(showing || favor);
     const error = showing && !primary.value ? "出示时请先选择主要线索。" :
+      favor && primary.value && showing !== favor ? "请把材料当面出示给同一位受托人，或移除材料。" :
       picked.length && !primary.value ? "请先选择主要线索。" :
       keys.size !== picked.length ? "材料重复了，请展开交叉核对，选择不同的线索。" : "";
     primary.setCustomValidity(error);
@@ -197,6 +199,7 @@ CLUE_COMPARISON_SCRIPT = r"""
     }
   }
   document.addEventListener("change", event => {
+    if (event.target.name === "favor_to_npc_id") refresh(event.target.form?.querySelector("[data-clue-comparison]"));
     if (event.target instanceof HTMLSelectElement) refresh(event.target.closest("[data-clue-comparison]"));
   });
   document.addEventListener("reset", event => {

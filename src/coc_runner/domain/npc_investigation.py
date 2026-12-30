@@ -36,6 +36,7 @@ class NpcSearchChoice(BaseModel):
     npc_id: str = Field(min_length=1, max_length=160)
     plan_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
     selected: bool = Field(strict=True)
+    favor_record_id: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda v: v is None)
 
 
 class InvestigationStart(BaseModel):

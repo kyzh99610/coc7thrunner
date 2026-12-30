@@ -14,6 +14,7 @@ from coc_runner.domain.npc_investigation import investigation_briefing
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.npc_approach import ApproachCue
+from coc_runner.domain.npc_favor import favor_blocker
 from coc_runner.domain.npc_pledge import answered_invitation, referenced_pledge
 from coc_runner.domain.npc_recognition import forgot_listener, recognition_gaps, reminder_matches
 from coc_runner.domain.npc_dialogue import npc_dialogue_witnesses, private_listeners
@@ -37,6 +38,11 @@ def render_pledge_selector(npcs: list[dict[str, Any]]) -> str:
     if not choices:
         return ""
     return (
+        '<details><summary>拜托同伴先查一件事</summary>'
+        '<label>私下拜托谁？<select name="favor_to_npc_id" aria-label="私下拜托谁">'
+        '<option value="">不发起委托</option>' + choices + '</select></label>'
+        '<p class="helper">在行动框写下想让对方先查什么。要给对方看线索，请在下方选择材料，'
+        '并把「当面出示给谁」选为同一人。只有你和守秘人看得见请求，对方可以拒绝。</p></details>'
         '<details><summary>向在场人物许下私约</summary><label>承诺对象'
         '<select name="pledge_to_npc_id"><option value="">不发起私约</option>' + choices + '</select></label>'
         '<p class="helper">用上方行动写下你要答应的事，不附带其他材料。选定对象后只交给 Keeper，'
@@ -355,6 +361,11 @@ def _briefing_hints(session: SessionState, quote: ClueActionReference) -> str:
 
 
 NPC_REPLY_SCRIPT = r"""
+document.addEventListener("change", event => {
+  if (!["favor_plan_id", "clue_seen"].includes(event.target.name)) return;
+  const confirmed = event.target.form?.elements.namedItem("dialogue_confirmed");
+  if (confirmed) confirmed.checked = false;
+});
 document.addEventListener("click", event => {
   const button = event.target.closest("[data-use-npc-reply]");
   if (!button) return;
@@ -380,6 +391,34 @@ document.addEventListener("click", event => {
 """
 
 
+def _favor_selector(session: SessionState, actor: str, npc: str, quote: ClueActionReference | None) -> str:
+    offered = {c.clue_id for c in quote.materials} if quote and quote.show_to else set()
+    options = ['<label class="checkbox-row"><input type="radio" name="favor_plan_id" value="" checked>'
+               '<span>只答话，暂不接下</span></label>']
+    notes = []
+    for plan in session.scenario.npc_investigation_plans:
+        if plan.npc_id != npc:
+            continue
+        reason = favor_blocker(session, plan, actor, offered)
+        title = escape(plan.title)
+        if reason:
+            notes.append(f'<li>{title}：{escape(reason)}</li>')
+            continue
+        needs = investigation_briefing(plan, session.npc_conversations).missing
+        hint = '（需确认看过材料）' if needs else ''
+        options.append(f'<label class="checkbox-row"><input type="radio" name="favor_plan_id" value="{escape(plan.plan_id)}">'
+                       f'<span>答应优先查：{title}{hint}</span></label>')
+    blocked = f'<ul>{"".join(notes)}</ul>' if notes else ''
+    if len(options) == 1 and not notes:
+        blocked = '<p>没有预设查访。可先答话，再由主持人另行安排。</p>'
+    return (
+        '<fieldset style="min-width:0;margin:0;padding:.65rem;overflow-wrap:anywhere">'
+        '<legend>是否接下委托？</legend>' + "".join(options) + '</fieldset>' + blocked
+        + '<p class="helper">答应后会记下约定并排到同伴的首位，不会自动出发。'
+        '对方只听到你的回答，不会看到查访方案。</p>'
+    )
+
+
 def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("authoritative_actions"):
         return ""
@@ -395,6 +434,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         eligible_npc_ids: set[str] = set()
         reminders: list[str] = []
         offer = source.structured_action.get("pledge_to")
+        favor = source.structured_action.get("favor_to")
         prior = referenced_pledge(session, source)
         invitation = answered_invitation(session, source, investigator_scene(session, source.actor_id).scene_id)
         referenced_npc = (source.structured_action.get("npc_conversation_reference") or {}).get("npc_id")
@@ -425,7 +465,9 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                     )
             options.append(f'<option value="{escape(npc.npc_id, quote=True)}" {"selected" if npc.npc_id == referenced_npc else ""}>{escape(label)}</option>')
         if not options:
-            if offer or prior:
+            if favor:
+                cards.append(f'<p>{escape(names[source.actor_id])} 的受托人暂时无法回应，请先在原地点会合或另行裁定。</p>')
+            elif offer or prior:
                 cards.append(f'<p>{escape(names[source.actor_id])} 的私约对象暂时无法回应，请先会合或另行裁定。</p>')
             elif showing:
                 cards.append(f'<p>{escape(names[source.actor_id])} 想给 {escape(showing.name)} 看材料，'
@@ -487,6 +529,8 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                         '<strong>这次回答只告诉提问者。</strong></aside>'
                     )
                     kinds += '<option value="reunite">当面认出 · 记录这次碰面</option>'
+            kind_selector = (_favor_selector(session, source.actor_id, favor["npc_id"], quote) if favor else
+                             f'<label>回答类型<select name="kind" aria-label="回答类型">{kinds}</select></label>')
             response_form = f"""
               <form class="form-stack npc-dialogue-response-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-dialogue-resolution">
                 <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
@@ -495,17 +539,18 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
                 {reminder}
                 {show_control}
-                <label>回答类型<select name="kind" aria-label="回答类型">{kinds}</select></label>
+                {kind_selector}
                 <label>NPC 的回答<textarea name="text" aria-label="NPC 的回答" maxlength="600" rows="3" required></textarea></label>
-                {'' if offer or prior else _promise_selector(snapshot, speakers=eligible_npc_ids, invitation=invitation)}
+                {'' if favor or offer or prior else _promise_selector(snapshot, speakers=eligible_npc_ids, invitation=invitation)}
                 {stance}
                 <label class="checkbox-row"><input type="checkbox" name="dialogue_confirmed" value="true" required /> 我已核对提问、规则结果与听众；记录原话并结束这条声明，不改变人物动机或公开其他秘密</label>
                 <button class="button-button secondary" type="submit">确认回答并结束提问</button>
               </form>
             """
+        header = f' 私下拜托 {escape(favor["name"])} 优先查访' if favor else '的待裁定声明'
         cards.append(
             f'<article class="list-card npc-dialogue-question" data-source-action-id="{escape(source.action_id, quote=True)}">'
-            f'<h4>{escape(names[source.actor_id])} 的待裁定声明</h4><blockquote>{escape(source.text)}</blockquote>'
+            f'<h4>{escape(names[source.actor_id])}{header}</h4><blockquote>{escape(source.text)}</blockquote>'
             f'{render_npc_conversation_action_reference(source.structured_action)}{response_form}</article>'
         )
     if not cards:
@@ -549,7 +594,7 @@ def render_private_addresses(records: list[dict[str, Any]], *, present: set[str]
 PRIVATE_ADDRESS_SCRIPT = r"""
 document.addEventListener("change", event => {
   const select = event.target;
-  if (select.name !== "pledge_to_npc_id" || !select.value) return;
+  if (!["pledge_to_npc_id", "favor_to_npc_id"].includes(select.name) || !select.value) return;
   const privacy = select.form?.elements.namedItem("private_action");
   if (privacy) privacy.checked = true;
 });
@@ -576,12 +621,34 @@ document.addEventListener("click", event => {
 """
 
 
+def _personal_favors(view: dict[str, Any]) -> dict[str, str]:
+    # Join only declarations already visible in this seat. A relayed answer does not carry the request.
+    actor = view.get("viewer_id")
+    actions = {a["action_id"]: a for a in view.get("visible_authoritative_actions") or [] if a.get("visible_to") == [actor]}
+    labels = {}
+    for action in actions.values():
+        data = action.get("structured_action") or {}
+        if (data.get("control_type") != "resolve_npc_dialogue" or data.get("source_actor_id") != actor
+                or data.get("favor_response") not in ("accepted", "declined")):
+            continue
+        sources = data.get("source_player_action_ids") or []
+        request = actions.get(sources[0]) if len(sources) == 1 else None
+        if not request or request.get("actor_id") != actor or not request["structured_action"].get("favor_to"):
+            continue
+        label = "当时答应优先查访" if data["favor_response"] == "accepted" else "当时未接下"
+        labels[data["npc_conversation_record_id"]] = (
+            f'<p style="overflow-wrap:anywhere"><strong>我的委托 · {label}</strong><br>{escape(request["text"])}</p>'
+        )
+    return labels
+
+
 def render_visible_npc_conversations(
     records: list[dict[str, Any]], *, view: dict[str, Any] | None = None,
 ) -> str:
     if not records:
         return ""
     view = view or {}
+    favors = _personal_favors(view)
     projected = [VisibleNpcConversation.model_validate(item) for item in records]
     known = {record.record_id: record for record in projected}
     targets = set(view.get("npc_conversation_share_targets") or [])
@@ -606,7 +673,7 @@ def render_visible_npc_conversations(
             """
         cards.append(
             f'<article class="list-card" id="npc-conversation-{escape(record.record_id, quote=True)}">'
-            f'{_conversation_body(record)}{_conversation_connections(record, known)}{share_form}</article>'
+            f'{favors.get(record.record_id, "")}{_conversation_body(record)}{_conversation_connections(record, known)}{share_form}</article>'
         )
     return (
         '<section class="investigator-npc-conversations"><h4>你记得的 NPC 证言与约定</h4>'

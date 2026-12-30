@@ -211,9 +211,24 @@ def _priority_form(action: str, hidden: str, previous: str | None, selected: boo
             + f'<button class="button-button secondary" type="submit">{button}</button></form></details>')
 
 
+def _favor_links(snapshot: Mapping[str, Any]) -> dict[str, str]:
+    people = {row["actor_id"]: row["display_name"] for row in snapshot.get("participants") or []}
+    accepted = {r["record_id"]: r for r in snapshot.get("npc_conversations") or [] if r["status"] == "open"}
+    links = {}
+    for event in snapshot.get("timeline") or []:
+        choice = event.get("npc_search_choice") or {}
+        if record := accepted.get(choice.get("favor_record_id")):
+            actor = record["heard_by_actor_ids"][0]
+            links[choice["plan_id"]] = (
+                f'<p>私下委托人：<a href="#npc-conversation-{escape(record["record_id"])}">'
+                f'{escape(people[actor])} · 核对原答复</a>。回报前另行确认听众。</p>'
+            )
+    return links
+
+
 def _agenda(
     rows: Mapping[str, Any], plans: Mapping[str, NpcInvestigationPlan], npcs: Mapping[str, str],
-    scenes: Mapping[str, Any], *, prefix: str, hidden: str,
+    scenes: Mapping[str, Any], *, prefix: str, hidden: str, favors: Mapping[str, str],
 ) -> str:
     if not rows:
         return ""
@@ -230,6 +245,7 @@ def _agenda(
         items.append(f'<li><a href="#npc-plan-{escape(plan_id)}">{escape(title)}</a>'
                      f'<div>{escape(scenes[plan.scene_id]["title"])} · {format_elapsed_minutes(plan.duration_minutes)}'
                      f' · {escape(row["reason"])}</div>{status}'
+                     f'{favors.get(plan_id, "")}'
                      f'<details><summary>核对安排与检定</summary><p>{escape(plan.assignment)}</p>'
                      f'<p>{_check_parameters(plan)}</p></details>{select}</li>')
     choices = '<ul class="assignment-list">' + "".join(items) + '</ul>'
@@ -483,6 +499,7 @@ def render_keeper_npc_investigations(
               f'<input type="hidden" name="expected_state_version" value="{version}" />')
     values = values or {}
     tasks = [NpcInvestigation.model_validate(row) for row in snapshot.get("npc_investigations") or []]
+    favors = _favor_links(snapshot)
     plans = [NpcInvestigationPlan.model_validate(row) for row in scenario.get("npc_investigation_plans") or []]
     plans_by_id = {plan.plan_id: plan for plan in plans}
     registered = {task.source_plan_id: task for task in tasks if task.source_plan_id}
@@ -549,6 +566,7 @@ def render_keeper_npc_investigations(
             if waiting and clock:
                 left = format_elapsed_minutes(task.reply_elapsed - clock.elapsed_minutes_total)
                 task_info += f'<p>还需 {left}。可另行安排同伴；依赖这封回信的查访暂不能开始。</p>'
+        task_info += favors.get(task.source_plan_id or "", "")
         if promise:
             task_info += _promise_link(promise)
         task_info += render_midway(task, snapshot, clock, action=action, hidden=hidden, current=current,
@@ -647,5 +665,5 @@ def render_keeper_npc_investigations(
                     + '</ol><a href="#keeper-world-time">核对游戏时钟与剩余计划</a></nav>')
     return (panel + '<section class="list-card" id="keeper-npc-investigation"><h3>NPC 分头调查与回报 · 仅 Keeper</h3>'
             '<p>可在玩家查访其他地点时，让同伴按自己的动机调查。到点后仍由 Keeper 确认掷骰，回报和交付线索另行确认。</p>'
-            + timeline + _agenda(agenda, plans_by_id, npcs, scenes, prefix=prefix, hidden=hidden)
+            + timeline + _agenda(agenda, plans_by_id, npcs, scenes, prefix=prefix, hidden=hidden, favors=favors)
             + prepared + start + "".join(cards) + '</section>')

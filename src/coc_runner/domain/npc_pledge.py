@@ -80,11 +80,11 @@ def answered_invitation(
                  and r.text == quote.get("text") and r.created_at <= source.created_at), None)
 
 
-def _validate_receipt(
+def validate_dialogue_receipt(
     session: SessionState, record: NpcConversationRecord, event: SessionEvent, *,
     actions: dict[str, AuthoritativeAction], events: dict[str, SessionEvent],
     positions: dict[str, int], used: set[str],
-) -> None:
+) -> AuthoritativeAction:
     payload = event.structured_payload
     ids = payload.get("source_player_action_ids")
     if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str) or ids[0] in used:
@@ -94,6 +94,7 @@ def _validate_receipt(
     question = events.get(source.canonical_event_id or "") if source else None
     answer = actions.get(str(payload.get("authoritative_action_id")))
     actor = record.heard_by_actor_ids[0]
+    seen = "已看过出示的材料，" if record.briefed_clue_id else ""
     if (not source or not question or not is_authenticated_player_declaration(session, source)
             or source.actor_id != actor or question.actor_id != actor or question.actor_type != ActorType.INVESTIGATOR
             or question.event_type != EventType.PLAYER_ACTION or not question.is_authoritative
@@ -104,7 +105,7 @@ def _validate_receipt(
             or answer.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
             or event.actor_id != session.keeper_id or not event.is_authoritative
             or event.event_type != EventType.MANUAL_ACTION or event.created_at != record.created_at
-            or event.text != answer.text or event.text != f"{record.npc_name} 回应 · {KIND_LABELS[record.kind]}：{record.text}"
+            or event.text != answer.text or event.text != f"{record.npc_name} {seen}回应 · {KIND_LABELS[record.kind]}：{record.text}"
             or any(a.visible_to != [actor] or a.visibility_scope not in {
                 VisibilityScope.INVESTIGATOR_PRIVATE, VisibilityScope.SHARED_SUBSET,
             } for a in (source, question, answer, event))):
@@ -114,6 +115,20 @@ def _validate_receipt(
                 "pledge_decision": record.pledge_outcome or ("accept" if record.pledged_words else None)}
     if any(data.get(k) != v for data in (payload, answer.structured_action) for k, v in expected.items()):
         raise ValueError("个人约定与主持人确认不符。")
+    if answer.structured_action.get("favor_response") != payload.get("favor_response"):
+        raise ValueError("委托答复与主持人确认不符。")
+    return source
+
+
+def _validate_receipt(
+    session: SessionState, record: NpcConversationRecord, event: SessionEvent, *,
+    actions: dict[str, AuthoritativeAction], events: dict[str, SessionEvent],
+    positions: dict[str, int], used: set[str],
+) -> None:
+    source = validate_dialogue_receipt(session, record, event, actions=actions, events=events,
+                                       positions=positions, used=used)
+    question = events[source.canonical_event_id]
+    answer = actions[event.structured_payload["authoritative_action_id"]]
     if record.recognition or record.encounter:
         quote = source.structured_action.get("npc_conversation_reference")
         prior = next((r for r in session.npc_conversations if r.record_id == record.reply_to_record_id), None)

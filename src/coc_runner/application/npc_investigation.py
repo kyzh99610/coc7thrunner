@@ -159,19 +159,27 @@ def set_search_priority(
         raise ValueError("已经登记的查访不能再排入待办。")
     if (search_priorities(session).get(plan.npc_id) == plan_id) == selected:
         raise ConflictError("优先安排已变化，请刷新后再核对。")
-    choice = NpcSearchChoice(npc_id=plan.npc_id, plan_id=plan_id, selected=selected)
-    event = _private_event(session, language, CHOICE, choice_text(plan, choice))
+    event = record_search_priority(service, session, language, plan, selected=selected)
+    session.state_version += 1
+    session.updated_at = event.created_at
+    service._save_session(session, expected_version=expected, reason=CHOICE, language=language)
+
+
+def record_search_priority(
+    service: SessionService, session: SessionState, language: LanguagePreference,
+    plan: NpcInvestigationPlan, *, selected: bool, favor_record_id: str | None = None, at: datetime | None = None,
+) -> SessionEvent:
+    choice = NpcSearchChoice(npc_id=plan.npc_id, plan_id=plan.plan_id, selected=selected, favor_record_id=favor_record_id)
+    event = _private_event(session, language, CHOICE, choice_text(plan, choice), at=at)
     event.structured_payload = {"control_type": CHOICE}
     event.npc_search_choice = choice
     event.recorded_world_time = dialogue_time(session)
     service._append_audit_log(
         session, action=AuditActionType.KEEPER_LIVE_CONTROL, actor_id=session.keeper_id,
-        subject_id=plan_id, current_time=event.created_at,
+        subject_id=plan.plan_id, current_time=event.created_at,
         details={"control_type": CHOICE, "event_id": event.event_id, "selected": selected},
     )
-    session.state_version += 1
-    session.updated_at = event.created_at
-    service._save_session(session, expected_version=expected, reason=CHOICE, language=language)
+    return event
 
 
 def start_prepared_npc_investigation(

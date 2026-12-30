@@ -23,10 +23,17 @@ def search_priorities(session: SessionState) -> dict[str, str]:
     """Replay only typed, Keeper-private decisions. Starting a search spends its priority."""
     plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
     choices: dict[str, str] = {}
+    favors: dict[str, str] = {}
     seen: set[str] = set()
     for event in session.timeline:
         choice = event.npc_search_choice
         if choice is None:
+            if (favors and event.actor_id == session.keeper_id and event.actor_type == ActorType.KEEPER
+                    and event.structured_payload.get("control_type") == "follow_up_npc_conversation"):
+                # A later manual choice belongs to the Keeper, not to the old promise.
+                actor = favors.pop(str(event.structured_payload.get("record_id")), None)
+                if actor:
+                    choices.pop(actor, None)
             if event.structured_payload.get("control_type") == CHOICE:
                 raise ValueError("缺少同伴优先安排记录。")
             continue
@@ -38,8 +45,11 @@ def search_priorities(session: SessionState) -> dict[str, str]:
                 or event.event_id in seen):
             raise ValueError("同伴优先安排与本场方案或主持人私档不符。")
         seen.add(event.event_id)
-        if (choices.get(choice.npc_id) == choice.plan_id) == choice.selected:
+        if (choices.get(choice.npc_id) == choice.plan_id) == choice.selected and not choice.favor_record_id:
             raise ValueError("重复指定或撤下了错误的查访。")
+        favors = {key: npc for key, npc in favors.items() if npc != choice.npc_id}
+        if choice.favor_record_id:
+            favors[choice.favor_record_id] = choice.npc_id
         if choice.selected:
             choices[choice.npc_id] = choice.plan_id
         else:

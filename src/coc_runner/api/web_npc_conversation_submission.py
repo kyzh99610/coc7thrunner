@@ -22,6 +22,7 @@ FORM_LIMITS = {
                "private_listener_id": 80, "approach_plan_id": 160, "recognition_change": 16,
                "memory_record_id": 80, "recognition_confirmed": 5},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
+              "favor_plan_id": 160,
               "pledge_stance": 120, "pledge_stance_confirmed": 5,
               "kind": 20, "text": 600, "dialogue_confirmed": 5, "investigation_plan_id": 160, "clue_seen": 5},
     "follow_up": {**COMMON_LIMITS, "status": 20, "note": 600, "follow_up_confirmed": 5},
@@ -90,6 +91,7 @@ def render_npc_conversation_working_copy(
         "peer_npc_id": "当面遇见", "encounter_manner": "当时的表现",
         **dict.fromkeys(WITNESS_FIELDS, "原拟目击者"),
         "investigation_plan_id": "原选查访方案",
+        "favor_plan_id": "原拟优先查访",
         "approach_plan_id": "原选主动搭话",
         "pledge_stance": "原拟调整的个人态度",
     }
@@ -103,7 +105,7 @@ def render_npc_conversation_working_copy(
             return {"familiar": "认得", "stranger": "没认出"}.get(value, value)
         if key == "private_listener_id" or key in WITNESS_FIELDS:
             return next((p["display_name"] for p in snapshot["participants"] if p["actor_id"] == value), "对象已不可用")
-        if key in {"investigation_plan_id", "approach_plan_id"}:
+        if key in {"investigation_plan_id", "approach_plan_id", "favor_plan_id"}:
             return next((plan["title"] for plan in (snapshot.get("scenario") or {}).get("npc_investigation_plans") or []
                          if plan["plan_id"] == value), "方案已不可用")
         if key == "kind":

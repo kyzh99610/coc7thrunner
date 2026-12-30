@@ -4341,6 +4341,8 @@ class SessionService:
                 raise ValueError("相认经过必须由守秘人确认。")
             if {"pledge_to", "pledged_words", "pledge_decision", "pledge_outcome"} & request.structured_action.keys():
                 raise ValueError("私约只能由本人提出、由主持人裁定。")
+            if {"favor_to", "favor_to_npc_id", "favor_plan_id", "favor_response", "favor_record_id"} & request.structured_action.keys():
+                raise ValueError("委托只能由本人提出、由主持人裁定。")
             if {"clue_reference", "comparison_clues", "comparison_clue_ids",
                 "show_to_npc_id", "show_comparisons", "briefed_clue_id", "additional_briefed_clue_ids",
                 "clue_seen"} & request.structured_action.keys():
@@ -4387,13 +4389,14 @@ class SessionService:
                 actor == request.actor_id and gap.recognition and gap.recognition.memory_id == request.npc_conversation_record_id
                 for (_, actor), gap in recognition_gaps(session).items()
             )
-            if request.pledge_to_npc_id or personal_reference or reminder:
+            if request.favor_to_npc_id or request.pledge_to_npc_id or personal_reference or reminder:
                 if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
                         or not self.has_role_isolation(session_id)):
-                    raise PermissionError("请由调查员本人处理私约或相认。")
+                    raise PermissionError("请由调查员本人处理委托、私约或相认。")
                 if (session.status != SessionStatus.ACTIVE or request.expected_state_version is None
-                        or request.clue_id or request.archived_clue_key or request.travel_destination_scene_id):
-                    raise ValueError("请在调查时单独处理私约或相认。")
+                        or (request.clue_id and not request.favor_to_npc_id)
+                        or request.archived_clue_key or request.travel_destination_scene_id):
+                    raise ValueError("请在调查时单独处理委托、私约或相认。")
                 require_active_investigator_action(session, request.actor_id)
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
                     raise ConflictError("已有待裁定声明；请先处理或撤回。")
@@ -4568,6 +4571,9 @@ class SessionService:
                 )
 
             structured_action = request.structured_action
+            if request.favor_to_npc_id:
+                target = clue_recipient(session, request.actor_id, request.favor_to_npc_id)
+                structured_action = {**structured_action, "favor_to": target.model_dump(mode="json")}
             if request.personal_answer_to:
                 structured_action = {**structured_action, ANSWER_TO: request.personal_answer_to}
             if authenticated_investigator_id == request.actor_id and action_type == "free_text_action":
@@ -4587,7 +4593,7 @@ class SessionService:
                 created_at=current_time,
             )
             if (request.travel_destination_scene_id is not None or request.observation_thread or request.personal_answer_to
-                    or request.pledge_to_npc_id or personal_reference):
+                    or request.favor_to_npc_id or request.pledge_to_npc_id or personal_reference):
                 # These record intent only; the Keeper decides whether anything changes.
                 authoritative_event = self._append_authoritative_fact(
                     session=session, authoritative_action=authoritative_action,
@@ -28511,14 +28517,23 @@ class SessionService:
             encounter = pair[0].encounter
         recognition = recognition_reply(session, npc_id, source, request)
         briefed = confirmed_briefing(session, source, npc_id) if request.clue_seen else ()
+        from coc_runner.domain.npc_favor import decide_favor
+
+        favor = decide_favor(session, source, npc_id, request, briefed)
+        favor_response = {}
+        if "favor_to" in source.structured_action:
+            if not self.has_role_isolation(session_id):
+                raise PermissionError("请在独立角色身份下回应委托。")
+            favor_response = {"favor_response": "accepted" if favor else "declined"}
+        plan_id = favor.plan_id if favor and favor.requires_witnessed_promise else request.investigation_plan_id
         briefing: dict[str, Any] = {"briefed_clue_id": briefed[0]} if briefed else {}
         if len(briefed) > 1:
             briefing["additional_briefed_clue_ids"] = list(briefed[1:])
         scene_id = investigator_scene(session, source.actor_id).scene_id
-        if request.investigation_plan_id:
+        if plan_id:
             if briefed and source.structured_action.get("npc_conversation_reference"):
                 raise ValueError("请分开确认出示材料与引用旧话的查访约定。")
-            validate_promise_assignment(session, request.investigation_plan_id, npc_id=npc_id,
+            validate_promise_assignment(session, plan_id, npc_id=npc_id,
                                         kind=request.kind, witnesses=heard_by,
                                         invitation=answered_invitation(session, source, scene_id))
         if len(session.npc_conversations) >= 512:
@@ -28548,6 +28563,7 @@ class SessionService:
                 **({"npc_encounter": encounter.model_dump()} if encounter else {}),
                 **({"recognition_change": recognition.kind} if recognition else {}),
                 **({"pledge_decision": request.pledge_decision} if pledge else {}),
+                **favor_response,
                 **briefing,
                 "rule_check_receipt_action_ids": [receipt.action_id for receipt in receipts],
                 "keeper_decided": True,
@@ -28557,7 +28573,7 @@ class SessionService:
         # Recording speech closes only this declaration; it cannot trigger scene/clue effects.
         event = self._append_authoritative_fact(session=session, authoritative_action=action,
                                                 event_type=EventType.MANUAL_ACTION, current_time=now)
-        if briefed or request.pledge_decision == "fulfilled" or encounter:
+        if briefed or favor_response or request.pledge_decision == "fulfilled" or encounter:
             event.recorded_world_time = dialogue_time(session)
         session.npc_conversations.append(NpcConversationRecord(
             record_id=record_id, npc_id=npc_id, npc_name=npc.name, kind=request.kind, text=request.text,
@@ -28568,11 +28584,16 @@ class SessionService:
             encounter=encounter,
             **pledge,
             **briefing,
-            investigation_plan_id=request.investigation_plan_id,
+            investigation_plan_id=plan_id,
         ))
+        if favor:
+            from coc_runner.application.npc_investigation import record_search_priority
+
+            record_search_priority(self, session, language, favor, selected=True, favor_record_id=record_id, at=now)
         self._append_audit_log(session, action=AuditActionType.KEEPER_LIVE_CONTROL,
             actor_id=request.operator_id, subject_id=record_id, current_time=now,
             details={"control_type": "resolve_npc_dialogue", "record_id": record_id,
+                     **({"favor_plan_id": favor.plan_id} if favor else {}),
                      **recognition_audit(session, session.npc_conversations[-1]),
                      **encounter_receipt([session.npc_conversations[-1]]),
                      "source_player_action_id": source.action_id})

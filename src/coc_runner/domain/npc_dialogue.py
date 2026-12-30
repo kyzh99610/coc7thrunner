@@ -146,6 +146,10 @@ def npc_dialogue_witnesses(
         raise ValueError("当前案件没有这个 NPC；前案人物需先带回。")
     scene_id = investigator_scene(session, source.actor_id).scene_id
     check_pledge_recipient(session, source, npc_id, scene_id)
+    if "favor_to" in source.structured_action:
+        from coc_runner.domain.npc_favor import check_recipient
+
+        check_recipient(session, source, npc_id)
     quote = read_clue_reference(source.structured_action)
     if quote and quote.show_to and (npc_id != quote.show_to.npc_id or scene_id != quote.show_to.scene_id):
         raise ValueError("只能由调查员指定的人物在原地点回应出示请求。")
