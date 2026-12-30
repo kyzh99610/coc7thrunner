@@ -1,12 +1,17 @@
 # Python / tooling caches
 __pycache__/
-*.pyc
+*.py[cod]
 *.egg-info/
 .pytest_cache/
 .pytest-run-execution/
-.venv/
+.venv*/
+.verify*/
 .tools/
 .tmp/
+/tmp/
+node_modules/
+.coverage
+htmlcov/
 build/
 dist/
 
@@ -23,7 +28,19 @@ build-artifacts/
 _internal/
 *.exe
 *.spec
+*.zip
+*.db
 *.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.log
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
 
 # Editor / tool local settings
 .claude/settings.local.json
@@ -47,5 +64,7 @@ review_policy.md
 # The .xlsx character sheets in this folder stay tracked because tests use them.
 coc7th rules and templates/**/*.pdf
 coc7th rules and templates/**/*.docx
+coc7th rules and templates/**/*.doc
 coc7th rules and templates/**/*.jpg
+coc7th rules and templates/**/*.jpeg
 coc7th rules and templates/**/*.png
