@@ -13,6 +13,7 @@ from coc_runner.domain.joint_fronts import JointFronts, check_simultaneous_sites
 from coc_runner.domain.scenario_investigator_tracks import MAX_INVESTIGATOR_TRACKS, ScenarioInvestigatorTrack, ScenarioSharedTrack
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.scenario_authoring_limits import (
+    MAX_MOMENT_TEXT, MAX_SCENE_MOMENTS,
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_CLUE_HANDOUT_LENGTH, MAX_CLUE_METHOD_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_AFTERWORDS, MAX_ENDING_OUTCOME_ROUTES,
     MAX_ENDING_OUTCOME_ROUTE_SIZE, MAX_INSERT_TITLE, MAX_OBSERVATIONS, MAX_PERSONAL_ENDING_GROUP, MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE, ROW_LIMITS,
 )
@@ -58,6 +59,18 @@ class AuthoringFields(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class SceneMoment(AuthoringFields):
+    starts: InvestigationStart
+    description: str = Field(min_length=1, max_length=MAX_MOMENT_TEXT, pattern=r"^[^\r\n]+$")
+
+    @field_validator("description")
+    @classmethod
+    def single_line(cls, value: str) -> str:
+        if len(value.splitlines()) != 1:
+            raise ValueError("每段现场变化只能写一行。")
+        return value
+
+
 class AuthoredScene(AuthoringFields):
     key: int = Field(ge=1, le=ROW_LIMITS["scene"])
     title: str = Field(min_length=1, max_length=120)
@@ -71,9 +84,13 @@ class AuthoredScene(AuthoringFields):
         Field(min_length=1, max_length=MAX_SCENE_CLUE_ROUTE_SIZE),
     ]] = Field(default_factory=list, max_length=MAX_SCENE_CLUE_ROUTES, exclude_if=lambda value: not value)
     known_at_start: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    moments: tuple[SceneMoment, ...] = Field(default=(), max_length=MAX_SCENE_MOMENTS, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def validate_entry_policy(self) -> Self:
+        times = [m.starts.case_minute for m in self.moments]
+        if times != sorted(set(times)):
+            raise ValueError(f"场景 {self.key} 的现场变化请按本案时间先后填写，同一时刻只写一段。")
         if self.known_at_start and self.entry_policy != "open":
             raise ValueError(f"场景 {self.key} 要在开场让全桌知道，请先设为起初可前往。")
         has_clue_requirements = bool(self.required_clues or self.alternative_clue_routes)

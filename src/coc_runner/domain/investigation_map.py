@@ -122,7 +122,7 @@ def build_investigation_map(
                 continue
             node = add_node("comparison", ref.thread, title=f'{names.get(ref.peer, "队友")} · {receipt.title}',
                             text=receipt.text, status="两人私下核对 · 看法未经证实")
-            connect(node, map_node_id("clue", ref.own_clue), "quoted_from", "我出示的摘句来自")
+            connect(node, map_node_id(ref.source_kind, ref.source_id), "quoted_from", "我出示的摘句来自")
     return InvestigationMap(
         session_id=view.session_id, state_version=view.state_version, title=view.scenario.title,
         viewer_role=view.viewer_role, viewer_id=view.viewer_id, language_preference=view.language_preference,

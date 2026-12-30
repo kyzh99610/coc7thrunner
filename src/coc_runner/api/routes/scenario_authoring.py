@@ -46,8 +46,11 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ParticipantKind, ScenarioScaffold, ScenarioScene, SessionState
-from coc_runner.domain.scenario_authoring import AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, export_authored_draft
+from coc_runner.domain.scenario_authoring import (
+    AuthoredClueSource, SCENE_ENTRY_LABELS, ScenarioAuthoringDraft, SceneMoment, export_authored_draft,
+)
 from coc_runner.domain.scenario_authoring_limits import (
+    MAX_MOMENT_LINES, MAX_MOMENT_TEXT, MAX_SCENE_MOMENTS,
     EXTRA_EDITIONS, INSERT_FIELDS, OBSERVATION_FIELDS,
     MAX_ADDITIONAL_CLUE_SOURCES, MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH,
     MAX_AFTERWORD_LENGTH, MAX_AFTERWORDS_TEXT, MAX_CONTENT_BYTES, MAX_ENDING_AFTERWORDS, MAX_ENDING_OUTCOME_ROUTES_TEXT,
@@ -253,8 +256,33 @@ def _last_edition(values: dict[str, str], clue: int) -> int:
                 if any(f"clue_{clue}_insert_v{n}_{part}" in values for part in ("day", "time", "text"))), default=2)
 
 
+def _parse_moments(raw: str, number: int) -> list[SceneMoment]:
+    moments = []
+    for i, line in enumerate(raw.splitlines(), start=1):
+        if not line.strip():
+            continue
+        parts = re.split("[|｜]", line, maxsplit=2)
+        try:
+            if len(parts) != 3 or not re.fullmatch(r"[1-9][0-9]{0,3}", parts[0].strip()):
+                raise ValueError
+            moments.append(SceneMoment.model_validate({
+                "starts": {"day": int(parts[0]), "time": parts[1].strip()}, "description": parts[2],
+            }))
+        except ValueError as exc:
+            raise ValueError(f"场景 {number} 现场变化第 {i} 行请按「1｜17:20｜描述」填写，描述不超过 {MAX_MOMENT_TEXT} 字。") from exc
+    if len(moments) > MAX_SCENE_MOMENTS:
+        raise ValueError(f"场景 {number} 最多可写 {MAX_SCENE_MOMENTS} 段现场变化。")
+    return moments
+
+
 def append_editor_row(values: dict[str, str]) -> tuple[str, int]:
     kind = values.pop("add_row", "")
+    if kind.startswith("moments-"):
+        for scene in editor_row_keys("scene", values):
+            if kind == f"moments-{scene}":
+                values.setdefault(f"scene_{scene}_moments", "")
+                return "scene", scene
+        raise ValueError("请先添加要设置现场变化的场景。")
     if kind.startswith("revisit-"):
         for clue in editor_row_keys("clue", values):
             if kind == f"revisit-{clue}":
@@ -446,6 +474,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 if row["known_at_start"] not in {"", "true"}:
                     raise ValueError(f"场景 {number} 的开场地点公开选项无效。")
                 row["known_at_start"] = row["known_at_start"] == "true"
+                row["moments"] = _parse_moments(row["moments"], number)
             if kind == "ending":
                 row["outcome"] = row["outcome"] or "resolved"
                 priority = row["recommendation_priority"]
@@ -519,6 +548,12 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                 if field in NPC_COMBAT_FIELDS or field in INSERT_FIELDS:
                     continue
                 if field in {"revisit_scene", "revisit_prompt"} and not row.revisit_scene:
+                    continue
+                if field == "moments":
+                    if row.moments:
+                        values[f"scene_{row.key}_moments"] = "\n".join(
+                            f"{m.starts.day}｜{m.starts.time}｜{m.description}" for m in row.moments
+                        )
                     continue
                 if kind == "search" and field.startswith(("earliest_", "latest_")):
                     bound, part = field.split("_")
@@ -629,8 +664,17 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         opening_notice += f'<p>剧本建议开场日期：{escape(opening_date)}。未确认前不会设定日期。</p>'
     named_clue_sources: dict[str, str] = {}
     revisits: dict[str, list[str]] = {}
+    moments: dict[str, str] = {}
     if draft is not None:
         titles = {scene.key: scene.title for scene in draft.scenes}
+        for place in draft.scenes:
+            if place.moments:
+                rows = "".join(f'<li>第 {m.starts.day} 日 {m.starts.time} 起：{escape(m.description)}</li>'
+                               for m in place.moments)
+                moments[f"{scenario.scenario_id}.scene.{place.key}"] = (
+                    '<h4>现场变化 · 守秘人备稿</h4><p>按本案游戏时钟选取当前一段，不补发错过的时段。'
+                    '在主持台核对内容和在场者后才会送达。</p>' + f'<ol>{rows}</ol>'
+                )
         for item in draft.clues:
             if item.revisit_scene:
                 site = f"{scenario.scenario_id}.scene.{item.revisit_scene}"
@@ -670,6 +714,7 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         entry = _run_sheet_scene_entry(scenario, scene)
         pieces.append(f'<section class="surface"><h3>{escape(scene.title)}</h3><h4>到达描述</h4><p>{escape(scene.summary)}</p>'
                       + f'<p>进入条件（仅 Keeper）：{escape(entry)}</p>'
+                      + moments.get(scene.scene_id, "")
                       + ''.join(revisits.get(scene.scene_id, ()))
                       + ''.join(f'<p>调查目标：{escape(objective.text)}</p>' for objective in scene.scene_objectives)
                       + ''.join(f'<p class="meta-line">仅 Keeper：{escape(note)}</p>' for note in scene.keeper_notes if note)
@@ -880,6 +925,18 @@ def render_editor(
                                     + '<p class="helper"><a href="#authoring-clue">查看线索编号</a>。例如 1,2。'
                                     '每条证据都须已核实，并由这次参与确认的调查员掌握；单人声明或异地回报由本人核对。'
                                     '另一组只私下知道、Keeper 未揭示，或只有模糊方向时，均不计。</p>')
+                elif kind == "scene" and item == "moments":
+                    if name not in values:
+                        controls.append(f'<button class="button-button secondary" type="submit" name="add_row" '
+                                        f'value="moments-{number}" formaction="{prefix}/expand#moments-{number}" '
+                                        'formnovalidate>添加随时间变化的现场描写</button>')
+                    else:
+                        controls.append(f'<details id="moments-{number}" open><summary>现场变化（可选）</summary>'
+                                        + field(name, "本案第几日｜起始时刻｜现场描写", large=True, limit=MAX_MOMENT_LINES)
+                                        + f'<p class="helper">按时间顺序每行一段，最多 {MAX_SCENE_MOMENTS} 段，每段 {MAX_MOMENT_TEXT} 字以内。'
+                                        '例如：1｜17:20｜退潮后，桥墩露出一道白线。<br>'
+                                        '到点后由守秘人确认，仅发给选中的在场者。不自动触发事件；切勿把必要线索只写在这里。'
+                                        '留空取消。</p></details>')
                 elif kind == "scene" and item == "known_at_start":
                     checked = " checked" if values.get(name) == "true" else ""
                     controls.append(f'<label class="checkbox-row"><input type="checkbox" name="{name}" value="true"{checked} />'

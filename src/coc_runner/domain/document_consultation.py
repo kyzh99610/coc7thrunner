@@ -224,6 +224,10 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
     for visit in field_history(session):
         if visit.observed_at and (reply := visit.response):
             evidence[reply.step_id] = {(reply.owner, reply.clue_id, visit.observed_at): reply.text}
+    for sighting in session.sightings:
+        evidence[sighting.receipt] = {
+            (actor, sighting.scene_id, sighting.observed_at): sighting.description for actor in sighting.witnesses
+        }
     audit = iter(session.audit_log)
     for step, record in zip(steps, records, strict=True):
         if record.actor_id != step.actor or record.subject_id != (step.thread or step.step_id):
@@ -234,7 +238,7 @@ def consultation_history(session: SessionState) -> dict[str, Consultation]:
                     break
                 if event.details.get("control_type") == DELIVERY:
                     observations.update(evidence.get(event.details["event_id"], {}))
-                elif event.action == AuditActionType.FIELD_VISIT:
+                elif event.action in {AuditActionType.FIELD_VISIT, AuditActionType.SCENE_SIGHTING}:
                     observations.update(evidence.get(event.subject_id, {}))
         thread = advance_consultation(threads, step, session.keeper_id, humans, originals, observations)
         receipt = None
@@ -274,7 +278,8 @@ class ComparisonSource:
     thread: str
     reader: str
     peer: str
-    own_clue: str
+    source_id: str
+    source_kind: Literal["scene", "clue"]
 
 
 def comparison_sources(session: SessionState, actor: str) -> dict[str, ComparisonSource]:
@@ -282,6 +287,7 @@ def comparison_sources(session: SessionState, actor: str) -> dict[str, Compariso
     if not session.document_consultations:
         return {}
     threads = consultation_history(session)
+    sites = {s.scene_id for s in session.sightings if actor in s.witnesses}
     result = {}
     for step in session.document_consultations:
         if step.choice != "relay":
@@ -293,7 +299,10 @@ def comparison_sources(session: SessionState, actor: str) -> dict[str, Compariso
         key = thread.passage.clue_id
         if actor == respondent and isinstance(thread.counterquote, OriginalQuote):
             key = thread.counterquote.clue_id
-        result[step.step_id] = ComparisonSource(step.thread, actor, respondent if actor == asker else asker, key)
+        result[step.step_id] = ComparisonSource(
+            step.thread, actor, respondent if actor == asker else asker, key,
+            "scene" if thread.passage.observed_at and key in sites else "clue",
+        )
     return result
 
 
@@ -328,6 +337,14 @@ def observation_sources(session: SessionState, actor: str) -> dict[str, Received
         for clue in session.scenario.clues:
             if items := seen.get(clue.clue_id):
                 pages[clue.clue_id] = ReceivedPage(clue.title, "", tuple(items))
+    if session.sightings:
+        by_scene: dict[str, list[Observation]] = {}
+        for entry in session.sightings:
+            if actor in entry.witnesses:
+                by_scene.setdefault(entry.scene_id, []).append(Observation(entry.observed_at, entry.description))
+        for scene in session.scenario.scenes:
+            if entries := by_scene.get(scene.scene_id):
+                pages[scene.scene_id] = ReceivedPage(scene.title, "", tuple(entries))
     return pages
 
 

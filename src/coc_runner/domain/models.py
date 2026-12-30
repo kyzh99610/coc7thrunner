@@ -96,6 +96,7 @@ from coc_runner.domain.character_background import BackgroundDossier
 from coc_runner.domain.observation_citation import validate_citations
 from coc_runner.domain.handout_recovery import MAX_CHANGES as MAX_COPY_CHANGES, CopyChange, validate_copy_history
 from coc_runner.domain.field_visit import MAX_STEPS as MAX_FIELD_STEPS, VisitStep, validate_field_visits
+from coc_runner.domain.scene_moments import MAX_SIGHTINGS, Sighting, validate_sightings
 from coc_runner.domain.document_consultation import (
     MAX_STEPS as MAX_CONSULTATION_STEPS,
     ConsultationStep,
@@ -332,6 +333,7 @@ class AuditActionType(StrEnum):
     DOCUMENT_CONSULTATION = "document_consultation"
     HANDOUT_RECOVERY = "handout_recovery"
     FIELD_VISIT = "field_visit"
+    SCENE_SIGHTING = "scene_sighting"
     PERSONAL_MEMORY = "personal_memory"
     NPC_MIDWAY_REPLY = "npc_midway_reply"
     OBSERVATION_CITED = "observation_cited"
@@ -4521,6 +4523,9 @@ class SessionState(BaseModel):
     handout_changes: list[CopyChange] = Field(
         default_factory=list, max_length=MAX_COPY_CHANGES, exclude_if=lambda value: not value,
     )
+    sightings: list[Sighting] = Field(
+        default_factory=list, max_length=MAX_SIGHTINGS, exclude_if=lambda value: not value,
+    )
     field_visits: list[VisitStep] = Field(
         default_factory=list, max_length=MAX_FIELD_STEPS, exclude_if=lambda value: not value,
     )
@@ -4622,6 +4627,7 @@ class SessionState(BaseModel):
 
         validate_copy_history(self)
         validate_field_visits(self)
+        validate_sightings(self)
         delivered_pages(self)
         return self
 
