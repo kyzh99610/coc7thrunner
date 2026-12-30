@@ -1,4 +1,4 @@
-"""Keeper-approved, location-bound correspondence. Only the addressee may open it."""
+"""Keeper-approved reports for one listener, either in writing or face to face."""
 from __future__ import annotations
 
 import json
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from coc_runner.domain.npc_investigation import NpcInvestigation
 
 
-class SealedLetter(BaseModel):
+class AddressedReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     letter_id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
@@ -25,11 +25,14 @@ class SealedLetter(BaseModel):
     message: str = Field(min_length=1, max_length=600)
     clock: RecordedWorldTime
     enclosure: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    record_statement: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     def approval(self, task: NpcInvestigation) -> dict[str, str]:
         # Bind the sealed copy to the actual check, not to a similarly named assignment.
         body = [task.task_id, task.npc_id, task.resolution_event_id, task.clue_id,
                 task.roll.model_dump(mode="json") if task.roll else None, self.model_dump(mode="json")]
+        if task.seek:
+            body.append(task.seek.model_dump(mode="json", exclude={"invitation"}))
         return {"task_id": task.task_id, "digest": sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()}
 
 
@@ -43,7 +46,7 @@ def deposit_options(session: SessionState, task: NpcInvestigation) -> tuple[str,
     from coc_runner.domain.npc_investigation import available_npc_for_investigation, require_investigation_promise
     from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
 
-    if (task.status != "rolled" or task.letter or not pairing_allowed(session) or not session.canonical_state
+    if (task.status != "rolled" or task.letter or task.seek or not pairing_allowed(session) or not session.canonical_state
             or not session.canonical_state.world_time_state.clock_configured
             or task.awaiting_reply(session.canonical_state.world_time_state)):
         return None
@@ -85,10 +88,11 @@ def can_open(session: SessionState, task: NpcInvestigation, actor: str) -> bool:
 
 def reset_stale_letters(current: SessionState, restored: SessionState) -> None:
     # Undoing a withdrawal or an opening must not renew permission to release a clue.
-    live = {t.task_id: t.letter for t in current.npc_investigations if t.status == "rolled"}
+    live = {t.task_id: t.addressed_report for t in current.npc_investigations if t.status == "rolled"}
     for task in restored.npc_investigations:
-        if task.status == "rolled" and task.letter and live.get(task.task_id) != task.letter:
+        if task.status == "rolled" and task.addressed_report and live.get(task.task_id) != task.addressed_report:
             task.letter = None
+            task.seek = None
 
 
 def validate_letters(session: SessionState) -> None:
@@ -96,16 +100,19 @@ def validate_letters(session: SessionState) -> None:
     from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
     from coc_runner.domain.npc_investigation import report_text
 
-    tasks = [t for t in session.npc_investigations if t.letter]
-    letters = {t.letter.letter_id: t for t in tasks}
+    tasks = [t for t in session.npc_investigations if t.addressed_report]
+    letters = {t.addressed_report.letter_id: t for t in tasks}
     reports = {e.event_id: e for e in session.timeline if e.actor_type == ActorType.KEEPER
                and e.structured_payload.get("type") == "keeper_npc_investigation_report"
-               and e.structured_payload.get("delivery") == "letter"}
-    stamps = [r for r in session.audit_log if r.action == AuditActionType.NPC_LETTER]
+               and e.structured_payload.get("delivery") in ("letter", "visit")}
+    stamps = [r for r in session.audit_log if r.action in (AuditActionType.NPC_LETTER, AuditActionType.NPC_VISIT)]
+    humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
+    if any(t.seek and t.seek.recipient not in humans for t in session.npc_investigations):
+        raise ValueError("邀谈对象必须是本团真人调查员。")
     if not (stamps or reports or tasks):
         return
     if len(letters) != len(tasks) or len(reports) != sum(t.status == "reported" for t in tasks):
-        raise ValueError("留信与查访回执不符。")
+        raise ValueError("私人回报与查访回执不符。")
     if any(r.action == AuditActionType.ROLLBACK for r in session.audit_log):
         stamps = [r for r in stamps if r.subject_id in letters]
     seals = {}
@@ -114,26 +121,37 @@ def validate_letters(session: SessionState) -> None:
         key = r.subject_id
         if r.details.get("step") == "seal" and r.actor_id == session.keeper_id and key not in seals:
             seals[key] = r
-        elif key in seals and key not in opened and r.details == {"step": "withdraw"} and r.actor_id == session.keeper_id:
+        elif key not in seals or key in opened or r.action != seals[key].action:
+            raise ValueError("私人回报与确认次序不符。")
+        elif r.details == {"step": "withdraw"} and r.actor_id == session.keeper_id:
             del seals[key]
-        elif key in seals and key not in opened and r.details.get("step") == "open":
+        elif r.action == AuditActionType.NPC_VISIT and (
+            r.details == {"step": "interrupted"} and r.actor_id is None
+            or r.details == {"step": "declined"} and r.actor_id == seals[key].details.get("recipient")
+        ):
+            del seals[key]
+        elif r.details.get("step") == "open":
             opened[key] = r
         else:
-            raise ValueError("留信签收次序错误。")
+            raise ValueError("私人回报接收次序错误。")
     if seals.keys() != letters.keys() or len(opened) != len(reports):
-        raise ValueError("留信缺少封存或签收记录。")
+        raise ValueError("私人回报缺少确认或接收记录。")
     if not tasks:
         return
     now = dialogue_time(session)
     if not now or not session.canonical_state:
-        raise ValueError("留信缺少游戏时间。")
+        raise ValueError("私人回报缺少游戏时间。")
     origin = absolute_minute(now) - session.canonical_state.world_time_state.elapsed_minutes_total
     events = {e.event_id: e for e in session.timeline}
     times = event_minutes(session, now, set(reports) | {t.resolution_event_id for t in tasks})
-    people = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
     sites = {s.scene_id for s in session.scenario.scenes}
     for key, task in letters.items():
-        letter = task.letter
+        letter = task.addressed_report
+        delivery = "visit" if task.seek else "letter"
+        action = AuditActionType.NPC_VISIT if task.seek else AuditActionType.NPC_LETTER
+        expected = {"step": "seal", **letter.approval(task)}
+        if task.seek:
+            expected["recipient"] = task.seek.recipient
         roll = events.get(task.resolution_event_id)
         sealed = absolute_minute(letter.clock)
         if (not roll or not roll.is_authoritative or roll.event_type != EventType.MANUAL_ACTION
@@ -141,10 +159,11 @@ def validate_letters(session: SessionState) -> None:
                 or roll.visibility_scope != VisibilityScope.KP_ONLY
                 or roll.structured_payload.get("type") != "keeper_npc_investigation_rolled"
                 or not max(times[roll.event_id], origin + task.reply_elapsed) <= sealed <= absolute_minute(now)
-                or letter.scene_id not in sites or letter.recipient not in people
+                or letter.scene_id not in sites or letter.recipient not in humans
                 or letter.enclosure and (not task.succeeded or not task.clue_id)
-                or seals[key].details != {"step": "seal", **letter.approval(task)}):
-            raise ValueError("留信与原查访、收件人或守秘人的确认不符。")
+                or letter.record_statement and not task.seek
+                or seals[key].action != action or seals[key].details != expected):
+            raise ValueError("私人回报与原查访、接收人或守秘人的确认不符。")
         if task.status == "reported":
             event = reports.pop(task.report_event_id, None)
             receipt = opened.get(key)
@@ -153,7 +172,10 @@ def validate_letters(session: SessionState) -> None:
                     or event.actor_id != session.keeper_id or event.event_type != EventType.MANUAL_ACTION
                     or not event.is_authoritative or not event.recorded_world_time or times[event.event_id] < sealed
                     or event.visibility_scope != VisibilityScope.SHARED_SUBSET or event.visible_to != [letter.recipient]
-                    or event.text != report_text(letter.sender, "letter", letter.message)
+                    or event.structured_payload.get("delivery") != delivery
+                    or bool(event.structured_payload.get("npc_conversation_record_id")) != letter.record_statement
+                    or event.text != report_text(letter.sender, delivery, letter.message)
+                    or task.seek and times[event.event_id] != sealed
                     or event.structured_payload.get("npc_name") != letter.sender
                     or event.structured_payload.get("clue_id") != (task.clue_id if letter.enclosure else None)):
-                raise ValueError("留信内容或签收人不符。")
+                raise ValueError("私人回报内容或接收人不符。")

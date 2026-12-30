@@ -42,7 +42,8 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("npc_investigations"):
         return 0
     clock = _clock(snapshot)
-    return sum((task.status == "rolled" and not task.letter and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
+    return sum((task.status == "rolled" and not task.letter and not task.seek and not task.awaiting_reply(clock))
+               or npc_investigation_is_due(clock, task)
                or task.can_send_midway(clock)
                or bool(task.midway_receipt and task.midway_receipt.has_pending)
                or (task.status == "suspended" and snapshot.get("resume_blockers", {}).get(task.task_id, True) is None)
@@ -591,7 +592,11 @@ def render_keeper_npc_investigations(
         if task.letter:
             label = "已留信 · 等待本人领取" if task.status == "rolled" else "留信已签收"
         task_info += (snapshot.get("npc_letter_controls") or {}).get(task.task_id, "")
-        if active and task.status == "rolled" and not waiting and not task.letter:
+        task_info += (snapshot.get("npc_visit_controls") or {}).get(task.task_id, "")
+        if task.seek:
+            label = ("已当面交谈" if task.status == "reported" else
+                     "等本人回应" if task.seek.invitation else "同伴找人")
+        if active and task.status == "rolled" and not waiting and not task.letter and not task.seek:
             if not blocker:
                 report_values = current if current.get("step") == "report" else {}
                 task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), report_values, clue)

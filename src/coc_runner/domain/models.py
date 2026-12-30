@@ -335,6 +335,7 @@ class AuditActionType(StrEnum):
     FIELD_VISIT = "field_visit"
     SCENE_SIGHTING = "scene_sighting"
     NPC_LETTER = "npc_letter"
+    NPC_VISIT = "npc_visit"
     PERSONAL_MEMORY = "personal_memory"
     NPC_MIDWAY_REPLY = "npc_midway_reply"
     OBSERVATION_CITED = "observation_cited"
@@ -9007,11 +9008,24 @@ class KeeperMidwayReplyRequest(KeeperNpcInvestigationDecisionRequest):
     feedback: str = Field(strict=True, min_length=1, max_length=400)
 
 
+class KeeperSeekRequest(KeeperNpcInvestigationDecisionRequest):
+    recipient: str = Field(min_length=1, max_length=80)
+    interval: int = Field(ge=0, le=1440, strict=True)
+    alone: bool = Field(strict=True)
+    start: int = Field(ge=0, lt=1440, strict=True)
+    end: int = Field(ge=0, lt=1440, strict=True)
+
+
 class KeeperLeaveLetterRequest(KeeperNpcInvestigationDecisionRequest):
     scene_id: str = Field(min_length=1, max_length=160)
     recipient: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=600)
     enclose_clue: bool = Field(default=False, strict=True)
+
+
+class KeeperInviteRequest(KeeperLeaveLetterRequest):
+    arrival_confirmed: bool = Field(strict=True)
+    record_statement: bool = Field(default=False, strict=True)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):

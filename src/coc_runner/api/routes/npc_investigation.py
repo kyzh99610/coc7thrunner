@@ -13,11 +13,13 @@ from coc_runner.application.npc_investigation import (
     resume_npc_investigation, review_companion_care, send_npc_midway_message, suspend_npc_investigation,
     review_midway_reply, set_search_priority, start_prepared_npc_investigation, withhold_npc_investigation,
 )
+from coc_runner.application.npc_seek import arrange_visit
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperMidwayReplyRequest, KeeperNpcDispatchRequest,
-    KeeperLeaveLetterRequest, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
+    KeeperInviteRequest, KeeperLeaveLetterRequest, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
+    KeeperSeekRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest, KeeperNpcMidwayRequest,
 )
 from coc_runner.error_details import extract_error_detail
@@ -31,6 +33,8 @@ STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "diffic
                          "reply_delay_minutes", "clue_id", "midway_message"},
                "midway": {"message", "contact_confirmed"},
                "seal": {"scene_id", "recipient", "message", "enclose_clue"}, "recall": set(),
+               "seek": {"recipient", "interval", "alone", "start", "end"}, "dismiss": set(),
+               "invite": {"scene_id", "recipient", "message", "enclose_clue", "arrival_confirmed", "record_statement"},
                "reply": {"revision", "decision", "feedback"},
                "suspend": {"reason"}, "resume": set(),
                "prioritize": set(), "unprioritize": set(), "dispatch": set(),
@@ -62,12 +66,35 @@ async def _read_form(request: Request, step: str) -> dict[str, str]:
     return values
 
 
+def _minute(text: str) -> int:
+    if (len(text) != 5 or text[2] != ":" or not text.isascii() or not (text[:2] + text[3:]).isdigit()
+            or int(text[:2]) > 23 or int(text[3:]) > 59):
+        raise ValueError("请用 24 小时制填写找人时段。")
+    return int(text[:2]) * 60 + int(text[3:])
+
+
 def _execute(service: SessionService, session_id: str, task_id: str, step: str, fields: dict[str, str]) -> None:
     common = dict(operator_id=fields.get("operator_id", ""), expected_state_version=int(fields.get("expected_state_version", "0")),
                   confirmed=fields.get("confirmed") == "true")
     recipients = [key.removeprefix("recipient__") for key, value in fields.items()
                   if key.startswith("recipient__") and value == "true"]
-    if step == "seal":
+    if step == "seek":
+        if fields.get("alone") not in {"yes", "no"}:
+            raise ValueError("请明确是否等对方落单。")
+        arrange_visit(service, session_id, task_id, KeeperSeekRequest(
+            **common, recipient=fields.get("recipient", ""), interval=int(fields.get("interval", "")),
+            start=_minute(fields.get("start", "")), end=_minute(fields.get("end", "")), alone=fields["alone"] == "yes",
+        ), step="seek")
+    elif step == "invite":
+        arrange_visit(service, session_id, task_id, KeeperInviteRequest(
+            **common, scene_id=fields.get("scene_id", ""), recipient=fields.get("recipient", ""),
+            message=fields.get("message", ""), enclose_clue=fields.get("enclose_clue") == "true",
+            arrival_confirmed=fields.get("arrival_confirmed") == "true",
+            record_statement=fields.get("record_statement") == "true",
+        ), step="invite")
+    elif step == "dismiss":
+        arrange_visit(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common), step="dismiss")
+    elif step == "seal":
         change_letter(service, session_id, task_id, KeeperLeaveLetterRequest(
             **common, scene_id=fields.get("scene_id", ""), recipient=fields.get("recipient", ""),
             message=fields.get("message", ""), enclose_clue=fields.get("enclose_clue") == "true",
@@ -161,11 +188,11 @@ async def care_form(session_id: str, request: Request, service: SessionService =
 @router.post(PREFIX + "/{task_id}/{step}")
 async def decision_form(session_id: str, task_id: str, step: str, request: Request,
                         service: SessionService = Depends(get_session_service)) -> Response:
-    if step in {"reply", "seal", "recall"}:
+    if step in {"reply", "seal", "recall", "seek", "invite", "dismiss"}:
         access = request.app.state.session_role_access
         if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != "keeper":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
     if step not in {"prepared", "roll", "midway", "reply", "report", "cancel", "withhold", "suspend", "resume",
-                    "prioritize", "unprioritize", "seal", "recall"}:
+                    "prioritize", "unprioritize", "seal", "recall", "seek", "invite", "dismiss"}:
         return Response(status_code=404)
     return await _submit(request, service, session_id, task_id, step)

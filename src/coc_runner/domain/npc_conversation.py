@@ -10,6 +10,7 @@ from coc_runner.domain.canonical_state import CanonicalVisibilityScope, NpcRunti
 
 
 ReportDelivery = Literal["in_person", "remote", "rendezvous"]
+RecordedDelivery = ReportDelivery | Literal["visit"]
 PledgeOutcome = Literal["fulfilled", "broken", "closed"]
 PLEDGE_LABELS = {"open": "待赴约", "fulfilled": "已兑现", "broken": "失约", "closed": "已解除"}
 
@@ -116,7 +117,7 @@ class VisibleNpcConversation(BaseModel):
     encounter: NpcEncounter | None = Field(default=None, exclude_if=lambda v: v is None)
     pledged_words: str | None = Field(default=None, exclude_if=lambda v: v is None)
     pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
-    report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
+    report_delivery: RecordedDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     reply_to_record_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -175,7 +176,7 @@ class NpcConversationRecord(BaseModel):
     pledged_by: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda v: v is None)
     pledge_outcome: PledgeOutcome | None = Field(default=None, exclude_if=lambda v: v is None)
     approach_plan_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda v: v is None)
-    report_delivery: ReportDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
+    report_delivery: RecordedDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Private Keeper linkage. Never copy the assignment into testimony or its shared snapshots.
     briefed_clue_id: str | None = Field(
         default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None,

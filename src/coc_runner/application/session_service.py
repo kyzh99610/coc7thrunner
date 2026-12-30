@@ -71,6 +71,7 @@ from coc_runner.domain.npc_midway import MIDWAY_KIND, REPLY_KIND
 from coc_runner.domain.npc_arrival import arrival_listeners
 from coc_runner.domain.npc_investigation import next_investigation_pause, next_joint_pause, validate_promise_assignment
 from coc_runner.domain.npc_approach import approach_cues, next_approach_pause
+from coc_runner.domain.npc_seek import next_visit_pause, visit_cues, visit_still_live
 from coc_runner.domain.npc_chronology import dialogue_time
 from coc_runner.domain.companion_check import (
     CompanionOffer, chosen_companion, companion_result, lock_companion, lock_relief,
@@ -4057,6 +4058,8 @@ class SessionService:
             raise ValueError("备份含私人现场见闻，只能在启用角色隔离的存档中恢复。")
         if any(t.letter for t in restored_session.npc_investigations) and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份含同伴留信，只能恢复到启用角色隔离的存档中。")
+        if any(t.seek for t in restored_session.npc_investigations) and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份含私人邀谈，只能恢复到启用角色隔离的存档中。")
         if restored_session.field_visits and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份含私人现场复核，只能在启用角色隔离的存档中恢复。")
         if restored_session.handout_changes and not self.has_role_isolation(restored_session.session_id):
@@ -20675,6 +20678,8 @@ class SessionService:
             elapsed = min(elapsed, stop.minutes)
         if wait := next_approach_pause(approach_cues(session)):
             elapsed = min(elapsed, wait)
+        if wait := next_visit_pause(visit_cues(session)):
+            elapsed = min(elapsed, wait)
         return min(elapsed, pause) if pause is not None else elapsed
 
     def _checked_world_time_advance(
@@ -36675,6 +36680,14 @@ class SessionService:
     ) -> None:
         if observe_npcs and session.canonical_state is not None:
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
+        # End the invitation with the change that broke contact, not on a later
+        # page load. Leaving and returning cannot revive a private conversation.
+        for task in session.npc_investigations:
+            if task.status == "rolled" and task.seek and (visit := task.seek.invitation) and not visit_still_live(session, task):
+                task.seek = task.seek.model_copy(update={"invitation": None, "outcome": "interrupted"})
+                self._append_audit_log(session, action=AuditActionType.NPC_VISIT, actor_id=None,
+                                       subject_id=visit.letter_id, current_time=session.updated_at,
+                                       details={"step": "interrupted"})
         try:
             self.repository.save(
                 session,

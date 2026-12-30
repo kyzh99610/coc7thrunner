@@ -79,7 +79,7 @@ def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -
         if isinstance(record, NpcConversationRecord) else record.follow_up_notes
     )
     follow_ups = "".join(f"<li>{escape(note)}</li>" for note in notes)
-    origin = {"in_person": "当面回报", "remote": "远程回报", "rendezvous": "同伴赶来碰面"}
+    origin = {"in_person": "当面回报", "remote": "远程回报", "rendezvous": "同伴赶来碰面", "visit": "同伴主动邀谈"}
     source = f' · {origin[record.report_delivery]}' if record.report_delivery else ""
     return (
         f'<p><strong>{escape(record.npc_name)} · {KIND_LABELS[record.kind]}{source}</strong>'

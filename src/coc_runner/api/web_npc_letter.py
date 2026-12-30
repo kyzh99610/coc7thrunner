@@ -6,18 +6,18 @@ from typing import Mapping
 from urllib.parse import quote
 
 from coc_runner.domain.models import SessionState, SessionStatus
-from coc_runner.domain.npc_letter import SealedLetter, can_open, deposit_options, enclosure_digest
+from coc_runner.domain.npc_letter import AddressedReport, can_open, deposit_options, enclosure_digest
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.world_time import format_world_time
 
 
-def _stamp(letter: SealedLetter, place: str) -> str:
+def _stamp(letter: AddressedReport, place: str) -> str:
     time = format_world_time(game_day=letter.clock.game_day, minute_of_day=letter.clock.minute_of_day,
                              calendar_date=letter.clock.calendar_date)
     return f'{escape(letter.sender)} · {escape(place)}<br><small>{escape(time)} 留下</small>'
 
 
-def _message(letter: SealedLetter) -> str:
+def _message(letter: AddressedReport) -> str:
     return ('<blockquote style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;'
             'margin:0.75rem 0;padding-left:0.8rem;border-left:3px solid var(--accent)">'
             f'{escape(letter.message)}</blockquote>')

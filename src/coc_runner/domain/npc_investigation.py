@@ -14,7 +14,8 @@ from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
 from coc_runner.domain.combat import CombatStatus
 from coc_runner.domain.dice import D100Roll, InvestigationRule, evaluate_d100_roll
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, NpcConversationStatus
-from coc_runner.domain.npc_letter import SealedLetter
+from coc_runner.domain.npc_letter import AddressedReport
+from coc_runner.domain.npc_seek import VisitPlan
 from coc_runner.domain.scenario_authoring_limits import MAX_SCENE_CLUE_ROUTES, MAX_SCENE_CLUE_ROUTE_SIZE
 from coc_runner.domain.scenario_clue_routes import complete_clue_routes, distinct_clue_routes
 from coc_runner.domain.world_time import MINUTES_PER_DAY, format_world_time
@@ -364,13 +365,21 @@ class NpcInvestigation(NpcSearchTeam):
     resolution_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     report_event_id: str | None = Field(default=None, min_length=1, max_length=160)
     midway_receipt: MidwayReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
-    letter: SealedLetter | None = Field(default=None, exclude_if=lambda v: v is None)
+    letter: AddressedReport | None = Field(default=None, exclude_if=lambda v: v is None)
+    seek: VisitPlan | None = Field(default=None, exclude_if=lambda v: v is None)
     report_elapsed: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda v: v is None)
     source_plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$", exclude_if=lambda value: value is None)
     withheld_event_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
 
+    @property
+    def addressed_report(self) -> AddressedReport | None:
+        return self.seek.invitation if self.seek else self.letter
+
     @model_validator(mode="after")
     def consistent_result(self) -> Self:
+        if self.seek and (self.letter or self.status not in {"rolled", "reported"}
+                          or self.status == "reported" and not self.seek.invitation):
+            raise ValueError("找人邀谈仅限已结算的单次回报，不能同时留信。")
         if self.letter and self.status not in {"rolled", "reported"}:
             raise ValueError("仅已结算的查访可以留信。")
         if self.partner_id and (not self.source_plan_id or self.partner_id == self.npc_id):
@@ -558,6 +567,8 @@ def investigation_branch_blocker(
 
 
 def report_text(npc_name: str, delivery: str, narration: str) -> str:
+    if delivery == "visit":
+        return f"{npc_name}找到你，单独告诉你：{narration}"
     if delivery == "letter":
         return f"{npc_name}留给你的信：{narration}"
     lead = "赶来碰面，带回消息" if delivery == "rendezvous" else "回报"

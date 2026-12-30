@@ -22,7 +22,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.npc_agenda import CHOICE, choice_text, next_searches, search_priorities
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_chronology import dialogue_time
-from coc_runner.domain.npc_letter import SealedLetter, can_open, deposit_options, enclosure_digest
+from coc_runner.domain.npc_letter import AddressedReport, can_open, deposit_options, enclosure_digest
 from coc_runner.domain.npc_midway import (
     DECISIONS, MIDWAY_KIND, REPLY_KIND, contact_blocker, midway_recipients, midway_text, review_evidence,
 )
@@ -463,6 +463,8 @@ def cancel_npc_investigation(
 
 def _received_result(session: SessionState, task_id: str) -> NpcInvestigation:
     task = _get_task(session, task_id, status="rolled")
+    if task.seek:
+        raise ConflictError("这份回报已安排找人。请先结束找人安排。")
     if task.letter:
         raise ConflictError("这份回报已封好，若要改用其他方式，请先撤回留信。")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
@@ -576,11 +578,12 @@ def _publish_report(
             source_scene_id=testimony_scene, source_event_id=event.event_id,
             heard_by_actor_ids=recipients, report_delivery=delivery, created_at=now,
         ))
-    if task.letter:
+    if offer := task.addressed_report:
         event.recorded_world_time = dialogue_time(session)
         service._append_audit_log(
-            session, action=AuditActionType.NPC_LETTER, actor_id=task.letter.recipient,
-            subject_id=task.letter.letter_id, current_time=now, details={"step": "open", "event_id": event.event_id},
+            session, action=AuditActionType.NPC_VISIT if task.seek else AuditActionType.NPC_LETTER,
+            actor_id=offer.recipient, subject_id=offer.letter_id, current_time=now,
+            details={"step": "open", "event_id": event.event_id},
         )
     reported = NpcInvestigation.model_validate({
         **task.model_dump(), "status": "reported", "report_event_id": event.event_id,
@@ -606,8 +609,8 @@ def change_letter(
         if request.enclose_clue:
             _, clue = _clue_effects(service, session, task, [request.recipient], share=True)
         name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
-        letter = SealedLetter(scene_id=request.scene_id, recipient=request.recipient, sender=name,
-                              message=request.message, clock=clock, enclosure=enclosure_digest(clue) if clue else None)
+        letter = AddressedReport(scene_id=request.scene_id, recipient=request.recipient, sender=name,
+                                 message=request.message, clock=clock, enclosure=enclosure_digest(clue) if clue else None)
         details = {"step": "seal", **letter.approval(task)}
         task.letter = letter
     elif type(request) is KeeperNpcInvestigationDecisionRequest:

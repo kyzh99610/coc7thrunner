@@ -228,18 +228,22 @@ def render_keeper_clock_plan(
     moves = [NpcScheduleEntry.model_validate(row) for row in snapshot.get("npc_schedule") or []]
     stop = next_schedule_stop(clock, moves)
     approach = snapshot.get("npc_approach_pause")
+    visit = snapshot.get("npc_visit_pause")
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
     talk = ('<p><a href="#keeper-npc-approaches">核对人物交谈机会</a>，也可以跳过。</p>'
             if snapshot.get("npc_approach_html") else "")
-    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop and not approach)):
+    if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop and not approach and not visit)):
         return talk
     reminder = ""
-    limits = [n for n in (pause, approach, stop.minutes if stop else None, checkpoint.elapsed_minutes if checkpoint else None,
+    limits = [n for n in (pause, approach, visit, stop.minutes if stop else None, checkpoint.elapsed_minutes if checkpoint else None,
                           plan.remaining_minutes if plan else None) if n is not None]
     first = min(limits, default=None)
     if approach and first == approach:
         reminder = (f'<p class="helper">{format_elapsed_minutes(approach)}后停表，核对'
                     '<a href="#keeper-npc-approaches">NPC 主动搭话</a>。不会自动发言。</p>')
+    if visit and first == visit:
+        reminder += (f'<p class="helper">{format_elapsed_minutes(visit)}后停表，核对'
+                     '<a href="#keeper-npc-investigation">同伴找人</a>。不会自动移动或交付回报。</p>')
     if pause is not None and pause == first:
         reason = (f'<a href="#keeper-npc-agenda">优先待办：{escape(priority["title"])}</a> · '
                   f'{escape(priority["reason"])}。停下后请核对条件，不自动出发。'
