@@ -72,6 +72,14 @@ def _register_and_roll(client: TestClient, sid: str, keeper: str, *, success: bo
 def _share_with_party(client: TestClient, sid: str, keeper: str, actors: list[str]) -> None:
     route = f"/sessions/{sid}/investigator/clue-share-requests"
     scoped = state(client, sid)
+    service = client.app.state.session_service
+    for actor in actors:
+        view = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+        assert (LEDGER in view.model_dump_json()) == (actor == actors[0])
+        projection = view.canonical_projection
+        assert projection and not any(r.flags for r in [*projection.scenes, *projection.beats])
+    full = service.get_session_view(sid, viewer_id=keeper, viewer_role=ViewerRole.KEEPER)
+    assert any(LEDGER in flag for beat in full.canonical_projection.beats for flag in beat.flags)
     denied = client.post(route, json={
         "actor_id": actors[1], "target_actor_ids": [actors[0]], "clue_id": LEDGER,
         "expected_state_version": scoped.state_version,
@@ -98,6 +106,9 @@ def _share_with_party(client: TestClient, sid: str, keeper: str, actors: list[st
     shared = state(client, sid)
     inner = next(scene for scene in shared.scenario.scenes if scene.scene_id == MECHANISM)
     assert all(is_scene_known_to_investigator(inner, actor) for actor in actors)
+    for actor in actors:
+        view = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+        assert LEDGER in {clue.clue_id for clue in view.scenario.clues}
     assert shared.investigator_scenes == scoped.investigator_scenes
 
 

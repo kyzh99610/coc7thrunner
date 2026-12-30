@@ -2167,8 +2167,9 @@ class SessionProjectionService:
                             if scene_id in visible_scene_ids
                         ]
                     ),
-                    flags=[flag for flag in runtime.flags
-                           if viewer_role == ViewerRole.KEEPER or reference_is_public_safe(flag)],
+                    # Runtime flags include rule predicates, even alternatives that never fired.
+                    # They are not evidence witnessed by everyone who knows this location.
+                    flags=list(runtime.flags) if viewer_role == ViewerRole.KEEPER else [],
                 )
             )
         if (
@@ -2229,8 +2230,7 @@ class SessionProjectionService:
                     status=runtime.status,
                     bound_scene_ids=bound_scene_ids,
                     entry_count=runtime.entry_count,
-                    flags=[flag for flag in runtime.flags
-                           if viewer_role == ViewerRole.KEEPER or reference_is_public_safe(flag)],
+                    flags=list(runtime.flags) if viewer_role == ViewerRole.KEEPER else [],
                 )
                 )
 
