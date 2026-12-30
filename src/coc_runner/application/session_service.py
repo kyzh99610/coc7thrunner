@@ -4055,6 +4055,8 @@ class SessionService:
             restored_session.continuity = None
         if restored_session.sightings and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份含私人现场见闻，只能在启用角色隔离的存档中恢复。")
+        if any(t.letter for t in restored_session.npc_investigations) and not self.has_role_isolation(restored_session.session_id):
+            raise ValueError("备份含同伴留信，只能恢复到启用角色隔离的存档中。")
         if restored_session.field_visits and not self.has_role_isolation(restored_session.session_id):
             raise ValueError("备份含私人现场复核，只能在启用角色隔离的存档中恢复。")
         if restored_session.handout_changes and not self.has_role_isolation(restored_session.session_id):

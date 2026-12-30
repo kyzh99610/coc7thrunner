@@ -334,6 +334,7 @@ class AuditActionType(StrEnum):
     HANDOUT_RECOVERY = "handout_recovery"
     FIELD_VISIT = "field_visit"
     SCENE_SIGHTING = "scene_sighting"
+    NPC_LETTER = "npc_letter"
     PERSONAL_MEMORY = "personal_memory"
     NPC_MIDWAY_REPLY = "npc_midway_reply"
     OBSERVATION_CITED = "observation_cited"
@@ -4792,6 +4793,7 @@ class SessionState(BaseModel):
         from coc_runner.domain.npc_arrival import validate_arrival_conversations
         from coc_runner.domain.npc_investigation_breaks import validate_investigation_breaks, validate_team_departures
         from coc_runner.domain.npc_midway import validate_midway_messages
+        from coc_runner.domain.npc_letter import validate_letters
         from coc_runner.domain.npc_pledge import validate_personal_pledges
         from coc_runner.domain.npc_recognition import validate_recognition
         from coc_runner.domain.npc_encounters import validate_encounters
@@ -4800,6 +4802,7 @@ class SessionState(BaseModel):
         validate_investigation_breaks(self)
         validate_team_departures(self)
         validate_midway_messages(self)
+        validate_letters(self)
         validate_personal_pledges(self)
         validate_recognition(self)
         validate_encounters(self)
@@ -9002,6 +9005,13 @@ class KeeperMidwayReplyRequest(KeeperNpcInvestigationDecisionRequest):
     revision: str = Field(strict=True, pattern=r"^reply-[a-f0-9]{32}$")
     decision: Literal["missed", "delivered", "helped"]
     feedback: str = Field(strict=True, min_length=1, max_length=400)
+
+
+class KeeperLeaveLetterRequest(KeeperNpcInvestigationDecisionRequest):
+    scene_id: str = Field(min_length=1, max_length=160)
+    recipient: str = Field(min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=600)
+    enclose_clue: bool = Field(default=False, strict=True)
 
 
 class KeeperNpcInvestigationReportRequest(KeeperNpcInvestigationDecisionRequest):

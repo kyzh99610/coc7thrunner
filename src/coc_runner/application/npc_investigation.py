@@ -15,13 +15,14 @@ from coc_runner.domain.models import (
     KeeperCompanionCareRequest, KeeperCompanionRuleRequest, KeeperMidwayReplyRequest, ParticipantKind,
     EffectContractOrigin, EventType, KeeperNpcInvestigationDecisionRequest, KeeperNpcInvestigationReasonRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationResponse, KeeperNpcInvestigationStartRequest,
-    KeeperNpcDispatchRequest, KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
+    KeeperLeaveLetterRequest, KeeperNpcDispatchRequest, KeeperNpcMidwayRequest, KeeperNpcRelocationRequest,
     LanguagePreference, ParticipantAttendanceStatus, ScenarioClue, SessionEvent, SessionState, SessionStatus,
     VisibilityScope,
 )
 from coc_runner.domain.npc_agenda import CHOICE, choice_text, next_searches, search_priorities
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, conversation_text
 from coc_runner.domain.npc_chronology import dialogue_time
+from coc_runner.domain.npc_letter import SealedLetter, can_open, deposit_options, enclosure_digest
 from coc_runner.domain.npc_midway import (
     DECISIONS, MIDWAY_KIND, REPLY_KIND, contact_blocker, midway_recipients, midway_text, review_evidence,
 )
@@ -462,6 +463,8 @@ def cancel_npc_investigation(
 
 def _received_result(session: SessionState, task_id: str) -> NpcInvestigation:
     task = _get_task(session, task_id, status="rolled")
+    if task.letter:
+        raise ConflictError("这份回报已封好，若要改用其他方式，请先撤回留信。")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if task.awaiting_reply(clock):
         raise ValueError(f"尚在等回信，预计 {task.reply_label()} 才可回报。")
@@ -502,7 +505,6 @@ def report_npc_investigation(
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     task = _received_result(session, task_id)
-    clock = session.canonical_state.world_time_state if session.canonical_state else None
     require_investigation_promise(session, task.source_plan_id)
     runtime = available_npc_for_investigation(session, task.npc_id)
     active = {p.actor_id for p in session.participants if p.actor_id not in session.participant_attendance
@@ -534,15 +536,28 @@ def report_npc_investigation(
             relocation_confirmed=request.arrival_confirmed,
         )
         _, runtime = service._stage_npc_relocation(session, task.npc_id, move, language, now)
+    return _publish_report(
+        service, session, task, language, expected, npc_name=npc_name, delivery=request.delivery,
+        narration=narration, recipients=recipients, effects=effects, clue=clue, now=now,
+        testimony_scene=runtime.active_scene_id if request.record_statement else None,
+    )
+
+
+def _publish_report(
+    service: SessionService, session: SessionState, task: NpcInvestigation, language: LanguagePreference, expected: int,
+    *, npc_name: str, delivery: str, narration: str, recipients: list[str], effects: list[ClueStateEffect],
+    clue: ScenarioClue | None, now: datetime, testimony_scene: str | None = None,
+) -> KeeperNpcInvestigationResponse:
+    clock = session.canonical_state.world_time_state if session.canonical_state else None
     kind = "keeper_npc_investigation_report"
-    payload: dict[str, Any] = {"type": kind, "npc_name": npc_name, "delivery": request.delivery}
+    payload: dict[str, Any] = {"type": kind, "npc_name": npc_name, "delivery": delivery}
     if clue is not None:
         payload.update(clue_id=clue.clue_id, clue_title=clue.title)
-    if request.record_statement:
+    if testimony_scene:
         payload["npc_conversation_record_id"] = f"npc-conversation-{uuid4().hex}"
     action = service._build_authoritative_action(
         source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
-        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=report_text(npc_name, request.delivery, narration),
+        visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], text=report_text(npc_name, delivery, narration),
         structured_action=payload, effects=ActionEffects(clue_state_effects=effects), effect_contract_origin=EffectContractOrigin.EXPLICIT,
         rules_grounding=None, language_preference=language, created_at=now,
     )
@@ -554,15 +569,77 @@ def report_npc_investigation(
         event = service._append_authoritative_fact(session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
                                                      current_time=now)
     event.visibility_scope, event.visible_to, event.structured_payload = VisibilityScope.SHARED_SUBSET, recipients, payload
-    if request.record_statement:
+    if testimony_scene:
         session.npc_conversations.append(NpcConversationRecord(
             record_id=payload["npc_conversation_record_id"], npc_id=task.npc_id, npc_name=npc_name,
-            kind=NpcConversationKind.STATEMENT, text=narration, source_session_id=session_id,
-            source_scene_id=runtime.active_scene_id, source_event_id=event.event_id,
-            heard_by_actor_ids=recipients, report_delivery=request.delivery, created_at=now,
+            kind=NpcConversationKind.STATEMENT, text=narration, source_session_id=session.session_id,
+            source_scene_id=testimony_scene, source_event_id=event.event_id,
+            heard_by_actor_ids=recipients, report_delivery=delivery, created_at=now,
         ))
+    if task.letter:
+        event.recorded_world_time = dialogue_time(session)
+        service._append_audit_log(
+            session, action=AuditActionType.NPC_LETTER, actor_id=task.letter.recipient,
+            subject_id=task.letter.letter_id, current_time=now, details={"step": "open", "event_id": event.event_id},
+        )
     reported = NpcInvestigation.model_validate({
         **task.model_dump(), "status": "reported", "report_event_id": event.event_id,
         "report_elapsed": clock.elapsed_minutes_total if task.reply_delay_minutes and clock else None,
     })
     return _save(service, session, reported, event, kind=kind, expected=expected, language=language)
+
+
+def change_letter(
+    service: SessionService, session_id: str, task_id: str,
+    request: KeeperLeaveLetterRequest | KeeperNpcInvestigationDecisionRequest,
+) -> None:
+    if not service.has_role_isolation(session_id):
+        raise PermissionError("请在启用角色隔离的桌上处理留信。")
+    session, language, expected = _context(service, session_id, request)
+    task = _get_task(session, task_id, status="rolled")
+    if isinstance(request, KeeperLeaveLetterRequest):
+        options = deposit_options(session, task)
+        clock = dialogue_time(session)
+        if not options or not clock or request.scene_id != options[0] or request.recipient not in options[1]:
+            raise ValueError("请核对同伴当前所在地点、可回报时间和认识同伴的收件人。")
+        clue = None
+        if request.enclose_clue:
+            _, clue = _clue_effects(service, session, task, [request.recipient], share=True)
+        name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
+        letter = SealedLetter(scene_id=request.scene_id, recipient=request.recipient, sender=name,
+                              message=request.message, clock=clock, enclosure=enclosure_digest(clue) if clue else None)
+        details = {"step": "seal", **letter.approval(task)}
+        task.letter = letter
+    elif type(request) is KeeperNpcInvestigationDecisionRequest:
+        if not task.letter:
+            raise ValueError("没有可以撤回的留信。")
+        letter = task.letter
+        details = {"step": "withdraw"}
+        task.letter = None
+    else:
+        raise ValueError("请明确选择留信或撤回。")
+    now = datetime.now(timezone.utc)
+    service._append_audit_log(session, action=AuditActionType.NPC_LETTER, actor_id=session.keeper_id,
+                              subject_id=letter.letter_id, current_time=now, details=details)
+    session.state_version += 1
+    session.updated_at = now
+    service._save_session(session, expected_version=expected, reason="npc_letter_" + details["step"], language=language)
+
+
+def open_letter(
+    service: SessionService, session_id: str, *, actor: str, letter_id: str, version: int,
+) -> None:
+    if not service.has_role_isolation(session_id):
+        raise PermissionError("请先以收件人身份加入。")
+    session = service._notebook_share_context(session_id, version)
+    task = next((t for t in session.npc_investigations if t.letter and t.letter.letter_id == letter_id), None)
+    if not task or not task.letter or not can_open(session, task, actor):
+        raise ConflictError("这里没有本人可领取的信。")
+    # No message, scope, clue choice or NPC movement is accepted from the reader.
+    letter = task.letter
+    effects, clue = _clue_effects(service, session, task, [actor], share=bool(letter.enclosure))
+    _publish_report(
+        service, session, task, session.language_preference, version, npc_name=letter.sender,
+        delivery="letter", narration=letter.message, recipients=[actor], effects=effects, clue=clue,
+        now=datetime.now(timezone.utc),
+    )

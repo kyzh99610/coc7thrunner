@@ -42,7 +42,7 @@ def npc_investigation_attention(snapshot: Mapping[str, Any]) -> int:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("npc_investigations"):
         return 0
     clock = _clock(snapshot)
-    return sum((task.status == "rolled" and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
+    return sum((task.status == "rolled" and not task.letter and not task.awaiting_reply(clock)) or npc_investigation_is_due(clock, task)
                or task.can_send_midway(clock)
                or bool(task.midway_receipt and task.midway_receipt.has_pending)
                or (task.status == "suspended" and snapshot.get("resume_blockers", {}).get(task.task_id, True) is None)
@@ -513,7 +513,7 @@ def render_keeper_npc_investigations(
         plan = plans_by_id.get(task.source_plan_id or "")
         promise = promises.get(task.source_plan_id or "")
         blocker = investigation_promise_blocker(plan, promise) if plan and task.status in {"pending", "rolled"} else None
-        if task.npc_id in recovering and task.status in {"pending", "rolled"}:
+        if task.npc_id in recovering and task.status in {"pending", "rolled"} and not task.letter:
             blocker = "同伴休息中或伤势待裁定"
             label = "伤势暂停 · " + label
         elif blocker:
@@ -588,7 +588,10 @@ def render_keeper_npc_investigations(
                               + _confirm(f"已核对{who}回到{escape(place)}，愿意接着查。{at}。")
                               + '<button type="submit" class="button-button secondary">续办查访</button></form>')
             task_info += _close_form(action, hidden, current)
-        if active and task.status == "rolled" and not waiting:
+        if task.letter:
+            label = "已留信 · 等待本人领取" if task.status == "rolled" else "留信已签收"
+        task_info += (snapshot.get("npc_letter_controls") or {}).get(task.task_id, "")
+        if active and task.status == "rolled" and not waiting and not task.letter:
             if not blocker:
                 report_values = current if current.get("step") == "report" else {}
                 task_info += _report_form(action, hidden, task, snapshot, runtime.get(task.npc_id, {}), report_values, clue)

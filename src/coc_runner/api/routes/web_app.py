@@ -582,6 +582,8 @@ from coc_runner.api.web_timed_plot import (
 )
 from coc_runner.api.web_companion_care import pending_care_count
 from coc_runner.api.web_npc_midway import midway_choices, personal_reply_controls, render_midway_letters, reply_blockers
+from coc_runner.api.web_npc_letter import investigator_letters, keeper_letters
+from coc_runner.application.npc_investigation import open_letter
 from coc_runner.domain.npc_investigation_breaks import resume_blocker
 from coc_runner.domain.npc_agenda import next_priority_stop, next_searches
 from coc_runner.domain.npc_arrival import scheduled_audiences
@@ -843,6 +845,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "npc-investigation-cancel": "已取消 NPC 调查，未掷骰或回报。",
     "npc-investigation-withhold": "已将 NPC 查访结果仅留私档；未发送回报或交付线索。",
     "npc-investigation-report": "已向所选调查员发送 NPC 回报。",
+    "npc-investigation-seal": "留信已封好，收件人到场亲自拆信后才会收到内容。",
+    "npc-investigation-recall": "已撤回留信，保留原检定。可重新留信或改用其他回报方式。",
+    "letter-opened": "已亲自拆信，内容收在你的调查回顾里。",
     "npc-investigation-midway": "已送出中途来信。查访仍在进行，未掷骰或交付线索。",
     "npc-investigation-reply": "已私下告知回信人裁定。没有掷骰或公开查访结果。",
     "npc-investigation-suspend": "已暂停这项查访。保留已查用时，同伴可另办急事。",
@@ -27022,6 +27027,7 @@ def _render_investigator_workspace_page(
         + view.get("decision_link", "")
         + view.get("memory_link", "")
         + view.get("sightings_html", "")
+        + view.get("letters_html", "")
         + view.get("visits_html", "")
         + view.get("consultation_link", "")
         + view.get("recovery_html", "")
@@ -28605,6 +28611,7 @@ def _render_app_keeper_from_service(
     if isolated:
         snapshot["visits_notice_html"], snapshot["visits_html"] = keeper_visits(session)
         snapshot["sightings_notice_html"], snapshot["sightings_html"] = keeper_moments(session)
+        snapshot["npc_letter_controls"] = keeper_letters(session, npc_investigation_values or {})
     if isolated and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
         snapshot["pairing_notice_html"] = render_pairing_notice(offers)
         snapshot["recovery_notice_html"], snapshot["recovery_html"] = keeper_recovery(session)
@@ -29483,6 +29490,7 @@ def _load_investigator_web_view(
         if viewer_id in session.personal_memories:
             view["memory_link"] = memory_link(session, investigator_href(session_id, viewer_id), viewer_id)
         if session.npc_investigations:
+            view["letters_html"], view["letters_recap"] = investigator_letters(session, viewer_id)
             view["midway_reply_controls"] = personal_reply_controls(session, viewer_id, investigator_href(session_id, viewer_id))
         if invitations := render_reading_invitations(session, viewer_id, offers):
             view["reading_invitations_html"] = invitations
@@ -33247,6 +33255,7 @@ def web_app_investigator_recap(
         + f'<section class="surface"><h2>当前场景：{escape(str(scene.get("title") or "等待开场"))}</h2>'
           f'<p>{escape(str(scene.get("summary") or ""))}</p></section>'
         + view.get("sightings_recap", "")
+        + view.get("letters_recap", "")
         + (render_received_inserts(view["received_inserts"], clues, view.get("reading_pair_notes"))
            if not clue_q and not q and view.get("received_inserts") else "")
         + view.get("visits_html", "")
@@ -36485,6 +36494,27 @@ async def web_app_keeper_pair_readers(
     session_id: str, clue_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
     return await _submit_handout(session_id, clue_id, request, service, operation="pair")
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/open-letter")
+async def investigator_open_letter(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    access = request.app.state.session_role_access
+    if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != viewer_id:
+        return HTMLResponse("请以收件人身份加入。", status_code=403, headers={"Cache-Control": "no-store"})
+    try:
+        form = await read_handout_fields(request)
+        if set(form) != {"letter_id", "expected_state_version", "confirmed"} or form["confirmed"] != "true":
+            raise ValueError("请确认亲自领取留信。")
+        await run_in_threadpool(open_letter, service, session_id, actor=viewer_id, letter_id=form["letter_id"],
+                                version=keeper_prompt_version(form))
+    except (LookupError, PermissionError, ValueError, ConflictError) as exc:
+        return await run_in_threadpool(
+            _render_app_investigator_from_service, service=service, session_id=session_id, viewer_id=viewer_id,
+            detail="未拆信。请刷新页面，确认自己仍在留信地点并勾选领取。", status_code=_exception_status_code(exc),
+        )
+    return _demo_loop_redirect(investigator_href(session_id, viewer_id), result="letter-opened", fragment="my-letters")
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/midway-reply")
