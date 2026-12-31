@@ -65,8 +65,7 @@ def render_keeper_chase(session_id: str, snapshot: dict[str, Any]) -> str:
         <div class="list-head"><h3>{"调查员在逃" if escaping else "调查员在追"}</h3>
           <span class="tag warn">第 {int(chase.get("round_number") or 1)} 轮</span></div>
         <p><strong>{escape(_status_line(chase, names, positioned))}</strong></p>
-        <p>距离 {int(chase.get("current_gap") or 0)}，到 {int(chase.get("escape_threshold") or 0)} 就逃掉。
-          路上的障碍：{escape(chase_obstacle_summary(chase))}</p>
+        <p>距离 {int(chase.get("current_gap") or 0)}，到 {int(chase.get("escape_threshold") or 0)} 就逃掉。路上的障碍：{escape(chase_obstacle_summary(chase))}</p>
         {in_attack or _decision(session_id, snapshot, chase, escaping)}
         {_people_table(chase, names, positioned)}
         {_npc_quarry_turn(session_id, snapshot)}

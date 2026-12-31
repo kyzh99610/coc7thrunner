@@ -142,6 +142,16 @@ def _san_check(payload: Mapping[str, Any]) -> str:
     )
 
 
+def _san_int(payload: Mapping[str, Any]) -> str:
+    understood = bool(payload.get("int_success"))
+    return render_result_card(
+        "你看懂了眼前的事" if understood else "你没看懂眼前的事",
+        ["智力检定成功，会陷入临时疯狂。怎么发作，由主持人告诉你。" if understood
+         else "智力检定失败，反而救了你：不会临时疯狂。"],
+        total=payload.get("roll_total"), target=payload.get("intelligence"), good=not understood,
+    )
+
+
 def _chase_action(payload: Mapping[str, Any]) -> str:
     chase = payload.get("chase_context") or {}
     roll = _roll(payload)
@@ -424,6 +434,7 @@ _RENDERERS = {
     "chase_action": _chase_action,
     "quarry_chase_action": lambda p: chase_move_card(p, title="你在逃跑中移动"),
     "san_check": _san_check,
+    "san_int": _san_int,
     "melee_attack": _plain_attack,
     "ranged_attack": _plain_attack,
     "npc_melee_attack_declaration": _declared_attack,

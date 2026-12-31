@@ -68,7 +68,7 @@ def render_condition_confirm_form(session: SessionState, prompt_id: str) -> str:
         )
         if kind == "temporary":
             fields += ("" if lasting else
-                       '<label>持续几小时（掷 1D10，或自己定）<input type="number" name="temporary_hours" min="1" max="10" required /></label>')
+                       '<label>持续几小时<input type="number" name="temporary_hours" min="1" max="10" placeholder="空着就掷 1D10" /></label>')
         fields += "</div>"
         if kind == "temporary" and lasting:
             fields += f'<p class="helper">这是复发，时长还是 {lasting} 小时。</p>'

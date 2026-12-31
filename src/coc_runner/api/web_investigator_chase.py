@@ -4,12 +4,13 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from coc_runner.api.web_chase import chase_names, chase_obstacle_summary, chase_result_label, render_quarry_turn
+from coc_runner.api.web_chase import (
+    chase_names, chase_obstacle_summary, chase_result_label, obstacle_skill_options, render_move_fields, render_quarry_turn,
+)
 from coc_runner.domain.chase import (
     ChaseActionType,
     ChaseDirection,
     ChaseFirearmMode,
-    ChaseObstacleKind,
     ChaseQuarryKind,
     ChaseRulesProfile,
 )
@@ -94,10 +95,6 @@ def render_investigator_chase(
         f'<option value="{escape(skill_name)}">{escape(skill_name)}（{escape(str(score))}）</option>'
         for skill_name, score in skill_options
         if score > 0
-    )
-    obstacle = next(
-        (item for item in chase.get("obstacles") or [] if isinstance(item, dict) and not item.get('removed')),
-        None,
     )
     chase_melee_weapon_options = ""
     chase_firearm_weapon_options = ""
@@ -222,27 +219,10 @@ def render_investigator_chase(
                   </form>'''
             elif session_status == SessionStatus.ACTIVE.value:
                 max_actions = int(pursuer.get("movement_actions_remaining") or 1)
-                cautious_option_html = '<option value="0">不放慢</option>'
-                if (
-                    obstacle is not None
-                    and obstacle.get("kind") == ChaseObstacleKind.HAZARD.value
-                    and viewer_id
-                    not in {
-                        str(actor_id)
-                        for actor_id in obstacle.get("cleared_by_actor_ids") or []
-                    }
-                    and int(pursuer.get("position") or 0)
-                    < int(obstacle.get("position") or 0)
-                    <= int(pursuer.get("position") or 0) + max_actions
-                ):
-                    max_cautious_actions = min(2, max(0, max_actions - 1))
-                    cautious_option_html += "".join(
-                        f'<option value="{action_points}">用 {action_points} 个行动点，加 {action_points} 个奖励骰</option>'
-                        for action_points in range(1, max_cautious_actions + 1)
-                    )
-                optional_skill_options = (
-                    '<option value="">前面没有障碍</option>'
-                    + skill_option_html
+                move_fields = render_move_fields(
+                    chase, actor_id=viewer_id, position=int(pursuer.get("position") or 0), remaining=max_actions,
+                    check_fields='<label>用什么过去<select name="skill_name" required>' + obstacle_skill_options(
+                        [(name, name, score) for name, score in skill_options if score > 0]) + "</select></label>",
                 )
                 current_round = int(chase.get("round_number") or 1)
                 already_attacked = any(
@@ -282,17 +262,11 @@ def render_investigator_chase(
                 elif already_attacked:
                     firearm_action_html = '<p class="helper">这一轮已经攻击过了。</p>'
                 action_html = f"""
-                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                  <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
                     <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
                     <input type="hidden" name="action_type" value="{ChaseActionType.MOVE.value}" />
-                    <label>往前几格<input name="positions_to_move" type="number" min="1" max="{escape(str(max_actions))}" value="1" required /></label>
-                    <label>放慢脚步换奖励骰
-                      <select name="cautious_action_points">
-                        {cautious_option_html}
-                      </select>
-                    </label>
-                    <label>过障碍用什么技能<select name="skill_name">{optional_skill_options}</select></label>
-                    <button class="button-button secondary" type="submit">往前跑</button>
+                    {move_fields}
+                    <button class="button-button" type="submit">往前跑</button>
                   </form>
                   <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
                     <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
@@ -435,7 +409,7 @@ def render_investigator_chase(
           <article class="metric"><p class="metric-label">距离</p><strong>{escape(str(chase.get('current_gap') or 0))}</strong><span>到 {escape(str(chase.get('escape_threshold') or '—'))} 就逃脱</span></article>
           <article class="metric"><p class="metric-label">你</p><strong>{own_status}</strong><span>{own_detail}</span></article>
         </div>
-        <p>路上的障碍：{escape(obstacle_line)}</p>
+        <p style="margin-top:12px">路上的障碍：{escape(obstacle_line)}</p>
         {stage_line}
         {f'<p>{turn_detail}</p>' if turn_detail else ''}
         {action_html}

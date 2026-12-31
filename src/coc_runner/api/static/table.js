@@ -242,7 +242,10 @@
     }
     document.dispatchEvent(new CustomEvent("coc:render", { detail: { fresh } }));
     // Someone else's update must not repeat what this page already said once.
-    if (own) messages.forEach((text) => toast(text, { tone: "success" }));
+    if (own) {
+      tray().querySelectorAll(".news").forEach((node) => node.remove());  // Answered just now.
+      messages.forEach((text) => toast(text, { tone: "success" }));
+    }
     const news = attention().filter(([id]) => !known.has(id));
     if (!own) point(fresh);
     if (news.length) announce(news.map(([, text]) => text));
@@ -306,12 +309,12 @@
       target.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
     }
   }
-  /** A result nobody can see is no result: roll to a die, repeat anything else as a message. */
+  /** A result nobody can see is no result: go to a die, repeat anything else as a message. True when the page is where it should be. */
   function showResult() {
     const result = main().querySelector("[data-result]");
     if (!result) return false;
     const box = result.getBoundingClientRect();
-    if (box.bottom > 60 && box.top < innerHeight - 60) return false;
+    if (box.bottom > 60 && box.top < innerHeight - 60) return true;  // In view already: going anywhere would hide it.
     if (result.matches(".roll-result")) {
       result.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
       return true;

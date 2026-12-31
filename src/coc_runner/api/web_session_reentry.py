@@ -15,7 +15,7 @@ def render_session_reentry(*, invalid_code: bool = False) -> str:
       <form method="post" action="/app/join" class="form-stack">
         <label>角色加入码
           <input name="code" type="password" autocomplete="off" spellcheck="false"
-                 minlength="64" maxlength="64" required />
+                 minlength="64" maxlength="64" required title="加入码不完整，请整段复制。" />
         </label>
         <button class="button-button" type="submit">回到我的页面</button>
       </form>

@@ -89,6 +89,33 @@
   window.addEventListener("hashchange", fromAddress);
   window.CocTabs = { apply, reveal };
 
+  // ---- what is still missing: said in Chinese whatever language the browser speaks, and never inside a closed drawer.
+  function missing(node) {
+    const is = node.validity, number = node.type === "number";
+    if (is.valueMissing) {
+      if (node.type === "checkbox") return "这里要勾上才能继续。";
+      return node.type === "radio" || node.tagName === "SELECT" ? "请选一项。" : node.type === "file" ? "请选一个文件。" : "这里还没填。";
+    }
+    if (is.badInput) return number ? "这里只能填数字。" : "这里没有填对。";
+    if (is.rangeUnderflow) return `最少是 ${node.min}。`;
+    if (is.rangeOverflow) return `最多是 ${node.max}。`;
+    if (is.stepMismatch) return !node.step || Number.isInteger(Number(node.step)) ? "这里只能填整数。" : "这个数字填得太细了。";
+    if (is.tooShort) return node.title || `至少 ${node.minLength} 个字，现在有 ${node.value.length} 个。`;
+    if (is.tooLong) return `最多 ${node.maxLength} 个字，现在有 ${node.value.length} 个。`;
+    return node.title || "这里没有填对。";
+  }
+  const spoken = new Set();
+  let shown = false;
+  document.addEventListener("invalid", (event) => {
+    const node = event.target;
+    if (!node.validity.customError) { node.setCustomValidity(missing(node)); spoken.add(node); }
+    // The browser points at the first one; opening another tab for a later one would hide it.
+    if (!shown) { shown = true; setTimeout(() => { shown = false; }); reveal(node); }
+  }, true);
+  const fixed = () => { spoken.forEach((node) => node.setCustomValidity("")); spoken.clear(); };
+  document.addEventListener("input", fixed, true);
+  document.addEventListener("change", fixed, true);
+
   // ---- times: saved in UTC, shown in the reader's own zone.
   window.CocTime = (root) => root.querySelectorAll("time[data-local]").forEach((node) => {
     const at = new Date(node.dateTime);

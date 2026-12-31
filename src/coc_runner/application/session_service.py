@@ -24332,7 +24332,7 @@ class SessionService:
             raise ConflictError("疯狂的情况变了，请刷新再试。")
         if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
             raise ValueError("还有一次理智检定没掷，先掷完或取消。")
-        source = None
+        source, lasting = None, ""
         if request.operation == "confirm":
             prompt = self._get_keeper_prompt(session, request.source_prompt_id or "", language=language)
             if prompt.san_actor_id != target_actor_id:
@@ -24342,12 +24342,17 @@ class SessionService:
                 raise ConflictError("不能选这种疯狂，请检查这次的理智损失。")
             if not request.manifestation:
                 raise ValueError("请写清具体表现。")
+            hours = request.temporary_hours
+            relapse = previous is not None and previous.phase != "recovered" and previous.kind == "temporary"
+            if request.kind == "temporary" and hours is None and not relapse:
+                hours = int(roll_damage_expression("1d10"))
+                lasting = f"掷 1D10，持续 {hours} 小时。"
             condition = confirm_sanity_condition(
                 previous=previous, kind=request.kind, actor_id=target_actor_id,
                 condition_id=str(uuid4()), session_id=session_id, prompt_id=prompt.prompt_id,
                 source_action_id=source.action_id, operator_id=request.operator_id,
                 current_time=current_time, manifestation=request.manifestation, reason=request.reason,
-                temporary_hours=request.temporary_hours, game_day_confirmed=request.game_day_confirmed,
+                temporary_hours=hours, game_day_confirmed=request.game_day_confirmed,
             )
             # The explicit condition ruling also resolves this shock's reminder.
             # Do not create a second, independently timed manifestation for it.
@@ -24383,7 +24388,7 @@ class SessionService:
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=[target_actor_id],
             text=(f"{participant.display_name}：{SANITY_KIND_LABELS[condition.kind]}，"
-                  f"{SANITY_PHASE_LABELS[condition.phase] if condition.kind != 'permanent' else '需要退场'}。表现：{condition.manifestation}。原因：{request.reason}。"),
+                  f"{SANITY_PHASE_LABELS[condition.phase] if condition.kind != 'permanent' else '需要退场'}。表现：{condition.manifestation}。原因：{request.reason}。{lasting}"),
             structured_action={
                 "type": SANITY_CONDITION_RECEIPT, "receipt_version": 1,
                 "operation": request.operation, "target_actor_id": target_actor_id,

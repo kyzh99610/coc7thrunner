@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from coc_runner.application import session_service as session_service_module
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     BeatCondition, ClueDiscoveryTrigger, InvestigatorSanCheckRequest,
@@ -56,6 +57,19 @@ def _confirm(client: TestClient, sid: str, keeper: str, actor: str, prompt: dict
                 game_day_confirmed=kind == "indefinite")
 
 
+def test_the_table_rolls_how_long_a_temporary_madness_lasts_when_nobody_says(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid, keeper, actors, prompt = _setup(client, monkeypatch)
+    asked: list[str] = []
+    monkeypatch.setattr(session_service_module, "roll_damage_expression", lambda expression: asked.append(expression) or 9)
+    _transition(client, sid, keeper, actors[0], source_prompt_id=prompt["prompt_id"], kind="temporary",
+                manifestation="只对本人显示的镜面恐惧")
+    after = _snapshot(client, sid)
+    assert after["character_states"][actors[0]]["sanity_condition"]["temporary_hours"] == 9 and asked == ["1d10"]
+    assert "掷 1D10，持续 9 小时" in after["authoritative_actions"][-1]["text"]
+
+
 @pytest.mark.parametrize("kind", ["temporary", "indefinite", "permanent"])
 def test_private_confirmation_has_bound_source_no_other_changes_and_restart(client: TestClient, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     sid, keeper, actors, prompt = _setup(client, monkeypatch, kind)
@@ -87,10 +101,7 @@ def test_private_confirmation_has_bound_source_no_other_changes_and_restart(clie
         assert sheet == before["character_states"][actor]
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
     assert "只对本人显示的镜面恐惧" in owner
-    if kind == "temporary":
-        int_panel = re.search(r'<section id="investigator-san-int".*?</section>', owner, re.DOTALL)
-        assert int_panel is not None
-        assert "临时疯狂待人工裁定" not in int_panel.group()
+    assert 'id="investigator-san-int"' not in owner
     for peer in actors[1:]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=peer, viewer_role=ViewerRole.INVESTIGATOR)
         assert condition["condition_id"] not in view.model_dump_json()

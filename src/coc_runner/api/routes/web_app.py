@@ -109,6 +109,7 @@ from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments,
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
 from coc_runner.api.web_san_int import render_investigator_san_int
+from coc_runner.domain.san_int import SAN_INT_RECEIPT_TYPE
 
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, player_declaration_audience, investigator_movement_blocker,
@@ -517,7 +518,7 @@ RESULT_MESSAGES: dict[str, str] = {
     "san-aftermath-cleared": "这个理智状态结束了。",
     "sanity-period-started": "理智损失从现在起重新累计。",
     "sanity-condition-recorded": "疯狂状态记下了。",
-    "san-int-recorded": "智力检定已记录。",
+    "san-int-recorded": "智力掷好了。",
     "scene-transitioned": "换到新场景了。",
     "group-skill-check-resolved": "多人检定的结果记下了。",
     "keeper-narration-recorded": "已经发出去了。",
@@ -693,7 +694,7 @@ def _require_investigator_self_role(request: Request, session_id: str, viewer_id
 
 _INVESTIGATOR_RECEIPT_KINDS = {
     "action-submitted": "player_action", "rule-check-recorded": "rule_check",
-    "san-check-resolved": "san_check", "chase-action-recorded": "chase_action",
+    "san-check-resolved": "san_check", "san-int-recorded": "san_int", "chase-action-recorded": "chase_action",
     "luck-spent": "luck_spend", "push-check-requested": "push_check_request",
     "push-check-resolved": "pushed_check",
     "skill-development-recorded": "skill_development",
@@ -786,6 +787,13 @@ def _saved_gameplay_receipt(
         return {"kind": kind, "payload": {
             **{key: structured.get(key) for key in keys}, "historical_receipt": True,
             "message": "这次理智检定已保存。",
+        }}
+    elif kind == "san_int":
+        if structured.get("type") != SAN_INT_RECEIPT_TYPE or structured.get("target_actor_id") != actor_id:
+            return None
+        return {"kind": kind, "payload": {
+            **{key: structured.get(key) for key in ("int_success", "roll_total", "intelligence")},
+            "historical_receipt": True, "message": "智力掷好了。",
         }}
     elif kind == "chase_action":
         if (action.get('source_type') == 'human_player' and action.get('actor_id') == actor_id
@@ -1765,7 +1773,7 @@ def _render_keeper_checkpoints(
           <details><summary>写一句备注</summary>
             <label>备注（只有主持人看得到）<textarea name="note" rows="2" maxlength="1000"></textarea></label></details>
           <div class="toolbar"><button class="button-button" type="submit">存一份</button>
-            <a class="button-link ghost" href="{autosaves_href(session_id)}">自动存档</a></div>
+            <a class="button-link ghost" href="{autosaves_href(session_id)}">看自动存档</a></div>
         </form>
         <div class="card-list">{_render_keeper_checkpoint_cards(checkpoints, session_id=session_id)}</div>
         {f'<div class="notice-panel warn"><h3>导入时发现的问题</h3><ul>{warning_items}</ul></div>' if warning_items else ''}
@@ -4212,7 +4220,6 @@ def _render_keeper_workspace_page(
     agenda = render_agenda([
         (f'<p>{escape("、".join(names.get(actor, actor) for actor in urgent))} 伤势危急。<a href="#keeper-tools-wounds">处理伤势</a></p>'
          if urgent else ""),
-        f'<p>{sanity_waiting} 项理智后果等你决定。<a href="#keeper-san-aftermath">去处理</a></p>' if sanity_waiting else "",
         (f'<p>等玩家掷骰：{len(san_prompts) + len(combined_prompts) + len(opposed_prompts)} 项。<a href="#keeper-tools-checks">查看或取消</a></p>'
          if san_prompts or combined_prompts or opposed_prompts else ""),
         f'<p>{push_requests} 个孤注一掷的请求。<a href="#keeper-push-check-control">去决定</a></p>' if push_requests else "",
@@ -4292,7 +4299,7 @@ def _render_keeper_workspace_page(
             "" if chasing else tool("开始追逐", render_keeper_chase(session_id, snapshot)),
         ))),
         PageTab("keeper-tools-wounds", "伤势与理智", "".join((
-            tool("伤势与治疗", render_keeper_wounds(snapshot, world_time), count=len(urgent), expanded=True),
+            tool("伤势与治疗", render_keeper_wounds(snapshot, world_time), count=len(urgent), expanded=not sanity_waiting),
             tool("事故伤害", render_environmental_damage(snapshot, environmental_damage_values),
                  expanded=bool(environmental_damage_values), hint="跌落、火烧、溺水"),
             tool("理智冲击与疯狂", render_keeper_sanity(snapshot, san_aftermath_suggestions),
@@ -6904,7 +6911,7 @@ def _render_session_join_page(
         <section class="surface">
           <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
             <label>加入码
-              <input name="code" type="password" autocomplete="off" minlength="64" maxlength="64" required />
+              <input name="code" type="password" autocomplete="off" minlength="64" maxlength="64" required title="加入码不完整，请整段复制。" />
             </label>
             <button class="button-button" type="submit">入座</button>
           </form>
@@ -9191,10 +9198,11 @@ async def web_app_investigator_san_int_check(
 ) -> HTMLResponse:
     form = await read_form_payload(request)
     try:
-        service.perform_san_int_check(session_id, prompt_id, SanIntCheckRequest(
+        action = service.perform_san_int_check(session_id, prompt_id, SanIntCheckRequest(
             actor_id=viewer_id, expected_state_version=form.get("expected_state_version"),
         ))
-        return _redirect_with_result(f"/app/sessions/{session_id}/investigator/{viewer_id}", result="san-int-recorded", fragment="investigator-san-int")
+        return _redirect_with_result(f"/app/sessions/{session_id}/investigator/{viewer_id}", result="san-int-recorded",
+                                     fragment="investigator-requested", receipt_action_id=action.action_id)
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
             service=service, session_id=session_id, viewer_id=viewer_id,

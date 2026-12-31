@@ -22,7 +22,7 @@ def _has_keeper_ruling(payload: dict[str, Any], actions: list[dict[str, Any]]) -
 
 def render_san_int_result(payload: dict[str, Any], *, reviewed: bool = False) -> str:
     verdict = (
-        "智力成功：会临时疯狂，等主持人决定"
+        "智力成功：他会临时疯狂"
         if payload.get("int_success") else "智力失败：没有陷入临时疯狂"
     )
     if reviewed:
@@ -81,6 +81,7 @@ def render_keeper_san_int(
 
 
 def render_investigator_san_int(*, session_id: str, actor_id: str, view: dict[str, Any]) -> str:
+    """Shocks this player still has to roll for. What came of the others is in the story."""
     cards: list[str] = []
     for item in view.get("own_san_int_opportunities") or []:
         form = (
@@ -92,11 +93,6 @@ def render_investigator_san_int(*, session_id: str, actor_id: str, view: dict[st
         )
         cards.append(f'<article class="list-card"><h4>{escape(item["source_label"])}</h4>'
                      f'<p>已经损失理智 {int(item["loss_applied"])}。</p>{form}</article>')
-    actions = view.get("visible_authoritative_actions") or []
-    receipts = [a["structured_action"] for a in actions
-                if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE
-                and a["structured_action"].get("target_actor_id") == actor_id]
-    cards.extend(render_san_int_result(item, reviewed=_has_keeper_ruling(item, actions)) for item in receipts[-5:])
     if not cards:
         return ""
     return '<section id="investigator-san-int"><h4>你看懂了吗</h4>' + "".join(cards) + '</section>'

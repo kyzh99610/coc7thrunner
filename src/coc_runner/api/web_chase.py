@@ -37,6 +37,49 @@ def chase_obstacle_summary(chase: dict[str, Any]) -> str:
                      + ('，已经清掉' if o.get('removed') else '') for o in obstacles)
 
 
+# What people usually run, climb or drive past things with.
+_RUNNING_SKILLS = ("攀爬", "跳跃", "闪避", "游泳", "潜行", "汽车驾驶", "骑术", "妙手", "锁匠", "力量", "敏捷", "体质")
+
+
+def obstacle_skill_options(choices: list[tuple[str, str, int]]) -> str:
+    """Options for (form value, label, score), with the likely ones first."""
+    def row(value: str, label: str, score: int) -> str:
+        return f'<option value="{escape(value, quote=True)}">{escape(label)}（{score}）</option>'
+
+    likely = sorted((c for c in choices if c[1] in _RUNNING_SKILLS), key=lambda c: -c[2])
+    rest = sorted((c for c in choices if c[1] not in _RUNNING_SKILLS), key=lambda c: -c[2])
+    return ('<option value="">选一项</option><optgroup label="常用">' + "".join(row(*c) for c in likely)
+            + '</optgroup><optgroup label="其他">' + "".join(row(*c) for c in rest) + "</optgroup>")
+
+
+def render_move_fields(
+    chase: dict[str, Any], *, actor_id: str, position: int, remaining: int, check_fields: str,
+) -> str:
+    """How far to run, and only when something is in the way, how to get past it."""
+    ahead = sorted(
+        (o for o in chase.get("obstacles") or [] if isinstance(o, dict) and not o.get("removed")
+         and actor_id not in {str(actor) for actor in o.get("cleared_by_actor_ids") or []}
+         and position < int(o["position"]) <= position + remaining),
+        key=lambda o: int(o["position"]))
+    # One move gets past one obstacle.
+    farthest = min(remaining, int(ahead[1]["position"]) - position - 1) if len(ahead) > 1 else remaining
+    first = int(ahead[0]["position"]) - position if ahead else farthest + 1
+    label = str(ahead[0].get("label") or "障碍") if ahead else ""
+    steps = "".join(
+        f'<option value="{n}">{n} 格{escape(f"，要过「{label}」") if n >= first else ""}</option>'
+        for n in range(1, farthest + 1))
+    fields = f'<label>往前跑几格<select name="positions_to_move">{steps}</select></label>'
+    if not ahead:
+        return fields
+    crossing = "|".join(str(n) for n in range(first, farthest + 1))
+    slow = ""
+    if ahead[0].get("kind") == "hazard" and remaining > first:
+        slow = ('<label>放慢脚步<select name="cautious_action_points"><option value="0">不放慢</option>'
+                + "".join(f'<option value="{n}">多用 {n} 个行动点，加 {n} 个奖励骰</option>'
+                          for n in range(1, min(2, remaining - first) + 1)) + "</select></label>")
+    return fields + f'<div class="form-stack" data-when="positions_to_move={crossing}">{check_fields}{slow}</div>'
+
+
 def quarry_form_parameters(form: dict[str, Any], *, keeper: bool) -> dict[str, Any]:
     name = None
     kind = 'skill'
@@ -61,8 +104,6 @@ def render_quarry_turn(session_id: str, snapshot: dict[str, Any], *, keeper: boo
         return '' if keeper else '<section id="investigator-chase-control" class="surface"><h2>你在逃</h2><p>还没轮到你。</p></section>'
     position = int(chase['quarry_position'])
     remaining = int(turn['movement_actions_remaining'])
-    obstacles = [o for o in chase.get('obstacles') or [] if not o.get('removed') and position < int(o['position']) <= position + remaining]
-    obstacles.sort(key=lambda o: int(o['position']))
     url = (f'/app/sessions/{session_id}/keeper/chase/quarry/action' if keeper else
            f'/app/sessions/{session_id}/investigator/{chase["quarry_id"]}/chase/quarry-action')
     hidden = (f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}">'
@@ -88,34 +129,26 @@ def render_quarry_turn(session_id: str, snapshot: dict[str, Any], *, keeper: boo
             f'<form method="post" action="{escape(url, quote=True)}">{hidden}'
             '<input type="hidden" name="action_type" value="end_turn"><input type="hidden" name="positions_to_move" value="0">'
             '<button class="button-button" type="submit">结束这一轮</button></form></section>')
-    if obstacles:
-        o = obstacles[0]
-        parts.append(f'<p>前方：第 {int(o["position"])} 格，{escape(o["label"])}（{difficulty_label(o["difficulty"])}难度）</p>')
-    cautious_options = '<option value="0">不放慢</option>' + ''.join(
-        f'<option value="{n}">用 {n} 个行动点，加 {n} 个奖励骰</option>' for n in range(1, min(2, max(0, remaining - 1)) + 1))
-    parts.append(f'<form class="form-stack" method="post" action="{escape(url, quote=True)}">{hidden}'
-        '<input type="hidden" name="action_type" value="move">'
-        f'<label>往前几格<input name="positions_to_move" type="number" min="1" max="{remaining}" value="1" required></label>'
-        f'<label>放慢脚步换奖励骰<select name="cautious_action_points">{cautious_options}</select></label>')
     if keeper:
-        parts.append('<label class="checkbox-row"><input type="checkbox" name="use_obstacle_check" value="true"><span>要过障碍，需要检定</span></label>'
-            '<label>用什么检定<input name="check_name" maxlength="80" placeholder="例如：攀爬或敏捷"></label>'
+        check_fields = ('<input type="hidden" name="use_obstacle_check" value="true">'
+            '<div class="field-grid"><label>用什么过去<input name="check_name" maxlength="80" required placeholder="例如：攀爬或敏捷"></label>'
             '<label>这是<select name="check_kind"><option value="skill">技能</option><option value="attribute">属性</option></select></label>'
-            '<label>检定值<input name="verified_target_value" type="number" min="1" max="99"></label>'
+            '<label>他有多少<input name="verified_target_value" type="number" min="1" max="99" required></label></div>'
             '<input type="hidden" name="value_verified" value="true">')
     else:
         character = (participant or {}).get('character') or {}
         skills = dict(character.get('skills') or {})
         skills.update(((snapshot.get('character_states') or {}).get(chase['quarry_id']) or {}).get('skill_baseline') or {})
         skills.update((snapshot.get('own_character_state') or {}).get('skill_baseline') or {})
-        options = ['<option value="">前面没有障碍</option>']
-        for kind, scores in (('skill', skills), ('attribute', character.get('attributes') or {})):
-            for name, value in scores.items():
-                if isinstance(value, int) and value > 0:
-                    label = ATTRIBUTE_LABELS.get(name, name) if kind == 'attribute' else name
-                    options.append(f'<option value="{escape(kind + ":" + name, quote=True)}">{escape(label)} · {value}</option>')
-        parts.append('<label>过障碍用什么<select name="check_selection">' + ''.join(options) + '</select></label>')
-    parts.append('<button class="button-button" type="submit">跑</button></form>'
+        check_fields = '<label>用什么过去<select name="check_selection" required>' + obstacle_skill_options([
+            (f'{kind}:{name}', ATTRIBUTE_LABELS.get(name, name) if kind == 'attribute' else name, value)
+            for kind, scores in (('skill', skills), ('attribute', character.get('attributes') or {}))
+            for name, value in scores.items() if isinstance(value, int) and value > 0
+        ]) + '</select></label>'
+    parts.append(f'<form class="form-stack" method="post" action="{escape(url, quote=True)}">{hidden}'
+        '<input type="hidden" name="action_type" value="move">'
+        + render_move_fields(chase, actor_id=str(chase['quarry_id']), position=position, remaining=remaining, check_fields=check_fields)
+        + '<button class="button-button" type="submit">跑</button></form>'
         f'<form method="post" action="{escape(url, quote=True)}">{hidden}'
         '<input type="hidden" name="action_type" value="end_turn"><input type="hidden" name="positions_to_move" value="0">'
         f'<button class="button-button ghost" type="submit">停在这里，结束这一轮</button></form></section>')

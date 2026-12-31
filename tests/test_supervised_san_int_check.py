@@ -18,6 +18,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.san_int import SAN_INT_RECEIPT_TYPE
 from coc_runner.main import create_app
+from tests.helpers import shown_result
 from tests.test_supervised_san_check_workflow import (
     _create_active_session, _perform_prompt, _request_san_check, _session, _snapshot, _use_fixed_san_roll,
 )
@@ -25,7 +26,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
 def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed() -> None:
-    from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
+    from coc_runner.api.web_san_int import render_keeper_san_int
     from coc_runner.domain.sanity_condition import SANITY_CONDITION_RECEIPT
 
     payload = {"type": SAN_INT_RECEIPT_TYPE, "san_aftermath_prompt_id": "shock-prompt",
@@ -45,15 +46,12 @@ def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed()
     variants += [{**ruling, "source_type": "ai_reviewed"}, {**ruling, "actor_type": "investigator"}]
     for index, action in enumerate(variants):
         actions = [{"structured_action": payload}, action]
-        investigator = render_investigator_san_int(session_id="session-1", actor_id="investigator-1",
-            view={"visible_authoritative_actions": actions})
-        keeper = render_keeper_san_int(session_id="session-1", operator_id="keeper-1", state_version=4,
+        html = render_keeper_san_int(session_id="session-1", operator_id="keeper-1", state_version=4,
             prompt={"prompt_id": "shock-prompt", "san_loss_applied": 5},
             session_status="active", actions=actions)
-        for html in (investigator, keeper):
-            assert ("主持人已经处理了" in html) is (index == 0)
-            assert ("等主持人决定" in html) is (index != 0)
-            assert "骰点 8 / 智力 70" in html
+        assert ("主持人已经处理了" in html) is (index == 0)
+        assert ("会临时疯狂" in html) is (index != 0)
+        assert "骰点 8 / 智力 70" in html
 
 
 def _queue(
@@ -98,8 +96,10 @@ def test_linked_int_receipt_is_private_does_not_mutate_stats_and_survives_restar
     assert calls == [before["participants"][0]["character"]["attributes"]["intelligence"]]
     assert after["character_states"] == before["character_states"]
     assert after["progress_state"]["queued_kp_prompts"] == before["progress_state"]["queued_kp_prompts"]
+    landed = client.get(result.headers["location"]).text
+    assert ("你看懂了眼前的事" if review else "你没看懂眼前的事") in shown_result(landed)
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert ("智力成功" if review else "智力失败") in owner
+    assert "轮到你掷骰或决定" not in owner and "请做智力检定" not in owner
     assert "/int-check" not in owner
     for peer in actors[1:]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=peer, viewer_role=ViewerRole.INVESTIGATOR)
