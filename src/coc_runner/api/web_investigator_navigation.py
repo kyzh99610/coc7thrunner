@@ -13,6 +13,7 @@ from coc_runner.api.web_navigation import (
 from coc_runner.api.web_timed_plot import event_time_html
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, read_clue_reference
 from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
+from coc_runner.api.web_search import render_search
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
 
@@ -100,48 +101,40 @@ def render_investigator_history(
     selected_page = min(max(1, page), page_count)
     items = events[(selected_page - 1) * page_size:selected_page * page_size]
     cards = "".join(
-        '<article class="list-card">'
-        f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(event["text"]))}</p>'
+        '<li>'
+        f'<p class="preserve-lines">{escape(str(event["text"]))}</p>'
         f'{render_clue_action_reference(event.get("structured_payload") or {})}'
         f'{render_archived_clue_reference(event.get("structured_payload") or {})}'
-        f'<p class="list-meta">{event_time_html(event)}'
-        f'{"" if event.get("visibility_scope") == "public" else " · 不是全桌都知道"}</p></article>'
+        f'<p class="helper">{event_time_html(event)}'
+        f'{"" if event.get("visibility_scope") == "public" else " · 不是全桌都知道"}</p></li>'
         for event in items
     )
-    if not cards:
-        message = "没有找到。换个词试试，或清空搜索。" if query else "还没有记录。"
+    if cards:
+        cards = f'<ol class="event-list">{cards}</ol>'
+    else:
+        message = "没有找到。换个词试试。" if query else "还没有记录。"
         cards = f'<p class="empty" role="status">{message}</p>'
     recap = investigator_href(session_id, viewer_id) + "/recap"
     clue_filter = {"clue_q": clue_query} if clue_query else {}
     cleared_history = recap + ("?" + urlencode(clue_filter) if clue_filter else "")
-    clue_filter_input = (
-        f'<input type="hidden" name="clue_q" value="{escape(clue_query, quote=True)}">'
-        if clue_query else ""
-    )
-    clear = (
-        f'<a class="button-link ghost" href="{escape(cleared_history, quote=True)}#investigator-recap-history">清空搜索</a>'
-        if query else ""
-    )
+    search = render_search(
+        recap, query, label="在发生过的事里找", placeholder="例如：钟楼、目击时间、侦查", anchor="investigator-recap-history",
+        keep=clue_filter, clear_href=cleared_history if query else "",
+    ) if events or query else ""
     links = "".join(
         '<a class="button-link ghost" href="'
         + escape(recap + "?" + urlencode({"page": number, **({"q": query} if query else {}), **clue_filter}), quote=True)
         + f'#investigator-recap-history">{label}</a>'
         for label, number, available in (
-            ("较新的记录", selected_page - 1, selected_page > 1),
-            ("较早的记录", selected_page + 1, selected_page < page_count),
+            ("更新的", selected_page - 1, selected_page > 1),
+            ("更早的", selected_page + 1, selected_page < page_count),
         ) if available
     )
     return f"""
       <section id="investigator-recap-history" class="surface">
         <div class="surface-header"><h2>发生过的事</h2><span class="tag">{len(events)} 条{f" · 第 {selected_page}/{page_count} 页" if page_count > 1 else ""}</span></div>
-        <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索发生过的事">
-          {clue_filter_input}
-          <label class="sr-only" for="investigator-history-query">搜索发生过的事</label>
-          <input id="investigator-history-query" name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
-                 placeholder="例如：钟楼、目击时间、侦查">
-          <div class="toolbar"><button class="button-button" type="submit">查找</button>{clear}</div>
-        </form>
-        <div class="card-list">{cards}</div><div class="toolbar">{links}</div>
+        {search}
+        {cards}<div class="toolbar">{links}</div>
       </section>
     """
 
@@ -167,30 +160,21 @@ def render_investigator_clues(
         for clue in matches
     )
     if not cards:
-        message = "没有找到。换个词试试，或清空搜索。" if query else "还没有线索。"
+        message = "没有找到。换个词试试。" if query else "还没有线索。"
         cards = f'<p class="empty" role="status">{message}</p>'
     history_filters: dict[str, str | int] = {}
     if history_query:
         history_filters["q"] = history_query
     if history_page > 1:
         history_filters["page"] = history_page
-    hidden_history = "".join(
-        f'<input type="hidden" name="{key}" value="{escape(str(value), quote=True)}">'
-        for key, value in history_filters.items()
-    )
     cleared_clues = recap_href + ("?" + urlencode(history_filters) if history_filters else "")
-    clear = (
-        f'<a class="button-link ghost" href="{escape(cleared_clues, quote=True)}#investigator-recap-clues">清空搜索</a>'
-        if query else ""
-    )
+    search = render_search(
+        recap_href, query, name="clue_q", label="在我知道的线索里找", placeholder="例如：潮汐记录、信封、目击者",
+        anchor="investigator-recap-clues", keep=history_filters, clear_href=cleared_clues if query else "",
+    ) if clues or query else ""
+    count = f"{'找到 ' if query else ''}{len(matches)} 条" if clues or query else ""
     return (
-        '<section id="investigator-recap-clues" class="surface"><h2>我知道的线索</h2>'
-        f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
-        ' role="search" aria-label="搜索我知道的线索">'
-        f'{hidden_history}<label for="investigator-clue-query">按标题或内容查找</label>'
-        f'<input id="investigator-clue-query" name="clue_q" type="search" maxlength="120" value="{escape(query, quote=True)}"'
-        ' placeholder="例如：潮汐记录、信封、目击者">'
-        f'<div class="toolbar"><button class="button-button" type="submit">查找</button>{clear}</div></form>'
-        f'<p class="helper" role="status">{"找到 " if query else "共 "}{len(matches)} 条线索。</p>'
+        '<section id="investigator-recap-clues" class="surface"><div class="surface-header"><h2>我知道的线索</h2>'
+        + (f'<span class="tag" role="status">{count}</span>' if count else "") + f"</div>{search}"
         f'<div class="card-list">{cards}</div></section>'
     )

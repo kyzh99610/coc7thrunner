@@ -19,7 +19,7 @@ def open_from_launcher(request: Request, to: str = "/app/sessions", ticket: str 
     """The launcher's door. Whoever comes through it is the Keeper, whatever this browser was before."""
     tickets = getattr(request.app.state, "host_tickets", None)
     if tickets is None or re.fullmatch(r"/app(/[\w.-]+)*/?(\?[\w.=&%-]*)?", to, re.ASCII) is None:
-        return render_message_page("没有这个页面。", status_code=404, links=[("返回我的团", "/app/sessions")])
+        return render_message_page("没有这个页面。", status_code=404, links=[("← 回到我的团", "/app/sessions")])
     response = RedirectResponse(to, status_code=303)
     response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     if not tickets.accept(ticket, to):

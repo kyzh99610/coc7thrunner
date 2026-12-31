@@ -129,7 +129,7 @@ async def import_workcopy(request: Request) -> Response:
         return ensure_writer_cookie(request, editor(values, notice="备份打开了，改一下就会存成新草稿。里面的骰子只供参考。"))
     except (ValueError, ValidationError):
         return _page('<header class="page-head"><h1>这份备份打不开</h1><p>请选一份人物卡草稿的备份（最大 128 KB）。</p>'
-                     f'<div class="toolbar"><a class="button-link" href="{PREFIX}">返回</a></div></header>', 400)
+                     f'<div class="toolbar"><a class="button-link" href="{PREFIX}">← 回到人物卡</a></div></header>', 400)
 
 
 @router.get(PREFIX + "/{draft_id}")

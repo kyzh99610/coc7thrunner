@@ -5,6 +5,7 @@ from html import escape
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from coc_runner.api.web_search import render_search
 from coc_runner.domain.archived_clue_reference import archived_clue_source
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 
@@ -185,17 +186,14 @@ def render_case_history_archive(
     )
     empty = ("没有找到。换个词试试。" if query
              else "还没有往期案件。用同一位调查员开下一场后，这里就会有记录。")
+    if not history and actor_options is None:
+        return f'<section id="case-history-results" class="surface"><p class="empty">{empty}</p></section>'
+    search = render_search(base_href, query, label="在往期案件里找", placeholder="剧本、线索或调查记录",
+                           clear_href=clear_href if query else "", more=actor_selector)
     return f"""
-      <section class="surface">
-        <form method="get" action="{escape(base_href, quote=True)}" class="form-grid">
-          {actor_selector}
-          <label>搜索往期案件<input type="search" name="q" value="{escape(query, quote=True)}" maxlength="120" placeholder="剧本、线索或调查记录"></label>
-          <div class="toolbar"><button class="button-button" type="submit">查找</button>
-            <a class="button-link ghost" href="{escape(clear_href, quote=True)}">清空</a></div>
-        </form>
-      </section>
+      <section class="surface">{search}</section>
       <section id="case-history-results" class="surface">
-        <div class="surface-header"><h2>{len(matches)} 场</h2>
+        <div class="surface-header"><h2>{"找到 " if query else ""}{len(matches)} 场</h2>
           {f'<span class="tag">第 {selected_page}/{page_count} 页</span>' if page_count > 1 else ''}</div>
         <div class="card-list">{cards or f'<p class="empty" role="status">{empty}</p>'}</div>
         <nav class="toolbar" aria-label="往期案件翻页">{links}</nav>

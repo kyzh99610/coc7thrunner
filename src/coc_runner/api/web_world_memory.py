@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from coc_runner.api.web_case_memory import OUTCOME_LABELS
+from coc_runner.api.web_search import render_search
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.npc_attitude import npc_attitude_text
 from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
@@ -133,16 +134,14 @@ def render_world_history_archive(
     )
     empty = ("没有找到。换个人物、地点或备注试试。" if query
              else "还没有上一场的记录。开了下一场后，这里才有内容。")
+    if not history:
+        return f'<section id="world-history-results" class="surface"><p class="empty">{empty}</p></section>'
+    search = render_search(base_href, query, label="在前几场里找", placeholder="人物、地点、没做完的事或备注",
+                           clear_href=base_href if query else "")
     return f"""
-      <section class="surface">
-        <form method="get" action="{escape(base_href, quote=True)}" class="form-grid">
-          <label>找什么<input type="search" name="q" value="{escape(query, quote=True)}" maxlength="120" placeholder="人物、地点、没做完的事或备注"></label>
-          <div class="toolbar"><button class="button-button" type="submit">查找</button>
-            <a class="button-link ghost" href="{escape(base_href, quote=True)}">清空</a></div>
-        </form>
-      </section>
+      <section class="surface">{search}</section>
       <section id="world-history-results" class="surface">
-        <div class="surface-header"><div><h2>{len(matches)} 场</h2>
+        <div class="surface-header"><div><h2>{"找到 " if query else ""}{len(matches)} 场</h2>
           <p>只有你看得到，里面有玩家不知道的事。这是每场结束时的情况，后来可能变了。</p></div>
           {f'<span class="tag">第 {selected_page}/{page_count} 页</span>' if page_count > 1 else ''}</div>
         <div class="card-list">{cards or f'<p class="empty" role="status">{empty}</p>'}</div>

@@ -10,6 +10,7 @@ from coc_runner.api.web_character_background import background_href
 from coc_runner.api.web_keeper_page import render_keeper_entry
 from coc_runner.api.web_investigator_navigation import investigator_href
 from coc_runner.api.web_weapon_transfer import render_weapon_inventory, render_weapon_transfer_forms
+from coc_runner.api.web_weapon_upkeep import render_weapon_upkeep
 from coc_runner.domain.investigator_finances import format_usd_cents
 from coc_runner.domain.character_state_adjustment import (
     MANAGED_SAN_AFTERMATH_PREFIX, MANAGED_WOUND_STATUS_LABELS, MANAGED_WOUND_TEMPORARY_CONDITION_LABELS,
@@ -31,7 +32,9 @@ def _belongings(snapshot: Mapping[str, Any], actor: Mapping[str, Any], people: l
     items = [str(item) for item in state.get("inventory") or [] if str(item).strip()]
     character = actor.get("character") or {}
     listed = f'<ul class="meta-list">{"".join(f"<li>{escape(item)}</li>" for item in items)}</ul>' if items else ""
-    weapons = render_weapon_inventory(character, state) if character.get("weapons") or character.get("melee_weapons") else ""
+    held = [*(character.get("weapons") or []), *(character.get("melee_weapons") or [])]
+    weapons = render_weapon_inventory(character, state) if held else ""
+    upkeep = render_weapon_upkeep(snapshot, actor_id, character, state)
     form = ""
     if snapshot.get("status") != "completed":
         current, places = snapshot.get("current_scene") or {}, snapshot.get("investigator_scenes") or {}
@@ -50,7 +53,7 @@ def _belongings(snapshot: Mapping[str, Any], actor: Mapping[str, Any], people: l
             which = f'<label data-when="operation=remove|transfer">哪一件<select name="item_name" required>{options}</select></label>'
             if near:
                 which += f'<label data-when="operation=transfer">给谁<select name="destination_actor_id" required>{near}</select></label>'
-        if away and (items or character.get("weapons") or character.get("melee_weapons")):
+        if away and (items or held):
             listed += f'<p class="helper">{escape(away)}不在这里，碰面后才能交东西。</p>'
         form = _form(snapshot, f"investigators/{quote(actor_id, safe='')}/inventory", f'''
             <input type="hidden" name="adjustment_confirmed" value="true"><div class="field-grid">
@@ -58,8 +61,8 @@ def _belongings(snapshot: Mapping[str, Any], actor: Mapping[str, Any], people: l
               <label data-when="operation=add">拿到什么<input name="item_name" maxlength="120" required placeholder="例如：便携相机（胶卷 2 卷）"></label>
               {which}</div><label>怎么回事（玩家看得到，可以不写）<input name="reason" maxlength="300"></label>''', "保存")
     return (f'<details class="keeper-inventory"><summary>随身物品（{len(items)}）</summary>{listed}{form}</details>'
-            + (f'<details class="keeper-weapons"><summary>武器</summary>{weapons}{render_weapon_transfer_forms(snapshot, actor)}</details>'
-               if weapons else ""))
+            + (f'<details class="keeper-weapons"><summary>武器（{len(held)}）</summary>'
+               f'{weapons}{upkeep}{render_weapon_transfer_forms(snapshot, actor) if held else ""}</details>' if weapons or upkeep else ""))
 
 
 def _money(snapshot: Mapping[str, Any], actor_id: str, state: Mapping[str, Any]) -> str:

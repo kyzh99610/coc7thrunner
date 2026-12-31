@@ -225,7 +225,7 @@ def test_queue_sanity_completion_still_requires_explicit_human_ruling(client: Te
     pid = _queue_aftermath(client, monkeypatch, sid, keeper, actors[0])
     before = state(client, sid)
     page = client.get(f'/app/sessions/{sid}/keeper/prompts?prompt={pid}')
-    assert '理智后续叫什么' in page.text
+    assert '他有什么反应' in page.text
     assert submit(client, sid, pid, operator_id=keeper).status_code == 400
     assert state(client, sid) == before
     resolved = submit(client, sid, pid, operator_id=keeper, aftermath_label='害怕钟声', duration_rounds='3')

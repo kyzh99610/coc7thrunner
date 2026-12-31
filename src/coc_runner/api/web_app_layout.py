@@ -122,7 +122,7 @@ def render_web_app_shell(
 
 
 def render_message_page(
-    message: str, *, status_code: int, title: str = "", links: Sequence[tuple[str, str]] = (("返回我的团", "/app/sessions"),),
+    message: str, *, status_code: int, title: str = "", links: Sequence[tuple[str, str]] = (("← 回到我的团", "/app/sessions"),),
 ) -> HTMLResponse:
     """A whole page for one refusal: what is wrong, and somewhere to go from here."""
     heading = title or ("没有成功" if status_code in {400, 409} else "打不开这个页面")

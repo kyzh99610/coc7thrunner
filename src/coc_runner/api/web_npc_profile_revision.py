@@ -115,5 +115,5 @@ def render_keeper_npc_profile(
                '在新页看最新资料</a></p>') if values is not None else ''
     return (f'<section class="surface"><p class="eyebrow">只有主持人看得到 · 原人物资料</p><h1>{escape(title)}</h1>'
             '<p>枪不在这里改。</p>'
-            + f'<a class="button-link ghost" href="{escape(back, quote=True)}">返回人物与对话</a>'
+            + f'<a class="button-link ghost" href="{escape(back, quote=True)}">← 回到人物</a>'
             + receipt + resources + failure + form + '</section>')

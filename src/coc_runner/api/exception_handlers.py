@@ -88,11 +88,11 @@ async def stored_session_unreadable_handler(request: Request, exc: StoredSession
         guidance = (
             '<p>可以从自动存档恢复成一个新团，原来的团不会动。没有能用的自动存档，就在启动器里找备份。</p>'
             f'<div class="toolbar"><a class="button-link" href="{recover}">从自动存档恢复</a>'
-            '<a class="button-link ghost" href="/app/sessions">返回我的团</a></div>'
+            '<a class="button-link ghost" href="/app/sessions">← 回到我的团</a></div>'
         )
     else:
         guidance = ('<p>请告诉主持人。恢复成新团后，要用新的加入码。</p>'
-                    '<div class="toolbar"><a class="button-link ghost" href="/app/sessions">返回我的团</a></div>')
+                    '<div class="toolbar"><a class="button-link ghost" href="/app/sessions">← 回到我的团</a></div>')
     body = (
         '<section id="stored-session-unreadable" class="page-head"><h1>存档现在读不出来</h1>'
         + guidance + "</section>"

@@ -152,6 +152,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--surface-muted); f
 
 /* ---- buttons and forms ---- */
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.event-list + details { margin-top: 12px; }
+.dice-tray { margin-top: 10px; }
+.dice-tray .toolbar[role="group"] { gap: 6px; }
+.dice-tray .toolbar[role="group"] button { min-width: 0; padding-inline: 10px; }
 .toolbar + .helper, .surface-grid + details, .empty + details, .surface > form + form { margin-top: 12px; }
 .button-link, .button-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; min-height: 40px;
@@ -472,7 +476,7 @@ button[aria-busy="true"]::after {
 .form-line label { flex: 1 1 220px; }
 .form-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
 /* ---- investigation map ---- */
-.search-line { display: flex; flex-wrap: wrap; gap: 8px; }
+.search-line { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .search-line input { flex: 1 1 220px; }
 .surface > form + .helper { margin-top: 12px; }
 .map-board { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px 56px; align-items: start; }

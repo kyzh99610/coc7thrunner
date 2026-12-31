@@ -39,7 +39,7 @@ from coc_runner.domain.models import (
     KeeperNpcStateRequest,
     StartCombatContextRequest,
 )
-from knowledge.ingest import KnowledgeIngestor, XlsxCellSnapshot, XlsxSheetSnapshot
+from knowledge.investigator_workbook import XlsxCellSnapshot, XlsxSheetSnapshot, read_weapons
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
 
@@ -356,29 +356,14 @@ def test_xlsx_melee_row_extracts_profile_without_false_firearm_ambiguity() -> No
         },
     )
 
-    firearms, firearm_ambiguities, _ = (
-        KnowledgeIngestor._extract_integrated_workbook_weapons(
-            sheet,
-            source_workbook="COC七版规则空白卡.xlsx",
-        )
-    )
-    melee, ambiguities, provenance = (
-        KnowledgeIngestor._extract_integrated_workbook_melee_weapons(
-            sheet,
-            source_workbook="COC七版规则空白卡.xlsx",
-        )
-    )
+    firearms, melee = read_weapons(sheet)
 
     assert firearms == []
-    assert firearm_ambiguities == []
-    assert ambiguities == []
     assert melee[0].weapon_id == "melee-weapon-sheet-row-54"
     assert melee[0].damage_expression == "1d4+2"
     assert melee[0].damage_bonus_mode == MeleeDamageBonusMode.FULL
     assert melee[0].impaling is True
-    assert provenance["melee_weapons.melee-weapon-sheet-row-54"].source_anchor == (
-        "B54:AJ54"
-    )
+    assert melee[0].source_anchor == "人物卡!B54:AJ54"
 
 
 def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(

@@ -179,9 +179,10 @@ def _session(service: SessionService, session_id: str) -> SessionState:
 
 
 def _cannot_open(text: str, status: int, session_id: str = "") -> HTMLResponse:
-    back = f"/app/sessions/{quote(session_id, safe='')}/keeper" if session_id and status != 404 else "/app/sessions"
+    back, label = ((f"/app/sessions/{quote(session_id, safe='')}/keeper", "主持台") if session_id and status != 404
+                   else ("/app/sessions", "我的团"))
     return scenario_shell(f'<header class="page-head"><h1>打不开</h1><p>{escape(text)}</p>'
-                          f'<div class="toolbar"><a class="button-link" href="{back}">返回</a></div></header>', title="打不开", status=status)
+                          f'<div class="toolbar"><a class="button-link" href="{back}">← 回到{label}</a></div></header>', title="打不开", status=status)
 
 
 @router.get("/app/sessions/{session_id}/keeper/module", response_class=HTMLResponse)

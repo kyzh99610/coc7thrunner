@@ -611,7 +611,7 @@ def _rejection_response(
     if _prefers_html(request):
         links = [("用加入码进入", join_href)] if join_href else []
         if not getattr(request.state, "investigator_guest", False):
-            links.append(("返回我的团", "/app/sessions"))
+            links.append(("← 回到我的团", "/app/sessions"))
         page = render_message_page(message, status_code=403, links=links)
         page.headers.update(headers)
         return page

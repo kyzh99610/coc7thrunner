@@ -37,7 +37,7 @@ from coc_runner.domain.models import (
     StartCombatContextRequest,
     ViewerRole,
 )
-from knowledge.ingest import KnowledgeIngestor, XlsxCellSnapshot, XlsxSheetSnapshot
+from knowledge.investigator_workbook import XlsxCellSnapshot, XlsxSheetSnapshot, read_weapons
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
 
@@ -434,14 +434,9 @@ def test_xlsx_weapon_row_extracts_structured_profile_and_provenance() -> None:
         },
     )
 
-    weapons, ambiguities, provenance = (
-        KnowledgeIngestor._extract_integrated_workbook_weapons(
-            sheet,
-            source_workbook="COC七版规则空白卡.xlsx",
-        )
-    )
+    weapons, melee = read_weapons(sheet)
 
-    assert ambiguities == []
+    assert melee == []
     assert len(weapons) == 1
     assert weapons[0] == CharacterWeaponProfile(
         weapon_id="weapon-sheet-row-54",
@@ -457,7 +452,6 @@ def test_xlsx_weapon_row_extracts_structured_profile_and_provenance() -> None:
         starting_reserve_ammo=0,
         source_anchor="人物卡!B54:AJ54",
     )
-    assert provenance["weapons.weapon-sheet-row-54"].source_anchor == "B54:AJ54"
 
 
 def test_xlsx_shotgun_row_extracts_range_dependent_damage_profile() -> None:
@@ -477,14 +471,9 @@ def test_xlsx_shotgun_row_extracts_range_dependent_damage_profile() -> None:
         },
     )
 
-    weapons, ambiguities, provenance = (
-        KnowledgeIngestor._extract_integrated_workbook_weapons(
-            sheet,
-            source_workbook="COC七版规则空白卡.xlsx",
-        )
-    )
+    weapons, melee = read_weapons(sheet)
 
-    assert ambiguities == []
+    assert melee == []
     assert len(weapons) == 1
     assert weapons[0].damage_expression == "4d6"
     assert weapons[0].base_range_yards == 10
@@ -492,7 +481,6 @@ def test_xlsx_shotgun_row_extracts_range_dependent_damage_profile() -> None:
         (band.maximum_range_yards, band.damage_expression)
         for band in weapons[0].range_damage_bands
     ] == [(10, "4d6"), (20, "2d6"), (50, "1d6")]
-    assert provenance["weapons.weapon-sheet-row-55"].source_anchor == "B55:AJ55"
 
 
 def test_weapon_runtime_schema_rejects_mismatched_state_key() -> None:

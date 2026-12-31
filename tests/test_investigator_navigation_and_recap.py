@@ -139,8 +139,8 @@ def test_recap_has_complete_known_clues_and_scoped_history_without_drafts(role_c
         assert f"调查员{i} 的私人笔记" not in combined
     assert SECRET not in combined and UNAPPROVED not in combined
     assert "未发现的公开证据" not in combined
-    assert "较早的记录" in pages[0].text
-    assert "较新的记录" in pages[2].text
+    assert "更早的" in pages[0].text
+    assert "更新的" in pages[2].text
     assert all(page.text.count('<form method="get"') == 2 for page in pages)
     assert '<form method="post"' not in combined
 
@@ -264,7 +264,7 @@ def test_current_clue_search_only_counts_owned_or_public_material(role_clients, 
     before = service.snapshot_session(SESSION_ID)
     exact = player.get(recap, params={"clue_q": "  第8条证据的完整原文  "})
     section = _clues(exact.text)
-    assert exact.status_code == 200 and "找到 1 条线索" in section
+    assert exact.status_code == 200 and "找到 1 条" in section
     assert '<details class="list-card" open><summary>公开线索8' in section
     assert "第8条证据的完整原文。" * 20 in section and "公开线索7" not in section
     own = player.get(recap, params={"clue_q": f"只能告知调查员{index + 1}的证据内容"})
@@ -323,7 +323,7 @@ def test_clue_search_does_not_build_keeper_data_and_renders_queries_literally(ro
     recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-1/recap"
     found = players[0].get(recap, params={"clue_q": query.casefold()})
     assert found.status_code == 200
-    assert "找到 1 条线索" in _clues(found.text)
+    assert "找到 1 条" in _clues(found.text)
     assert "Café + A&amp;B &lt;img" in _clues(found.text) and "\nB2" in _clues(found.text)
     assert '<img src="https://external.invalid/x">' not in found.text
     assert players[0].get(recap, params={"clue_q": "a" * 121}).status_code == 422
@@ -335,7 +335,7 @@ def test_search_finds_older_history_across_all_pages_and_keeps_query_when_paging
     before = keeper.app.state.session_service.snapshot_session(SESSION_ID)
     exact = players[0].get(recap, params={"q": "  公开历史00  ", "page": 999999})
     assert exact.status_code == 200
-    assert _history(exact.text).count('<article') == 1
+    assert _history(exact.text).count('<li>') == 1
     assert "公开历史00</p>" in exact.text
     assert 'value="公开历史00"' in exact.text
     page = players[0].get(recap, params={"q": "公开历史"})
@@ -364,13 +364,13 @@ def test_search_only_counts_current_roles_visible_authoritative_text(role_client
     recap = f"/app/sessions/{SESSION_ID}/investigator/investigator-{index + 1}/recap"
     own = players[index].get(recap, params={"q": f"专属历史{index + 1}"})
     assert own.status_code == 200
-    assert _history(own.text).count('<article') == 1
+    assert _history(own.text).count('<li>') == 1
     for query in (SECRET, UNAPPROVED, "never_render", "私人笔记", "不存在的发言",
                   *(f"专属历史{i}" for i in range(1, 5) if i != index + 1)):
         response = players[index].get(recap, params={"q": query, "page": 99})
         assert response.status_code == 200
         history = _history(response.text)
-        assert "0 条" in history and "没有找到" in history and '<article' not in history
+        assert "0 条" in history and "没有找到" in history and '<li>' not in history
         assert response.headers["cache-control"] == "no-store"
     assert service.snapshot_session(SESSION_ID) == before
 
@@ -394,7 +394,7 @@ def test_search_is_literal_case_insensitive_escaped_and_links_preserve_special_c
     older = next(link for link in _links(history) if parse_qs(urlsplit(link).query).get("page") == ["2"])
     assert parse_qs(urlsplit(older).query)["q"] == [query.upper()]
     last = players[0].get(older)
-    assert last.status_code == 200 and _history(last.text).count('<article') == 1
+    assert last.status_code == 200 and _history(last.text).count('<li>') == 1
     literal = players[0].get(recap, params={"q": ".*"})
     assert "没有找到" in _history(literal.text)
     assert service.snapshot_session(SESSION_ID) == before

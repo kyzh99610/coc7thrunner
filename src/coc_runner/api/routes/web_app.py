@@ -66,7 +66,10 @@ from coc_runner.domain.investigator_activity import (
 )
 from coc_runner.domain.npc_attack_cancellation import KeeperNpcAttackCancelRequest, npc_attack_cancellation_choices
 from coc_runner.api.web_npc_attack_cancellation import render_keeper_npc_attack_cancellations
+from coc_runner.application.weapon_upkeep import change_keeper_weapon, repair_investigator_firearm
 from coc_runner.domain.unopposed_npc_attack import KeeperUnopposedNpcAttackRequest, unopposed_attack_choices
+from coc_runner.domain.weapon_upkeep import InvestigatorFirearmRepairRequest
+from coc_runner.api.web_weapon_upkeep import weapon_change_from_form
 from coc_runner.api.web_unopposed_npc_attack import render_unopposed_npc_attacks
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest, pending_attack_choices
 from coc_runner.api.web_pending_attack_cancellation import render_keeper_pending_attack_cancellations
@@ -377,6 +380,8 @@ from coc_runner.domain.location_state import LocationAccessState
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import clock_time, format_elapsed_minutes, format_world_time
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
+from coc_runner.api.web_table_dice import read_table_dice, render_dice_tray
+from coc_runner.application.table_dice import roll_hidden_check, roll_table_dice
 from coc_runner.api.web_timed_plot import (
     event_time_html, missing_timed_plot_reason, render_clock_checkpoint_hint, render_clock_plan_completion_notice,
     render_keeper_clock_plan, render_keeper_timed_plot, render_next_timed_plot_advance,
@@ -1601,7 +1606,7 @@ def _render_group_page(*, group_name: str, sessions: list[dict[str, Any]]) -> HT
         summary=f"这个团名下有 {len(sessions)} 局。",
         actions=[
             ("在这个团里开新局", f"/app/setup?{urlencode({'playtest_group': group_name})}", ""),
-            ("返回我的团", "/app/sessions", "ghost"),
+            ("← 回到我的团", "/app/sessions", "ghost"),
         ],
     ) + (f'<div class="card-list">{cards}</div>' if cards else '<p class="empty">还没有开过局。</p>')
     return render_web_app_shell(
@@ -2684,6 +2689,7 @@ def _render_keeper_clue_reveal_controls(
         "partially_understood": "知道一部分",
         "discovered": "有人发现了，还没告诉全桌",
         "private_to_actor": "只有个别玩家知道",
+        "shared_with_party": "大家都知道",
     }
     cards: list[str] = []
     for clue in revealable_clues:
@@ -3618,10 +3624,11 @@ def _render_ending_option(
     label, tone = _ending_readiness(assessment)
     missing = "".join(f"<li>{escape(text)}</li>" for text in _ending_missing_labels(session, conclusion, assessment))
     links = ""
-    if assessment.missing_narrated_timed_plot_ids:
+    running = session.status != SessionStatus.COMPLETED
+    if running and assessment.missing_narrated_timed_plot_ids:
         links += '<a class="button-link ghost" href="#keeper-timed-plot">去处理定时事件</a>'
     separate = set(assessment.missing_keeper_confirmed_beat_ids).difference(conclusion.simultaneous_beat_ids)
-    if separate or assessment.missing_alternative_outcome_routes:
+    if running and (separate or assessment.missing_alternative_outcome_routes):
         links += '<a class="button-link ghost" href="#keeper-manual-narration">去记录剧情结果</a>'
     blocked = bool(
         assessment.missing_required_player_consensus or assessment.incomplete_fronts
@@ -4271,6 +4278,8 @@ def _render_keeper_workspace_page(
         + '<section id="keeper-recent-table-events" class="surface"><div class="surface-header"><h2>最近发生</h2>'
         f'<a href="{keeper_history_href(session_id)}">完整记录</a></div>'
         + _render_event_cards(events, empty_text="开场之后，这里会留下最近的几件事。", limit=6)
+        + (render_dice_tray(f"/app/sessions/{session_id}/keeper/dice", keeper=True, hidden_html=(
+            f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">')) if not ended else "")
         + "</section></div></div>"
         + render_tabs(tabs, group_id="keeper-tools", label="主持工具", default=default_keeper_tab(
             snapshot,
@@ -5334,7 +5343,7 @@ def _render_clue_share_recheck(
         eyebrow="玩家页",
         title="重新看线索分享",
         summary="情况有变，刚才没有发出去。看一眼再决定要不要分享。",
-        actions=[("返回我的页面", investigator_href(session_id, viewer_id), "ghost")],
+        actions=[("← 回到我的调查", investigator_href(session_id, viewer_id), "ghost")],
     )
     if (viewer_id, submission.clue_id) in missing_copies(session):
         body += "<p>请先找回这份原件，再分享完整资料。</p>"
@@ -5762,7 +5771,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
             """
         )
     return (
-        ("".join(cards) or '<p class="empty">还没有见过什么人。</p>')
+        "".join(cards)
         + render_visible_npc_conversations(view.get("visible_npc_conversations") or [], view=view)
     )
 
@@ -6071,7 +6080,8 @@ def _render_investigator_workspace_page(
         + (
             '<section id="investigator-recent-visible-events" class="surface"><div class="surface-header">'
             f'<h2>最近发生</h2><a href="{escape(href)}/recap">完整回顾</a></div>'
-            + _render_event_cards(visible_events, empty_text="开场之后，这里会留下最近的几件事。", limit=5) + "</section>"
+            + _render_event_cards(visible_events, empty_text="开场之后，这里会留下最近的几件事。", limit=5)
+            + (render_dice_tray(f"{href}/dice", keeper=False) if active else "") + "</section>"
         )
         + "</div></div>"
     )
@@ -6183,7 +6193,7 @@ def _render_app_knowledge_detail_from_service(
     detail: dict[str, Any] | str | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    back = [("返回人物卡与资料", "/app/knowledge", "ghost")]
+    back = [("← 回到人物卡与资料", "/app/knowledge", "ghost")]
     try:
         source = knowledge_service.get_source(source_id)
     except LookupError as exc:
@@ -6788,7 +6798,7 @@ def _render_session_join_page(
             eyebrow="",
             title="入座",
             summary="向主持人要你自己的加入码。每位玩家用自己的设备或浏览器。",
-            actions=[] if player_only else [("返回首页", "/app/", "ghost")],
+            actions=[] if player_only else [("← 回到首页", "/app/", "ghost")],
         )
         + (
             '<p class="notice warn">加入码不对，或不是这个团的。请再问主持人。</p>'
@@ -7852,7 +7862,8 @@ def web_app_investigation_map(
     response = _history_archive_response(
         title=f"{graph.title} - 调查关系图", sidebar=sidebar,
         body=_page_head(eyebrow=graph.title, title="调查关系图", summary="",
-                        actions=[("返回", base.removesuffix("/investigation-map"), "ghost")])
+                        actions=[("← 回到主持台" if viewer_id is None else "← 回到我的调查",
+                                  base.removesuffix("/investigation-map"), "ghost")])
              + render_investigation_map(graph, base_href=base, query=q, focus=focus),
     )
     response.headers.update(headers)
@@ -8030,17 +8041,17 @@ def web_app_keeper_world_history(
         snapshot = service.snapshot_session(session_id)
     except LookupError as exc:
         return _history_archive_response(
-            title="上一场留下的内容打不开", sidebar=_render_sidebar(active_section="keeper"),
-            body=_page_head(eyebrow="前几场的世界", title="打不开这些记录",
+            title="前几场的记录打不开", sidebar=_render_sidebar(active_section="keeper"),
+            body=_page_head(eyebrow="", title="打不开前几场的记录",
                             summary="请从主持台重新进入。",
                             actions=[("我的团", "/app/sessions", "ghost")]),
             status_code=_exception_status_code(exc),
         )
     base = f"/app/sessions/{quote(session_id, safe='')}/keeper"
     return _history_archive_response(
-        title="上一场留下的事",
+        title="前几场留下的人和事",
         sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
-        body=_page_head(eyebrow="主持", title="前几场留下的人和事",
+        body=_page_head(eyebrow="", title="前几场留下的人和事",
                         summary="以前各场结束时的人物、地点和没解决的事。",
                         actions=[("← 回到主持台", base + "#keeper-campaign-world-memory", "ghost")])
              + render_world_history_archive(snapshot.get("campaign_world_memory_history") or [],
@@ -12155,6 +12166,26 @@ async def web_app_keeper_adjust_inventory(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/investigators/{actor_id}/weapons",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_change_weapon(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await read_form_payload(request)
+    try:
+        result = change_keeper_weapon(service, session_id, actor_id, weapon_change_from_form(form))
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service, notice=result.message)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, local_llm_service=local_llm_service,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post(
     "/sessions/{session_id}/keeper/investigators/{actor_id}/weapon-transfer",
     response_class=HTMLResponse,
 )
@@ -13218,6 +13249,50 @@ async def web_app_keeper_check_call(
             detail=explain(exc), status_code=_exception_status_code(exc))
 
 
+@router.post("/sessions/{session_id}/keeper/hidden-checks", response_class=HTMLResponse)
+async def web_app_keeper_hidden_check(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        rolls = roll_hidden_check(service, session_id, read_check_call(form))
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, action_result={"kind": "hidden_check", "payload": {"rolls": rolls}})
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/dice", response_class=HTMLResponse)
+async def web_app_keeper_dice(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        thrown = roll_table_dice(service, session_id, read_table_dice(form, str(form.get("operator_id") or "")), keeper=True)
+        return _render_app_keeper_from_service(
+            service=service, session_id=session_id, action_result={"kind": "table_dice", "payload": thrown})
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/dice", response_class=HTMLResponse)
+async def web_app_investigator_dice(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        thrown = roll_table_dice(service, session_id, read_table_dice(form, viewer_id), keeper=False)
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id,
+            action_result={"kind": "table_dice", "payload": thrown})
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id, detail=explain(exc),
+            status_code=_exception_status_code(exc))
+
+
 @router.post("/sessions/{session_id}/keeper/check-calls/{call_id}/cancel", response_class=HTMLResponse)
 async def web_app_keeper_check_call_cancel(
     session_id: str, call_id: str, request: Request, service: SessionService = Depends(get_session_service),
@@ -14045,6 +14120,30 @@ async def web_app_investigator_firearm_reload(
             session_id=session_id,
             viewer_id=viewer_id,
             detail=explain(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/firearm-repair",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_firearm_repair(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await read_form_payload(request)
+    try:
+        result = repair_investigator_firearm(service, session_id, InvestigatorFirearmRepairRequest(
+            actor_id=viewer_id, weapon_id=normalize_form_text(form.get("weapon_id")) or "",
+            expected_state_version=_parse_optional_state_version(form.get("expected_state_version")) or 0,
+        ))
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id, notice=result.message,
+            action_result={"kind": "firearm_repair", "payload": result.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id, detail=explain(exc),
             status_code=_exception_status_code(exc),
         )
 

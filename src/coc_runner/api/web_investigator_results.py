@@ -58,6 +58,28 @@ def roll_versus(roll: Mapping[str, Any], target: Any) -> str:
     return f"{shown_value(roll.get('total'))}/{shown_value(target)} {outcome_label(roll.get('outcome'))}"
 
 
+def table_dice_card(payload: Mapping[str, Any]) -> str:
+    working = str(payload.get("working") or "")
+    return render_result_card(
+        str(payload.get("reason") or f"掷了 {payload.get('expression')}"),
+        [f"{payload.get('expression')}：{working}" if working != str(payload.get("total"))
+         else str(payload.get("expression")) if payload.get("reason") else "",
+         "只有主持人看得到。" if payload.get("audience") == "keeper" else ""],
+        total=payload.get("total"))
+
+
+def _firearm_repair(payload: Mapping[str, Any]) -> str:
+    roll = payload.get("skill_roll") or {}
+    lines = [f"{payload.get('skill_name')} {roll_versus(roll, payload.get('skill_target_value'))}"] if roll else []
+    if left := payload.get("repair_actions_remaining"):
+        lines.append(f"手法对了，还要修 {left} 轮。")
+    elif not payload.get("malfunction_cleared"):
+        lines.append("这一轮没有进展，下一轮可以再试。")
+    gun = payload.get("weapon_name") or "枪"
+    return render_result_card(f"{gun}修好了" if payload.get("malfunction_cleared") else f"{gun}还没修好", lines,
+                              good=bool(payload.get("malfunction_cleared") or left))
+
+
 def _change(label: str, before: Any, after: Any) -> str:
     """One line for what moved, and nothing for what stayed the same."""
     return "" if before == after else f"{label} {shown_value(before)} → {shown_value(after)}".strip()
@@ -452,6 +474,8 @@ _RENDERERS = {
         f"下一次用{p.get('weapon_name') or '这把枪'}打同一个目标，第一枪有 1 个奖励骰。"]),
     "firearm_reload": lambda p: render_result_card(f"装了 {p.get('rounds_loaded') or 0} 发子弹", [
         f"{p.get('weapon_name') or '武器'}：弹仓 {p.get('loaded_ammo') or 0} 发，备用 {p.get('reserve_ammo') or 0} 发"]),
+    "firearm_repair": _firearm_repair,
+    "table_dice": table_dice_card,
     "npc_defense": _npc_defense,
     "damage_resolution": _damage,
     "first_aid": _first_aid,

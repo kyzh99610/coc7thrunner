@@ -8,6 +8,7 @@ from coc_runner.domain.models import SessionEvent, SessionState, ViewerRole, Vis
 from coc_runner.domain.secrets import is_visible_to_viewer
 from coc_runner.domain.session_record import session_history_category
 from coc_runner.api.web_recovery_receipts import recovery_receipt_href
+from coc_runner.api.web_search import render_search
 from coc_runner.api.web_timed_plot import event_time_html
 
 
@@ -100,21 +101,18 @@ def render_keeper_history(
             ("更早的", selected_page + 1, selected_page < page_count),
         ) if available
     )
-    return f"""
-      <section class="surface" id="keeper-history-search">
-        <form method="get" action="{escape(base, quote=True)}#keeper-history-results" role="search" aria-label="搜索完整记录">
-          <div class="form-line"><label><input name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
-              aria-label="找什么" placeholder="找一个词，例如：脚印、侦查、某人的名字"></label>
-            <button class="button-button secondary" type="submit">查找</button>
-            {f'<a class="button-link ghost" href="{escape(base, quote=True)}">看全部</a>' if filtered else ''}</div>
+    search = render_search(
+        base, query, label="在完整记录里找", placeholder="找一个词，例如：脚印、侦查、某人的名字", anchor="keeper-history-results",
+        clear_href=base if filtered else "", more=f"""
           <details{" open" if actor_id or kind != "all" or scope != "all" else ""}><summary>更多条件</summary>
             <div class="field-grid">
               <label>谁做的<select name="actor_id">{_options({'': '所有人', **names}, actor_id)}</select></label>
               <label>哪一类<select name="kind">{_options(_KINDS, kind)}</select></label>
               <label>谁看得到<select name="scope">{_options(_SCOPES, scope)}</select></label>
-            </div></details>
-        </form>
-      </section>
+            </div></details>""",
+    )
+    return f"""
+      <section class="surface" id="keeper-history-search">{search}</section>
       <section class="surface" id="keeper-history-results" aria-label="记录">
         <div class="surface-header"><h2>{"找到" if filtered else "一共"} {len(matches)} 条</h2>
           {f'<span class="helper">第 {selected_page} / {page_count} 页</span>' if page_count > 1 else ''}</div>

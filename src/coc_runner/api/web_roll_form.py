@@ -13,7 +13,10 @@ ATTRIBUTE_LABELS = {
     "dexterity": "敏捷", "appearance": "外貌", "intelligence": "智力",
     "power": "意志", "education": "教育", "luck": "幸运",
 }
-_OFTEN_CALLED = ("skill:聆听", "skill:侦查", "attribute:luck", "attribute:intelligence", "attribute:education", "attribute:dexterity")
+# What real tables ask for most, most often first.
+_OFTEN_CALLED = ("skill:侦查", "skill:聆听", "attribute:luck", "attribute:power", "attribute:constitution", "attribute:intelligence",
+                 "skill:急救", "skill:潜行")
+_ALSO_KNOWN = {"intelligence": "（灵感）", "education": "（知识）"}
 _DICE = {
     "normal": (0, 0, "没有"), "bonus_1": (1, 0, "1 颗奖励骰"), "bonus_2": (2, 0, "2 颗奖励骰"),
     "penalty_1": (0, 1, "1 颗惩罚骰"), "penalty_2": (0, 2, "2 颗惩罚骰"),
@@ -91,7 +94,7 @@ def check_options(
 
     def option(key: str) -> str:
         kind, name = key.split(":", 1)
-        label = ATTRIBUTE_LABELS.get(name, name) if kind == "attribute" else name
+        label = ATTRIBUTE_LABELS.get(name, name) + _ALSO_KNOWN.get(name, "") if kind == "attribute" else name
         values = (f" · {best[key]}" if len(people) == 1 else "（" + "，".join(
             f"{who} {scores.get(key, '没有')}" for who, scores in people) + "）")
         return f'<option value="{escape(name if names_only else key, quote=True)}">{escape(label + values)}</option>'

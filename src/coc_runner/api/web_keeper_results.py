@@ -7,7 +7,7 @@ from typing import Any
 from coc_runner.api.web_check_prompt import no_roll_action_cost_copy
 from coc_runner.api.web_investigator_results import (
     chase_move_card, malfunction_line, outcome_label, render_result_card, roll_versus, shown_value,
-    sweep_lines,
+    sweep_lines, table_dice_card,
 )
 from coc_runner.domain.investigator_finances import format_usd_cents
 from coc_runner.domain.npc_attitude import npc_attitude_text
@@ -226,6 +226,20 @@ def _social(payload: Mapping[str, Any]) -> str:
     )
 
 
+def _hidden_check(payload: Mapping[str, Any]) -> str:
+    rolls = payload.get("rolls") or []
+    if len(rolls) == 1:
+        one = rolls[0]
+        return render_result_card(
+            f"{one['name']}的{one['check_label']}：{outcome_label(one['outcome'])}",
+            ["" if one["success"] == (one["total"] <= one["value"]) else "没到要求的难度。", "玩家看不到这次暗骰。"],
+            total=one["total"], target=one["required_target"], good=one["success"])
+    return render_result_card("暗骰", [
+        *(f"{one['name']}的{one['check_label']}：{one['total']}/{one['required_target']} {outcome_label(one['outcome'])}"
+          + ("" if one["success"] or one["total"] > one["value"] else "，没到要求的难度") for one in rolls),
+        "玩家看不到这次暗骰。"])
+
+
 def _saved(payload: Mapping[str, Any]) -> str:
     title = str(payload.get("title") or "保存好了")
     # Some saved sentences only repeat the title.
@@ -249,6 +263,8 @@ _RENDERERS = {
     "chase_npc_firearm_resolution": _chase_shot,
     "npc_fighting_maneuver_defense": _maneuver,
     "npc_firearm_repair": _repair,
+    "table_dice": table_dice_card,
+    "hidden_check": _hidden_check,
     "npc_automatic_fire_sweep_proxy_response": _sweep_response,
     "keeper_group_skill_check_resolution": _group_check,
     "wound_resolution": _wound,

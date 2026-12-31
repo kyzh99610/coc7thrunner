@@ -127,7 +127,7 @@ def test_observations_follow_actual_visits_not_global_time(client: TestClient) -
                 for text in (FIRST, LAST, THIRD):
                     assert (escape(text) in page.text) == (text in visible)
                 search = browser.get(url, params={"clue_q": "凌晨的水尺"})
-                assert f"找到 {int(THIRD in visible)} 条线索。" in search.text
+                assert f"找到 {int(THIRD in visible)} 条" in search.text
                 public = browser.get(url + "/export", params={"scope": "public", "format": "json"})
                 assert public.status_code == 200 and TITLE not in public.text
                 assert browser.post(endpoint(done), data=form(done, B, edition="observation-3"),

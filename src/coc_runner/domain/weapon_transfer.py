@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Literal
 
 from coc_runner.domain.chase import ChaseStatus
-from coc_runner.domain.character_creation import effective_investigator_skill_scores
+from coc_runner.domain.character_creation import effective_investigator_skill_scores, untrained_weapon_value
 from coc_runner.domain.combat import (
     CombatActorKind, CombatStatus, FightingManeuverEffect,
     resolve_investigator_firearm_skill_value,
@@ -53,15 +53,16 @@ def recipient_weapon_skill(
     weapon: CharacterWeaponProfile | CharacterMeleeWeaponProfile,
     skills: Mapping[str, int],
 ) -> int:
+    untrained = untrained_weapon_value(weapon.skill_name, skills)
     try:
         if isinstance(weapon, CharacterWeaponProfile):
             return resolve_investigator_firearm_skill_value(
                 skill_name=weapon.skill_name, skills=skills,
-                card_skill_value=None,
+                card_skill_value=untrained,
             )
         return resolve_investigator_melee_weapon_skill_value(
             skill_name=weapon.skill_name, skills=skills,
-            card_skill_value=0,
+            card_skill_value=untrained or 0,
         )
     except ValueError as exc:
         raise ValueError(

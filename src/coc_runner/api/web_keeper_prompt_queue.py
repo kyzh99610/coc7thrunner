@@ -83,11 +83,12 @@ def _badges(prompt: Mapping[str, Any], scenes: Mapping[str, str]) -> str:
 def _processing_form(session_id: str, snapshot: Mapping[str, Any], prompt: Mapping[str, Any],
                      query: KeeperPromptQueueQuery) -> str:
     san = prompt.get('category') == 'san_aftermath'
-    san_fields = (f'<label>理智后续叫什么<input name="aftermath_label" maxlength="80" '
+    san_fields = ('<p>要定成临时疯狂，<a href="' + escape(f'/app/sessions/{quote(session_id, safe="")}/keeper#keeper-san-aftermath', quote=True)
+        + '">去主持台的「伤势与理智」</a>。只是一阵失态，就写在这里：</p><div class="field-grid">'
+        '<label>他有什么反应<input name="aftermath_label" maxlength="80" placeholder="例如：捂住耳朵，不肯出声" '
         f'value="{escape(str(prompt.get("aftermath_label") or ""), quote=True)}" /></label>'
-        '<label>持续回合<input name="duration_rounds" type="number" min="1" max="100" '
-        f'value="{escape(str(prompt.get("duration_rounds") or ""), quote=True)}" /></label>'
-        '<p class="helper">先写好症状和持续几轮，才能算处理好了。</p>') if san else ''
+        '<label>持续几回合<input name="duration_rounds" type="number" min="1" max="100" '
+        f'value="{escape(str(prompt.get("duration_rounds") or ""), quote=True)}" /></label></div>') if san else ''
     can_complete = not (san and snapshot.get('status') == 'completed')
     endpoint = f'/app/sessions/{quote(session_id, safe="")}/keeper/prompts/{quote(str(prompt["prompt_id"]), safe="")}/resolve'
     action = endpoint + '?' + urlencode(query.model_dump())
@@ -95,8 +96,9 @@ def _processing_form(session_id: str, snapshot: Mapping[str, Any], prompt: Mappi
     return (f'<form class="form-stack" method="post" action="{escape(action, quote=True)}">'
         f'<input type="hidden" name="operator_id" value="{escape(str(snapshot["keeper_id"]), quote=True)}" />'
         f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />'
-        '<label>写一句备注（可以不写，只有你看得到）<textarea name="note" maxlength="4000" rows="2"></textarea></label>'
-        + san_fields + '<div class="toolbar">'
+        + san_fields
+        + '<label>写一句备注（可以不写，只有你看得到）<textarea name="note" maxlength="4000" rows="2"></textarea></label>'
+        '<div class="toolbar">'
         + ('<button class="button-button" name="status" value="completed" type="submit">处理好了</button>' if can_complete else '')
         + '<button class="button-button secondary" name="status" value="dismissed" type="submit">不用管了</button>'
         '<button class="button-button ghost" name="status" value="acknowledged" type="submit">正在处理，先留着</button></div>'

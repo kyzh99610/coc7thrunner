@@ -3,6 +3,7 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import quote
 
+from coc_runner.api.web_search import render_search
 from coc_runner.domain.investigation_map import InvestigationMap, InvestigationMapNode, MapNodeKind, MapRelation
 
 
@@ -73,14 +74,12 @@ def render_investigation_map(graph: InvestigationMap, *, base_href: str, query: 
             columns += f'<section class="map-column"><h2>{label} <span class="helper">{len(nodes)}</span></h2>' + "".join(
                 _card(node, graph, base_href=base_href, opened=node.node_id == opened,
                       tone="" if not query else " found" if node.node_id in found else " faded") for node in nodes) + "</section>"
-    clear = f'<a class="button-link ghost" href="{escape(base_href, quote=True)}">清空</a>' if query else ""
+    search = render_search(base_href, query, label="查找人物、线索或证言", placeholder="查找人物、线索或证言",
+                           clear_href=base_href if query else "") if graph.nodes else ""
     return f"""
       <section id="investigation-map-top" class="surface">
         {'<p class="helper">这里有玩家还不知道的事，不要投屏。</p>' if graph.viewer_role.value == 'keeper' else ''}
-        <form class="search-line" method="get" action="{escape(base_href, quote=True)}" role="search" aria-label="搜索调查关系图">
-          <input type="search" name="q" maxlength="120" value="{escape(query, quote=True)}" aria-label="查找人物、线索或证言" placeholder="查找人物、线索或证言">
-          <button class="button-button secondary" type="submit">查找</button>{clear}
-        </form>{feedback}
+        {search}{feedback}
         <p class="helper">点开一项，看全文和它连着什么。连线只表示有关，不代表谁说的是真的。</p>
       </section>
       {f'<div class="map-board" data-map-board>{columns}</div>' if columns else '<p class="empty">还没有资料。</p>'}

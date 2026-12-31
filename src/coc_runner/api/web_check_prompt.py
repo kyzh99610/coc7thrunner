@@ -113,7 +113,10 @@ def _call_form(session_id: str, snapshot: dict[str, Any], hidden: str) -> str:
       {render_roll_terms(check_options([(names[actor_id], investigator_scores(snapshot, actor_id)) for actor_id in free]))}
       <label>告诉玩家为什么掷（可以不写）<input name="reason" maxlength="300" placeholder="例如：楼上传来一声闷响。"></label>
       <label class="checkbox-row"><input type="checkbox" name="private" value="true">结果只让本人和主持人知道</label>
-      <button class="button-button" type="submit">让他们掷骰</button></form>'''
+      <div class="toolbar"><button class="button-button" type="submit">让他们掷骰</button>
+        <button class="button-button secondary" type="submit"
+          formaction="/app/sessions/{escape(session_id, quote=True)}/keeper/hidden-checks">我来暗骰</button></div>
+      <p class="helper">暗骰由你掷，玩家不知道。比如心理学：看没看准，只有你清楚。</p></form>'''
 
 
 def _waiting_calls(session_id: str, snapshot: dict[str, Any], hidden: str) -> list[str]:

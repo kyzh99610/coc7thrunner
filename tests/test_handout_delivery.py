@@ -125,7 +125,7 @@ def test_deliveries_are_personal_across_midnight_restart_and_rollback(client: Te
                 assert ("附页" in browser.get(url).text) == bool(expected)
                 page = browser.get(url + "/recap", params={"clue_q": TITLE})
                 assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
-                assert f"找到 {int(bool(expected))} 条线索。" in page.text
+                assert f"找到 {int(bool(expected))} 条" in page.text
                 for text in (FIRST, LAST):
                     assert (escape(text) in page.text) == (text == expected)
                 public = browser.get(url + "/recap/export", params={"scope": "public", "format": "json"})

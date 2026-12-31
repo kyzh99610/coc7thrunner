@@ -147,7 +147,7 @@ def check_scores(session: SessionState, actor_id: str, kind: str) -> dict[str, i
     return attributes | ({LUCK_CHECK: state.current_luck} if state is not None else {})
 
 
-def _named_on_card(scores: dict[str, int], kind: str, name: str) -> str | None:
+def named_on_card(scores: dict[str, int], kind: str, name: str) -> str | None:
     """The same skill may be punctuated differently on another investigator's card."""
     if kind == "attribute" or name in scores:
         return name if scores.get(name, 0) > 0 else None
@@ -183,7 +183,7 @@ def call_checks(service: SessionService, session_id: str, request: KeeperCheckCa
             person = service._get_participant(session, actor_id, language=language)
             if reason := candidates[actor_id]:
                 raise ConflictError(f"{person.display_name}{reason}。")
-            name = _named_on_card(check_scores(session, actor_id, request.check_kind), request.check_kind, request.check_name)
+            name = named_on_card(check_scores(session, actor_id, request.check_kind), request.check_kind, request.check_name)
             if name is None:
                 raise ValueError(f"{person.display_name}没有这项技能，请换一项，或不选这个人。")
             label = name if request.check_kind == "skill" else service._attribute_check_label(name)

@@ -74,7 +74,7 @@ def test_search_includes_archived_npcs_locations_and_threads(
     client, sid = campaign
     page = client.get(_url(sid), params={"q": query})
     assert page.status_code == 200
-    assert "<h2>12 场</h2>" in page.text and "第 1/3 页" in page.text
+    assert "<h2>找到 12 场</h2>" in page.text and "第 1/3 页" in page.text
     assert len(_sequences(page.text)) == 5
     assert SECRET_NPC_NOTE in page.text
 
@@ -85,7 +85,7 @@ def test_unique_old_case_and_no_match_search(campaign: tuple[TestClient, str]) -
     empty = client.get(_url(sid), params={"q": "从未归档的人物"})
     assert _sequences(empty.text) == []
     assert "没有找到。换个人物、地点或备注试试。" in empty.text
-    assert "<h2>0 场</h2>" in empty.text
+    assert "<h2>找到 0 场</h2>" in empty.text
 
 
 @pytest.mark.parametrize("actor", ["investigator-1", "investigator-2", "investigator-3", "investigator-4"])
@@ -157,7 +157,7 @@ def test_search_paging_retains_query_and_escapes_user_input(campaign: tuple[Test
     result = client.get(_url(sid), params={"q": malicious})
     assert malicious not in result.text
     assert f'value="{escape(malicious, quote=True)}"' in result.text
-    assert "<h2>0 场</h2>" in result.text
+    assert "<h2>找到 0 场</h2>" in result.text
 
 
 def test_full_notes_are_escaped_searchable_and_unrelated_data_is_not_indexed() -> None:

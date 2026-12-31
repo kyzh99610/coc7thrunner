@@ -80,7 +80,7 @@ def test_partial_discovery_share_reopen_and_rollback_keep_the_same_handout_scope
             url = f"{root}/{actor[seat]}/recap"
             response = browser.get(url, params={"clue_q": QUERY})
             assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
-            assert f"找到 {int(visible)} 条线索。" in response.text
+            assert f"找到 {int(visible)} 条" in response.text
             assert (escape(HANDOUT) in response.text) == visible
             assert HANDOUT not in response.text and "隐藏真相标记" not in response.text
             assert browser.get(f"{root}/{actor[(seat % 4) + 1]}/recap").status_code == 403

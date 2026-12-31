@@ -249,11 +249,20 @@ class _Side:
         ranged = [(npc_id, f"{label} · {distance} 英尺") for npc_id, label in targets
                   if (distance := npc_distance(self.combat, actor_id=self.me, npc_id=npc_id)) is not None]
         reload = self.form("firearm-reload", "", button="装填（用掉这一轮）", tone="ghost", weapon_id=weapon_id) if (
-            loaded < capacity and reserve and not state.get("malfunctioned")) else ""
+            loaded < capacity and reserve) else ""
+        if state.get("malfunctioned"):
+            left = state.get("repair_actions_remaining")
+            tip = f"卡壳了，还要修 {left} 轮。" if left else "卡壳了。先掷这把枪的技能或机械维修，成了再修 1D6 轮。"
+            return self._gun_box(name, facts, f'<p class="helper">{tip}</p>' + self.form(
+                "firearm-repair", "", button="接着修（用掉这一轮）" if left else "试着修（用掉这一轮）", weapon_id=weapon_id))
         problem = (
-            "卡壳了，用不了。想修就告诉主持人。" if state.get("malfunctioned") else "枪里没子弹了。" if not loaded
+            "枪里没子弹了。" if not loaded
             else "等主持人说清你离对方多远，才能开枪。" if not ranged else "人物卡上没有这把枪的技能，请找主持人补上。" if not skill else "")
         body = f'<p class="helper">{problem}</p>{reload}' if problem else self._shoot(weapon, weapon_id, loaded, ranged) + reload
+        return self._gun_box(name, facts, body)
+
+    @staticmethod
+    def _gun_box(name: str, facts: str, body: str) -> str:
         return f'<div class="fight-weapon"><h5>{escape(name)}</h5><p class="meta-line">{escape(facts)}</p>{body}</div>'
 
     def _shoot(self, weapon: dict[str, Any], weapon_id: str, loaded: int, ranged: list[tuple[str, str]]) -> str:

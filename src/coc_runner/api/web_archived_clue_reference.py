@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from html import escape
 from typing import Any
 
+from coc_runner.api.web_app_layout import local_time
 from coc_runner.domain.archived_clue_reference import (
     ArchivedClueActionReference, archived_clue_source, archived_clue_reference_payload,
 )
@@ -109,7 +110,7 @@ def render_archived_clue_reference(structured_action: dict[str, Any]) -> str:
     return (
         '<details class="archived-clue-action-reference"><summary>用到的往期线索 · '
         f'{escape(reference["title"])}</summary><p class="helper">来自：{escape(reference["source_scenario_title"])} · '
-        f'保存于 {escape(reference["archived_at"])} · {status_label}</p>'
+        f'{local_time(reference["archived_at"])} · {status_label}</p>'
         f'<blockquote style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(reference["text"])}</blockquote>'
         + ('<p class="helper">以前只存了摘要，没有全文。</p>' if reference["summary_only"] else '')
         + ('<p class="helper">内容太长，这里只显示开头。</p>' if reference["text_is_excerpt"] else '')
