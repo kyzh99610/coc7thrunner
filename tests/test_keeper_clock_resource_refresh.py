@@ -17,7 +17,7 @@ from coc_runner.config import Settings
 from coc_runner.api.routes.web_app import _saved_keeper_control_receipt
 from coc_runner.domain.models import SessionState
 from coc_runner.main import create_app
-from tests.helpers import shown_result
+from tests.helpers import shown_result, opened_session
 from tests.test_keeper_supervised_campaign_world_time import _legacy_time_storage
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -38,7 +38,7 @@ def table(tmp_path: Path) -> Iterator[Table]:
             **{f'investigator_{i}_name': f'调查员{i}' for i in range(1, 5)},
         }, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert made.status_code == 303
-        sid = made.headers['location'].split('/')[3]
+        sid = opened_session(made)
         players = [stack.enter_context(_network_client(app)) for _ in range(4)]
         for index, player in enumerate(players, 1):
             player.get('/app/sessions')
@@ -185,7 +185,7 @@ def test_legacy_clock_adoption_redirects_and_rejects_other_session_receipt(table
     assert _state(table).status.value == 'completed'
     child = _submit(table, 'follow-up', {'scenario_template': 'midnight_archive', 'carryover_confirmed': 'true'})
     assert child.status_code == 303
-    sid = child.headers['location'].split('/')[3]
+    sid = opened_session(child)
     continuation = (table[0], table[1], table[2], sid, table[4])
     _legacy_time_storage(table[1], sid)
     _submit(continuation, 'lifecycle', {'target_status': 'active'})

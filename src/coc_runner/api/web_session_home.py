@@ -50,6 +50,8 @@ def render_keeper_case_card(session: Mapping[str, Any]) -> str:
     facts = [f"调查员：{players or '还没有'}"]
     if status in {"active", "paused"}:
         facts.append(f"现在的场景：{scene.get('title') or '未知'}")
+    if any(event.get("event_type") == "import" for event in session.get("timeline") or []):
+        facts.append("从存档另开的")
     if session.get("playtest_group"):
         facts.append(f"归在：{session['playtest_group']}")
     rows = "".join(f"<span>{escape(fact)}</span>" for fact in facts)

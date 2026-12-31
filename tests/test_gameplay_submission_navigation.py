@@ -12,7 +12,7 @@ from coc_runner.application.player_turn_resolution import build_player_turn_toke
 from coc_runner.domain.models import KeeperNarrationRequest
 from coc_runner.config import Settings
 from coc_runner.main import create_app
-from tests.helpers import shown_result, start_authored
+from tests.helpers import shown_result, start_authored, opened_session
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_keeper_supervised_scenario_resolution import _start_session as _activate
 from tests.test_keeper_supervised_player_turn import KEEPER_ID, _start_session
@@ -201,7 +201,7 @@ def test_receipt_links_keep_role_authentication_and_do_not_accept_cross_origin_w
         assert keeper.get("/app/scenarios/new").status_code == 200
         created = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers["location"].split("/")[3]
+        sid = opened_session(created)
         keeper_id = _snapshot(keeper, sid)["keeper_id"]
         _activate(keeper, sid, keeper_id)
         code = app.state.session_role_access.code_for(sid, "investigator-1")

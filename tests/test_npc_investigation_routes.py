@@ -12,7 +12,7 @@ from coc_runner.domain.dice import D100Roll, roll_d100
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
-from tests.helpers import story
+from tests.helpers import story, opened_session
 from tests.restore_helpers import restore_form
 from tests.test_authored_npc_investigation import HOLD, payload, prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
@@ -209,7 +209,7 @@ def test_restored_routes_need_prior_private_roll_in_order(client: TestClient, mo
     path, fields = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=fields | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
     assert restored.status_code == 303
-    copy_id = restored.headers["location"].split("/")[3]
+    copy_id = opened_session(restored)
     assert copy_id != sid and state(client, copy_id).npc_investigations == current.npc_investigations
     for key in ("task_id", "source_plan_id", "roll_total"):
         data = current.model_dump(mode="json")

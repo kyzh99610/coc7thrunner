@@ -1,3 +1,4 @@
+"""Every automatic save of one campaign: find the moment, look at it, carry on from it."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -7,6 +8,8 @@ from urllib.parse import quote, urlencode
 from coc_runner.application.session_autosaves import AutosavePage, AutosavePreview
 from coc_runner.api.web_app_layout import local_time
 from coc_runner.api.web_keeper_conflict_guidance import keeper_conflict_guidance
+from coc_runner.api.web_keeper_page import render_party
+from coc_runner.api.web_navigation import status_pill
 from coc_runner.api.web_session_restore_copy import render_restore_copy_identity
 from coc_runner.domain.models import ReviewStatus
 from coc_runner.domain.investigator_activity import active_defense_block_reason
@@ -35,109 +38,85 @@ def _saved_at(preview_time: datetime) -> str:
     return local_time(value.astimezone(timezone.utc).isoformat())
 
 
-def _reason_label(reason: str) -> str:
-    labels = {
-        "session_started": "本局建立",
-        "keeper_live_control": "团开始、暂停或继续",
-        "keeper_investigator_scene_assignment": "调查员分队或移动",
-        "keeper_investigator_scene_focus": "主持地点切换",
-        "keeper_clue_discovery_resolved": "给出线索",
-        "keeper_check_requested": "主持人请求检定",
-        "investigator_skill_check_receipt": "调查员检定已记录",
-        "keeper_world_time_initialized": "游戏时间已设置",
-        "keeper_world_time_advanced": "游戏时间推进",
-        "player_declaration_withdrawn": "玩家收回了行动",
-        "keeper_scene_introduction": "介绍了地点",
-        "manual_action": "主持人正式叙事",
-        "keeper_npc_relocated": "人物去向安排",
-        "keeper_scenario_resolution": "选了结局",
-    }
-    if reason in labels:
-        return labels[reason]
-    if reason.startswith("rollback_to_"):
-        return "回到存档之后保存"
-    if reason.startswith("imported_from_"):
-        return "从存档恢复"
+def _quiet_change(reason: str) -> str:
+    """What a save was about when nothing was added to the story."""
+    if "draft" in reason:
+        return "写了草稿"
     if "review" in reason:
-        return "审过草稿"
+        return "看过草稿"
+    if "note" in reason:
+        return "改了笔记"
+    if "withdrawn" in reason:
+        return "玩家收回了行动"
     if "player_action" in reason:
-        return "调查员行动后保存"
-    return "有更新"
+        return "玩家写了行动"
+    return "改了些设置"
+
+
+def _render_moments(session_id: str, page: AutosavePage, *, before: str | None, selected: str | None) -> str:
+    paging = {"before": before} if before else {}
+    rows = []
+    for index, item in enumerate(page.items):
+        older = page.items[index + 1] if index + 1 < len(page.items) else None
+        repeats = older is not None and older.last_event_id == item.last_event_id
+        what = item.last_event if item.last_event and not repeats else _quiet_change(item.reason)
+        href = autosaves_href(session_id, **paging, selected=item.snapshot_id) + "#autosave-preview"
+        rows.append(
+            f'<li{" aria-current=true" if item.snapshot_id == selected else ""}>'
+            f'<a href="{escape(href, quote=True)}">{escape(what[:90] + ("…" if len(what) > 90 else ""))}</a> '
+            f'<span class="helper">{_saved_at(item.created_at)}</span></li>'
+        )
+    return f'<ol class="event-list">{"".join(rows)}</ol>' if rows else '<p class="empty">还没有自动存档。</p>'
+
+
+def _render_preview(session_id: str, preview: AutosavePreview) -> str:
+    state = preview.session
+    snapshot = state.model_dump(mode="json")
+    pending = sum(draft.review_status == ReviewStatus.PENDING for draft in state.draft_actions)
+    events = "".join(f"<li>{escape(event.text)}</li>" for event in state.timeline[-4:])
+    return f"""
+      <section class="surface" id="autosave-preview" style="overflow-wrap:anywhere">
+        <div class="surface-header"><h2>那时的样子</h2>{status_pill(state.status.value)}</div>
+        <p class="case-facts"><span>{_saved_at(preview.summary.created_at)}</span>
+          <span>{escape(state.scenario.title)}</span><span>地点 <b>{escape(state.current_scene.title)}</b></span>
+          {f'<span>{pending} 份草稿等着看</span>' if pending else ''}</p>
+        {render_party(snapshot, linked=False)}
+        <h3>刚发生的事</h3><ol class="event-list">{events}</ol>
+        {_historical_conflict(preview)}
+        <form class="form-stack" method="post" style="margin-top:14px"
+          action="{escape(autosaves_href(session_id), quote=True)}/{quote(preview.summary.snapshot_id, safe='')}/restore">
+          {render_restore_copy_identity(preview.summary.snapshot_id)}
+          <input type="hidden" name="expected_snapshot_version" value="{preview.summary.version}" />
+          <input type="hidden" name="restore_as_new_session_confirmed" value="true" />
+          <p>会多出一个新团，人物、线索和进度都回到那时。现在这个团不变。</p>
+          <button class="button-button" type="submit">从这里另开一个团</button>
+        </form>
+      </section>
+    """
 
 
 def render_autosaves(
     session_id: str, page: AutosavePage | None = None,
-    *, preview: AutosavePreview | None = None, error: str | None = None,
+    *, preview: AutosavePreview | None = None, error: str | None = None, before: str | None = None,
 ) -> str:
     keeper_href = f"/app/sessions/{quote(session_id, safe='')}/keeper"
-    cards = "".join(
-        '<article class="list-card">'
-        f'<h3>版本 {item.version} · {escape(_reason_label(item.reason))}</h3>'
-        f'<p>{_saved_at(item.created_at)}</p>'
-        f'<a class="button-link secondary" href="{escape(autosaves_href(session_id, selected=item.snapshot_id), quote=True)}">查看这个时点</a>'
-        '</article>' for item in page.items
-    ) if page else ""
-    older = (
-        f'<a class="button-link secondary" href="{escape(autosaves_href(session_id, before=page.next_before), quote=True)}">更早的自动存档</a>'
-        if page and page.next_before else ""
+    pages = "".join(
+        f'<a class="button-link ghost" href="{escape(href, quote=True)}">{label}</a>' for href, label in (
+            (autosaves_href(session_id) if before else "", "最新的"),
+            (autosaves_href(session_id, before=page.next_before) if page and page.next_before else "", "更早的自动存档"),
+        ) if href
     )
-    detail = ""
-    if preview is not None:
-        state = preview.session
-        status = {"active": "进行中", "paused": "已暂停", "planned": "还没开始", "completed": "已结束"}.get(state.status.value, "历史状态")
-        pending = sum(d.review_status == ReviewStatus.PENDING for d in state.draft_actions)
-        people = ""
-        for person in state.participants:
-            resources = state.character_states.get(person.actor_id)
-            values = (
-                f"生命 {resources.current_hit_points} / 理智 {resources.current_sanity} / "
-                f"魔法 {resources.current_magic_points} / 幸运 {resources.current_luck}"
-                if resources else "没有人物数值"
-            )
-            if resources is not None:
-                conditions = [label for enabled, label in (
-                    (resources.death_confirmed, '已确认死亡'), (resources.is_unconscious, '昏迷'),
-                    (resources.heavy_wound_active, '重伤'), (resources.is_dying, '濒死'),
-                    (resources.rescue_window_open, '抢救待办'),
-                ) if enabled]
-                if conditions:
-                    values += ' · ' + '、'.join(conditions)
-            place = state.investigator_scenes.get(person.actor_id, state.current_scene)
-            people += f'<li>{escape(person.display_name)} · {escape(place.title)} · {values}</li>'
-        detail = f"""
-          <section class="surface" id="autosave-preview" style="overflow-wrap:anywhere">
-            <h2>恢复前预览：版本 {preview.summary.version}</h2>
-            <p>{_saved_at(preview.summary.created_at)} · {escape(state.scenario.title)} · {status}</p>
-            <p>历史地点：{escape(state.current_scene.title)}；时间线 {len(state.timeline)} 条；待审草稿 {pending} 条。</p>
-            <h3>当时的调查员队伍</h3><ul>{people}</ul>
-            {_historical_conflict(preview)}
-            <p>会恢复那时的一切：人物、线索、位置和待办。
-              这之后发生的事不会带过来。原来的团不受影响。</p>
-            <p>会多出一个新团，原来的团不变。
-              恢复后请在新团中继续，并为调查员分发新团的角色加入码。</p>
-            <form class="form-stack" method="post" action="{escape(autosaves_href(session_id), quote=True)}/{quote(preview.summary.snapshot_id, safe='')}/restore">
-              {render_restore_copy_identity(preview.summary.snapshot_id)}
-              <input type="hidden" name="expected_snapshot_version" value="{preview.summary.version}" />
-              <input type="hidden" name="restore_as_new_session_confirmed" value="true" />
-              <button class="button-button primary" type="submit">从这个时点恢复成一个新团</button>
-              <p>要再恢复一份，请重新查看存档再确认。</p>
-            </form>
-          </section>
-        """
+    moments = _render_moments(
+        session_id, page, before=before, selected=preview.summary.snapshot_id if preview else None,
+    ) if page else ""
     return f"""
-      <section class="surface" style="overflow-wrap:anywhere">
-        <h1>自动存档历史</h1>
-        <p>每次有变化都会自动存一份。查看不会改动什么。</p>
-        <p>先看，再决定要不要恢复成一个新团。</p>
-        <nav class="toolbar"><a class="button-link ghost" href="{keeper_href}#keeper-checkpoints">← 回到存档</a>
-          <a class="button-link ghost" href="{autosaves_href(session_id)}">查看最新自动存档</a></nav>
-        {'<p role="alert">' + escape(error) + '</p>' if error else ''}
-      </section>
-      {detail}
-      <section class="surface"><h2>选一个时间点</h2>
-        <p>按版本倒序，每页最多 20 条。具体内容与可恢复性在预览时检查。</p>
-        <div class="card-list">{cards or '<p>还没有自动存档。</p>'}</div>{older}
-      </section>
+      <section class="page-head"><h1>自动存档</h1>
+        <p>每次有变化都会存一份。点一个时间，看看那时的样子，再决定要不要从那里接着玩。</p>
+        <div class="toolbar"><a class="button-link ghost" href="{keeper_href}#keeper-checkpoints">← 回到主持台</a></div></section>
+      {'<p role="alert" class="notice danger">' + escape(error) + '</p>' if error else ''}
+      {_render_preview(session_id, preview) if preview is not None else ''}
+      {f'<section class="surface"><h2>选一个时间</h2>{moments}<div class="toolbar">{pages}</div></section>' if page else
+       f'<p><a href="{autosaves_href(session_id)}">看看别的自动存档</a></p>'}
     """
 
 
@@ -151,6 +130,5 @@ def _historical_conflict(preview: AutosavePreview) -> str:
     return (
         '<div class="feedback-panel" id="autosave-conflict-preview"><h3>那时没处理完的</h3>'
         f'<p>{escape(guidance.phase)} · {escape(guidance.actor_name)} · {escape(guidance.focus_label)}</p>'
-        f'<p><strong>{escape(guidance.heading)}</strong></p><p>{escape(guidance.description)}</p>'
-        '<p>这里只是预览那个时候的情况。</p></div>'
+        f'<p><strong>{escape(guidance.heading)}</strong></p><p>{escape(guidance.description)}</p></div>'
     )

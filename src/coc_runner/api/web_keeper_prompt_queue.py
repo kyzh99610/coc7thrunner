@@ -6,6 +6,7 @@ from typing import Any, Literal, Mapping
 from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field
+from coc_runner.api.web_app_layout import local_time
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.api.keeper_collaboration_queue import (
     COLLABORATION_LABELS, collaboration_queue_items, render_collaboration_detail,
@@ -13,9 +14,9 @@ from coc_runner.api.keeper_collaboration_queue import (
 
 
 PAGE_SIZE = 10
-STATUS_LABELS = {'active': '还没处理完的', 'pending': '待处理', 'acknowledged': '处理中',
-                 'completed': '已处理', 'dismissed': '已关闭', 'all': '全部记录'}
-PRIORITY_LABELS = {'high': '高', 'medium': '中', 'low': '低'}
+STATUS_LABELS = {'active': '还没处理完的', 'pending': '还没看', 'acknowledged': '处理中',
+                 'completed': '处理好了', 'dismissed': '不管了', 'all': '全部'}
+PRIORITY_LABELS = {'high': '急', 'medium': '普通', 'low': '不急'}
 CATEGORY_LABELS = {'npc_reaction': '人物回应', 'evidence_follow_up': '证据跟进',
     'scene_follow_up': '场景跟进', 'san_aftermath': '理智后续', 'combat_follow_up': '伤势后续',
     'campaign_continuity': '跨场延续', 'assignment_check': '你来跟进'}
@@ -66,11 +67,17 @@ def queue_source_matches(item: Mapping[str, Any], query: KeeperPromptQueueQuery)
 
 
 def _badges(prompt: Mapping[str, Any], scenes: Mapping[str, str]) -> str:
-    labels = [prompt.get('decision_label') or STATUS_LABELS.get(prompt.get('status'), '未知状态'),
-        *([] if prompt.get('collaboration_kind') else [PRIORITY_LABELS.get(prompt.get('priority'), '中') + '优先级']),
-        CATEGORY_LABELS.get(prompt.get('category'), '其他待办'),
-        scenes.get(prompt.get('scene_id'), '未指定地点')]
-    return '<div class="toolbar">' + ''.join(f'<span class="tag">{escape(label)}</span>' for label in labels) + '</div>'
+    """What sets this one apart; the usual state and an ordinary priority go without saying."""
+    status, priority = prompt.get('status'), prompt.get('priority')
+    tags = [
+        (str(prompt.get('decision_label') or '') if status != 'pending' else '', ''),
+        (STATUS_LABELS.get(str(status), '') if status != 'pending' and not prompt.get('decision_label') else '', ''),
+        ('急' if priority == 'high' and status in ACTIVE_STATUSES else '', 'warn'),
+        ('不急' if priority == 'low' and status in ACTIVE_STATUSES else '', ''),
+        (CATEGORY_LABELS.get(prompt.get('category'), '其他'), ''), (scenes.get(prompt.get('scene_id'), ''), ''),
+    ]
+    return '<p class="pill-row">' + ''.join(
+        f'<span class="tag {tone}">{escape(label)}</span>' for label, tone in tags if label) + '</p>'
 
 
 def _processing_form(session_id: str, snapshot: Mapping[str, Any], prompt: Mapping[str, Any],
@@ -80,24 +87,22 @@ def _processing_form(session_id: str, snapshot: Mapping[str, Any], prompt: Mappi
         f'value="{escape(str(prompt.get("aftermath_label") or ""), quote=True)}" /></label>'
         '<label>持续回合<input name="duration_rounds" type="number" min="1" max="100" '
         f'value="{escape(str(prompt.get("duration_rounds") or ""), quote=True)}" /></label>'
-        '<p class="helper">要先写好症状和持续几轮，才能标成已处理。</p>') if san else ''
+        '<p class="helper">先写好症状和持续几轮，才能算处理好了。</p>') if san else ''
     can_complete = not (san and snapshot.get('status') == 'completed')
     endpoint = f'/app/sessions/{quote(session_id, safe="")}/keeper/prompts/{quote(str(prompt["prompt_id"]), safe="")}/resolve'
     action = endpoint + '?' + urlencode(query.model_dump())
-    priorities = _option('', '不改优先级', '') + ''.join(_option(key, label + '优先级', '') for key, label in PRIORITY_LABELS.items())
+    priorities = _option('', '不改', '') + ''.join(_option(key, label, '') for key, label in PRIORITY_LABELS.items())
     return (f'<form class="form-stack" method="post" action="{escape(action, quote=True)}">'
         f'<input type="hidden" name="operator_id" value="{escape(str(snapshot["keeper_id"]), quote=True)}" />'
         f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />'
-        '<h3>你来处理</h3>'
-        f'<label>优先级（可选）<select name="priority">{priorities}</select></label>'
-        '<label>主持人备注（可选，只有主持人看得到）<textarea name="note" maxlength="4000" rows="4"></textarea></label>'
+        '<label>写一句备注（可以不写，只有你看得到）<textarea name="note" maxlength="4000" rows="2"></textarea></label>'
         + san_fields + '<div class="toolbar">'
-        '<button class="button-button ghost" type="submit">保存备注 / 优先级</button>'
-        '<button class="button-button secondary" name="status" value="acknowledged" type="submit">接手处理</button>'
-        + ('<button class="button-button" name="status" value="completed" type="submit">确认已处理</button>' if can_complete else '')
-        + '<button class="button-button danger" name="status" value="dismissed" type="submit">关闭此待办</button>'
-        '</div><p class="helper">'
-        '</p></form>')
+        + ('<button class="button-button" name="status" value="completed" type="submit">处理好了</button>' if can_complete else '')
+        + '<button class="button-button secondary" name="status" value="dismissed" type="submit">不用管了</button>'
+        '<button class="button-button ghost" name="status" value="acknowledged" type="submit">正在处理，先留着</button></div>'
+        '<details><summary>改急不急，或者只存备注</summary><div class="form-line">'
+        f'<label>有多急<select name="priority">{priorities}</select></label>'
+        '<button class="button-button ghost" type="submit">保存</button></div></details></form>')
 
 
 def render_keeper_prompt_queue(
@@ -127,10 +132,13 @@ def render_keeper_prompt_queue(
         categories.append(query.category)
     if query.scene and query.scene not in scene_ids:
         scene_ids.append(query.scene)
+    if not query.prompt and shown:
+        first = shown[0]
+        query = query.model_copy(update={'prompt': str(first['prompt_id'])})
     status_options = ''.join(_option(key, label, query.status) for key, label in STATUS_LABELS.items())
-    category_options = _option('', '所有类别', query.category) + ''.join(
+    category_options = _option('', '所有', query.category) + ''.join(
         _option(key, CATEGORY_LABELS.get(key, '其他 · ' + key), query.category) for key in categories)
-    scene_options = _option('', '所有地点', query.scene) + ''.join(
+    scene_options = _option('', '所有', query.scene) + ''.join(
         _option(key, scenes.get(key, key), query.scene) for key in scene_ids)
     cards = []
     for prompt in shown:
@@ -139,21 +147,23 @@ def render_keeper_prompt_queue(
             source='collaboration' if prompt.get('collaboration_kind') else 'prompt') + '#keeper-prompt-detail'
         note = str((prompt.get('notes') or [''])[-1])
         preview = note[:160] + ('...' if len(note) > 160 else '')
-        cards.append(f'<article class="list-card" data-keeper-prompt-id="{escape(pid, quote=True)}">'
-            f'<h3><a href="{escape(href, quote=True)}">{escape(str(prompt["prompt_text"]))}</a></h3>'
-            + _badges(prompt, scenes) + f'<p>{escape(str(prompt.get("trigger_reason") or "你来跟进"))}</p>'
-            + (f'<p class="helper">最近备注：{escape(preview)}</p>' if note else '') + '</article>')
+        reason = str(prompt.get('trigger_reason') or '')
+        cards.append(f'<article class="list-card" data-keeper-prompt-id="{escape(pid, quote=True)}"'
+            + (' aria-current="true">' if pid == query.prompt else '>')
+            + f'<h3><a href="{escape(href, quote=True)}">{escape(str(prompt["prompt_text"]))}</a></h3>'
+            + _badges(prompt, scenes) + (f'<p>{escape(reason)}</p>' if reason else '')
+            + (f'<p class="helper">备注：{escape(preview)}</p>' if note else '') + '</article>')
     matches = [p for p in prompts if p['prompt_id'] == query.prompt and queue_source_matches(p, query)] if query.prompt else []
     selected = matches[0] if len(matches) == 1 else None
     if selected:
         if selected.get('collaboration_kind'):
-            detail = (f'<p class="eyebrow">选中的交流</p><h2>{escape(selected["prompt_text"])}</h2>'
+            detail = (f'<h2>{escape(selected["prompt_text"])}</h2>'
                       + _badges(selected, scenes) + f'<p>{escape(selected["trigger_reason"])}</p>'
                       + render_collaboration_detail(session_id, snapshot, selected, effective.model_dump(), read_only=read_only))
         else:
             detail = _prompt_detail(session_id, snapshot, selected, effective, scenes, beats, shown, read_only)
     else:
-        detail = '<h2>选择一条待办</h2><p>可以先处理任意一条，不用按顺序。</p>'
+        detail = ''
     return _render_queue_page(session_id, query, effective, prompts, filtered, cards, detail, page, pages,
                               status_options, category_options, scene_options, error_html)
 
@@ -163,18 +173,17 @@ def _prompt_detail(session_id: str, snapshot: Mapping[str, Any], selected: Mappi
                    shown: list[dict[str, Any]], read_only: bool) -> str:
     terminal = selected.get('status') not in ACTIVE_STATUSES
     notes = ''.join(f'<li class="queue-note">{escape(str(note))}</li>' for note in selected.get('notes', []))
-    timestamps = ''.join(f'<p class="helper">{label}：{escape(str(selected[field]))}</p>' for field, label in [
-        ('created_at', '建立'), ('acknowledged_at', '接手'), ('completed_at', '处理完成'), ('dismissed_at', '关闭'),
+    times = ' · '.join(f'{label} {local_time(str(selected[field]))}' for field, label in [
+        ('created_at', '出现'), ('acknowledged_at', '接手'), ('completed_at', '处理好'), ('dismissed_at', '放下'),
     ] if selected.get(field))
-    return ('<p class="eyebrow">选中的待办</p>'
-        f'<h2>{escape(str(selected["prompt_text"]))}</h2>' + _badges(selected, scenes)
+    return (f'<h2>{escape(str(selected["prompt_text"]))}</h2>' + _badges(selected, scenes)
         + ('<p class="helper">这一条不在筛选结果里，先留在这里给你看。</p>'
            if selected not in shown else '')
-        + f'<p>{escape(str(selected.get("trigger_reason") or "没有额外触发说明。"))}</p>'
-        + (f'<p>剧情节点：{escape(beats.get(selected["beat_id"], selected["beat_id"]))}</p>' if selected.get('beat_id') else '')
+        + (f'<p>{escape(str(selected["trigger_reason"]))}</p>' if selected.get('trigger_reason') else '')
+        + (f'<p>剧情：{escape(beats.get(selected["beat_id"], selected["beat_id"]))}</p>' if selected.get('beat_id') else '')
         + (f'<p>相关调查员：{escape(str(selected.get("san_actor_name") or selected.get("combat_actor_name")))}</p>'
            if selected.get('san_actor_name') or selected.get('combat_actor_name') else '')
-        + timestamps + '<h3>备注</h3>' + (f'<ol>{notes}</ol>' if notes else '<p class="empty">还没有备注。</p>')
+        + f'<p class="helper">{times}</p>' + (f'<h3>备注</h3><ol>{notes}</ol>' if notes else '')
         + (f'<p>理智后续：{escape(str(selected["aftermath_label"]))} · {escape(str(selected.get("duration_rounds")))} 回合</p>'
            if selected.get('aftermath_label') else '')
         + ('<p class="helper">这条已经处理完了。</p>' if terminal else
@@ -191,32 +200,33 @@ def _render_queue_page(session_id: str, query: KeeperPromptQueueQuery, effective
     for number, label in [(page - 1, '上一页'), (page + 1, '下一页')]:
         if 1 <= number <= pages:
             paging.append(f'<a class="button-link ghost" href="{escape(queue_href(session_id, effective, page=number), quote=True)}#keeper-prompt-list">{label}</a>')
-    active = sum(p.get('status') in ACTIVE_STATUSES for p in prompts)
     base = f'/app/sessions/{quote(session_id, safe="")}/keeper/prompts'
-    return ('''<style>
-      .prompt-queue-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
-      .prompt-queue-detail{position:sticky;top:16px;overflow-wrap:anywhere}
-      .queue-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-      .queue-note{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px}
-      .prompt-queue-layout h3,.prompt-queue-layout p{overflow-wrap:anywhere}
-      @media(max-width:850px){.prompt-queue-layout,.queue-filters{grid-template-columns:1fr}.prompt-queue-detail{position:static}}
-      </style>'''
-        f'<section class="page-head"><p class="eyebrow">主持人主持工具</p><h1>完整待办</h1>'
-        '<p>查找提醒，审阅线索分享、人物转述与笔记摘要，并回顾保存的决定。</p>'
-        f'<div class="toolbar"><a class="button-link ghost" href="/app/sessions/{quote(session_id, safe="")}/keeper">← 回到主持台</a>'
-        f'<span class="tag">还没处理完的 {active}</span><span class="tag">已结束 {len(prompts) - active}</span></div></section>'
-        + error_html + f'<section class="surface"><form class="queue-filters" method="get" action="{base}">'
-        f'<label>待办状态<select name="status">{status_options}</select></label>'
-        '<label>待办来源<select name="source">' + ''.join(_option(key, label, query.source) for key, label in
-            [('all', '提醒与玩家交流'), ('prompt', '主持人提醒'), ('collaboration', '玩家交流申请')]) + '</select></label>'
-        f'<label>搜索内容 / 备注<input name="search" maxlength="120" value="{escape(query.search, quote=True)}" /></label>'
-        f'<label>类别<select name="category">{category_options}</select></label>'
-        f'<label>地点<select name="scene">{scene_options}</select></label>'
-        '<div class="toolbar"><button class="button-button secondary" type="submit">筛选待办</button>'
-        f'<a class="button-link ghost" href="{base}">清除筛选</a></div></form></section>'
-        f'<div class="prompt-queue-layout"><section id="keeper-prompt-list" class="surface"><h2>筛选结果</h2>'
-        f'<p>共 {len(filtered)} 条 · 第 {page} / {pages} 页 · 每页最多 {PAGE_SIZE} 条</p>'
-        + ('<p class="helper">没有那么多页，这是最后一页。</p>' if page != query.page else '')
-        + '<div class="card-list">' + (''.join(cards) or '<p class="empty">没有这样的待办。换个筛选试试。</p>')
-        + '</div><nav aria-label="待办分页" class="toolbar">' + ''.join(paging) + '</nav></section>'
-        '<section class="surface prompt-queue-detail" id="keeper-prompt-detail" tabindex="-1">' + detail + '</section></div>')
+    narrowed = bool(query.search or query.category or query.scene or query.source != 'all')
+    # The only thing in the list is already open beside it.
+    alone = bool(detail) and [str(prompt['prompt_id']) for prompt in filtered] == [query.prompt]
+    filtering = narrowed or query.status != 'active'
+    empty = '没有找到。换个条件，或者看全部。' if filtering else '都处理完了。'
+    return (
+        '<section class="page-head"><h1>待办</h1>'
+        '<p>剧本提醒、受惊之后的事，还有玩家想互相转告的话，都在这里。先处理哪条都行。</p>'
+        f'<div class="toolbar"><a class="button-link ghost" href="/app/sessions/{quote(session_id, safe="")}/keeper">← 回到主持台</a></div></section>'
+        + error_html + f'<section class="surface"><form method="get" action="{base}" role="search" aria-label="查找待办">'
+        '<div class="form-line">'
+        f'<label>看哪些<select name="status">{status_options}</select></label>'
+        f'<label>找什么<input name="search" type="search" maxlength="120" value="{escape(query.search, quote=True)}" placeholder="内容或备注里的词" /></label>'
+        '<button class="button-button secondary" type="submit">查找</button>'
+        + (f'<a class="button-link ghost" href="{base}">还原</a>' if filtering else '') + '</div>'
+        f'<details{" open" if narrowed and not query.search else ""}><summary>更多条件</summary><div class="field-grid">'
+        '<label>从哪来<select name="source">' + ''.join(_option(key, label, query.source) for key, label in
+            [('all', '全部'), ('prompt', '剧本和规则的提醒'), ('collaboration', '玩家想转告的')]) + '</select></label>'
+        f'<label>哪一类<select name="category">{category_options}</select></label>'
+        f'<label>哪个地点<select name="scene">{scene_options}</select></label></div></details></form></section>'
+        + ('<div>' if alone else '<div class="prompt-queue-layout">')
+        + ('' if alone else '<section id="keeper-prompt-list" class="surface"><div class="surface-header">'
+           f'<h2>{len(filtered)} 条</h2>'
+           + (f'<span class="helper">第 {page} / {pages} 页</span>' if pages > 1 else '') + '</div>'
+           + ('<div class="card-list">' + ''.join(cards) + '</div>' if cards else f'<p class="empty">{empty}</p>')
+           + (f'<nav aria-label="待办分页" class="toolbar">{"".join(paging)}</nav>' if paging else '') + '</section>')
+        + (f'<section class="surface prompt-queue-detail" id="keeper-prompt-detail" tabindex="-1"'
+           + (f' data-keeper-prompt-id="{escape(query.prompt, quote=True)}"' if alone else '') + f'>{detail}</section>' if detail else '')
+        + '</div>')

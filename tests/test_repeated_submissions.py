@@ -5,7 +5,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from coc_runner.domain.models import ClueProgressState
-from tests.helpers import all_sessions, next_fog_harbor_step, prepare_turn_draft
+from tests.helpers import all_sessions, next_fog_harbor_step, prepare_turn_draft, opened_session
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -28,7 +28,7 @@ def _create_session(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    session_id = response.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(response)
     state = _snapshot(client, session_id)
     return session_id, str(state["keeper_id"]), str(state["participants"][0]["actor_id"])
 

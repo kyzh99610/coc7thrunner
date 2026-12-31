@@ -18,6 +18,7 @@ from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.infrastructure.models import SessionSnapshotRecord
 from coc_runner.main import create_app
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
+from tests.helpers import opened_session
 
 
 def _completed_source(client: TestClient, count: int = 2, *, era: str | None = None) -> str:
@@ -80,7 +81,7 @@ def _create_follow_up(client: TestClient, source_id: str, form: dict[str, str]) 
     result = client.post(_prefix(source_id) + "/create", data=form, follow_redirects=False)
     assert result.status_code == 303, result.text
     assert result.headers["cache-control"] == "no-store"
-    return result.headers["location"].split("/")[3]
+    return opened_session(result)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
@@ -255,7 +256,7 @@ def test_network_roles_and_origin_cannot_access_or_create_other_campaign_follow_
         assert _counts(client) == counts
         response = keeper.post(_prefix(source_id) + "/create", data=form, headers={"origin": origin}, follow_redirects=False)
         assert response.status_code == 303, response.text
-        child_id = response.headers["location"].split("/")[3]
+        child_id = opened_session(response)
         assert keeper.get(f"/app/sessions/{child_id}/keeper/module").status_code == 200
         assert stranger.get(f"/app/sessions/{child_id}/keeper/module").status_code == 403
         with network() as previous_player:

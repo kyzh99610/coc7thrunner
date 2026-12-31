@@ -18,7 +18,7 @@ import pytest
 from coc_runner.config import Settings
 from coc_runner.domain.models import SessionState
 from coc_runner.main import create_app
-from tests.helpers import prepare_turn_draft
+from tests.helpers import prepare_turn_draft, opened_session
 from tests.test_paused_turn_reentry import _role
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -72,7 +72,7 @@ def table(tmp_path: Path) -> Iterator[Table]:
             "investigator_1_name": "林舟", "investigator_2_name": "周岚",
         })
         assert created.status_code == 303
-        sid = created.headers["location"].split("/")[3]
+        sid = opened_session(created)
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200
         ready = Table(app, sid, keeper, dict(zip(SEATS, others[:2], strict=True)), others[2])
         assert ready.lifecycle("active").status_code == 303

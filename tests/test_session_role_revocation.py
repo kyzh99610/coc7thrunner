@@ -16,6 +16,7 @@ from coc_runner.config import Settings
 from coc_runner.main import create_app
 from coc_runner.infrastructure.local_campaign_archive import create_campaign_backup, restore_campaign_backup
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client, _setup_payload
+from tests.helpers import opened_session
 
 
 def _codes(client, sid: str) -> dict[str, str]:
@@ -44,7 +45,7 @@ def _setup(keeper, key: str = "a") -> str:
                "investigator_3_name": "叶明", "investigator_4_name": "顾雨"}
     response = keeper.post("/app/setup", data=payload, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
     assert response.status_code == 303
-    return response.headers["location"].split("/")[3]
+    return opened_session(response)
 
 
 def test_keeper_revokes_one_of_four_roles_without_changing_gameplay(tmp_path: Path) -> None:

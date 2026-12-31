@@ -70,15 +70,15 @@ def test_all_three_real_request_kinds_are_discoverable_and_searchable_without_an
     ids = mixed_requests(client)
     before = state(client)
     page = client.get(ROOT, params={"source": "collaboration"})
-    assert page.status_code == 200 and "共 3 条" in page.text
+    assert page.status_code == 200 and "<h2>3 条</h2>" in page.text
     for item in ids.values(): assert f'data-keeper-prompt-id="{item}"' in page.text
     for kind, item in ids.items():
         filtered = client.get(ROOT, params={"category": kind, "source": "collaboration"})
-        assert "共 1 条" in filtered.text and item in filtered.text
+        assert filtered.text.count("data-keeper-prompt-id") == 1 and item in filtered.text
         detail = selected(client, item)
         assert detail.status_code == 200 and "同意" in detail.text
         assert "/resolve?" not in detail.text
-    assert "共 0 条" in client.get(ROOT, params={"source": "collaboration", "search": "不存在的证言"}).text
+    assert "没有找到" in client.get(ROOT, params={"source": "collaboration", "search": "不存在的证言"}).text
     assert state(client) == before
 
 
@@ -117,7 +117,7 @@ def test_missing_consent_and_stale_version_fail_closed_with_unsaved_text_retaine
     assert stale.status_code == 409, stale.text[:500]
     assert state(client) == before
     if kind == "notebook_share":
-        assert f'<textarea name="text" aria-label="最终交流文本" maxlength="600" rows="4" required>{FINAL}</textarea>' not in stale.text
+        assert f'<textarea name="text" maxlength="600" rows="4" required>{FINAL}</textarea>' not in stale.text
 
 
 @pytest.mark.parametrize("kind", ["clue_share", "npc_share", "notebook_share"])
@@ -139,8 +139,8 @@ def test_withdrawn_notebook_request_is_archived_without_a_processing_form(client
     client.app.state.session_service.withdraw_notebook_share(SOURCE_ID, share_id, NotebookShareWithdrawal(
         actor_id="investigator-1", expected_state_version=state(client).state_version, withdrawal_confirmed=True))
     page = selected(client, ids["notebook_share"])
-    assert "本人已撤回" in page.text and "collaboration-approval" not in page.text
-    assert "共 2 条" in client.get(ROOT, params={"source": "collaboration"}).text
+    assert "本人收回了" in page.text and "collaboration-approval" not in page.text
+    assert "<h2>2 条</h2>" in client.get(ROOT, params={"source": "collaboration"}).text
 
 
 def test_long_inbox_pagination_retains_every_request_including_oldest_and_withdrawals(client: TestClient) -> None:
@@ -159,7 +159,7 @@ def test_long_inbox_pagination_retains_every_request_including_oldest_and_withdr
         found.extend(re.findall(r'data-keeper-prompt-id="([^"]+)"', html))
     assert len(found) == len(set(found)) == 15 and first in found
     old = selected(client, first, status="all", page="2")
-    assert "本人已撤回" in old.text and "第 2 / 2 页" in old.text
+    assert "本人收回了" in old.text and "第 2 / 2 页" in old.text
     assert state(client) == before
 
 
@@ -170,8 +170,8 @@ def test_projection_collision_is_not_allowed_to_select_or_execute_the_wrong_requ
     keeper_view = {"progress_state": {"queued_kp_prompts": [fake]}, "scenario": snapshot["scenario"]}
     page = render_keeper_prompt_queue(session_id=SOURCE_ID, snapshot=snapshot, keeper_view=keeper_view,
         query=KeeperPromptQueueQuery(prompt=ids["notebook_share"]))
-    assert "选择一条待办" in page and "collaboration-approval" not in page
-    for source, expected in [("prompt", "你来处理"), ("collaboration", "同意")]:
+    assert 'id="keeper-prompt-detail"' not in page and "collaboration-approval" not in page
+    for source, expected in [("prompt", "正在处理，先留着"), ("collaboration", "同意")]:
         page = render_keeper_prompt_queue(session_id=SOURCE_ID, snapshot=snapshot, keeper_view=keeper_view,
             query=KeeperPromptQueueQuery(source=source, prompt=ids["notebook_share"]))
         assert expected in page

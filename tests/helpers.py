@@ -5,6 +5,8 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from httpx import Response
+
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.push_check_workflow import require_pushable_rule_check_receipt
 from coc_runner.domain.errors import ConflictError
@@ -295,3 +297,8 @@ def part(html: str, node_id: str) -> str:
 def can_act(html: str) -> bool:
     """The player's page offers the box for writing the next action."""
     return 'name="action_text"' in html
+
+
+def opened_session(response: Response) -> str:
+    """The campaign that a redirect leads to."""
+    return urlsplit(response.headers["location"]).path.split("/")[3]

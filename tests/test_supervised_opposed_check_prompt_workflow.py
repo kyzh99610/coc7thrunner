@@ -32,6 +32,7 @@ from tests.test_keeper_supervised_opposed_check import (
     _request_prompt,
 )
 from tests.test_session_import import KEEPER_ID
+from tests.helpers import opened_session
 
 
 def test_wrong_actor_duplicate_competing_prompt_and_cancel_are_atomic(
@@ -235,7 +236,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
         follow_redirects=False,
     )
     assert created.status_code == 303
-    session_id = created.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(created)
     service = client.app.state.session_service
     initial = service.repository.get(session_id)
     assert initial is not None

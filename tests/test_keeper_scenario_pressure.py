@@ -11,6 +11,7 @@ from coc_runner.domain.scenario_pressure import PRESSURE_OUTCOME_KEYS, scenario_
 from coc_runner.domain.scenario_resolution import ScenarioConclusionAssessment, assess_scenario_conclusion
 from coc_runner.main import create_app
 from tests.test_keeper_scenario_beat_outcomes import _confirm, _setup
+from tests.helpers import opened_session
 
 
 LATE = "conclusion.fog_harbor_late_rescue"
@@ -297,7 +298,7 @@ def test_four_investigators_never_receive_clock_or_private_remedy_details(client
         **{f"investigator_{i}_name": name for i, name in enumerate(("林舟", "周岚", "许墨", "唐霁"), 1)},
     }, follow_redirects=False)
     assert response.status_code == 303
-    sid = response.headers["location"].removeprefix("/app/sessions/")
+    sid = opened_session(response)
     keeper = _state(client, sid).keeper_id
     from tests.test_keeper_supervised_scenario_resolution import _start_session
     _start_session(client, sid, keeper)

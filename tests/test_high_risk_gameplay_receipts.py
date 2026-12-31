@@ -13,7 +13,7 @@ from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ManualActionRequest, VisibilityScope
 from coc_runner.main import create_app
-from tests.helpers import shown_result, start_authored
+from tests.helpers import shown_result, start_authored, opened_session
 from tests.test_gameplay_submission_navigation import _activate, _declare, _snapshot
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_positioned_chase_workflow import _start_active_session, _start_positioned_chase
@@ -267,7 +267,7 @@ def test_receipt_gets_preserve_real_role_authentication(tmp_path: Path) -> None:
             TestClient(app, base_url=origin, client=("127.0.0.1", 43001)) as player:
         assert keeper.get("/app/scenarios/new").status_code == 200
         created = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
-        sid = created.headers["location"].split("/")[3]
+        sid = opened_session(created)
         _activate(keeper, sid, _snapshot(keeper, sid)["keeper_id"])
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200
         assert player.get(f"/app/sessions/{sid}/join").status_code == 200

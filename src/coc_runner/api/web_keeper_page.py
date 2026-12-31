@@ -92,7 +92,9 @@ _CONDITIONS = (
 )
 
 
-def render_party(snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None = None) -> str:
+def render_party(
+    snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None = None, *, linked: bool = True,
+) -> str:
     """Who is where, in what shape, and whether they have spoken this round."""
     session_id = quote(str(snapshot.get("session_id") or ""), safe="")
     turn = snapshot.get("player_turn_status") or {}
@@ -123,10 +125,12 @@ def render_party(snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None
         elif active and actor_id in waiting:
             tags.append(("还没行动", ""))
         character = person.get("character") or {}
+        name = escape(str(person.get("display_name") or actor_id))
+        if linked:
+            name = f'<a href="/app/sessions/{session_id}/investigator/{quote(actor_id, safe="")}">{name}</a>'
         cards.append(
             '<article class="party-card">'
-            f'<div class="list-head"><h3><a href="/app/sessions/{session_id}/investigator/{quote(actor_id, safe="")}">'
-            f'{escape(str(person.get("display_name") or actor_id))}</a></h3>'
+            f'<div class="list-head"><h3>{name}</h3>'
             f'<span class="helper">{escape(str(scene.get("title") or ""))}</span></div>'
             '<p class="party-stats">'
             f'<span>生命 <b>{escape(str(state.get("current_hit_points")))}</b>/{_maximum_hit_points(character)}</span>'

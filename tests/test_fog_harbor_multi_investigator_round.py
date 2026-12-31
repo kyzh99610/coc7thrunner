@@ -11,7 +11,7 @@ from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE, SessionState, StartCombatContextRequest, ViewerRole
 from coc_runner.main import create_app
-from tests.helpers import next_fog_harbor_step, prepare_turn_draft
+from tests.helpers import next_fog_harbor_step, prepare_turn_draft, opened_session
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -42,7 +42,7 @@ def _create_session(
     )
     response = client.post("/app/setup", data=payload, follow_redirects=False)
     assert response.status_code == 303
-    session_id = response.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(response)
     snapshot = _snapshot(client, session_id)
     return (
         session_id,

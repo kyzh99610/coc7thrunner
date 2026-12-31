@@ -19,6 +19,7 @@ from tests.test_keeper_npc_scene_travel import NPC, OTHER, PUBLIC_START_ID, PUBL
 from tests.test_keeper_npc_relocation import _move_actor, _relocate, _save
 from tests.test_keeper_supervised_scene_transition import PRIVATE_VAULT_ID
 from tests.test_original_scenario_authoring import create
+from tests.helpers import opened_session
 
 
 PRIVATE = "NPC_SCHEDULE_PRIVATE_只供主持人核对"
@@ -427,7 +428,7 @@ def test_independent_restore_keeps_plan_status_without_replaying_movement(client
     path, form = restore_form(client,sid,"autosave",saved.snapshot_id)
     result = client.post(path,data=form | {"expected_snapshot_version":str(saved.version)},follow_redirects=False)
     assert result.status_code == 303, result.text[-1000:]
-    restored_id = result.headers["location"].split("/")[3]
+    restored_id = opened_session(result)
     restored = _state(client,restored_id)
     assert restored.npc_schedule == before.npc_schedule
     assert restored.canonical_state.npc_runtime == before.canonical_state.npc_runtime

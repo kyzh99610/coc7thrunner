@@ -2524,7 +2524,7 @@ class SessionService:
                 event_type=EventType.IMPORT,
                 actor_type=ActorType.SYSTEM,
                 visibility_scope=VisibilityScope.PUBLIC,
-                text="从备份文件恢复了这个团",
+                text="从存档接着玩" if restore_copy_receipt is not None else "从备份文件恢复了这个团",
                 structured_payload={
                     "original_session_id": original_session_id,
                     "original_version": original_version,

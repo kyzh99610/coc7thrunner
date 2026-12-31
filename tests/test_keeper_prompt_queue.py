@@ -50,7 +50,7 @@ def test_every_pending_prompt_has_a_reachable_keeper_entry(client: TestClient) -
     sid, ids = prepare_queue(client)
     response = client.get(f'/app/sessions/{sid}/keeper/prompts')
     assert response.status_code == 200
-    assert '完整待办' in response.text
+    assert '待办' in response.text
     found: list[str] = []
     for page in range(1, 4):
         result = client.get(f'/app/sessions/{sid}/keeper/prompts?page={page}')
@@ -291,4 +291,4 @@ def test_old_filter_values_remain_visible_after_their_items_disappear(client: Te
     html = client.get(f'/app/sessions/{sid}/keeper/prompts?category=removed-category&scene=removed-scene&page=9999').text
     assert '<option value="removed-category" selected>' in html
     assert '<option value="removed-scene" selected>' in html
-    assert '没有这样的待办' in html
+    assert '没有找到' in html

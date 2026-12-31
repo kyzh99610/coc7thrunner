@@ -14,6 +14,7 @@ from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.test_keeper_clock_resource_refresh import Table, _state, _submit
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+from tests.helpers import opened_session
 
 
 @pytest.fixture(params=[
@@ -34,7 +35,7 @@ def ending_table(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[tup
             **{f'investigator_{i}_name': f'调查员{i}' for i in range(1, 5)},
         }, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert made.status_code == 303
-        sid = made.headers['location'].split('/')[3]
+        sid = opened_session(made)
         players = [stack.enter_context(_network_client(app)) for _ in range(4)]
         for index, player in enumerate(players, 1):
             player.get('/app/sessions')

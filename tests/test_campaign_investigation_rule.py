@@ -15,7 +15,7 @@ from coc_runner.domain.dice import InvestigationRule, RollOutcome, evaluate_d100
 from coc_runner.domain.models import InvestigatorAttributeCheckRequest, InvestigatorLuckSpendRequest, InvestigatorPromptedOpposedCheckRequest, InvestigatorPushCheckRequest, InvestigatorPushedCheckExecutionRequest, InvestigatorSkillCheckRequest, KeeperCheckPromptRequest, KeeperPushCheckDecisionRequest, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
-from tests.helpers import all_sessions, make_participant, pushable_rule_check_receipts, start_authored
+from tests.helpers import all_sessions, make_participant, pushable_rule_check_receipts, start_authored, opened_session
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_campaign_settings import _form, _settings
 from tests.test_investigator_luck_spend_workflow import _use_rolls
@@ -101,7 +101,7 @@ def test_setup_rejects_ambiguous_or_unconfirmed_ruling(client: TestClient) -> No
                        headers={"Content-Type": "application/x-www-form-urlencoded"}).status_code == 400
     assert not all_sessions(client.app.state.session_service)
     result = client.post("/app/setup", data=_form() | CONFIRMED, follow_redirects=False)
-    assert result.status_code == 303 and state(client, result.headers["location"].split("/")[-1]).investigation_rule == WIDE
+    assert result.status_code == 303 and state(client, opened_session(result)).investigation_rule == WIDE
 
 
 def test_two_tables_same_roll_different_rulings_and_player_cannot_change_them(client: TestClient) -> None:

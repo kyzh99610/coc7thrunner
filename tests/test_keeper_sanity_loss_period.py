@@ -17,6 +17,7 @@ from coc_runner.main import create_app
 from tests.test_supervised_san_check_workflow import (
     _create_active_session, _perform_prompt, _request_san_check, _session, _snapshot, _use_fixed_san_roll,
 )
+from tests.helpers import opened_session
 
 
 def _new_period(client: TestClient, sid: str, keeper: str, actor: str, **overrides: Any) -> Any:
@@ -245,7 +246,7 @@ def test_player_cannot_start_new_period_even_with_keeper_id(client: TestClient) 
         keeper.get("/app/setup")
         created = keeper.post("/app/setup", data=_setup_payload(), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers["location"].removeprefix("/app/sessions/")
+        sid = opened_session(created)
         before = _snapshot(client, sid)
         stranger.get(f"/app/sessions/{sid}/join")
         denied = stranger.post(f"/app/sessions/{sid}/keeper/sanity-period", data={

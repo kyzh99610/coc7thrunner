@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.config import Settings
 from coc_runner.main import create_app
-from tests.helpers import all_sessions, make_participant, make_scenario
+from tests.helpers import all_sessions, make_participant, make_scenario, opened_session
 from tests.restore_helpers import restore_form
 
 
@@ -219,9 +219,7 @@ def test_keeper_workspace_imports_same_session_backup_without_advancing_state(
         follow_redirects=False,
     )
     assert restored.status_code == 303
-    restored_session_id = restored.headers["location"].split("/sessions/", 1)[1].split(
-        "/", 1
-    )[0]
+    restored_session_id = opened_session(restored)
     restored_snapshot = _snapshot(client, restored_session_id)
     assert restored_snapshot["current_scene"] == checkpoint_snapshot["current_scene"]
     assert restored_snapshot["character_states"] == checkpoint_snapshot["character_states"]
@@ -457,8 +455,8 @@ def test_keeper_workspace_restore_requires_confirmation_and_preserves_source(
 
     assert restored.status_code == 303
     redirect_location = restored.headers["location"]
-    assert "save_result=checkpoint-restored" in redirect_location
-    restored_session_id = redirect_location.split("/sessions/", 1)[1].split("/", 1)[0]
+    assert redirect_location.endswith("?done=save-restored#lobby-invite")
+    restored_session_id = opened_session(restored)
     assert restored_session_id != source_session_id
     restored_snapshot = _snapshot(client, restored_session_id)
     assert restored_snapshot["state_version"] == 1
@@ -491,9 +489,7 @@ def test_restored_checkpoint_session_survives_restart_and_can_continue(
             follow_redirects=False,
         )
         assert restored.status_code == 303
-        restored_session_id = restored.headers["location"].split("/sessions/", 1)[1].split(
-            "/", 1
-        )[0]
+        restored_session_id = opened_session(restored)
 
     with TestClient(create_app(settings)) as restarted:
         snapshot = _snapshot(restarted, restored_session_id)

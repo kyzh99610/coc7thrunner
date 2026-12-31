@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from coc_runner.api.routes import scenario_authoring
 from coc_runner.api.scenario_form import parse_draft
 from coc_runner.infrastructure.models import ScenarioWorkCopyRecord, SessionSnapshotRecord
-from tests.helpers import start_authored, story
+from tests.helpers import start_authored, story, opened_session
 from tests.test_long_scenario_authoring import EditorForm
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -57,7 +57,7 @@ def test_export_and_confirmed_start_use_the_normal_authoring_path(client: TestCl
         "financial_reference": "modern", "campaign_era_review_confirmed": "true",
     }, follow_redirects=False)
     assert created.status_code == 303
-    sid = created.headers["location"].split("/")[3]
+    sid = opened_session(created)
     saved = client.app.state.session_service.repository.get(sid)
     assert saved.status.value == "planned" and not saved.canonical_state.world_time_state.clock_configured
     assert not saved.timed_plot and not saved.authoritative_actions
@@ -72,7 +72,7 @@ def test_protected_investigator_cannot_read_sample_run_sheet(client: TestClient)
             "campaign_era_review_confirmed": "true",
         }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert result.status_code == 303
-        sid = result.headers["location"].split("/")[3]
+        sid = opened_session(result)
         join = f"/app/sessions/{sid}/join"
         with _network_client(client.app) as player:
             assert player.get(join).status_code == 200

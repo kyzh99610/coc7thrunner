@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.api.campaign_setup import build_setup_character
-from tests.helpers import all_sessions
+from tests.helpers import all_sessions, opened_session
 from tests.test_follow_up_starting_inventory import _form as follow_up_form
 from tests.test_keeper_campaign_roster import completed_source
 
@@ -14,7 +14,7 @@ from tests.test_keeper_campaign_roster import completed_source
 def _create(client: TestClient, path: str, form: dict[str, str]) -> str:
     response = client.post(path, data=form, follow_redirects=False)
     assert response.status_code == 303, response.text[:300]
-    return response.headers["location"].split("/")[3]
+    return opened_session(response)
 
 
 def _setup(**change: str) -> dict[str, str]:

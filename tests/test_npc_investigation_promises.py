@@ -24,6 +24,7 @@ from tests.test_keeper_npc_schedule import _advance
 from tests.test_long_scenario_authoring import EditorForm
 from tests.test_original_scenario_authoring import create, form_payload
 from tests.test_original_scenario_follow_up import _create_follow_up, _form
+from tests.helpers import opened_session
 
 
 ANSWER = "我只查旧收据，不会把寄件人的地址交给你。"
@@ -223,7 +224,7 @@ def test_promise_survives_restart_and_restoration_but_not_new_case_permission(cl
         path, fields = restore_form(resumed, sid, "autosave", saved.snapshot_id)
         result = resumed.post(path, data=fields | {"expected_snapshot_version": str(saved.version)}, follow_redirects=False)
         assert result.status_code == 303
-        copy = result.headers["location"].split("/")[3]
+        copy = opened_session(result)
         assert copy != sid and state(resumed, copy).npc_conversations == pending.npc_conversations
         _advance(resumed, copy, minutes=10)
         assert _post(resumed, state(resumed, copy), "roll").status_code == 303

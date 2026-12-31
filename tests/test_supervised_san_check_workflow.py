@@ -16,6 +16,7 @@ from coc_runner.domain.models import (
     SessionState,
     ViewerRole,
 )
+from tests.helpers import opened_session
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -46,7 +47,7 @@ def _create_active_session(
     )
     created = client.post("/app/setup", data=payload, follow_redirects=False)
     assert created.status_code == 303
-    session_id = created.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(created)
     initial = _snapshot(client, session_id)
     keeper_id = str(initial["keeper_id"])
     actor_ids = [

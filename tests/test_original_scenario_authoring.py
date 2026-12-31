@@ -18,7 +18,7 @@ from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
 from coc_runner.infrastructure.models import SessionSnapshotRecord
-from tests.helpers import start_authored, story
+from tests.helpers import start_authored, story, opened_session
 from tests.test_keeper_supervised_clue_discovery_resolution import _declare_and_check, _resolve
 from tests.test_keeper_supervised_scene_transition import _transition
 from tests.test_keeper_supervised_scenario_resolution import _start_session
@@ -75,7 +75,7 @@ def form_payload(*, count: int = 2, token: str | None = None) -> dict[str, str]:
 def create(client: TestClient, form: dict[str, str] | None = None) -> str:
     result = start_authored(client, form or form_payload(), follow_redirects=False)
     assert result.status_code == 303, result.text
-    return result.headers["location"].split("/")[3]
+    return opened_session(result)
 
 
 def test_compile_is_structured_and_keeps_true_two_scene_paths() -> None:
@@ -253,7 +253,7 @@ def test_real_role_boundary_rejects_players_strangers_and_cross_origin(tmp_path:
         form = form_payload()
         created = start_authored(keeper, form, headers={"origin": origin}, follow_redirects=False)
         assert created.status_code == 303, created.text
-        session_id = created.headers["location"].split("/")[3]
+        session_id = opened_session(created)
         with network() as player, network() as stranger:
             player.get(f"/app/sessions/{session_id}/join")
             joined = player.post(f"/app/sessions/{session_id}/join", data={"code": app.state.session_role_access.code_for(session_id, "investigator-1")}, headers={"origin": origin})

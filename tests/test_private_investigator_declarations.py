@@ -18,6 +18,7 @@ from tests.test_keeper_supervised_player_turn import _session, _start_session
 from tests.test_keeper_supervised_scene_transition import PUBLIC_ARCHIVE_ID, _start_session as _start_split_session
 from tests.test_split_party_action_audience import _move
 from tests.test_supervised_san_check_workflow import _create_active_session
+from tests.helpers import opened_session
 
 
 PRIVATE_TEXT = "我避开同伴，向主持人说明自己认出了信上的家徽。"
@@ -223,7 +224,7 @@ def test_private_declaration_role_identity_is_not_taken_from_form(tmp_path: Path
         keeper.get("/app/setup")
         created = keeper.post("/app/setup", data=_setup_payload(), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers["location"].removeprefix("/app/sessions/")
+        sid = opened_session(created)
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200
         session = _session(keeper, sid)
         activated = keeper.post(f"/app/sessions/{sid}/keeper/lifecycle", data={

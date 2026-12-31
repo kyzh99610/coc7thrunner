@@ -20,6 +20,7 @@ from tests.test_keeper_npc_schedule import _advance
 from tests.test_npc_investigation_promises import follow, promise, setup as promise_case
 from tests.test_npc_investigation_routes import fixed_total, open_case, settle_first
 from tests.test_npc_investigation_timing import mail_case
+from tests.helpers import opened_session
 
 
 def choose(client: TestClient, current: SessionState, index: int, *, clear: bool = False, **fields: str) -> Response:
@@ -85,7 +86,7 @@ def test_choice_survives_autosave_restore_and_reopen_but_copy_changes_are_local(
     path, form = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=form | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
     assert restored.status_code == 303
-    copy = restored.headers["location"].split("/")[3]
+    copy = opened_session(restored)
     assert copy != sid
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as reopened:
         current = state(reopened, copy)

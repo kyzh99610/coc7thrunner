@@ -16,7 +16,7 @@ from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
 from coc_runner.main import create_app
-from tests.helpers import form_values, start_authored, story
+from tests.helpers import form_values, start_authored, story, opened_session
 from tests.test_original_scenario_authoring import create, draft_payload
 from tests.test_original_scenario_follow_up import _completed_source, _counts, _form as follow_up_form, _prefix
 
@@ -152,7 +152,7 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
             values[f"investigator_{number}_name"] = f"玩家{number}"
         created = start_authored(restarted, values, follow_redirects=False)
         assert created.status_code == 303, re.findall(r'<section class="detail-error".*?</section>', created.text)
-        session_id = created.headers["location"].split("/")[3]
+        session_id = opened_session(created)
         assert _counts(restarted) == (1, 1)
         assert restarted.get(f"/app/sessions/{session_id}/keeper/module/export").json() == draft.model_dump(mode="json")
         for number in range(1, 5):

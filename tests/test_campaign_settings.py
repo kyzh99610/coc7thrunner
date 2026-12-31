@@ -12,7 +12,7 @@ from coc_runner.domain.campaign_settings import CampaignEra, CampaignSettings
 from coc_runner.domain.investigator_finances import calculate_investigator_financial_profile
 from coc_runner.domain.models import SessionStartRequest, SessionState, ViewerRole
 from coc_runner.main import create_app
-from tests.helpers import all_sessions, make_participant, make_scenario
+from tests.helpers import all_sessions, make_participant, make_scenario, opened_session
 from tests.test_keeper_supervised_follow_up_session import KEEPER_ID, _resolve_source
 from tests.test_keeper_campaign_roster import request_for
 from tests.test_manual_investigator_creation import _draft
@@ -50,7 +50,7 @@ def test_setup_applies_chosen_reference_to_all_four_characters(
     form.update({f"investigator_{i}_name": f"测试调查员{i}" for i in range(1, 5)})
     response = client.post("/app/setup", data=form, follow_redirects=False)
     assert response.status_code == 303, response.text
-    sid = response.headers["location"].split("/app/sessions/")[1]
+    sid = opened_session(response)
     service = client.app.state.session_service
     state = service.repository.get(sid)
     assert state.campaign_settings.model_dump(mode="json") == _settings(era, reference)
@@ -135,7 +135,7 @@ def test_imported_card_uses_campaign_finances_without_rewriting_source(client: T
     response = client.post("/app/setup", data={**_form(), "investigator_1_source_id": source.source_id},
                            follow_redirects=False)
     assert response.status_code == 303, response.text
-    sid = response.headers["location"].split("/app/sessions/")[1]
+    sid = opened_session(response)
     service = client.app.state.session_service
     state = service.repository.get(sid)
     assert state.character_states["investigator-1"].financial_state.current_cash_cents == 80000

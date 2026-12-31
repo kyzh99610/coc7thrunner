@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -189,10 +189,16 @@ class SqlAlchemySessionRepository:
         if not 1 <= limit <= 50:
             raise ValueError("自动存档每页数量要在 1 到 50 之间。")
         with self.session_factory() as db:
+            def newest_event(field: str) -> ColumnElement[str]:
+                # A damaged save still gets a row; it only has nothing to say about itself.
+                found = func.json_extract(SessionSnapshotRecord.session_json, f"$.timeline[#-1].{field}")
+                return func.coalesce(case((func.json_valid(SessionSnapshotRecord.session_json) == 1, found)), "")
+
             statement = select(
                 SessionSnapshotRecord.snapshot_id, SessionSnapshotRecord.session_id,
                 SessionSnapshotRecord.version, SessionSnapshotRecord.reason,
                 SessionSnapshotRecord.created_at,
+                newest_event("text").label("last_event"), newest_event("event_id").label("last_event_id"),
             ).where(SessionSnapshotRecord.session_id == session_id)
             if before is not None:
                 cursor = db.execute(select(

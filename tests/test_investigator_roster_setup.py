@@ -14,7 +14,7 @@ from coc_runner.api.campaign_setup import (
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
-from tests.helpers import all_sessions
+from tests.helpers import all_sessions, opened_session
 
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "coc7th rules and templates"
@@ -60,7 +60,7 @@ def _import_character_card(client: TestClient, *, source_id: str) -> None:
 def _create_session_id(client: TestClient, data: dict[str, str]) -> str:
     response = client.post("/app/setup", data=data, follow_redirects=False)
     assert response.status_code == 303, response.text
-    return response.headers["location"].split("/")[-1]
+    return opened_session(response)
 
 
 def _use_fixed_rolls(client: TestClient, *totals: int) -> None:

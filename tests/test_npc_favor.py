@@ -25,6 +25,7 @@ from tests.test_npc_letters import A, B, C, D, _advance, _fix_roll, _post, desk,
 from tests.test_npc_seek import answer, arrange, invite
 from tests.test_personal_npc_pledges import scoped
 from tests.test_web_session_role_access import LOCAL_ORIGIN
+from tests.helpers import opened_session
 
 
 ASK = "请先查 <交班> 的时间，别惊动门房。"
@@ -179,7 +180,7 @@ def test_non_contract_favor_survives_restore_until_keeper_closes_or_replaces_it(
     path, form = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=form | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
     assert restored.status_code == 303
-    other = state(client, restored.headers["location"].split("/")[3])
+    other = state(client, opened_session(restored))
     assert search_priorities(other) == {SHEN: plan.plan_id}
     assert follow(client, other, "closed", "不再追查。").status_code == 303
     assert not search_priorities(state(client, other.session_id))

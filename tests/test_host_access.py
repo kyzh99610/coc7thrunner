@@ -15,6 +15,7 @@ from coc_runner.host_key import Tickets, keep_host_key, open_path
 from coc_runner.launcher_service import KeeperService
 from coc_runner.main import create_app
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client, _setup_payload
+from tests.helpers import opened_session
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def new_campaign(browser: TestClient) -> str:
     assert browser.get("/app/setup").status_code == 200
     made = browser.post("/app/setup", data=_setup_payload(), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
     assert made.status_code == 303, made.text
-    return made.headers["location"].split("/")[3]
+    return opened_session(made)
 
 
 def test_any_browser_the_launcher_opens_belongs_to_the_keeper(app: FastAPI) -> None:

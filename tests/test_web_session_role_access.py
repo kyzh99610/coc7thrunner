@@ -9,7 +9,7 @@ from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.config import Settings
 from coc_runner.domain.models import SessionStartRequest
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 from tests.restore_helpers import restore_form
 
 
@@ -77,7 +77,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
             follow_redirects=False,
         )
         assert copied.status_code == 303
-        new_id = copied.headers["location"].split("/")[3]
+        new_id = opened_session(copied)
         assert new_id != legacy_id
         assert app.state.session_role_access.is_protected(new_id)
         assert not app.state.session_role_access.is_protected(legacy_id)
@@ -132,7 +132,7 @@ def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path)
             follow_redirects=False,
         )
         assert protected.status_code == 303
-        protected_id = protected.headers["location"].removeprefix("/app/sessions/")
+        protected_id = opened_session(protected)
         protected_access = keeper.get(f"/app/sessions/{protected_id}/access")
         player_code_match = re.search(
             r'<code class="role-code" data-actor-id="investigator-1">([0-9a-f]{64})</code>',
@@ -212,7 +212,7 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
             follow_redirects=False,
         )
         assert created.status_code == 303
-        session_id = created.headers["location"].removeprefix("/app/sessions/")
+        session_id = opened_session(created)
         role_cookie = session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace)
         assert keeper.cookies.get(role_cookie)
         assert stranger.get(f"/app/sessions/{session_id}/keeper").status_code == 403
@@ -414,7 +414,7 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
             follow_redirects=False,
         )
         assert web_restored.status_code == 303
-        web_restored_id = web_restored.headers["location"].split("/")[3]
+        web_restored_id = opened_session(web_restored)
         assert keeper.cookies.get(session_role_cookie_name(web_restored_id, namespace=app.state.local_cookie_namespace))
         assert stranger.get(f"/app/sessions/{web_restored_id}/keeper").status_code == 403
 

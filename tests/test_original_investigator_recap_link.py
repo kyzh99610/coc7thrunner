@@ -15,6 +15,7 @@ from coc_runner.main import create_app
 from tests.test_original_scenario_follow_up import _counts, _create_follow_up, _form
 from tests.test_paused_turn_reentry import _role
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+from tests.helpers import opened_session
 
 
 ACTOR = "investigator-1"
@@ -39,7 +40,7 @@ def _new_case(app: FastAPI, keeper: TestClient) -> tuple[str, dict[str, str]]:
         "scenario_template": "whispering_guesthouse",
     })
     assert response.status_code == 303
-    sid = response.headers["location"].split("/")[3]
+    sid = opened_session(response)
     assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200
     current = app.state.session_service.repository.get(sid)
     assert keeper.post(f"/app/sessions/{sid}/keeper/lifecycle", follow_redirects=False, data={

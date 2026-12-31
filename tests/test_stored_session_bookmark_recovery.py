@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +14,7 @@ from coc_runner.domain.models import SessionStartRequest
 from coc_runner.domain.session_autosave import AutosaveRestoreRequest
 from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 from tests.restore_helpers import restore_form
 from tests.test_original_scenario_follow_up import _completed_source, _create_follow_up, _form
 from tests.test_session_autosave_recovery import _all_rows, _join, _network, _start
@@ -100,7 +99,7 @@ def test_keeper_can_restore_damaged_linked_case_without_forking_the_predecessor(
     form = restore_form(client, child_id, 'autosave', saved.snapshot_id)[1]
     response = client.post(f'{base}/{saved.snapshot_id}/restore', data=form, follow_redirects=False)
     assert response.status_code == 303, response.status_code
-    copied_id = urlsplit(response.headers['location']).path.split('/')[3]
+    copied_id = opened_session(response)
     assert copied_id not in {parent, child_id}
     assert client.get(response.headers['location']).status_code == 200
     copy = repository.get(copied_id)
@@ -110,8 +109,7 @@ def test_keeper_can_restore_damaged_linked_case_without_forking_the_predecessor(
     assert repository.has_follow_up_session(parent)
     assert repository.list_follow_up_sessions(parent) == []
     assert _create_follow_up_attempt(client, parent) == 409
-    assert client.post(f'{base}/{saved.snapshot_id}/restore', data=form,
-                       follow_redirects=False).headers['location'].startswith(f'/app/sessions/{copied_id}/keeper')
+    assert opened_session(client.post(f'{base}/{saved.snapshot_id}/restore', data=form, follow_redirects=False)) == copied_id
     after = _all_rows(client)
     assert len(after[0]) == len(before[0]) + 1 and len(after[1]) == len(before[1]) + 1
     assert all(row in after[0] for row in before[0]) and all(row in after[1] for row in before[1])

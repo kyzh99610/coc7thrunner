@@ -181,6 +181,7 @@ def serve_keeper(
 
         app = create_app(get_settings())
         know_the_host(app, host_key)
+        app.state.launcher_folder = record.path.parent
         return app
 
     with listen_locally(port) as sock:

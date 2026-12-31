@@ -13,6 +13,7 @@ from tests.test_keeper_supervised_scenario_resolution import (
     _confirm_fog_harbor_rescue,
     _start_session,
 )
+from tests.helpers import opened_session
 
 
 FULL = "conclusion.fog_harbor_resolved"
@@ -69,7 +70,7 @@ def _play_to_incomplete_evidence(client: TestClient) -> str:
         **{f"investigator_{index}_name": f"自跑调查员{index}" for index in range(1, 5)},
     }, follow_redirects=False)
     assert created.status_code == 303
-    sid = created.headers["location"].removeprefix("/app/sessions/")
+    sid = opened_session(created)
     _start_session(client, sid, "keeper-1")
     _discover(client, sid, 1, "clue.fog_harbor_footprints", "脚印朝旅店延伸。")
     _travel(client, sid, "inn")

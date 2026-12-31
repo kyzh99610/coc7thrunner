@@ -11,6 +11,7 @@ from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from tests.test_keeper_campaign_roster import completed_source, seed_state
 from tests.test_original_scenario_authoring import draft_payload
 from tests.test_original_scenario_follow_up import _counts
+from tests.helpers import opened_session
 
 
 def _form(source: dict, mode: str) -> tuple[str, dict[str, str]]:
@@ -32,7 +33,7 @@ def _form(source: dict, mode: str) -> tuple[str, dict[str, str]]:
 def _post(client: TestClient, path: str, form: dict[str, str]) -> str:
     response = client.post(path, data=form, follow_redirects=False)
     assert response.status_code == 303, response.status_code
-    return response.headers["location"].split("/")[3]
+    return opened_session(response)
 
 
 @pytest.mark.parametrize("mode", ["template", "authored"])

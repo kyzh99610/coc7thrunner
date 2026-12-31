@@ -39,13 +39,13 @@ def test_keeper_can_read_every_record_not_only_recent_eight_and_reads_do_not_wri
     pages = [keeper.get(PATH, params={"page": page}) for page in (1, 2, 3)]
     assert all(page.status_code == 200 for page in pages)
     results = "".join(_results(page.text) for page in pages)
-    assert results.count('<article') == 51
+    assert results.count('<li>') == 51
     assert all(f"公开历史{i:02}</p>" in results for i in range(45))
     assert SECRET in results and all(f"专属历史{i}" in results for i in range(1, 5))
     assert "只有主持人看得到" in results
-    assert "指定可见：调查员1（主持人可见）" in results
+    assert "只有调查员1看得到" in results
     assert UNAPPROVED not in results
-    assert "第 3 / 3 页 · 51 条记录" in keeper.get(PATH, params={"page": 999999}).text
+    assert "第 3 / 3 页" in keeper.get(PATH, params={"page": 999999}).text
     for page in pages:
         assert page.headers["cache-control"] == "no-store"
         assert page.headers["vary"] == "Cookie"
@@ -79,14 +79,14 @@ def test_public_and_restricted_filters_follow_existing_visibility_policy_without
     before = keeper.app.state.session_service.snapshot_session(SESSION_ID)
     public = keeper.get(PATH, params={"scope": "public"})
     restricted = keeper.get(PATH, params={"scope": "restricted"})
-    assert "46 条匹配记录" in public.text
+    assert "找到 46 条" in public.text
     assert "专属历史" not in _results(public.text) and SECRET not in public.text
-    assert "6 条匹配记录" in restricted.text
-    assert SECRET in restricted.text and "指定可见：调查员1、调查员2（主持人可见）" in restricted.text
+    assert "找到 6 条" in restricted.text
+    assert SECRET in restricted.text and "只有调查员1、调查员2看得到" in restricted.text
     assert METADATA not in public.text + restricted.text
     for query in (METADATA, "private_payload", UNAPPROVED, "私人笔记"):
         page = keeper.get(PATH, params={"q": query})
-        assert "0 条匹配记录" in page.text and '<article' not in _results(page.text)
+        assert "找到 0 条" in page.text and '<li>' not in _results(page.text)
     assert keeper.app.state.session_service.snapshot_session(SESSION_ID) == before
 
 
@@ -101,21 +101,21 @@ def test_search_finds_old_text_and_keeps_every_filter_through_pagination(role_cl
     before = keeper.app.state.session_service.snapshot_session(SESSION_ID)
     filters = {"q": query.upper(), "actor_id": "investigator-1", "kind": "rule", "scope": "restricted"}
     first = keeper.get(PATH, params=filters)
-    assert first.status_code == 200 and "第 1 / 2 页 · 21 条匹配记录" in first.text
-    assert _results(first.text).count('<article') == 20
+    assert first.status_code == 200 and "找到 21 条" in first.text and "第 1 / 2 页" in first.text
+    assert _results(first.text).count('<li>') == 20
     assert '<img' not in first.text and '&lt;IMG' in first.text
     assert "规则结果 · 调查员1" in first.text
     assert METADATA not in first.text
     older = next(link for link in _links(_results(first.text)) if parse_qs(urlsplit(link).query).get("page") == ["2"])
     assert parse_qs(urlsplit(older).query) == {**{key: [value] for key, value in filters.items()}, "page": ["2"]}
     last = keeper.get(older)
-    assert last.status_code == 200 and _results(last.text).count('<article') == 1
+    assert last.status_code == 200 and _results(last.text).count('<li>') == 1
     assert "记录00</p>" in last.text
     exact = keeper.get(PATH, params={"q": "  公开历史00  ", "page": 99})
-    assert "第 1 / 1 页 · 1 条匹配记录" in exact.text and "公开历史00</p>" in exact.text
+    assert "找到 1 条" in exact.text and "公开历史00</p>" in exact.text
     assert 'value="公开历史00"' in exact.text
     literal = keeper.get(PATH, params={"q": ".*"})
-    assert "0 条匹配记录" in literal.text
+    assert "找到 0 条" in literal.text
     assert keeper.app.state.session_service.snapshot_session(SESSION_ID) == before
 
 
@@ -128,8 +128,8 @@ def test_type_and_author_filters_distinguish_attempts_from_results(role_clients,
     keeper, _, _, _ = role_clients
     _append(keeper, [SessionEvent(event_type=event_type, actor_id="investigator-2", text="这是一条指定记录者的正文。")])
     page = keeper.get(PATH, params={"actor_id": "investigator-2", "kind": kind})
-    assert page.status_code == 200 and "1 条匹配记录" in page.text
-    assert _results(page.text).count('<article') == 1
+    assert page.status_code == 200 and "找到 1 条" in page.text
+    assert _results(page.text).count('<li>') == 1
 
 
 @pytest.mark.parametrize("params", [
@@ -186,7 +186,7 @@ def test_restart_search_remains_readonly_and_never_builds_prompts_or_calls_model
         monkeypatch.setattr(restarted.app.state.local_llm_service, "generate_assistant", forbidden)
         _copy_cookies(keeper, restarted)
         response = restarted.get(PATH, params={"q": "公开历史00"})
-        assert response.status_code == 200 and "1 条匹配记录" in response.text
+        assert response.status_code == 200 and "找到 1 条" in response.text
         restarted.cookies.clear()
         _copy_cookies(players[0], restarted)
         assert restarted.get(PATH).status_code == 403

@@ -16,6 +16,7 @@ from tests.test_fog_harbor_opening_routes import EXTERIOR, INN, _move
 from tests.test_keeper_supervised_scene_transition import _use_next_d100_roll
 from tests.test_paused_turn_reentry import _role, isolated_db
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+from tests.helpers import opened_session
 
 
 @pytest.mark.parametrize('split_party', [False, True], ids=['private', 'same-location-group'])
@@ -32,7 +33,7 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
             'scenario_template': 'fog_harbor_bells' if split_party else 'whispering_guesthouse',
             **{f'investigator_{i}_name': f'调查员 {i}' for i in range(1, 5)}}, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers['location'].split('/')[3]
+        sid = opened_session(created)
         path = f'/app/sessions/{sid}/keeper'
         assert keeper.get(path).status_code == 200
         version = state(keeper, sid)

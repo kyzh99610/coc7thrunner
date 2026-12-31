@@ -24,6 +24,7 @@ from tests.test_original_scenario_follow_up import _counts, _completed_source, _
 from tests.test_original_scenario_authoring import create
 from tests.test_keeper_supervised_scene_transition import _start_session as private_session, PRIVATE_VAULT_ID
 from tests.test_web_session_role_access import _network_client, _setup_payload, LOCAL_ORIGIN
+from tests.helpers import opened_session
 
 
 TEXT = "临场私密目标：核对邮袋修补记录的出处与时间，不先认定经手人身份。"
@@ -204,7 +205,7 @@ def test_network_player_cannot_register_goal_or_read_receipt(tmp_path: Path) -> 
     with _network_client(app) as keeper, _network_client(app) as player:
         keeper.get("/app/setup")
         result = keeper.post("/app/setup", data=_setup_payload(), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
-        sid = result.headers["location"].split("/")[3]
+        sid = opened_session(result)
         from tests.test_keeper_supervised_scenario_resolution import _start_session
         _start_session(keeper, sid, app.state.session_service.repository.get(sid).keeper_id)
         access = keeper.get(f"/app/sessions/{sid}/access").text

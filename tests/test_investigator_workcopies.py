@@ -23,7 +23,7 @@ from coc_runner.infrastructure.models import InvestigatorRollKeyRecord, Investig
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.local_campaign_archive import CampaignArchiveError
 from coc_runner.main import create_app
-from tests.helpers import start_authored
+from tests.helpers import start_authored, opened_session
 from tests.test_standard_investigator_rolls import _input
 
 
@@ -180,7 +180,7 @@ def test_investigator_role_cannot_read_drafts_even_with_copied_owner_cookie(tmp_
         keeper.get("/app/setup")
         started = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
         assert started.status_code == 303
-        sid = started.headers["location"].split("/")[3]
+        sid = opened_session(started)
         with TestClient(app, base_url=origin, client=("127.0.0.1", 42001)) as player:
             player.get(f"/app/sessions/{sid}/join")
             joined = player.post(f"/app/sessions/{sid}/join", data={"code": app.state.session_role_access.code_for(sid, "investigator-1")},

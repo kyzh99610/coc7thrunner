@@ -59,9 +59,7 @@ from coc_runner.domain.models import ClueProgressState, KeeperWeaponTransferRequ
 from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_action
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
-from coc_runner.api.web_wound_treatment import (
-    read_treatment_form, treatment_summary,
-)
+from coc_runner.api.web_wound_treatment import read_treatment_form
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.domain.investigator_activity import (
     active_action_block_reason, active_check_block_reason, active_defense_block_reason,
@@ -217,7 +215,6 @@ from coc_runner.domain.chase_quarry import KeeperQuarryChaseActionRequest, Inves
 from coc_runner.api.web_chase import quarry_form_parameters
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest
 from coc_runner.domain.companion_check import companion_candidates, relief_day, spent_relief
-from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 from coc_runner.api.web_check_prompt import (
     COMPANION_FIELDS, parse_companion_spec, render_relief_choices,
     read_check_call, render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
@@ -473,6 +470,7 @@ from coc_runner.api.web_simultaneous_narration import read_split_review, render_
 from coc_runner.domain.simultaneous_narration import narration_groups
 from coc_runner.api.web_keeper_npc_outcome import render_keeper_npc_outcome_fields
 from coc_runner.domain.models import KeeperNarrationNpcOutcome
+from coc_runner.player_entrance_note import invite_url_for
 from coc_runner.api.web_keeper_scenario_pressure import render_keeper_scenario_pressure
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceKind
 from coc_runner.api.web_problems import explain
@@ -485,6 +483,8 @@ router.include_router(setup_seat_card_router)
 
 RESULT_MESSAGES: dict[str, str] = {
     "session-deleted": "删掉了。",
+    "save-restored": "从存档另开好了，原来的团没有动。把新的加入链接发给玩家，就能接着玩。",
+    "restore-copy-reopened": "这份存档刚才已经另开过，就是这个团。",
     "unopposed-attack-returned": "已回到主持台，看一眼最新战况。",
     "pending-attack-returned": "已回到主持台，看一眼最新战况。",
     "action-submitted": "已经交给主持人。",
@@ -649,15 +649,10 @@ KEEPER_COMBAT_RECEIPTS = {
 }
 
 KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
-    "autosave-restored": "已从自动存档恢复成一个新团，原来的团没有动。请把新的加入码发给玩家。",
-    "restore-copy-reopened": "这份存档刚才已经恢复过，直接打开那个团。",
-    "autosave-restored-with-warnings": "已从自动存档恢复成一个新团，原来的团没有动。有几处要检查，看下面的提示。",
     "checkpoint-created": "存档好了。",
     "checkpoint-imported": "备份导入好了。",
     "checkpoint-updated": "存档的名称和备注改好了。",
     "checkpoint-deleted": "存档删掉了。",
-    "checkpoint-restored": "已从存档恢复成一个新团，原来的团没有动。请把新的加入码发给玩家。",
-    "checkpoint-restored-with-warnings": "已从存档恢复成一个新团，原来的团没有动。有几处要检查，看下面的提示。",
 }
 def _redirect_with_result(
     path: str,
@@ -1512,85 +1507,6 @@ def _render_sidebar(
     return render_keeper_sidebar(session_snapshot, active_section=active_section)
 
 
-def _character_snapshot(
-    participant: dict[str, Any] | None,
-    state: dict[str, Any] | None,
-) -> str:
-    participant = participant or {}
-    state = state or {}
-    character = participant.get("character") or {}
-    hp_max = character.get("max_hit_points")
-    mp_max = character.get("max_magic_points")
-    status_tags: list[str] = []
-    if state.get("heavy_wound_active"):
-        status_tags.append('<span class="tag warn">重伤</span>')
-    if state.get("is_dying"):
-        status_tags.append('<span class="tag danger">濒死</span>')
-    if state.get("is_stable"):
-        status_tags.append('<span class="tag success">已稳定</span>')
-    if state.get("rescue_window_open"):
-        status_tags.append('<span class="tag warn">短时可救</span>')
-    if state.get("death_confirmed"):
-        status_tags.append('<span class="tag danger">已死亡</span>')
-    for status in list(state.get("status_effects") or [])[:4]:
-        status_tags.append(f'<span class="tag warn">{escape(str(status))}</span>')
-    for condition in list(state.get("temporary_conditions") or [])[:4]:
-        status_tags.append(f'<span class="tag warn">{escape(str(condition))}</span>')
-    if not status_tags:
-        status_tags.append('<span class="tag success">状态平稳</span>')
-    latest_recovery = (state.get("wound_recovery_history") or [])[-1:]
-    latest_recovery_html = ""
-    if latest_recovery:
-        recovery = latest_recovery[0]
-        latest_recovery_html = (
-            '<p class="helper">最近伤势恢复：'
-            f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
-            f'生命 +{escape(str(recovery.get("hp_recovered") or 0))} · '
-            f'{escape(str(recovery.get("hp_before") or 0))} → '
-            f'{escape(str(recovery.get("hp_after") or 0))}</p>'
-        )
-    latest_mp_recovery = (state.get("magic_point_recovery_history") or [])[-1:]
-    latest_mp_recovery_html = ""
-    if latest_mp_recovery:
-        recovery = latest_mp_recovery[0]
-        latest_mp_recovery_html = (
-            '<p class="helper">最近魔法值恢复：'
-            f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
-            f'魔法 +{escape(str(recovery.get("mp_recovered") or 0))} · '
-            f'{escape(str(recovery.get("mp_before") or 0))} → '
-            f'{escape(str(recovery.get("mp_after") or 0))}</p>'
-        )
-    return f"""
-      <div class="metric-grid">
-        <article class="metric">
-          <p class="metric-label">生命</p>
-          <strong>{escape(str(state.get('current_hit_points', '—')))}</strong>
-          <span>/ {escape(str(hp_max if hp_max is not None else '—'))}</span>
-        </article>
-        <article class="metric">
-          <p class="metric-label">理智</p>
-          <strong>{escape(str(state.get('current_sanity', '—')))}</strong>
-          <span>理智</span>
-        </article>
-        <article class="metric">
-          <p class="metric-label">魔法</p>
-          <strong>{escape(str(state.get('current_magic_points', '—')))}</strong>
-          <span>/ {escape(str(mp_max if mp_max is not None else '—'))}</span>
-        </article>
-        <article class="metric">
-          <p class="metric-label">幸运</p>
-          <strong>{escape(str(state.get('current_luck', '—')))}</strong>
-          <span>可以用；幕间恢复由主持人开启</span>
-        </article>
-      </div>
-      <div class="pill-row">{''.join(status_tags)}</div>
-      {latest_recovery_html}
-      {treatment_summary(state)}
-      {latest_mp_recovery_html}
-      {render_weapon_inventory(character, state)}
-    """
-
-
 def _render_setup_page(
     *,
     form_values: dict[str, Any],
@@ -1736,7 +1652,7 @@ def _render_keeper_next_step(session_id: str, snapshot: dict[str, Any]) -> str:
             ) if turn.get(key)
         )
         return render_next_step(
-            "本局暂停中", "进度都已保存。点上面的「恢复」继续。" + (f"还留着：{saved}。" if saved else ""),
+            "本局暂停中", "进度都已保存。点上面的「继续」接着玩。" + (f"还留着：{saved}。" if saved else ""),
         )
     return ""
 
@@ -1924,7 +1840,8 @@ def _render_public_recap_human_surface(*, snapshot: dict[str, Any]) -> str:
 
 
 def _render_session_overview_page(
-    *, session_id: str, snapshot: dict[str, Any], role_codes: Mapping[str, str], problem: str = "", status_code: int = 200,
+    *, session_id: str, snapshot: dict[str, Any], role_codes: Mapping[str, str], problem: str = "",
+    notice: str | None = None, status_code: int = 200,
 ) -> HTMLResponse:
     participants = [item for item in snapshot.get("participants") or [] if isinstance(item, dict)]
     investigators = _human_investigators(participants, keeper_id=snapshot.get("keeper_id"))
@@ -1948,18 +1865,6 @@ def _render_session_overview_page(
             can_swap_cards="" in seat_card_blockers(SessionState.model_validate(snapshot)).values(),
         ) + render_campaign_settings(snapshot.get("campaign_settings"))
     else:
-        by_id = _participant_map(participants)
-        states = snapshot.get("character_states") or {}
-        party = "".join(
-            f"""
-            <article class="list-card">
-              <div class="list-head"><h3>{escape(name)}</h3><span class="helper">{escape(occupation)}</span></div>
-              {_character_snapshot(by_id.get(actor_id), states.get(actor_id))}
-              <div class="toolbar"><a class="button-link ghost" href="/app/sessions/{escape(session_id)}/investigator/{escape(actor_id)}">看看玩家页</a></div>
-            </article>"""
-            for actor_id, name, occupation in seats
-        )
-        clues = _public_recap_items(scenario.get("clues") or [])
         events = list(reversed(_public_recap_items(snapshot.get("timeline") or [])))
         scene = snapshot.get("current_scene") or {}
         completed = snapshot.get("status") == SessionStatus.COMPLETED.value
@@ -1975,25 +1880,19 @@ def _render_session_overview_page(
                 ],
             )
             + _render_public_scenario_resolution(snapshot.get("scenario_resolution"))
-            + f"""
-            <section class="surface" id="session-table-party"><h2>桌上的调查员</h2>
-              <div class="surface-grid">{party}</div></section>
-            <div class="content-grid">
-              <section class="surface" id="session-visible-clues"><h2>大家都知道的线索</h2>
-                <div class="card-list">{_render_clue_cards(clues) if clues else '<p class="empty">还没有公开的线索。</p>'}</div></section>
-              <section class="surface" id="session-recent-events"><h2>最近发生</h2>{render_public_events(events)}</section>
-            </div>"""
+            + render_party(snapshot)
             + (
-                f'<section class="surface" id="lobby-invite"><h2>邀请与重新入座</h2>{render_invites(session_id, seats, role_codes)}</section>'
+                f'<section class="surface" id="lobby-invite"><h2>请玩家入座</h2>{render_invites(session_id, seats, role_codes)}</section>'
                 if role_codes and not completed else ""
             )
+            + f'<section class="surface" id="session-recent-events"><h2>最近发生</h2>{render_public_events(events)}</section>'
             + render_campaign_settings(snapshot.get("campaign_settings"))
         )
     body += render_delete_campaign(session_id, running=snapshot.get("status") in {"active", "paused"})
     response = render_web_app_shell(
         title=title,
         sidebar_html=_render_sidebar(active_section="sessions", session_snapshot=snapshot),
-        body_html=_detail_block(problem or None, heading="没有删掉") + body,
+        body_html=_notice_block(notice) + _detail_block(problem or None, heading="没有删掉") + body,
         live=keeper_table(snapshot),
         status_code=status_code,
     )
@@ -4387,24 +4286,6 @@ def _render_keeper_workspace_page(
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
         live=keeper_table(snapshot),
-    )
-
-
-def _render_clue_cards(clues: list[dict[str, Any]]) -> str:
-    if not clues:
-        return '<p class="empty">还没有线索。</p>'
-    return "".join(
-        f"""
-        <article class="list-card">
-          <div class="list-head">
-            <h3>{escape(str(clue.get('title') or clue.get('clue_id') or '线索'))}</h3>
-            <span class="tag">{escape(CLUE_STATUS_LABELS.get(clue.get('status'), '已知'))}</span>
-          </div>
-          <p>{escape(_excerpt(clue.get('text'), limit=140))}</p>
-        </article>
-        """
-        for clue in clues[:6]
-        if isinstance(clue, dict)
     )
 
 
@@ -6803,13 +6684,15 @@ def web_app_delete_session(
 def session_overview(
     session_id: str,
     request: Request,
+    done: str = "",
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    return web_app_session_overview(session_id, request, service)
+    return web_app_session_overview(session_id, request, service, notice=RESULT_MESSAGES.get(done))
 
 
 def web_app_session_overview(
-    session_id: str, request: Request, service: SessionService, *, problem: str = "", status_code: int = 200,
+    session_id: str, request: Request, service: SessionService, *, problem: str = "", notice: str | None = None,
+    status_code: int = 200,
 ) -> HTMLResponse:
     try:
         snapshot = service.snapshot_session(session_id)
@@ -6822,7 +6705,7 @@ def web_app_session_overview(
         if person.get("kind") == "human"
     } if access.is_protected(session_id) else {}
     return _render_session_overview_page(session_id=session_id, snapshot=snapshot, role_codes=role_codes,
-                                         problem=problem, status_code=status_code)
+                                         problem=problem, notice=notice, status_code=status_code)
 
 
 def _render_session_reentry_page(*, invalid_code: bool = False) -> HTMLResponse:
@@ -6893,6 +6776,13 @@ def _render_session_join_page(
             {leave}
           </section>
         """
+    if player_only:
+        note = "如果浏览器提示证书不受信任，先别填。请主持人把证书发给你，装上再打开。"
+    elif current_role == "keeper":
+        note = "这里是给玩家入座的。你填了玩家的加入码，这个浏览器就换成那位玩家；" + (
+            "想变回主持人，从启动器再打开一次。" if always_keeper else "想变回主持人，再填自己的加入码。")
+    else:
+        note = "加入码由主持人发给你，每人一个。"
     body = (
         _page_head(
             eyebrow="",
@@ -6915,7 +6805,7 @@ def _render_session_join_page(
             </label>
             <button class="button-button" type="submit">入座</button>
           </form>
-          <p class="helper">{"如果浏览器提示证书不受信任，请不要输入加入码。" if player_only else "主持人自己的加入码不要发给玩家。"}</p>
+          <p class="helper">{note}</p>
         </section>
         """
     )
@@ -7101,6 +6991,12 @@ def web_app_session_access(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "same-origin"
     return response
+
+
+@router.get("/sessions/{session_id}/access/entrance")
+def web_app_player_entrance(session_id: str, request: Request) -> dict[str, str]:
+    """Where players on other devices can join this campaign right now."""
+    return {"invite_url": invite_url_for(getattr(request.app.state, "launcher_folder", None), session_id)}
 
 
 @router.post("/sessions/{session_id}/access/rotate", response_class=HTMLResponse)
@@ -7478,15 +7374,9 @@ async def web_app_keeper_restore_checkpoint(
                 restore_source_id=form.get('restore_source_id') or '',
                 expected_source_version=form.get('expected_source_version') or 0))
         response = restored.response
-        save_result = ('restore-copy-reopened' if restored.reused else
-                       'checkpoint-restored-with-warnings' if response.warnings else 'checkpoint-restored')
-        query = urlencode({"save_result": save_result})
         return set_session_role_cookie(
             RedirectResponse(
-                url=(
-                    f"/app/sessions/{quote(response.new_session_id, safe='')}/keeper?{query}"
-                    "#keeper-checkpoints"
-                ),
+                url=_restored_copy_href(response.new_session_id, reused=restored.reused),
                 status_code=status.HTTP_303_SEE_OTHER,
             ),
             access=request.app.state.session_role_access,
@@ -7504,6 +7394,12 @@ async def web_app_keeper_restore_checkpoint(
                     if isinstance(exc, ValidationError) else explain(exc)),
             status_code=_exception_status_code(exc),
         )
+
+
+def _restored_copy_href(session_id: str, *, reused: bool) -> str:
+    """The new campaign's own page, where its fresh invitations are."""
+    done = "restore-copy-reopened" if reused else "save-restored"
+    return f"/app/sessions/{quote(session_id, safe='')}?done={done}#lobby-invite"
 
 
 def _render_autosaves_response(
@@ -7532,7 +7428,7 @@ def web_app_keeper_autosaves(
     try:
         page = autosaves.list_page(session_id, before=before)
         preview = autosaves.preview(session_id, selected) if selected else None
-        body = render_autosaves(session_id, page, preview=preview)
+        body = render_autosaves(session_id, page, preview=preview, before=before)
         status_code = 200
     except (LookupError, ValueError) as exc:
         body = render_autosaves(session_id, error=str(exc))
@@ -7562,11 +7458,9 @@ async def web_app_keeper_restore_autosave(
                 restore_source_id=form.get('restore_source_id') or '',
                 expected_source_version=restore_request.expected_snapshot_version))
         restored = copied.response
-        result = ('restore-copy-reopened' if copied.reused else
-                  'autosave-restored-with-warnings' if restored.warnings else 'autosave-restored')
         return set_session_role_cookie(
             RedirectResponse(
-                f"/app/sessions/{quote(restored.new_session_id, safe='')}/keeper?save_result={result}#keeper-checkpoints",
+                _restored_copy_href(restored.new_session_id, reused=copied.reused),
                 status_code=status.HTTP_303_SEE_OTHER,
             ), access=request.app.state.session_role_access, request=request,
             session_id=restored.new_session_id, role="keeper", secure=request.url.scheme == "https",
@@ -7585,12 +7479,12 @@ async def web_app_keeper_restore_autosave(
 
 def _render_prompt_queue_from_service(
     service: SessionService, session_id: str, query: KeeperPromptQueueQuery, *,
-    detail: dict[str, Any] | str | None = None, status_code: int = 200,
+    detail: dict[str, Any] | str | None = None, heading: str = "没有保存", status_code: int = 200,
 ) -> HTMLResponse:
     try:
         session, view, _, _ = service.get_keeper_workspace(session_id)
     except LookupError as exc:
-        return render_web_app_shell(title="待办不可用", sidebar_html=_render_sidebar(active_section="keeper"),
+        return render_web_app_shell(title="打不开待办", sidebar_html=_render_sidebar(active_section="keeper"),
             body_html=_detail_block(explain(exc)), status_code=404)
     snapshot = session.model_dump(mode="json")
     snapshot["authored_clue_handouts"] = authored_clue_handouts(session.scenario)
@@ -7599,11 +7493,11 @@ def _render_prompt_queue_from_service(
     prompts = (payload.get('progress_state') or {}).get('queued_kp_prompts') or []
     prompts = [*prompts, *collaboration_queue_items(snapshot)]
     if query.prompt and sum(p['prompt_id'] == query.prompt and queue_source_matches(p, query) for p in prompts) != 1:
-        detail, status_code = '没有找到这条待办，请回列表重新选。', 404
+        detail, status_code, heading = '它可能已经处理掉了。从列表里再选一条。', 404, '没有这条待办'
     read_only = session.status == SessionStatus.COMPLETED and service.has_follow_up_session(session_id)
     body = render_keeper_prompt_queue(session_id=session_id, snapshot=snapshot, keeper_view=payload,
-        query=query, read_only=read_only, error_html=_detail_block(detail, heading='待办还没保存' if status_code != 404 else '待办不可用'))
-    return render_web_app_shell(title='完整待办 - 主持人',
+        query=query, read_only=read_only, error_html=_detail_block(detail, heading=heading))
+    return render_web_app_shell(title='待办',
         sidebar_html=_render_sidebar(active_section='keeper', session_snapshot=snapshot), body_html=body, status_code=status_code)
 
 
@@ -7615,7 +7509,7 @@ def web_app_keeper_prompt_queue(
         query = KeeperPromptQueueQuery.model_validate(dict(request.query_params))
     except ValidationError:
         return _render_prompt_queue_from_service(service, session_id, KeeperPromptQueueQuery(),
-            detail='筛选条件不对，请重新选。', status_code=400)
+            detail='网址不完整。下面是还没处理完的。', heading='没有这样的条件', status_code=400)
     return _render_prompt_queue_from_service(service, session_id, query)
 
 
@@ -7988,24 +7882,23 @@ def web_app_keeper_history(
         history = render_keeper_history(session, query=q, actor_id=actor_id, kind=kind, scope=scope, page=page)
     except (LookupError, ValueError) as exc:
         response = _history_archive_response(
-            title="本局记录打不开", sidebar=_render_sidebar(active_section="recap", session_snapshot=context),
+            title="完整记录打不开", sidebar=_render_sidebar(active_section="history", session_snapshot=context),
             body=_detail_block(explain(exc)) + _page_head(
-                eyebrow="完整记录", title="打不开这份记录",
-                summary="请检查筛选条件，或回到我的团。",
-                actions=[("清除筛选", keeper_history_href(session_id), "ghost"), ("我的团", "/app/sessions", "")]),
+                eyebrow="", title="打不开完整记录",
+                summary="看看查找条件对不对，或者回到我的团。",
+                actions=[("看全部", keeper_history_href(session_id), "ghost"), ("我的团", "/app/sessions", "")]),
             status_code=_exception_status_code(exc),
         )
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
     response = _history_archive_response(
-        title=f"{session.scenario.title} - 本局完整记录",
-        sidebar=_render_sidebar(active_section="recap", session_snapshot=context),
+        title=f"完整记录 · {session.scenario.title}",
+        sidebar=_render_sidebar(active_section="history", session_snapshot=context),
         body=_page_head(
-            eyebrow=session.scenario.title, title="完整记录",
-            summary="这里有玩家还不知道的事，不要投屏。",
+            eyebrow="", title="完整记录",
+            summary="这一局发生的每件事，最新的在前。里面有玩家还不知道的，别投屏。",
             actions=[("← 回到主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", "ghost"),
-                     ("公开回顾", f"/app/sessions/{quote(session_id, safe='')}/recap#session-public-recap", "ghost"),
-                     ("操作记录", f"/app/sessions/{quote(session_id, safe='')}/recap#keeper-recap-internal-records", "ghost")])
+                     ("公开回顾", f"/app/sessions/{quote(session_id, safe='')}/recap#session-public-recap", "ghost")])
             + history,
     )
     response.headers["Referrer-Policy"] = "no-referrer"

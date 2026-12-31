@@ -23,6 +23,7 @@ from tests.restore_helpers import restore_form
 from tests.test_keeper_clock_resource_refresh import Table, table
 from tests.test_web_session_role_access import LOCAL_ORIGIN
 from tests.test_web_session_role_access import _network_client
+from tests.helpers import opened_session
 
 
 def restore_source(table: Table, kind: str) -> str:
@@ -50,7 +51,7 @@ def test_double_submission_opens_one_copy_without_touching_original(table: Table
     assert urlsplit(first.headers['location']).path == urlsplit(second.headers['location']).path
     assert len(app.state.session_service.repository.list_session_ids()) == before + 1
     assert app.state.session_service.repository.get(sid) == original
-    restored_id = urlsplit(first.headers['location']).path.split('/')[3]
+    restored_id = opened_session(first)
     assert len(SessionAutosaveService(app.state.session_service).list_page(restored_id).items) == 1
 
 
@@ -64,7 +65,7 @@ def test_old_confirmation_never_resets_progress_and_new_confirmation_can_make_an
     record_id = restore_source(table, kind)
     path, payload = restore_form(keeper, sid, kind, record_id)
     first = _post(keeper, path, payload)
-    restored_id = urlsplit(first.headers['location']).path.split('/')[3]
+    restored_id = opened_session(first)
     assert keeper.get(first.headers['location']).status_code == 200
     changed = _post(keeper, f'/app/sessions/{restored_id}/keeper/lifecycle', {
         'operator_id': app.state.session_service.repository.get(restored_id).keeper_id,
@@ -73,7 +74,7 @@ def test_old_confirmation_never_resets_progress_and_new_confirmation_can_make_an
     state = app.state.session_service.repository.get(restored_id)
     digest = hashlib.sha256(db.read_bytes()).hexdigest()
     replay = _post(keeper, path, payload)
-    assert replay.status_code == 303 and 'save_result=restore-copy-reopened' in replay.headers['location']
+    assert replay.status_code == 303 and 'done=restore-copy-reopened' in replay.headers['location']
     assert app.state.session_service.repository.get(restored_id) == state
     assert hashlib.sha256(db.read_bytes()).hexdigest() == digest
     page = keeper.get(replay.headers['location'])
@@ -90,7 +91,7 @@ def test_confirmation_survives_app_restart_without_reimporting(table: Table, kin
     path, payload = restore_form(keeper, sid, kind, restore_source(table, kind))
     first = _post(keeper, path, payload)
     assert first.status_code == 303
-    restored_id = urlsplit(first.headers['location']).path.split('/')[3]
+    restored_id = opened_session(first)
     saved = app.state.session_service.repository.get(restored_id)
     restarted = create_app(app.state.settings.model_copy(deep=True))
     with _network_client(restarted) as reopened:
@@ -138,7 +139,7 @@ def test_players_cannot_restore_or_reuse_a_keeper_confirmation(table: Table, kin
     assert keeper.post(path, data=payload, headers={'origin': 'https://foreign.invalid'}, follow_redirects=False).status_code == 403
     first = _post(keeper, path, payload)
     assert first.status_code == 303
-    restored_id = urlsplit(first.headers['location']).path.split('/')[3]
+    restored_id = opened_session(first)
     for index, player in enumerate(players, 1):
         assert _post(player, path, payload).status_code == 403
         assert player.get(f'/app/sessions/{restored_id}/investigator/investigator-{index}').status_code == 403
@@ -209,7 +210,7 @@ def test_recovering_a_recovery_preserves_ancestor_receipts_without_confusing_ide
     app, keeper, players, sid, db = table
     path, payload = restore_form(keeper, sid, kind, restore_source(table, kind))
     first = _post(keeper, path, payload)
-    child = urlsplit(first.headers['location']).path.split('/')[3]
+    child = opened_session(first)
     child_table = app, keeper, players, child, db
     path, payload = restore_form(keeper, child, kind, restore_source(child_table, kind))
     second = _post(keeper, path, payload)
@@ -225,7 +226,7 @@ def test_unverifiable_existing_copy_is_never_overwritten_or_granted_access(table
     app, keeper, _, sid, _ = table
     path, payload = restore_form(keeper, sid, kind, restore_source(table, kind))
     first = _post(keeper, path, payload)
-    target = urlsplit(first.headers['location']).path.split('/')[3]
+    target = opened_session(first)
     repo = app.state.session_service.repository
     if damage == 'unreadable':
         with repo.session_factory.begin() as db:
@@ -282,7 +283,7 @@ def test_recovered_pending_npc_attack_remains_playable_without_changing_original
     original = _state(table)
     copied = _post(keeper, path, payload)
     assert copied.status_code == 303 and keeper.get(copied.headers['location']).status_code == 200
-    child = urlsplit(copied.headers['location']).path.split('/')[3]
+    child = opened_session(copied)
     request = _request(keeper, child, attack_roll_mode='keeper_no_roll')
     monkeypatch.setattr(dice_module, 'roll_damage_expression', lambda *args, **kwargs: 1)
     attack = _post(keeper, f'/app/sessions/{child}/keeper/combat/unopposed-attack',

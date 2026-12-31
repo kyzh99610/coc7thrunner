@@ -24,6 +24,7 @@ from tests.test_keeper_supervised_scene_transition import (
     _start_session as private_scene_session, _transition, PRIVATE_VAULT_ID, PRIVATE_OBJECTIVE, PRIVATE_NOTE,
 )
 from tests.test_web_session_role_access import _network_client, _setup_payload, LOCAL_ORIGIN
+from tests.helpers import opened_session
 
 
 REASON = "目标私密依据：已当面核对邮差出示的原始交接记录。"
@@ -198,7 +199,7 @@ def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(
         keeper.get("/app/setup")
         result = keeper.post("/app/setup", data=_setup_payload(), headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
         assert result.status_code == 303
-        sid = result.headers["location"].split("/")[3]
+        sid = opened_session(result)
         state = app.state.session_service.repository.get(sid)
         _start_session(keeper, sid, state.keeper_id)
         state = app.state.session_service.repository.get(sid)

@@ -18,6 +18,7 @@ from coc_runner.domain.narration_npc_outcome import NARRATION_NPC_OUTCOME_KEY, i
 from coc_runner.main import create_app
 from tests.test_keeper_scenario_beat_outcomes import CLUES, RESCUE
 from tests.test_keeper_supervised_scenario_resolution import _start_session
+from tests.helpers import opened_session
 
 
 NPC = "npc.fog_harbor.lin"
@@ -34,7 +35,7 @@ def _setup(client: TestClient, evidence: bool = False) -> str:
         **{f"investigator_{i}_name": name for i, name in enumerate(("林舟", "周岚", "许墨", "唐霁"), 1)},
     }, follow_redirects=False)
     assert response.status_code == 303
-    sid = response.headers["location"].removeprefix("/app/sessions/")
+    sid = opened_session(response)
     _start_session(client, sid, _state(client, sid).keeper_id)
     if evidence:
         for clue in CLUES[:5]:

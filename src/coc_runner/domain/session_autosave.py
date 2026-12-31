@@ -16,6 +16,8 @@ class AutosaveSummary(BaseModel):
     version: int = Field(ge=1)
     reason: str
     created_at: datetime
+    last_event: str = ""
+    last_event_id: str = ""
 
 
 class StoredAutosave(AutosaveSummary):

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +14,7 @@ from coc_runner.domain.models import SessionStartRequest
 from coc_runner.domain.session_autosave import AutosaveRestoreRequest
 from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 from tests.restore_helpers import restore_form
 
 
@@ -71,11 +70,12 @@ def test_autosave_list_preview_are_read_only_and_available_without_named_save(cl
     history = client.get(_base(session_id))
     assert history.status_code == 200
     assert "自动存档" in history.text
-    assert "查看这个时点" in history.text
+    # Every row says what had just happened, not which version it was.
+    assert "开团：" in history.text and "版本" not in history.text
     assert "/restore\"" not in history.text
     preview = client.get(_base(session_id), params={"selected": page.items[-1].snapshot_id})
     assert preview.status_code == 200
-    assert "恢复前预览：版本 1" in preview.text
+    assert "那时的样子" in preview.text and "从这里另开一个团" in preview.text
     assert "林舟" in preview.text and "周岚" in preview.text
     assert ' checked' not in preview.text
     assert _all_rows(client) == before
@@ -112,7 +112,7 @@ def test_restore_preserves_snapshot_without_replaying_effects_and_leaves_source_
         "expected_snapshot_version": saved.version, "restore_as_new_session_confirmed": "true",
     }, follow_redirects=False)
     assert response.status_code == 303
-    new_id = urlsplit(response.headers["location"]).path.split("/")[3]
+    new_id = opened_session(response)
     restored = service.snapshot_session(new_id)
     assert restored["state_version"] == 1
     assert restored["timeline"][:-1] == historical["timeline"]
@@ -253,7 +253,7 @@ def test_keeper_only_restore_has_fresh_role_boundary_and_survives_restart(tmp_pa
             "expected_snapshot_version": 1, "restore_as_new_session_confirmed": "true",
         }, headers={"origin": ORIGIN}, follow_redirects=False)
         assert restored.status_code == 303
-        restored_id = urlsplit(restored.headers["location"]).path.split("/")[3]
+        restored_id = opened_session(restored)
         assert app.state.session_role_access.is_protected(restored_id)
         assert keeper.get(restored.headers["location"]).status_code == 200
         for untrusted in (player, stranger):
@@ -337,7 +337,7 @@ def test_keeper_recovery_code_can_reenter_damaged_session_after_restart(tmp_path
         }, headers={"origin": ORIGIN}, follow_redirects=False)
         assert restored.status_code == 303
         assert keeper.get(restored.headers["location"]).status_code == 200
-        restored_id = urlsplit(restored.headers["location"]).path.split("/")[3]
+        restored_id = opened_session(restored)
         directory = keeper.get("/app/sessions")
         assert directory.status_code == 200
         assert f"/sessions/{restored_id}/keeper" in directory.text

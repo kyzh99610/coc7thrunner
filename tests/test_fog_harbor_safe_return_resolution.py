@@ -13,6 +13,7 @@ from tests.test_keeper_supervised_scenario_resolution import (
     _play_round,
     _start_session,
 )
+from tests.helpers import opened_session
 
 
 FULL = "conclusion.fog_harbor_resolved"
@@ -27,7 +28,7 @@ def _investigate(client: TestClient, count: int, *, full: bool, rescue: bool = T
         **{f"investigator_{i}_name": f"调查员{i}" for i in range(1, count + 1)},
     }, follow_redirects=False)
     assert result.status_code == 303
-    sid = result.headers["location"].removeprefix("/app/sessions/")
+    sid = opened_session(result)
     service = client.app.state.session_service
     keeper = service.repository.get(sid).keeper_id
     _start_session(client, sid, keeper)

@@ -14,7 +14,7 @@ from coc_runner.config import Settings
 from coc_runner.domain.clue_correction import MAX_CLUE_CORRECTION_TEXT
 from coc_runner.domain.models import ArchivedClueMemory, ClueProgressState, VisibilityScope
 from coc_runner.main import create_app
-from tests.helpers import start_authored
+from tests.helpers import start_authored, opened_session
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -36,7 +36,7 @@ def campaign(tmp_path: Path):
         form['clue_1_text'] = ORIGINAL
         response = start_authored(keeper, form, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert response.status_code == 303
-        sid = response.headers['location'].split('/')[3]
+        sid = opened_session(response)
         service = app.state.session_service
 
         def state():
@@ -78,7 +78,7 @@ def _finish_and_continue(app, sid: str, post) -> str:
     assert app.state.session_service.repository.get(sid).status.value == 'completed'
     response = post('follow-up', {'scenario_template': 'midnight_archive', 'carryover_confirmed': 'true'})
     assert response.status_code == 303
-    return response.headers['location'].split('/')[3]
+    return opened_session(response)
 
 
 def test_complete_original_document_survives_follow_up_and_tail_search(campaign) -> None:
@@ -194,7 +194,7 @@ def test_complete_document_survives_app_restart_and_second_handoff(campaign) -> 
             'scenario_template': 'whispering_guesthouse', 'carryover_confirmed': 'true',
         }, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert follow.status_code == 303
-        third = follow.headers['location'].split('/')[3]
+        third = opened_session(follow)
         archived = service.repository.get(third).character_states['investigator-1'].case_memory_history[0]
         assert archived.known_clues[0].full_text == ORIGINAL
         page = fresh.get(f'/app/sessions/{third}/keeper/case-history', params={'actor_id': 'investigator-1', 'q': 'lantern-947'})

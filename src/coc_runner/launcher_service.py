@@ -15,6 +15,7 @@ from coc_runner.host_key import HOST_KEY_VARIABLE, keep_host_key, open_path
 from coc_runner.launcher_files import HOST_KEY, RUN_DIRECTORY, child_environment, own_command
 from coc_runner.launcher_player_gateway import PlayerGatewaySelection, record_player_gateway_certificate
 from coc_runner.local_server import RunRecord, UNKNOWN_PROBLEM
+from coc_runner.player_entrance_note import clear_note, leave_note
 
 
 State = Literal["stopped", "starting", "running", "failed"]
@@ -152,6 +153,18 @@ class PlayerEntrance(BackgroundService):
             "--serve-players", "--session", access.session_id, "--host", access.host, "--port", str(access.port),
             "--certificate", str(self.selection.certificate), "--key", str(self.selection.key),
         )
+
+    def poll(self) -> State:
+        """The Keeper's pages hand out links that work from outside for as long as the entrance is open."""
+        before, now = self.state, super().poll()
+        if now == "running" and before != "running" and self.selection is not None:
+            access = self.selection.access
+            leave_note(self.root / RUN_DIRECTORY, session_id=access.session_id, invite_url=access.invite_url)
+        return now
+
+    def _forget(self) -> None:
+        super()._forget()
+        clear_note(self.root / RUN_DIRECTORY)
 
     @property
     def invite_url(self) -> str:

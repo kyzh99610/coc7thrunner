@@ -18,9 +18,9 @@ from coc_runner.domain.npc_conversation import STATUS_LABELS as NPC_STATUS_LABEL
 from coc_runner.domain.scene_knowledge import requested_scene_introduction_ids
 
 
-COLLABORATION_LABELS = {"clue_share": "线索分享", "npc_share": "人物证言转述", "notebook_share": "笔记摘要交流"}
-DECISION_LABELS = {"pending": "等你决定", "approve": "已批准", "approved": "已批准",
-                   "reject": "未批准", "rejected": "未批准", "cancelled": "本人已撤回"}
+COLLABORATION_LABELS = {"clue_share": "转告线索", "npc_share": "转述别人的话", "notebook_share": "分享笔记"}
+DECISION_LABELS = {"pending": "等你决定", "approve": "同意了", "approved": "同意了",
+                   "reject": "没同意", "rejected": "没同意", "cancelled": "本人收回了"}
 
 
 def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -58,7 +58,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
         outcome = decision_action.get("structured_action") or {}
         clue = clues.get(request.get("clue_id"), {})
         add("clue_share", action["action_id"], action["actor_id"], request.get("target_actor_ids", []),
-            request.get("clue_title") or clue.get("title") or "等你看线索", request.get("share_note") or "没有附加说明。",
+            request.get("clue_title") or clue.get("title") or "一条线索", request.get("share_note") or "没有附加说明。",
             outcome.get("decision") or "pending", action.get("created_at", ""),
             clue_id=request.get("clue_id"), clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
             source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
@@ -99,7 +99,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         "notebook_share": "对方会看到下面这段话。",
     }[kind]
     if kind == "clue_share":
-        proof = '<h3>要给出的既有线索</h3>' + _paragraph(item.get("clue_text") or "线索不见了，请回到主持台。")
+        proof = '<h3>要转告的线索</h3>' + _paragraph(item.get("clue_text") or "线索不见了，请回到主持台。")
         proof += render_clue_handout((snapshot.get("authored_clue_handouts") or {}).get(item.get("clue_id")), keeper_preview=True)
         if contact := CLUE_CONTACT_CHANNEL_LABELS.get(item.get("remote_contact_channel")):
             proof += _paragraph(f"怎么隔地送到的：{contact[0]}。")
@@ -115,7 +115,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
                       '查看交接记录与可介绍的地点</a></p>')
     elif kind == "npc_share":
         copy = item["snapshot"]
-        proof = '<h3>申请时的证言</h3>' + _paragraph(copy["text"])
+        proof = '<h3>他听到的话</h3>' + _paragraph(copy["text"])
         proof += _paragraph("提出时：" + NPC_STATUS_LABELS.get(copy.get("status"), "没有记录"))
         proof += '<ul>' + ''.join(f'<li>{escape(str(note))}</li>' for note in copy.get("follow_up_notes", [])) + '</ul>'
     else:
@@ -123,20 +123,20 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         proof = (f'<details><summary>看他当时的笔记（第 {item["source_revision"]} 版，只有主持人和本人看得到）</summary>'
                  f'<h3>{escape(source["title"])}</h3>{_paragraph(source["text"])}</details>')
         if item.get("final"):
-            proof += '<h3>给出的内容</h3>' + _paragraph(item["final"]["title"]) + _paragraph(item["final"]["text"])
+            proof += '<h3>最后给出去的</h3>' + _paragraph(item["final"]["title"]) + _paragraph(item["final"]["text"])
     for key in ["keeper_note", "reason"]:
-        if item.get(key): proof += '<p>主持人原因 / 备注：</p>' + _paragraph(item[key])
-    detail = '<p><strong>' + escape(item["decision_label"]) + '</strong></p><h3>调查员申请</h3>' + _paragraph(item["source_text"]) + proof + '<p class="helper">' + explanation + '</p>'
+        if item.get(key): proof += '<h3>你当时写的</h3>' + _paragraph(item[key])
+    detail = '<p><strong>' + escape(item["decision_label"]) + '</strong></p><h3>他写的</h3>' + _paragraph(item["source_text"]) + proof + '<p class="helper">' + explanation + '</p>'
     allowed = snapshot.get("status") == "active" or kind != "clue_share" and snapshot.get("status") == "paused"
     if item["status"] != "pending" or read_only or not allowed:
         return detail + '<p class="helper">这里只是记录，不能再发一次。</p>'
     hidden = (f'<input type="hidden" name="operator_id" value="{escape(str(snapshot["keeper_id"]), quote=True)}" />'
               f'<input type="hidden" name="expected_state_version" value="{snapshot["state_version"]}" />')
-    fields = ('<label>主持人备注（可选）<textarea name="keeper_note" maxlength="300" rows="3"></textarea></label>' if kind == "clue_share" else '')
+    fields = ('<label>写一句备注（可以不写）<textarea name="keeper_note" maxlength="300" rows="3"></textarea></label>' if kind == "clue_share" else '')
     if kind == "notebook_share":
         title = item["excerpt_title"]
-        fields = (f'<label>最终摘要标题<input name="title" aria-label="最终摘要标题" maxlength="80" required value="{escape(title, quote=True)}" /></label>'
-                  f'<label>最终交流文本<textarea name="text" aria-label="最终交流文本" maxlength="600" rows="4" required>{escape(item["source_text"])}</textarea></label>')
+        fields = (f'<label>标题<input name="title" maxlength="80" required value="{escape(title, quote=True)}" /></label>'
+                  f'<label>对方会看到的话（可以改）<textarea name="text" maxlength="600" rows="4" required>{escape(item["source_text"])}</textarea></label>')
     consent = '<input type="hidden" name="decision_confirmed" value="true" />'
     scenes = ""
     if kind == "clue_share":

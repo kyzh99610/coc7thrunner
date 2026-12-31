@@ -17,7 +17,7 @@ from coc_runner.domain.models import DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYP
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
-from tests.helpers import start_authored
+from tests.helpers import start_authored, opened_session
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_party_decisions import agree, payload as party_payload
 from tests.test_authored_timed_plot_ending import conclude
@@ -46,7 +46,7 @@ def test_reviewed_card_replaces_only_a_clean_planned_slot_and_keeps_invite(tmp_p
         assert keeper.get('/app/setup').status_code == 200
         launched = keeper.post('/app/setup', data=_setup_payload(), headers=headers, follow_redirects=False)
         assert launched.status_code == 303
-        sid = launched.headers['location'].split('/')[3]
+        sid = opened_session(launched)
         service = app.state.session_service
         before = service.repository.get(sid)
         assert before is not None and before.status.value == 'planned'
@@ -138,7 +138,7 @@ def test_unreviewed_and_npc_cards_and_customized_setup_gear_cannot_be_swapped(tm
             'investigator_2_inventory': '主持人确认保留的工具箱', 'starting_inventory_confirmed': 'true',
         }, headers=headers, follow_redirects=False)
         assert start.status_code == 303
-        sid = start.headers['location'].split('/')[3]
+        sid = opened_session(start)
         service = app.state.session_service
         initial = service.repository.get(sid)
         assert initial.participants[0].provisional_setup_card and not initial.participants[1].provisional_setup_card
@@ -171,7 +171,7 @@ def test_xlsx_review_revision_must_match_card_selected_for_slot(tmp_path: Path) 
         keeper.get('/app/setup')
         started = keeper.post('/app/setup', data=_setup_payload(), headers=headers, follow_redirects=False)
         assert started.status_code == 303
-        sid = started.headers['location'].split('/')[3]
+        sid = opened_session(started)
         path = f'/app/sessions/{sid}/keeper/setup-cards'
         state = app.state.session_service.repository.get(sid)
         assert imported.source_id + '.' not in keeper.get(path).text
@@ -207,7 +207,7 @@ def test_opening_and_late_card_from_same_version_cannot_both_win(
         keeper.get('/app/setup')
         created = keeper.post('/app/setup', data=_setup_payload(), headers=headers, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers['location'].split('/')[3]
+        sid = opened_session(created)
         base = f'/app/sessions/{sid}/keeper'
         assert keeper.get(base + '/setup-cards').status_code == 200
         _copy_cookies(keeper, another_tab)
@@ -261,7 +261,7 @@ def test_original_seat_with_a_late_card_still_casts_its_own_party_decision(tmp_p
         created = start_authored(keeper, form_payload(count=4) | draft_form_values(draft),
                               headers=headers, follow_redirects=False)
         assert created.status_code == 303
-        sid = created.headers['location'].split('/')[3]
+        sid = opened_session(created)
         repository = app.state.session_service.repository
         roles = app.state.session_role_access
         original = repository.get(sid)

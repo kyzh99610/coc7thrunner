@@ -20,6 +20,7 @@ from coc_runner.main import create_app
 from tests.test_authored_npc_placement import authored, focus, move, state, update, view, NPC_SECRET
 from tests.test_keeper_supervised_clue_discovery_resolution import _start_session
 from tests.test_original_scenario_follow_up import _form
+from tests.helpers import opened_session
 
 
 CLAIM = '我明晚会把完整值班簿带到灯塔。'
@@ -62,7 +63,7 @@ def follow_up(client: TestClient, source: str, **extra: str) -> str:
     response = client.post(f'/app/sessions/{source}/keeper/follow-up/scenario/create', data=fields, follow_redirects=False)
     errors = re.findall(r'<section class="detail-error".*?</section>', response.text, re.S)
     assert response.status_code == 303, unescape(re.sub('<[^>]+>', '', ''.join(errors)))
-    sid = response.headers['location'].split('/')[3]
+    sid = opened_session(response)
     current = state(client, sid)
     client.app.state.session_service.update_keeper_session_lifecycle(sid, UpdateSessionLifecycleRequest(
         operator_id=current.keeper_id, expected_state_version=current.state_version,

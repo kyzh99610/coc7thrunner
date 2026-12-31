@@ -15,7 +15,7 @@ from coc_runner.domain.draft_review_context import draft_context_version_drift
 from coc_runner.domain.models import SessionState
 from coc_runner.main import create_app
 from tests.test_session_import import KEEPER_ID
-from tests.helpers import can_act, enqueue_ai_draft, part, start_guesthouse
+from tests.helpers import can_act, enqueue_ai_draft, part, start_guesthouse, opened_session
 from tests.test_authored_npc_schedule import state
 from tests.test_keeper_supervised_scene_transition import _use_next_d100_roll
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
@@ -51,7 +51,7 @@ def _prepare_paused_case(
             **{f'investigator_{i}_name':f'复桌调查员 {i}' for i in range(1,4)},
         })
         assert created.status_code == 303
-        sid = created.headers['location'].split('/')[3]
+        sid = opened_session(created)
         base = f'/app/sessions/{sid}'
         assert keeper.get(base+'/keeper').status_code == 200
         current = state(keeper,sid)

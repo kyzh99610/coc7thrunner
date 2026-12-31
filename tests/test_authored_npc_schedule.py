@@ -12,7 +12,7 @@ from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.main import create_app
-from tests.helpers import story
+from tests.helpers import story, opened_session
 from tests.test_authored_npc_continuity import finish
 from tests.test_keeper_npc_schedule import _advance, _cancel, _execute
 from tests.test_long_scenario_authoring import EditorForm
@@ -157,7 +157,7 @@ def test_execute_export_copy_and_restore_do_not_copy_resolutions_or_reseed(clien
     path, form = restore_form(client, sid, "autosave", saved.snapshot_id)
     response = client.post(path, data=form | {"expected_snapshot_version": str(saved.version)}, follow_redirects=False)
     assert response.status_code == 303
-    restored_id = response.headers["location"].split("/")[3]
+    restored_id = opened_session(response)
     assert state(client, restored_id).npc_schedule == final.npc_schedule
     assert _execute(client, restored_id, plans[0]).status_code == 400
     assert state(client, sid) == final

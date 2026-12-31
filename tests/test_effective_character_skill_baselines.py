@@ -9,6 +9,7 @@ from coc_runner.domain.models import (
     InvestigatorSkillCheckRequest,
     StartChaseRequest,
 )
+from tests.helpers import opened_session
 
 
 def test_sheet_baselines_preserve_explicit_and_current_scores() -> None:
@@ -95,7 +96,7 @@ def test_quick_character_can_use_sheet_base_skill_in_chase(client: TestClient) -
         follow_redirects=False,
     )
     assert created.status_code == 303
-    session_id = created.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(created)
     service = client.app.state.session_service
     snapshot = service.snapshot_session(session_id)
     actor_id = snapshot["participants"][0]["actor_id"]

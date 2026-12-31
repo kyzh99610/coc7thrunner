@@ -14,7 +14,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.sanity_condition import SanityCondition
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 from tests.test_keeper_supervised_firearm_combat import _weapon, WEAPON_ID
 
 
@@ -157,7 +157,7 @@ def test_protected_card_requires_owner_or_keeper_and_rechecks_revocation(tmp_pat
             "investigator_1_name": "林舟", "investigator_2_name": "周岚",
         })
         assert created.status_code == 303, created.text
-        sid = created.headers["location"].removeprefix("/app/sessions/")
+        sid = opened_session(created)
         access = keeper.get(f"/app/sessions/{sid}/access")
         code = re.search(r'data-actor-id="investigator-1">([0-9a-f]{64})', access.text).group(1)
         assert other.get(_card_path(sid) + suffix).status_code == 403

@@ -31,7 +31,7 @@ from coc_runner.domain.scenario_examples import (
     build_fog_harbor_bells_scenario,
     midnight_archive_payload,
 )
-from tests.helpers import all_sessions, make_participant
+from tests.helpers import all_sessions, make_participant, opened_session
 
 
 KEEPER_ID = "keeper-follow-up"
@@ -840,7 +840,7 @@ def test_continued_source_allows_checkpoint_and_independent_restore_not_in_place
         data=restore_form(client, sid, 'checkpoint', checkpoint['checkpoint_id'])[1], follow_redirects=False,
     )
     assert restored.status_code == 303, restored.text
-    restored_id = restored.headers['location'].split('/sessions/', 1)[1].split('/', 1)[0]
+    restored_id = opened_session(restored)
     assert restored_id not in {sid, child_id}
     assert service.snapshot_session(restored_id)['status'] == 'active'
     action = client.post(f'/sessions/{restored_id}/player-action', json={

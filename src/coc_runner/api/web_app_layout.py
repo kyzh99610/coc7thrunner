@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 import json
+import re
 
 from fastapi.responses import HTMLResponse
 
@@ -72,6 +73,8 @@ def render_tab_bar(links: list[tuple[str, str, int]], *, label: str) -> str:
 def local_time(value: str) -> str:
     """A saved UTC time that the browser rewrites in the reader's own time zone."""
     readable = value.replace("T", " ")[:16]
+    if re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+", value):
+        value += "Z"  # The database gives times back without saying they are UTC.
     return f'<time data-local datetime="{escape(value, quote=True)}">{escape(readable)}</time>'
 
 

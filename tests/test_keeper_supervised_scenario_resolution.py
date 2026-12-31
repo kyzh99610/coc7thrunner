@@ -12,7 +12,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
-from tests.helpers import next_fog_harbor_step, prepare_turn_draft
+from tests.helpers import next_fog_harbor_step, prepare_turn_draft, opened_session
 
 
 FULL_CONCLUSION_ID = "conclusion.fog_harbor_resolved"
@@ -30,7 +30,7 @@ def _create_session(client: TestClient) -> tuple[str, str, str]:
         follow_redirects=False,
     )
     assert response.status_code == 303
-    session_id = response.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(response)
     snapshot = client.app.state.session_service.snapshot_session(session_id)
     return session_id, snapshot["keeper_id"], snapshot["participants"][0]["actor_id"]
 

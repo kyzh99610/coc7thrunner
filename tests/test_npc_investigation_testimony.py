@@ -18,6 +18,7 @@ from tests.test_keeper_supervised_npc_conversation_actions import _question
 from tests.test_keeper_supervised_npc_conversation_sharing import _decide, _share
 from tests.test_npc_investigation_rendezvous import meet, split_team
 from tests.test_npc_investigation_timing import mail_case, send
+from tests.helpers import opened_session
 
 
 WORDS = "我只查到了收件人，底单上没有日期。"
@@ -107,7 +108,7 @@ def test_phone_statement_is_optional_and_survives_copy_and_restart(
     path, form = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=form | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
     assert restored.status_code == 303
-    copy = restored.headers["location"].split("/")[3]
+    copy = opened_session(restored)
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert state(resumed, copy).npc_conversations == [receipt]
         page = resumed.get(f"/app/sessions/{copy}/investigator/investigator-1").text

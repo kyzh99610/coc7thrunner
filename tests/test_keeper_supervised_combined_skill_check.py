@@ -33,7 +33,7 @@ from coc_runner.domain.models import (
     ViewerRole,
 )
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 from tests.test_session_import import KEEPER_ID
 
 
@@ -663,7 +663,7 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         follow_redirects=False,
     )
     assert created.status_code == 303
-    session_id = created.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(created)
     snapshot = _snapshot(client, session_id)
     actor_ids = [item["actor_id"] for item in snapshot["participants"]]
     keeper_id = snapshot["keeper_id"]

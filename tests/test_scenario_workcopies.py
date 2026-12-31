@@ -21,7 +21,7 @@ from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.local_campaign_archive import CampaignArchiveError, create_campaign_backup, restore_campaign_backup
 from coc_runner.infrastructure.models import ScenarioWorkCopyRecord
 from coc_runner.main import create_app
-from tests.helpers import start_authored, story
+from tests.helpers import start_authored, story, opened_session
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_original_scenario_follow_up import _completed_source, _counts
 
@@ -244,7 +244,7 @@ def test_real_localhost_guard_rejects_cross_origin_and_investigator_library_acce
         keeper.get('/app/setup')
         started = start_authored(keeper, form_payload(), headers={'origin':origin}, follow_redirects=False)
         assert started.status_code == 303
-        sid = started.headers['location'].split('/')[3]
+        sid = opened_session(started)
         with TestClient(app, base_url=origin, client=('127.0.0.1',42001)) as player:
             player.get(f'/app/sessions/{sid}/join')
             response = player.post(f'/app/sessions/{sid}/join', data={'code':app.state.session_role_access.code_for(sid,'investigator-1')}, headers={'origin':origin}, follow_redirects=False)

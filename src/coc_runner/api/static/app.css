@@ -596,3 +596,13 @@ button[aria-busy="true"]::after {
 .card-facts.wide { margin-top: 12px; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
 ul.skill-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .skill-chips li { padding: 4px 10px; border-radius: 999px; background: var(--surface-muted); font-size: 14.5px; }
+
+/* Things the Keeper still has to look at: the list on the left, one of them on the right. */
+.prompt-queue-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; overflow-wrap: anywhere; }
+.prompt-queue-detail { position: sticky; top: 16px; }
+.queue-note { margin-bottom: 8px; white-space: pre-wrap; }
+.list-card[aria-current="true"] { border-color: var(--accent-2); }
+@media (max-width: 1100px) {
+  .prompt-queue-layout { grid-template-columns: 1fr; }
+  .prompt-queue-detail { position: static; }
+}

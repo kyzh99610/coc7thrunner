@@ -34,9 +34,9 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
     return f"""
       {rows}
       <p id="invite-status" class="helper" role="status" style="margin-top:10px"></p>
-      <p class="helper">链接里带着本人的加入码，一人发一条，别发到群里。玩家用手机或别的电脑时，先在启动器里点“开放”。</p>
-      <p class="helper">你自己别点这些链接，点了这个浏览器就变成玩家。真点错了，从启动器再打开一次就好。
-        <a href="{escape(session_path(session_id, 'access'), quote=True)}">所有加入码，也可以换新的</a></p>"""
+      <p class="helper">链接里带着本人的加入码，一人发一条，别发到群里。
+        <a href="{escape(session_path(session_id, 'access'), quote=True)}">所有加入码，也可以换新的</a></p>
+      <p class="helper">玩家用手机或别的电脑时，先在启动器窗口点“开放…”，再复制链接。</p>"""
 
 
 def render_lobby(

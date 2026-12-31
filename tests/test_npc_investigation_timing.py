@@ -14,7 +14,7 @@ from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
-from tests.helpers import story
+from tests.helpers import story, opened_session
 from tests.restore_helpers import restore_form
 from tests.test_authored_npc_investigation import prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
@@ -215,7 +215,7 @@ def test_separate_errand_while_awaiting_reply_and_autosave_resume(
     path, fields = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=fields | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
     assert restored.status_code == 303
-    copy_id = restored.headers["location"].split("/")[3]
+    copy_id = opened_session(restored)
     assert copy_id != sid
     _advance(client, copy_id, minutes=1079)
     hint = render_investigation_clock_hint(state(client, copy_id).model_dump(mode="json"))

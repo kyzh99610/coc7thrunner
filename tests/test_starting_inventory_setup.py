@@ -14,7 +14,7 @@ from coc_runner.domain.models import (
     SessionStartRequest,
     ViewerRole,
 )
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, opened_session
 
 
 def _participant(items: list[str], *, confirmed: bool = True) -> dict:
@@ -155,7 +155,7 @@ def _form() -> dict[str, str]:
 def test_setup_keeps_gear_with_its_seat_when_empty_seats_are_compacted(client: TestClient) -> None:
     response = client.post("/app/setup", data=_form(), follow_redirects=False)
     assert response.status_code == 303, response.text
-    sid = response.headers["location"].split("/")[-1]
+    sid = opened_session(response)
     state = client.app.state.session_service.repository.get(sid)
     assert len(state.participants) == 1 and state.participants[0].display_name == "第三席调查员"
     assert state.character_states["investigator-1"].inventory == ["手电", "记录本"]

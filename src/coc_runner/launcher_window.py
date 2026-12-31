@@ -299,7 +299,7 @@ class LauncherWindow:
         self.players_text.set({
             "stopped": "同一个 Wi-Fi 里的玩家可以在手机或电脑上打开自己的人物页。",
             "starting": "正在开放…", "failed": self.players.problem,
-            "running": "把链接和各自的加入码发给玩家。第一次连接时浏览器会提醒证书不认识，把证书发给他们装上就好。",
+            "running": "开着。到网页的“团概况与邀请”里复制每个人的加入链接，发给本人。第一次打开时浏览器会提醒证书不认识，把证书也发给他们装上就好。",
         }[door])
         self._players.configure(style="BadCard.TLabel" if door == "failed" else "MutedCard.TLabel")
         if self.invite.get() != self.players.invite_url:

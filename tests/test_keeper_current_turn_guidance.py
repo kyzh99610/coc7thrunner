@@ -13,6 +13,7 @@ from coc_runner.domain.models import KeeperCheckPromptRequest, KPDraftRequest
 from tests.test_attack_declaration_receipts import _setup as combat_setup
 from tests.test_keeper_local_turn_draft import MODEL_TEXT, Provider
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+from tests.helpers import opened_session
 
 
 def section(html: str, node_id: str) -> str:
@@ -26,7 +27,7 @@ def start(client: TestClient, template: str = "whispering_guesthouse") -> str:
         **{f"investigator_{i}_name": f"调查员{i}" for i in range(1, 5)},
     }, follow_redirects=False)
     assert created.status_code == 303
-    sid = created.headers["location"].split("/")[3]
+    sid = opened_session(created)
     lifecycle(client, sid, "active")
     return sid
 
@@ -146,7 +147,7 @@ def test_a_table_that_is_not_running_says_so(client: TestClient, status: str, ti
         created = client.post("/app/setup", data={
             "keeper_name": "主持台试玩", "scenario_template": "midnight_archive", "investigator_1_name": "林舟",
         }, follow_redirects=False)
-        sid = created.headers["location"].split("/")[3]
+        sid = opened_session(created)
     else:
         lifecycle(client, sid, "paused")
     assert f"<h2>{title}</h2>" in client.get(f"/app/sessions/{sid}/keeper").text

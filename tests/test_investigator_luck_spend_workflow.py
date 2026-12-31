@@ -20,7 +20,7 @@ from coc_runner.domain.models import (
     PlayerActionRequest,
     SessionState,
 )
-from tests.helpers import pushable_rule_check_receipts
+from tests.helpers import pushable_rule_check_receipts, opened_session
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -47,7 +47,7 @@ def _create_active_session(
         data[f"investigator_{index}_luck"] = str(luck)
     created = client.post("/app/setup", data=data, follow_redirects=False)
     assert created.status_code == 303
-    session_id = created.headers["location"].removeprefix("/app/sessions/")
+    session_id = opened_session(created)
     initial = _snapshot(client, session_id)
     keeper_id = str(initial["keeper_id"])
     actor_ids = [str(item["actor_id"]) for item in initial["participants"]]
