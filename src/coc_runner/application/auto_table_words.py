@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
+import json
+from pathlib import Path
 import re
 from typing import Any
 
@@ -35,6 +38,15 @@ _TELLTALE = 6  # So many characters in a row are no coincidence.
 FRIGHTS = {"不用": None, "吓一跳": ("0", "1"), "毛骨悚然": ("1", "1d3")}  # Kept small: madness is the Keeper's own business.
 _SPOKEN = {EventType.MANUAL_ACTION, EventType.REVIEWED_ACTION, EventType.PLAYER_ACTION}
 BUSINESS = {CHECK_PROMPT, CHECK_CANCEL, CHECK_CALL, CHECK_CALL_CANCEL, KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE}  # Requests to roll, not story.
+
+
+_TEMPERS = Path(__file__).resolve().parents[1] / "prompts" / "local_llm" / "auto_player_tempers.json"
+
+
+@cache
+def tempers() -> dict[str, dict[str, str]]:
+    """Each temper an AI player can have: what it is called, and how such a person plays."""
+    return json.loads(_TEMPERS.read_text(encoding="utf-8"))
 
 
 class PlayerTurn(BaseModel):
@@ -183,8 +195,9 @@ def player_context(
         best = sorted(((key.split(":", 1)[1], value) for key, value in scores(session, actor).items() if key.startswith("skill:")),
                       key=lambda pair: -pair[1])
         background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
+        temper = tempers().get(session.auto_table.tempers.get(actor, "") if session.auto_table else "")
         playing.append({
-            "name": called[actor], "occupation": person.character.occupation, "age": person.character.age,
+            "name": called[actor], **({"temper": f"{temper['label']}。{temper['plays']}"} if temper else {}), "occupation": person.character.occupation, "age": person.character.age,
             "good_at": [name for name, _ in best if name != "母语"][:6], "carries": (state.inventory if state else [])[:8],
             "nature": [cut(value, 80) for value in background.values() if value][:4],
             "done_before": _own_words(session, actor, 4),

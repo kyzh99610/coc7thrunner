@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any
 
 from pydantic import BaseModel
@@ -34,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain import auto_table
-from coc_runner.domain.auto_seats import AutoTable
+from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, ClueDiscoveryOutcomeKind
 from coc_runner.domain.companion_check import task_resolution_payload
 from coc_runner.domain.dice import RollOutcome
@@ -240,7 +241,10 @@ class AutoTableService:
 
     # --- the host's switches -----------------------------------------------------------------------------------------
 
-    def seat(self, session_id: str, *, operator_id: str, keeper: bool, seats: Sequence[str], expected_version: int) -> AutoTable:
+    def seat(
+        self, session_id: str, *, operator_id: str, keeper: bool, seats: Sequence[str], expected_version: int,
+        tempers: Mapping[str, str] = MappingProxyType({}),
+    ) -> AutoTable:
         session = self._load(session_id)
         if operator_id != session.keeper_id:
             raise PermissionError("只有本团主持人可以这样做。")
@@ -251,8 +255,10 @@ class AutoTableService:
         people = [person.actor_id for person in session.participants]
         if set(seats) - set(people):
             raise ValueError("选的人不在这个团里，请重新选。")
-        settled = session.auto_table.settled if session.auto_table else []
-        table = AutoTable(keeper=keeper, seats=[actor for actor in people if actor in set(seats)], settled=settled)
+        if set(tempers.values()) - {*TEMPERS, ANY_TEMPER}:
+            raise ValueError("没有这种性格，请重新选。")
+        before, taken = session.auto_table or AutoTable(), [actor for actor in people if actor in set(seats)]
+        table = AutoTable(keeper=keeper, seats=taken, settled=before.settled, tempers=give_tempers(taken, tempers, before.tempers))
         session.auto_table = table if table.on else None
         self._save(session, "auto_table_seats")
         self._rulings.pop(session_id, None)
@@ -289,6 +295,7 @@ class AutoTableService:
         if step.kind in WAITING:
             return step
         if step.kind in {Kind.DECLARE, Kind.RULE, Kind.TELL}:
+            llm = llm.for_players() if step.kind == Kind.DECLARE else llm
             require_this_computer(llm)
         doing = {Kind.DECLARE: self._declare, Kind.RULE: self._rule, Kind.TELL: self._tell}.get(step.kind)
         if doing:

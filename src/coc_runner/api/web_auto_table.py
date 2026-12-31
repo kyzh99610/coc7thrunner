@@ -1,7 +1,7 @@
 """Letting the local AI sit down at the table: the switch on the desk, what it is doing, and what the players are told."""
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Mapping
 from html import escape
 
 from coc_runner.api.web_app_layout import LiveTable
@@ -12,6 +12,7 @@ from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import Kind, next_step, undecided_failures
 from coc_runner.application.auto_table_runner import AutoTableRunner, Status, all_ai
 from coc_runner.domain import auto_table
+from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS
 from coc_runner.domain.models import SessionState, SessionStatus
 
 ANCHOR = "keeper-auto-table"
@@ -25,24 +26,36 @@ def _choice(name: str, label: str, chosen: bool) -> str:
             f'{" checked" if chosen else ""} /><span>{escape(label)}</span></label>')
 
 
-def render_setup_choice(*, ready: bool, keeper: bool, seats: Collection[str]) -> str:
+def _seat_choice(number: int, who: str, chosen: str) -> str:
+    """Who plays one seat: a person, or the AI with a temper of its own."""
+    offered = {"": "真人来玩", ANY_TEMPER: "AI 来玩，性格随它", **{key: f"AI 来玩，{temper['label']}" for key, temper in words.tempers().items()}}
+    options = "".join(f'<option value="{key}"{" selected" if key == chosen else ""}>{escape(label)}</option>' for key, label in offered.items())
+    return f'<label class="ai-seat"><span>{escape(who)}</span><select name="{AI_SEAT}_{number}">{options}</select></label>'
+
+
+def chosen_tempers(form: Mapping[str, str]) -> dict[int, str]:
+    """The seats the form gives to the AI, by number, each with the temper asked for."""
+    return {number: wanted if wanted in TEMPERS else ANY_TEMPER for number in range(1, 5) if (wanted := form.get(f"{AI_SEAT}_{number}") or "")}
+
+
+def render_setup_choice(*, ready: bool, keeper: bool, seats: Mapping[int, str]) -> str:
     """The same switch before the table exists. Seats go by their number; empty ones are ignored."""
     if not ready:
         return f'<p class="helper">人不够，或者想自己当玩家？{_SETTINGS}，就能让它来主持、替人补位。</p>'
-    boxes = "".join(_choice(f"{AI_SEAT}_{number}", f"第 {number} 位由 AI 来玩", str(number) in seats) for number in range(1, 5))
+    boxes = "".join(_seat_choice(number, f"第 {number} 位", seats.get(number, "")) for number in range(1, 5))
     return (f'<details id="setup-auto-table"{" open" if keeper or seats else ""}><summary>让本地 AI 主持或补位</summary>'
-            f'<div class="auto-table-seats">{_choice(AI_KEEPER, _KEEPER_LINE, keeper)}{boxes}</div>'
-            '<p class="helper">不勾就全由真人来。开局以后随时能换。</p></details>')
+            f'{_choice(AI_KEEPER, _KEEPER_LINE, keeper)}<div class="auto-table-seats">{boxes}</div>'
+            '<p class="helper">不改就全由真人来。开局以后随时能换。</p></details>')
 
 
 def _seats_form(session: SessionState, operator_id: str) -> str:
     table = session.auto_table
-    boxes = "".join(_choice(f"{AI_SEAT}_{number}", f"{person.display_name}由 AI 来玩", bool(table and person.actor_id in table.seats))
+    boxes = "".join(_seat_choice(number, person.display_name, table.tempers.get(person.actor_id, ANY_TEMPER) if table and person.actor_id in table.seats else "")
                     for number, person in enumerate(session.participants, start=1))
     return f'''<form class="form-stack" method="post" action="{session_path(session.session_id, "keeper", "auto-table")}">
       <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">
       <input type="hidden" name="expected_state_version" value="{session.state_version}">
-      <div class="auto-table-seats">{_choice(AI_KEEPER, _KEEPER_LINE, bool(table and table.keeper))}{boxes}</div>
+      {_choice(AI_KEEPER, _KEEPER_LINE, bool(table and table.keeper))}<div class="auto-table-seats">{boxes}</div>
       <p class="helper">AI 主持时，它写的话直接给玩家看，不经你审。骰子、线索和结局照规则和剧本来。打斗、追逐、重伤和发疯它不碰，会停下来等你。</p>
       <button class="button-button secondary" type="submit">就这样坐</button></form>'''
 
@@ -87,7 +100,8 @@ def render_auto_table(session: SessionState, runner: AutoTableRunner | None, *, 
     if not (table := session.auto_table):
         body = form if ready else f"<p>{_SETTINGS}，再回来选谁由它来当。</p>"
         return "", render_keeper_tool("让 AI 主持或补位", body, hint="人不够的时候", anchor=ANCHOR)
-    names = [person.display_name for person in session.participants if person.actor_id in table.seats]
+    names = [person.display_name + (f"（{temper['label']}）" if (temper := words.tempers().get(table.tempers.get(person.actor_id, ""))) else "")
+             for person in session.participants if person.actor_id in table.seats]
     who = "，".join([*(["AI 在主持"] if table.keeper else []), *([f'{"、".join(names)}由 AI 来玩'] if names else [])])
     drawer = f'<details><summary>换谁来</summary>{form}</details>'
     status = runner.status(session.session_id)

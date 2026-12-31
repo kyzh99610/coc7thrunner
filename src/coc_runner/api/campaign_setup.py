@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from coc_runner.api.setup_scenarios import find_setup_scenario
+from coc_runner.api.web_auto_table import chosen_tempers
 from coc_runner.api.web_campaign_settings import CAMPAIGN_FORM_FIELDS
 from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.campaign_settings import CampaignSettings
@@ -252,7 +253,7 @@ def default_setup_form_values() -> dict[str, Any]:
         "investigator_weapon_profiles": ["", "", "", ""],
         "starting_inventory_confirmed": "",
         "ai_keeper": False,
-        "ai_seats": [],
+        "ai_seats": {},
     }
 
 
@@ -296,7 +297,7 @@ def normalize_setup_form_values(form: dict[str, str]) -> dict[str, Any]:
         value.strip() for key, value in form.items() if key.startswith("investigator_5_"))
     values["starting_inventory_confirmed"] = form.get("starting_inventory_confirmed", "")
     values["ai_keeper"] = form.get("ai_keeper") == "yes"
-    values["ai_seats"] = [str(index) for index in range(1, 5) if form.get(f"ai_seat_{index}") == "yes"]
+    values["ai_seats"] = chosen_tempers(form)
     return values
 
 

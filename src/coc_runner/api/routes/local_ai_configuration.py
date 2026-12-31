@@ -40,6 +40,15 @@ def _choices(models: Sequence[InstalledModel], where: Mapping[str, str], in_use:
             f'<form method="post" action="{HERE}">{_hidden({**where, "operation": "enable"})}<div class="choice-grid">{cards}</div></form></section>')
 
 
+def _players(models: Sequence[InstalledModel], revision: Mapping[str, str], active: LocalAIConfiguration) -> str:
+    """The AI players may speak with a model of their own, a small quick one for instance."""
+    options = "".join(f'<option value="{escape(name, quote=True)}"{" selected" if name == active.player_model else ""}>{escape(label)}</option>'
+                      for name, label in [("", "和主持人用同一个"), *((model.name, f"{model.name}  {model.note}".strip()) for model in models)])
+    return (f'<section class="surface"><h2>AI 玩家可以另用一个</h2><p class="helper">比如主持人用大的，玩家用小的。显存放不下两个的话，来回换会很慢，那就用同一个。</p>'
+            f'<form class="form-stack" method="post" action="{HERE}">{_hidden(revision)}<label>AI 玩家用的模型<select name="player_model">{options}</select></label>'
+            '<button name="operation" value="players" type="submit" class="button-button secondary">就这样</button></form></section>')
+
+
 def _page(
     saved: SavedLocalAIConfiguration, *, problem: str = "", models: Sequence[InstalledModel] | None = None,
     form: Mapping[str, str] | None = None, status_code: int = 200,
@@ -59,7 +68,7 @@ def _page(
             '<button name="operation" value="inspect" type="submit" class="button-button{tone}">{label}</button></form>')
     if active.enabled:
         now = (
-            f"<h2>正在用 {escape(active.model)}</h2><p>主持台上点“用 AI 起草”，写出来的先给主持人看。克苏鲁的团还能让它主持或补位，在开新团时或主持台上选。第一次用要多等一会儿。</p>"
+            f"<h2>正在用 {escape(active.model)}</h2>{f'<p>AI 玩家用的是 {escape(active.player_model)}。</p>' if active.player_model else ''}<p>主持台上点“用 AI 起草”，写出来的先给主持人看。克苏鲁的团还能让它主持或补位，在开新团时或主持台上选。第一次用要多等一会儿。</p>"
             f'<div class="toolbar">{find.format(tone=" secondary", label="换一个模型")}'
             f'<form method="post" action="{HERE}">{_hidden(revision)}'
             '<button name="operation" value="disable" type="submit" class="button-button ghost">不用了</button></form></div>')
@@ -73,6 +82,7 @@ def _page(
       {f'<section class="detail-error" role="alert"><h2>没有成功</h2><p>{escape(problem)}</p></section>' if problem else ""}
       <section class="surface">{now}</section>
       {_choices(models, {**revision, "provider": typed["provider"], "base_url": typed["base_url"]}, active.model if active.enabled else "") if models is not None else ""}
+      {_players(models, revision, active) if models and active.enabled else ""}
       <section class="surface"><details{" open" if form and models is None else ""}><summary>不是 Ollama，或者地址不一样</summary>
         <form method="post" action="{HERE}" class="form-stack">{_hidden(revision)}
           <div class="field-grid wide"><label>用的软件<select name="provider">{options}</select></label>
@@ -100,8 +110,13 @@ async def settings_submit(request: Request) -> Response:
         if not revision.isascii() or not revision.isdecimal() or not 0 <= int(revision) <= 2**53 - 1:
             raise ValueError("这一页放得太久了，请重新打开。")
         operation = form.get("operation")
+        before = service.current().configuration
         if operation == "disable":
-            configuration = service.current().configuration.model_copy(update={"enabled": False})
+            configuration = before.model_copy(update={"enabled": False})
+        elif operation == "players":
+            if not before.enabled:
+                raise ValueError("请先选一个模型。")
+            configuration = LocalAIConfiguration(**{**before.model_dump(), "player_model": form.get("player_model") or ""})
         elif operation in {"inspect", "enable"}:
             if operation == "enable" and not (form.get("model") or "").strip():
                 raise ValueError("请先选一个模型。")
@@ -109,6 +124,8 @@ async def settings_submit(request: Request) -> Response:
                 enabled=operation == "enable", provider=form.get("provider") or "ollama",
                 base_url=form.get("base_url") or "", model=form.get("model") or "",
             )
+            if (configuration.provider, configuration.base_url) == (before.provider, before.base_url):
+                configuration.player_model = before.player_model
         else:
             raise ValueError("没有这个操作，什么都没有改。")
         if operation == "inspect":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -349,8 +350,10 @@ class LocalLLMService:
         temperature: float = 0.2,
         max_output_tokens: int = 700,
         generation_restriction: LocalLLMGenerationRestriction | None = None,
+        players: LocalLLMProvider | None = None,
     ) -> None:
         self.provider = provider
+        self.players = players  # Another model that speaks for the AI players, if the host chose one.
         self.enabled = enabled
         # Ideas for a stuck table, by session: kept while the program runs, never saved.
         self.ideas: dict[str, tuple[datetime | None, list[TableIdea]]] = {}
@@ -431,6 +434,14 @@ class LocalLLMService:
                 model=getattr(self.provider, "model", None),
                 **result_base,
             )
+
+    def for_players(self) -> LocalLLMService:
+        """The same service with the players' own model behind it."""
+        if self.players is None:
+            return self
+        speaking = copy(self)
+        speaking.provider = self.players
+        return speaking
 
     def _build_prompts(
         self,

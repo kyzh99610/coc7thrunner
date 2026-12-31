@@ -150,7 +150,7 @@ def render_setup_form(
             <input type="text" name="keeper_name" maxlength="80" value="{escape(str(values.get('keeper_name') or '主持人'), quote=True)}" required />
           </label>
           <div class="seat-grid" style="margin-top:14px">{seats}</div>
-          {render_setup_choice(ready=local_ai_ready, keeper=bool(values.get("ai_keeper")), seats=values.get("ai_seats") or [])}
+          {render_setup_choice(ready=local_ai_ready, keeper=bool(values.get("ai_keeper")), seats=values.get("ai_seats") or {})}
         </section>
         <section class="surface setup-step" id="setup-confirm">
           <h2>确认并创建</h2>

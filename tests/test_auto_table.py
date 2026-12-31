@@ -19,7 +19,8 @@ from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnD
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain import auto_table
-from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus
+from coc_runner.domain.auto_seats import TEMPERS, AutoTable
+from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus, ViewerRole
 from coc_runner.main import create_app
 from tests.table import Seat
 
@@ -254,9 +255,10 @@ def _wait(check: Callable[[], bool], seconds: float = 20) -> None:
 def test_the_host_runs_and_stops_it_from_the_desk(app) -> None:
     app.app.state.local_llm_service = LocalLLMService(StandIn(6), enabled=True)
     runner = app.app.state.session_service.auto_tables
-    keeper, session_id = _open_table(app, "whispering_guesthouse", 2, ai_keeper=True, ai_seat_1=True, ai_seat_2=True, ai_seat_3=True)
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 2, ai_keeper=True, ai_seat_1="any", ai_seat_2="any", ai_seat_3="any")
     now = _saved(app, session_id)
     assert now.auto_table and now.auto_table.keeper and now.auto_table.seats == [person.actor_id for person in now.participants]
+    assert len(set(now.auto_table.tempers.values())) == 2, "nobody asked for a temper, so each gets one of their own"
     page = keeper.open(f"/app/sessions/{session_id}/keeper")
     assert "AI 在主持" in page.text and not runner.status(session_id).running, "nothing plays itself before the button is pressed"
     keeper.press("/keeper/auto-table/run", button="1")
@@ -270,6 +272,37 @@ def test_the_host_runs_and_stops_it_from_the_desk(app) -> None:
     assert not page.has("/keeper/auto-table/run")
 
 
+def test_the_host_chooses_how_the_ai_players_are_and_the_model_is_told(app) -> None:
+    model = StandIn(6)
+    app.app.state.local_llm_service = LocalLLMService(model, enabled=True)
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 2, ai_keeper=True, ai_seat_1="blunt", ai_seat_2="empathetic")
+    first, second = (person.actor_id for person in _saved(app, session_id).participants)
+    assert _saved(app, session_id).auto_table.tempers == {first: "blunt", second: "empathetic"}
+    assert "林舟（直率）、江宁（体贴）由 AI 来玩" in keeper.open(f"/app/sessions/{session_id}/keeper").text
+    keeper.press("/keeper/auto-table", ai_keeper=True, ai_seat_1="careful", ai_seat_2="careful")
+    session = _saved(app, session_id)
+    views = {actor: app.app.state.session_service.get_session_view(session_id, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR) for actor in (first, second)}
+    told, _ = words.player_context(session, [first], views, [])
+    assert told["you_play"][0]["temper"].startswith("谨慎。"), "the model knows whom it is playing"
+    keeper.press("/keeper/auto-table", ai_keeper=True, ai_seat_1="", ai_seat_2="any")
+    assert _saved(app, session_id).auto_table.tempers.keys() == {second}, "a person's seat has no temper"
+    old = AutoTable.model_validate({"keeper": True, "seats": [first]})
+    assert "tempers" not in old.model_dump(), "tables saved before there were tempers stay as they were"
+
+
+def test_the_players_speak_with_their_own_model_and_the_keeper_with_his(app) -> None:
+    _, session_id = _open_table(app, "last_goodnight", 1)
+    table, keeper, player = _seat(app, session_id), StandIn(1), StandIn(2)
+    llm = LocalLLMService(keeper, players=player, enabled=True)
+    for _ in range(30):
+        table.advance(session_id, llm)
+    assert {who for who, _ in player.asked} == {"玩家"} and {who for who, _ in keeper.asked} == {"主持"}
+
+
+def test_every_temper_has_its_words() -> None:
+    assert tuple(words.tempers()) == TEMPERS and all(temper["label"] and temper["plays"] for temper in words.tempers().values())
+
+
 def test_stop_means_the_answer_in_the_air_is_not_used(app) -> None:
     asked, answer = Event(), Event()
 
@@ -281,7 +314,7 @@ def test_stop_means_the_answer_in_the_air_is_not_used(app) -> None:
 
     app.app.state.local_llm_service = LocalLLMService(Slow(6), enabled=True)
     runner = app.app.state.session_service.auto_tables
-    keeper, session_id = _open_table(app, "last_goodnight", 1, ai_keeper=True, ai_seat_1=True)
+    keeper, session_id = _open_table(app, "last_goodnight", 1, ai_keeper=True, ai_seat_1="any")
     keeper.open(f"/app/sessions/{session_id}/keeper")
     keeper.press("/keeper/auto-table/run", button="5")
     assert asked.wait(10)
@@ -301,12 +334,12 @@ def test_a_table_with_people_goes_on_by_itself_and_can_be_taken_back(app) -> Non
     keeper, session_id = _open_table(app, "whispering_guesthouse", 2)
     seats = {person.display_name: person.actor_id for person in _saved(app, session_id).participants}
     keeper.open(f"/app/sessions/{session_id}/keeper")
-    keeper.press("/keeper/auto-table", ai_keeper=True, ai_seat_2=True)
+    keeper.press("/keeper/auto-table", ai_keeper=True, ai_seat_2="any")
     _wait(lambda: "林舟" in runner.status(session_id).doing)
     turn = inspect_player_turn(_saved(app, session_id))
     assert turn.submitted_actor_ids == (seats["江宁"],)
     keeper.open(f"/app/sessions/{session_id}/keeper")
-    keeper.press("/keeper/auto-table", ai_keeper=False, ai_seat_1=False, ai_seat_2=False)
+    keeper.press("/keeper/auto-table", ai_keeper=False, ai_seat_1="", ai_seat_2="")
     assert _saved(app, session_id).auto_table is None and not runner.status(session_id).running
     assert "让 AI 主持或补位" in keeper.page.text
 
@@ -326,7 +359,7 @@ def test_one_person_plays_with_an_ai_keeper_and_never_needs_the_desk(app) -> Non
     me = Seat(app, "林舟")
     me.open("/app")
     me.open("/app/setup")
-    lobby = me.press("/app/setup", scenario_template="whispering_guesthouse", keeper_name="老赵", ai_keeper=True, ai_seat_2=True,
+    lobby = me.press("/app/setup", scenario_template="whispering_guesthouse", keeper_name="老赵", ai_keeper=True, ai_seat_2="any",
                      investigator_1_name="林舟", investigator_2_name="江宁")
     assert lobby.text.count("复制加入链接") == 1 and "由 AI 来玩" in lobby.text and "自己也要玩的话就别翻" in lobby.text
     session_id = re.search(r"/app/sessions/([^/?#]+)", lobby.url)[1]

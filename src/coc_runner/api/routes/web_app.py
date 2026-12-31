@@ -6710,11 +6710,12 @@ async def web_app_create_session(
         response = service.start_session(start_request)
         if service.auto_tables is not None and (form["ai_keeper"] or form["ai_seats"]):
             made = service.repository.get(response.session_id)
-            filled = [str(number) for number, name in enumerate(zip(
+            filled = [number for number, name in enumerate(zip(
                 form["investigator_names"], form["investigator_source_ids"]), start=1) if any(part.strip() for part in name)]
+            tempers = {person.actor_id: form["ai_seats"][number] for number, person in zip(filled, made.participants) if number in form["ai_seats"]}
             service.auto_tables.table.seat(
                 made.session_id, operator_id=made.keeper_id, keeper=form["ai_keeper"], expected_version=made.state_version,
-                seats=[person.actor_id for number, person in zip(filled, made.participants) if number in form["ai_seats"]])
+                seats=list(tempers), tempers=tempers)
         page = RedirectResponse(
             url=f"/app/sessions/{response.session_id}",
             status_code=status.HTTP_303_SEE_OTHER,

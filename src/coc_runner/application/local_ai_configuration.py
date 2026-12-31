@@ -34,6 +34,7 @@ class LocalAIConfiguration(BaseModel):
     provider: Literal["ollama", "openai_compatible", "llamacpp"] = "ollama"
     base_url: str = Field(default="", max_length=200)
     model: str = Field(default="", max_length=120)
+    player_model: str = Field(default="", max_length=120, exclude_if=lambda value: not value)  # Empty: the same one.
 
     @field_validator("base_url")
     @classmethod
@@ -51,7 +52,7 @@ class LocalAIConfiguration(BaseModel):
             raise ValueError("地址只能是这台电脑。")
         return urlunsplit((url.scheme, url.netloc, "/v1", "", ""))
 
-    @field_validator("model")
+    @field_validator("model", "player_model")
     @classmethod
     def model_name(cls, value: str) -> str:
         if value and not MODEL_NAME.fullmatch(value):
@@ -135,9 +136,9 @@ class LocalAIConfigurationService:
         factory = {"ollama": OllamaLocalLLMProvider, "openai_compatible": OpenAICompatibleLocalLLMProvider,
                    "llamacpp": LlamaCppLocalLLMProvider}[configuration.provider]
         # A deliberate UI choice is exact: do not substitute a runtime default model.
-        provider = factory(base_url=configuration.base_url, model=configuration.model,
-                           timeout_seconds=max(90, self.defaults.local_llm_timeout_seconds)) if configuration.enabled else None
-        return LocalLLMService(provider, enabled=configuration.enabled, configured_provider_kind=configuration.provider,
+        provider, players = (factory(base_url=configuration.base_url, model=model, timeout_seconds=max(90, self.defaults.local_llm_timeout_seconds))
+                             if configuration.enabled and model else None for model in (configuration.model, configuration.player_model))
+        return LocalLLMService(provider, players=players, enabled=configuration.enabled, configured_provider_kind=configuration.provider,
                                max_output_tokens=min(700, self.defaults.local_llm_max_output_tokens))
 
     @contextmanager

@@ -302,7 +302,10 @@ details[open] > summary { margin-bottom: 10px; }
 .auto-table h2 { margin-bottom: 4px; }
 .auto-table-line { margin: 0 0 12px; }
 .auto-table details, #setup-auto-table { margin-top: 14px; }
-.auto-table-seats { display: flex; flex-wrap: wrap; gap: 2px 24px; }
+.auto-table-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 20px; margin: 10px 0; }
+.ai-seat { display: flex; align-items: center; gap: 10px; }
+.ai-seat span { flex: 0 1 auto; min-width: 4em; overflow-wrap: anywhere; }
+.ai-seat select { flex: 1 1 140px; min-width: 0; }
 .auto-table-story { margin-top: 16px; max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column-reverse; }
 .auto-table-story p { margin: 0 0 10px; white-space: pre-line; overflow-wrap: anywhere; }
 .auto-table-story b { margin-right: 8px; color: var(--accent); }

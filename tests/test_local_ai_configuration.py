@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.local_ai_configuration import LocalAIConfiguration, read_installed_models
+from coc_runner.application.local_ai_configuration import InstalledModel, LocalAIConfiguration, read_installed_models
 from coc_runner.application.keeper_turn_draft import KeeperTurnDraftRequest
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
@@ -200,3 +200,21 @@ def test_disabled_old_service_reference_cannot_issue_followup_calls(client: Test
         workspace_key='keeper_player_turn_draft',task_key='test',task_label='不得再请求',context={},
     ))
     assert result.status=='disabled' and fake.calls==[]
+
+
+def test_the_ai_players_can_have_a_model_of_their_own(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('coc_runner.api.routes.local_ai_configuration.read_installed_models',
+                        lambda configuration: [InstalledModel('qwen2.5:1.5b', '1.0 GB'), InstalledModel('small:4b', '3.3 GB')])
+    assert client.post(PATH,data={'operation':'players','revision':'0','player_model':'small:4b'}).status_code==400, 'nothing is switched on yet'
+    client.post(PATH,data=FIELDS)
+    page=client.post(PATH,data=FIELDS | {'operation':'inspect','revision':'1'})
+    assert '<select name="player_model">' in page.text
+    client.post(PATH,data={'operation':'players','revision':'1','player_model':'small:4b'})
+    llm=client.app.state.local_llm_service
+    assert (llm.provider.model, llm.for_players().provider.model)==('qwen2.5:1.5b','small:4b')
+    assert 'AI 玩家用的是 small:4b' in client.get(PATH).text
+    client.post(PATH,data=FIELDS | {'revision':'2','model':'other:9b'})
+    assert client.app.state.local_llm_service.for_players().provider.model=='small:4b', 'another Keeper does not send the players away'
+    client.post(PATH,data={'operation':'players','revision':'3','player_model':''})
+    llm=client.app.state.local_llm_service
+    assert llm.for_players() is llm and 'AI 玩家用的是' not in client.get(PATH).text

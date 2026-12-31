@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_local_llm_service, get_session_service
-from coc_runner.api.web_auto_table import AI_KEEPER, AI_SEAT, ANCHOR
+from coc_runner.api.web_auto_table import AI_KEEPER, ANCHOR, chosen_tempers
 from coc_runner.api.web_forms import read_form_payload
 from coc_runner.api.web_live_table import wait_for_change
 from coc_runner.api.web_navigation import session_path
@@ -46,10 +46,11 @@ async def choose_seats(
         if not version.isascii() or not version.isdecimal() or len(version) > 16:
             raise ConflictError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
         session = await run_in_threadpool(_open, sessions, session_id)
+        chosen = chosen_tempers(form)
+        tempers = {person.actor_id: chosen[number] for number, person in enumerate(session.participants, start=1) if number in chosen}
         await run_in_threadpool(
             runner.table.seat, session_id, operator_id=form.get("operator_id") or "", keeper=form.get(AI_KEEPER) == "yes",
-            seats=[person.actor_id for number, person in enumerate(session.participants, start=1) if form.get(f"{AI_SEAT}_{number}") == "yes"],
-            expected_version=int(version))
+            seats=list(tempers), tempers=tempers, expected_version=int(version))
         await run_in_threadpool(runner.forget, session_id)
     except _TROUBLE as exc:
         return _refused(session_id, sessions, llm, exc)
