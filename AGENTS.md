@@ -7,6 +7,7 @@ Build a local-first, semi-automated tabletop assistant for Call of Cthulhu 7th e
 - Read `house_rules.md` at the repository root before changing rules, character creation, investigation, NPC behavior, or AI adjudication.
 - Core reference: `coc7th rules and templates/COC7th核心规则书v1.2.1.pdf`.
 - Character fields and template formulas: `coc7th rules and templates/COC七版规则空白卡.xlsx`.
+- `house_rules.md` and the rulebook stay on the owner's computer and are not in the repository. Tests must pass without them.
 - Conflict priority: explicit campaign human ruling, house rules, campaign module rules, core rulebook, other supplements, then AI inference.
 - D&D numbers follow the SRD 5.1 and 5.2.1 only (CC BY 4.0, attribution in `dnd/rules.py` and README). Nothing from other D&D books.
 - Use original concise explanations and tested deterministic logic; do not copy long rulebook passages or silently turn pending house-rule questions into implemented rules.

@@ -33,7 +33,6 @@ from knowledge.schemas import (
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_ROOT = REPOSITORY_ROOT / "coc7th rules and templates"
-RULEBOOK_PATH = REFERENCE_ROOT / "COC7th核心规则书v1.2.1.pdf"
 BLANK_CARD_PATH = REFERENCE_ROOT / "COC七版规则空白卡.xlsx"
 
 
@@ -175,9 +174,7 @@ def _create_session(client: TestClient, data: dict[str, str]) -> str:
     return response.headers["location"].rsplit("/", maxsplit=1)[-1]
 
 
-def test_manual_builder_is_anchored_to_repository_rulebook_and_blank_card() -> None:
-    assert RULEBOOK_PATH.is_file()
-    assert RULEBOOK_PATH.stat().st_size > 0
+def test_manual_builder_is_anchored_to_the_rulebook_and_the_blank_card() -> None:
     assert BLANK_CARD_PATH.is_file()
     assert BLANK_CARD_PATH.stat().st_size > 0
     assert "第三章" in MANUAL_INVESTIGATOR_RULE_REFERENCE
