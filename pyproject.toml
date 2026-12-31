@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "coc-runner"
 version = "0.1.0"
-description = "Local-first backend MVP for a Call of Cthulhu 7e tabletop assistant."
+description = "本地优先、中文优先的《克苏鲁的呼唤》第七版跑团桌。"
 readme = "README.md"
 requires-python = ">=3.12"
 classifiers = [
@@ -39,9 +39,4 @@ testpaths = ["tests"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-coc_runner = [
-    "scenarios/last-empty-car.json",
-    "scenarios/missing-rainfall.json",
-    "scenarios/three-minute-tide.json",
-    "scenarios/last-goodnight.json",
-]
+coc_runner = ["scenarios/*.json", "prompts/**/*", "api/static/*"]

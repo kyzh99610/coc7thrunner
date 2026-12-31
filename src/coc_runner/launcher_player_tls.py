@@ -77,8 +77,8 @@ foreach ($acl in @($directory, $key)) {
         $rules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { exit 1 }
 }
 """
-_STORAGE_ERROR = "本机证书目录无法安全使用。请使用当前用户可写的 Windows 本地目录，或选择已有证书。"
-_ACCESS_ERROR = "旧私钥的权限不是当前 Windows 用户独占，不能复用。请改用本机专用目录或选择你自己管理的证书。"
+_STORAGE_ERROR = "证书存不进程序的文件夹。把程序放到你自己能写的本机文件夹里，或者在“更多选项”里用现成的证书。"
+_ACCESS_ERROR = "以前的私钥别的账户也能读，不能再用。把程序放到你自己的文件夹里，或者用现成的证书。"
 
 
 class PlayerCertificateRenewalRequired(ValueError):
@@ -118,7 +118,7 @@ def _powershell() -> Path:
 
 def _require_local_drive(path: Path) -> None:
     if os.name == "nt" and (path.drive.startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in {2, 3}):
-        raise ValueError("不能在网络共享或非本地磁盘保存玩家入口私钥。请改用本机目录，或选择已有证书。")
+        raise ValueError("程序放在网络盘里，不能存私钥。请搬到本机的磁盘上，或者用现成的证书。")
 
 
 def _run_windows_script(script: str, directory: Path, host: str | None = None) -> None:
@@ -135,11 +135,11 @@ def _run_windows_script(script: str, directory: Path, host: str | None = None) -
 
 def _generate(stage: Path, host: str) -> None:
     if os.name != "nt":
-        raise ValueError("本机证书生成目前只支持 Windows；可手工选择已有的证书和私钥。")
+        raise ValueError("只有 Windows 能自动做证书。请在“更多选项”里用现成的证书。")
     try:
         _run_windows_script(_CREATE_CERTIFICATE, stage, host)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError("未能安全生成本机证书。可选择已有的证书和私钥；没有修改系统信任。") from exc
+        raise ValueError("证书没做出来。再试一次，或者在“更多选项”里用现成的证书。") from exc
 
 
 def _require_private_key_access(directory: Path) -> None:
@@ -189,7 +189,7 @@ def prepare_local_player_certificate(local_data: Path, host: str, *, renew: bool
                 return _load(current, host)
             except (OSError, ValueError) as exc:
                 if not renew:
-                    raise PlayerCertificateRenewalRequired("保存的本机证书已无法使用。替换后，玩家需要重新核对并信任新证书。") from exc
+                    raise PlayerCertificateRenewalRequired("以前的证书过期了，要换一张新的。换了以后，玩家得重新装一次证书。") from exc
         with TemporaryDirectory(prefix=".t-", dir=storage) as temporary:
             stage = Path(temporary) / "id"
             stage.mkdir()
