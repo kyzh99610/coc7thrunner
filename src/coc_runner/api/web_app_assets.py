@@ -12,7 +12,7 @@ from fastapi.responses import Response
 ASSET_PREFIX = "/app/assets/"
 _STATIC = Path(__file__).with_name("static")
 # table.js starts the page once every other script has registered itself, so it comes last.
-SCRIPT_FILES = ("core.js", "player.js", "keeper.js", "lobby.js", "scenario.js", "character.js", "map.js", "autosave.js", "table.js")
+SCRIPT_FILES = ("core.js", "player.js", "keeper.js", "lobby.js", "scenario.js", "character.js", "map.js", "pictures.js", "autosave.js", "table.js")
 
 
 def static_text(*names: str) -> str:

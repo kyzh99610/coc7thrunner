@@ -154,6 +154,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--surface-muted); f
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .event-list + details { margin-top: 12px; }
 .dice-tray { margin-top: 10px; }
+.picture { margin: 8px 0; max-width: 360px; }
+.picture a { display: block; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface-muted); }
+.picture img { display: block; width: 100%; height: auto; max-height: 300px; object-fit: contain; }
+.picture figcaption { margin-top: 4px; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.picture-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.picture-wall .picture, .picture-card .picture { margin: 0; }
+.picture-card { display: grid; grid-template-columns: minmax(120px, 220px) 1fr; gap: 16px; align-items: start; }
+.picture-view { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; }
+.picture-view::backdrop { background: rgba(0, 0, 0, .82); }
+.picture-view img { display: block; max-width: 96vw; max-height: 88vh; border-radius: 6px; cursor: zoom-in; }
+.picture-view.large { overflow: auto; }
+.picture-view.large img { max-width: none; max-height: none; cursor: zoom-out; }
+.picture-view form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; color: #f3ead9; }
 .dice-tray .toolbar[role="group"] { gap: 6px; }
 .dice-tray .toolbar[role="group"] button { min-width: 0; padding-inline: 10px; }
 .toolbar + .helper, .surface-grid + details, .empty + details, .surface > form + form { margin-top: 12px; }
@@ -297,7 +310,7 @@ details[open] > summary { margin-bottom: 10px; }
 .lobby-steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .surface .lobby-steps { padding: 0; }
 .invite-row { display: grid; grid-template-columns: minmax(120px, 1fr) auto minmax(96px, auto); align-items: center; gap: 10px; }
-@media (max-width: 640px) { .invite-row { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .invite-row, .picture-card { grid-template-columns: 1fr; } }
 .invite-row + .invite-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .role-code { display: inline-block; max-width: 100%; }
 

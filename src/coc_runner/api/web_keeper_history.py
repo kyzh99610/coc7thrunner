@@ -8,6 +8,7 @@ from coc_runner.domain.models import SessionEvent, SessionState, ViewerRole, Vis
 from coc_runner.domain.secrets import is_visible_to_viewer
 from coc_runner.domain.session_record import session_history_category
 from coc_runner.api.web_recovery_receipts import recovery_receipt_href
+from coc_runner.api.web_pictures import render_event_picture
 from coc_runner.api.web_search import render_search
 from coc_runner.api.web_timed_plot import event_time_html
 
@@ -84,6 +85,7 @@ def render_keeper_history(
         audience = "" if _public(event) else f'<span class="tag warn">{escape(_audience(event, names))}</span> '
         cards.append(
             f'<li><p class="preserve-lines">{escape(event.text)}</p>'
+            f'{render_event_picture(keeper_history_href(session.session_id).removesuffix("/history"), event.model_dump(mode="json"))}'
             f'<p class="helper">{audience}{event_time_html(event.model_dump(mode="json"))} · '
             f'{escape(category)} · {escape(author)}</p>{receipt_html}</li>'
         )

@@ -13,6 +13,7 @@ from coc_runner.api.web_navigation import (
 from coc_runner.api.web_timed_plot import event_time_html
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, read_clue_reference
 from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
+from coc_runner.api.web_pictures import render_event_picture
 from coc_runner.api.web_search import render_search
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
 
@@ -105,6 +106,7 @@ def render_investigator_history(
         f'<p class="preserve-lines">{escape(str(event["text"]))}</p>'
         f'{render_clue_action_reference(event.get("structured_payload") or {})}'
         f'{render_archived_clue_reference(event.get("structured_payload") or {})}'
+        f'{render_event_picture(investigator_href(session_id, viewer_id), event)}'
         f'<p class="helper">{event_time_html(event)}'
         f'{"" if event.get("visibility_scope") == "public" else " · 不是全桌都知道"}</p></li>'
         for event in items

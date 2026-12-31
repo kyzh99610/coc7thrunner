@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
 
@@ -19,6 +20,7 @@ class ParsedMultipartFileUpload:
     content: bytes
     content_type: str
     size_bytes: int
+    fields: dict[str, str] = field(default_factory=dict)
 
 
 def _size(limit: int) -> str:
@@ -201,4 +203,15 @@ async def read_single_multipart_file(
         content=file_bytes,
         content_type=uploaded_content_type,
         size_bytes=len(file_bytes),
+        fields=_text_fields([part for part in parts if part is not file_part]),
     )
+
+
+def _text_fields(parts: list[Message]) -> dict[str, str]:
+    """What was typed next to the file. Anything odd is left out, so the form's own checks miss it."""
+    fields: dict[str, str] = {}
+    for part in parts:
+        name, payload = part.get_param("name", header="content-disposition"), part.get_payload(decode=True)
+        if isinstance(name, str) and isinstance(payload, bytes) and name not in fields and len(payload) <= 4096:
+            fields[name] = payload.decode("utf-8", errors="replace")
+    return fields

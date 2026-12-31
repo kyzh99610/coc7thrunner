@@ -117,6 +117,7 @@ from coc_runner.domain.npc_social import (
 )
 from coc_runner.domain.npc_health import NpcHealthRulingKind
 from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
+from coc_runner.domain.pictures import MAX_PICTURES, SessionPicture
 from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
@@ -4473,6 +4474,7 @@ class SessionState(BaseModel):
     notebook_communications: dict[str, list[SharedNotebookExcerpt]] = Field(
         default_factory=dict, max_length=8, exclude_if=lambda value: not value
     )
+    pictures: list[SessionPicture] = Field(default_factory=list, max_length=MAX_PICTURES, exclude_if=lambda value: not value)
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)

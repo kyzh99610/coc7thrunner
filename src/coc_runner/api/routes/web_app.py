@@ -380,6 +380,12 @@ from coc_runner.domain.location_state import LocationAccessState
 from coc_runner.domain.game_calendar import game_calendar_date
 from coc_runner.domain.world_time import clock_time, format_elapsed_minutes, format_world_time
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
+from coc_runner.api.web_pictures import (
+    VIEWER_FIELD, picture_response, read_picture_upload, render_event_picture, render_keeper_pictures, render_player_pictures,
+)
+from coc_runner.application.pictures import (
+    KeeperPictureRequest, KeeperPictureShow, add_picture, drop_picture, picture_for, show_picture,
+)
 from coc_runner.api.web_table_dice import read_table_dice, render_dice_tray
 from coc_runner.application.table_dice import roll_hidden_check, roll_table_dice
 from coc_runner.api.web_timed_plot import (
@@ -1722,13 +1728,15 @@ def _render_event_cards(
     *,
     empty_text: str,
     limit: int = 6,
+    picture_base: str = "",
 ) -> str:
     items = [event for event in events if tells_the_story(event)][:limit]
     if not items:
         return f'<p class="empty">{escape(empty_text)}</p>'
     return '<ol class="event-list">' + "".join(
         f"<li><span>{escape(str(item.get('text') or '桌面有变化'))}</span>"
-        f'<span class="helper">{event_time_html(item)}</span></li>'
+        + (render_event_picture(picture_base, item) if picture_base else "")
+        + f'<span class="helper">{event_time_html(item)}</span></li>'
         for item in items
     ) + "</ol>"
 
@@ -4164,7 +4172,8 @@ def _render_keeper_workspace_page(
             tool("摘句求助", section("consultations_html"), expanded=bool(snapshot.get("consultations_notice_html"))),
             tool("找回遗失的原件", section("recovery_html"), expanded=bool(snapshot.get("recovery_notice_html"))),
             tool("给出材料", section("handout_delivery_html"), expanded=bool(snapshot.get("pairing_notice_html")),
-                 hint="把信件、照片等交给指定的人"),
+                 hint="剧本里写好的信件和文件"),
+            tool("给玩家看图", render_keeper_pictures(session_id, snapshot), hint="地图、照片、手写的信"),
         ))),
         PageTab("keeper-tools-checks", "检定", "".join((
             f'<p class="helper">查规则：<a href="/app/rules">打开规则与资料</a></p>',
@@ -4277,7 +4286,8 @@ def _render_keeper_workspace_page(
         + _render_prompt_cards(prompts, snapshot=snapshot, session_id=session_id, operator_id=operator_id)
         + '<section id="keeper-recent-table-events" class="surface"><div class="surface-header"><h2>最近发生</h2>'
         f'<a href="{keeper_history_href(session_id)}">完整记录</a></div>'
-        + _render_event_cards(events, empty_text="开场之后，这里会留下最近的几件事。", limit=6)
+        + _render_event_cards(events, empty_text="开场之后，这里会留下最近的几件事。", limit=6,
+                              picture_base=f"/app/sessions/{session_id}/keeper")
         + (render_dice_tray(f"/app/sessions/{session_id}/keeper/dice", keeper=True, hidden_html=(
             f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">')) if not ended else "")
         + "</section></div></div>"
@@ -6080,7 +6090,8 @@ def _render_investigator_workspace_page(
         + (
             '<section id="investigator-recent-visible-events" class="surface"><div class="surface-header">'
             f'<h2>最近发生</h2><a href="{escape(href)}/recap">完整回顾</a></div>'
-            + _render_event_cards(visible_events, empty_text="开场之后，这里会留下最近的几件事。", limit=5)
+            + _render_event_cards(visible_events, empty_text="开场之后，这里会留下最近的几件事。", limit=5,
+                                  picture_base=href)
             + (render_dice_tray(f"{href}/dice", keeper=False) if active else "") + "</section>"
         )
         + "</div></div>"
@@ -6089,7 +6100,8 @@ def _render_investigator_workspace_page(
     developing = (view.get("active_development_phase") or {}).get("status") == "open"
     tabs = [
         PageTab("investigator-tools-clues", "线索", (
-            render_known_clues(
+            render_player_pictures(href, view.get("visible_events") or [])
+            + render_known_clues(
                 visible_clues, recap_href=href + "/recap", handouts=view.get("own_clue_handouts"))
             + tool("把线索分享给队友", _render_investigator_clue_share_controls(
                 session_id=session_id, viewer_id=viewer_id, session_status=session_status,
@@ -13244,6 +13256,39 @@ async def web_app_keeper_check_call(
         form = await read_form_payload(request, reject_duplicates=True)
         call_checks(service, session_id, read_check_call(form))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.get("/sessions/{session_id}/keeper/pictures/{picture_id}", response_model=None)
+@router.get("/sessions/{session_id}/investigator/{viewer_id}/pictures/{picture_id}", response_model=None)
+def web_app_picture(
+    session_id: str, picture_id: str, request: Request, viewer_id: str | None = None,
+    service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        return picture_response(request, picture_id, picture_for(service, session_id, picture_id, viewer_id))
+    except (LookupError, StoredSessionUnreadable):
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/sessions/{session_id}/keeper/pictures", response_class=HTMLResponse)
+@router.post("/sessions/{session_id}/keeper/pictures/{picture_id}/{step}", response_class=HTMLResponse)
+async def web_app_keeper_pictures(
+    session_id: str, request: Request, picture_id: str = "", step: Literal["add", "show", "drop"] = "add",
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        if not picture_id:
+            said = add_picture(service, session_id, *await read_picture_upload(request))
+        else:
+            form = await read_form_payload(request, reject_duplicates=True)
+            who = {"operator_id": str(form.get("operator_id") or ""), "expected_state_version": form.get("expected_state_version")}
+            said = (drop_picture(service, session_id, picture_id, KeeperPictureRequest(**who)) if step == "drop"
+                    else show_picture(service, session_id, picture_id, KeeperPictureShow(
+                        **who, actor_ids=read_people_choice(form, VIEWER_FIELD, "请选给谁看。"))))
+        return _render_app_keeper_from_service(service=service, session_id=session_id, notice=said)
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             detail=explain(exc), status_code=_exception_status_code(exc))

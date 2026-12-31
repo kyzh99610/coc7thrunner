@@ -26,6 +26,11 @@ from coc_runner.infrastructure.database import require_independent_sqlite_file
 ARCHIVE_FORMAT = "coc7thrunner-local-campaign-v1"
 COMPACT_BUNDLE_FORMAT = "coc7thrunner-compact-bundle-v2"
 REQUIRED_TABLES = frozenset({"sessions", "session_snapshots", "session_role_access"})
+# Tables that came after the first saves: a backup without them is still a whole backup.
+LATER_TABLES = frozenset({
+    "session_role_credentials", "scenario_workcopies", "local_ai_configuration", "investigator_workcopies",
+    "investigator_roll_keys", "keeper_review_workcopies", "investigator_action_workcopies", "session_pictures",
+})
 MAX_BUNDLE_DATABASE_BYTES = 512 * 1024 * 1024
 MAX_EXPANDED_BUNDLE_DATABASE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_BUNDLE_MANIFEST_BYTES = 16 * 1024
@@ -80,13 +85,12 @@ class _DatabaseCheck:
     schema_signature: str
     session_count: int
     schema_without_credentials: str
-    credential_table_sql: str | None
-    workcopy_table_sql: str | None
-    local_ai_table_sql: str | None = None
-    character_tables: tuple[tuple[str, str], ...] = ()
-    review_workcopy_table_sql: str | None = None
-    action_workcopy_table_sql: str | None = None
+    later_tables: tuple[tuple[str, str], ...]
     detached_credential_table: bool = False
+
+    @property
+    def credential_table_sql(self) -> str | None:
+        return dict(self.later_tables).get("session_role_credentials")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,12 +158,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 raise CampaignArchiveError("invalid_database")
             schema = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
             without_credentials = json.dumps(
-                [(name, sql) for name, sql in rows if name not in {
-                    "session_role_credentials", "scenario_workcopies", "local_ai_configuration",
-                    "investigator_workcopies", "investigator_roll_keys", "keeper_review_workcopies",
-                    "investigator_action_workcopies",
-                    _DETACHED_CREDENTIAL_TABLE,
-                }],
+                [(name, sql) for name, sql in rows if name not in LATER_TABLES | {_DETACHED_CREDENTIAL_TABLE}],
                 ensure_ascii=True, separators=(",", ":"),
             )
             count = int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
@@ -167,14 +166,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 schema_signature=hashlib.sha256(schema.encode("utf-8")).hexdigest(),
                 session_count=count,
                 schema_without_credentials=hashlib.sha256(without_credentials.encode("utf-8")).hexdigest(),
-                credential_table_sql=next((sql for name, sql in rows if name == "session_role_credentials"), None),
-                workcopy_table_sql=next((sql for name, sql in rows if name == "scenario_workcopies"), None),
-                local_ai_table_sql=next((sql for name, sql in rows if name == "local_ai_configuration"), None),
-                character_tables=tuple((name, sql) for name, sql in rows if name in {
-                    "investigator_workcopies", "investigator_roll_keys",
-                }),
-                review_workcopy_table_sql=next((sql for name, sql in rows if name == 'keeper_review_workcopies'), None),
-                action_workcopy_table_sql=next((sql for name, sql in rows if name == "investigator_action_workcopies"), None),
+                later_tables=tuple((name, sql) for name, sql in rows if name in LATER_TABLES),
                 detached_credential_table=detached_sql is not None,
             )
     except sqlite3.DatabaseError as exc:
@@ -545,32 +537,11 @@ def _restore_schemas_compatible(current: _DatabaseCheck, backup: _DatabaseCheck)
         return False
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.schema import CreateTable
-    from coc_runner.infrastructure.models import (
-        ScenarioWorkCopyRecord, LocalAIConfigurationRecord,
-        InvestigatorWorkCopyRecord, InvestigatorRollKeyRecord, KeeperReviewWorkCopyRecord,
-        InvestigatorActionWorkCopyRecord,
-    )
+    from coc_runner.infrastructure.models import Base
 
-    workcopy_sql = str(CreateTable(ScenarioWorkCopyRecord.__table__).compile(dialect=dialect())).strip()
-    local_ai_sql = str(CreateTable(LocalAIConfigurationRecord.__table__).compile(dialect=dialect())).strip()
-    review_workcopy_sql = str(CreateTable(KeeperReviewWorkCopyRecord.__table__).compile(dialect=dialect())).strip()
-    action_workcopy_sql = str(CreateTable(InvestigatorActionWorkCopyRecord.__table__).compile(dialect=dialect())).strip()
-    character_sql = {record.__tablename__: str(CreateTable(record.__table__).compile(dialect=dialect())).strip()
-                     for record in (InvestigatorWorkCopyRecord, InvestigatorRollKeyRecord)}
-    if any(sql.strip() != character_sql[name] for check in (current, backup) for name, sql in check.character_tables):
-        return False
-    return all(sql is None or sql.strip() == expected for sql, expected in (
-        (current.credential_table_sql, _credential_table_sql()),
-        (backup.credential_table_sql, _credential_table_sql()),
-        (current.workcopy_table_sql, workcopy_sql),
-        (backup.workcopy_table_sql, workcopy_sql),
-        (current.local_ai_table_sql, local_ai_sql),
-        (backup.local_ai_table_sql, local_ai_sql),
-        (current.review_workcopy_table_sql, review_workcopy_sql),
-        (backup.review_workcopy_table_sql, review_workcopy_sql),
-        (current.action_workcopy_table_sql, action_workcopy_sql),
-        (backup.action_workcopy_table_sql, action_workcopy_sql),
-    ))
+    return all(
+        sql.strip() == str(CreateTable(Base.metadata.tables[name]).compile(dialect=dialect())).strip()
+        for check in (current, backup) for name, sql in check.later_tables)
 
 
 def _preserve_current_role_revocations(

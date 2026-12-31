@@ -92,6 +92,7 @@
   /** The server now holds what was sent, so those fields are no longer unsent text. */
   function settle(form, sent) {
     for (const node of form.elements) {
+      if (node.type === "file") node.value = "";
       if (!fillable(node)) continue;
       if (isChoice(node)) { if (node.checked === sent.getAll(node.name).includes(node.value)) node.defaultChecked = node.checked; }
       else if (node.value !== sent.get(node.name)) continue;

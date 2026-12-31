@@ -94,6 +94,7 @@ class Database:
             InvestigatorWorkCopyRecord,
             KeeperReviewWorkCopyRecord,
             InvestigatorActionWorkCopyRecord,
+            SessionPictureRecord,
         )
 
         Base.metadata.create_all(
@@ -112,6 +113,7 @@ class Database:
                 InvestigatorWorkCopyRecord.__table__,
                 KeeperReviewWorkCopyRecord.__table__,
                 InvestigatorActionWorkCopyRecord.__table__,
+                SessionPictureRecord.__table__,
             ],
         )
 

@@ -35,6 +35,7 @@ _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
     rf"npc-conversations/{_SEGMENT}/share", rf"san-aftermath/{_SEGMENT}/int-check",
     rf"push-check-authorizations/{_SEGMENT}/execute",
 ))
+_PICTURE = re.compile(r"pictures/[0-9a-f]{64}")
 MAX_PLAYER_FORM_BYTES = 32 * 1024
 
 
@@ -107,7 +108,7 @@ class LanInvestigatorAccess:
         if not re.fullmatch(_SEGMENT, actor_id) or path.endswith("/"):
             return False
         if method == "GET":
-            return suffix in _PAGE_NAMES
+            return suffix in _PAGE_NAMES or _PICTURE.fullmatch(suffix) is not None
         return method == "POST" and (suffix in _FORM_NAMES or any(p.fullmatch(suffix) for p in _FORM_PATTERNS))
 
 

@@ -110,7 +110,9 @@ def render_roll_terms(options: str) -> str:
               {dice_select("dice_modifier")}</div>'''
 
 
-def render_people_choice(snapshot: Mapping[str, Any], reasons: Mapping[str, str | None], prefix: str, legend: str) -> str:
+def render_people_choice(
+    snapshot: Mapping[str, Any], reasons: Mapping[str, str | None], prefix: str, legend: str, *, tick_all: bool = False,
+) -> str:
     """One box per investigator. Those where the scene is playing are ticked; the rest say why they are not."""
     names = investigator_names(snapshot)
     here = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
@@ -120,15 +122,15 @@ def render_people_choice(snapshot: Mapping[str, Any], reasons: Mapping[str, str 
     for actor_id, reason in reasons.items():
         place = places.get(actor_id) or snapshot.get("current_scene") or {}
         note = reason or (str(place.get("title") or "") if apart else "")
-        state = " disabled" if reason else " checked" if str(place.get("scene_id") or here) == here else ""
+        state = " disabled" if reason else " checked" if tick_all or str(place.get("scene_id") or here) == here else ""
         boxes.append(
             f'<label class="checkbox-row"><input type="checkbox" name="{escape(prefix + actor_id, quote=True)}" value="true"{state}>'
             f'{escape(names.get(actor_id, actor_id))}' + (f'<span class="helper">{escape(note)}</span>' if note else "") + "</label>")
     return f'<fieldset class="people-choice"><legend>{legend}</legend>{"".join(boxes)}</fieldset>'
 
 
-def read_people_choice(form: Mapping[str, str], prefix: str) -> tuple[str, ...]:
+def read_people_choice(form: Mapping[str, str], prefix: str, missing: str = "请选让谁掷骰。") -> tuple[str, ...]:
     chosen = tuple(key.removeprefix(prefix) for key, value in form.items() if key.startswith(prefix) and value == "true")
     if not chosen:
-        raise ValueError("请选让谁掷骰。")
+        raise ValueError(missing)
     return chosen

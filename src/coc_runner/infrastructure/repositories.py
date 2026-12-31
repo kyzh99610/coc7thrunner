@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
@@ -34,6 +35,7 @@ from coc_runner.infrastructure.models import (
     InvestigatorActionWorkCopyRecord,
     KeeperReviewWorkCopyRecord,
     SessionCheckpointRecord,
+    SessionPictureRecord,
     SessionRecord,
     SessionRoleAccessRecord,
     SessionRoleCredentialRecord,
@@ -41,6 +43,10 @@ from coc_runner.infrastructure.models import (
 )
 from coc_runner.infrastructure.session_lineage import follow_up_evidence
 from coc_runner.infrastructure.stored_session_payload import read_stored_session
+
+
+_SAVED_TEXT = (SessionRecord.session_json, SessionSnapshotRecord.session_json, SessionCheckpointRecord.snapshot_json)
+_PICTURE = re.compile(r'"picture_id": ?"([0-9a-f]{64})"')
 
 
 class SessionRepository(Protocol):
@@ -99,6 +105,12 @@ class SessionRepository(Protocol):
         ...
 
     def delete(self, session_id: str) -> None:
+        ...
+
+    def save_picture(self, picture_id: str, media_type: str, content: bytes) -> None:
+        ...
+
+    def load_picture(self, picture_id: str) -> tuple[str, bytes] | None:
         ...
 
 
@@ -531,6 +543,7 @@ class SqlAlchemySessionRepository:
                     raise LookupError(f"session {session_id} was not found")
                 if follow_up_evidence(db, session_id).linked_ids:
                     raise ConflictError("session_delete_has_follow_up")
+                pictures = self._pictures_mentioned(db, session_id)
                 for owner in (
                     InvestigatorActionWorkCopyRecord.session_id, KeeperReviewWorkCopyRecord.session_id,
                     SessionCheckpointRecord.source_session_id, SessionSnapshotRecord.session_id,
@@ -538,9 +551,31 @@ class SqlAlchemySessionRepository:
                     SessionRecord.session_id,
                 ):
                     db.execute(delete(owner.class_).where(owner == session_id))
+                for picture_id in pictures:
+                    if not any(db.scalar(select(saved).where(saved.contains(picture_id)).limit(1)) for saved in _SAVED_TEXT):
+                        db.execute(delete(SessionPictureRecord).where(SessionPictureRecord.picture_id == picture_id))
         except OperationalError as exc:
             self._raise_if_sqlite_busy(exc)
             raise
+
+    @staticmethod
+    def _pictures_mentioned(db: Session, session_id: str) -> set[str]:
+        found: set[str] = set()
+        for saved, owner in zip(_SAVED_TEXT, (
+                SessionRecord.session_id, SessionSnapshotRecord.session_id, SessionCheckpointRecord.source_session_id), strict=True):
+            for text in db.scalars(select(saved).where(owner == session_id, saved.contains('"picture_id"'))):
+                found.update(_PICTURE.findall(text))
+        return found
+
+    def save_picture(self, picture_id: str, media_type: str, content: bytes) -> None:
+        with self.session_factory.begin() as db:
+            if db.get(SessionPictureRecord, picture_id) is None:
+                db.add(SessionPictureRecord(picture_id=picture_id, media_type=media_type, content=content))
+
+    def load_picture(self, picture_id: str) -> tuple[str, bytes] | None:
+        with self.session_factory() as db:
+            record = db.get(SessionPictureRecord, picture_id)
+            return (record.media_type, record.content) if record is not None else None
 
     @staticmethod
     def _serialize_session(session: SessionState) -> str:
