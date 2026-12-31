@@ -21,7 +21,9 @@ NON_AUTHORITATIVE_DISCLAIMER = (
 )
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
-LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply"]
+LocalLLMWorkspaceKey = Literal[
+    "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling",
+]
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
         "keeper_player_turn_draft_system_prompt.txt",
@@ -31,6 +33,9 @@ PROMPT_FILES = {
     "table_ideas": ("table_ideas_system_prompt.txt", "table_ideas_user_prompt.txt"),
     "dnd_ideas": ("dnd_ideas_system_prompt.txt", "dnd_ideas_user_prompt.txt"),
     "dnd_reply": ("dnd_reply_system_prompt.txt", "dnd_reply_user_prompt.txt"),
+    "auto_player": ("auto_player_system_prompt.txt", "auto_player_user_prompt.txt"),
+    "auto_ruling": ("auto_ruling_system_prompt.txt", "auto_ruling_user_prompt.txt"),
+    "auto_telling": ("auto_telling_system_prompt.txt", "auto_telling_user_prompt.txt"),
 }
 
 
@@ -71,6 +76,10 @@ class LocalLLMAssistantRequest(BaseModel):
     task_label: str = Field(min_length=1, max_length=120)
     context: dict[str, Any]
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
+    # The exact shape of the answer, so that a model can only pick from what is allowed right now.
+    answer_schema: dict[str, Any] | None = None
+    temperature: float | None = Field(default=None, ge=0, le=1)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=2000)
 
 
 class LocalLLMAssistantPayload(BaseModel):
@@ -108,6 +117,7 @@ class LocalLLMAssistantResult(BaseModel):
     provider_name: str | None = None
     model: str | None = None
     error_message: str | None = None
+    unusable: bool = False  # The model did answer, but not with anything that fits.
     non_authoritative: bool = True
     disclaimer: str = NON_AUTHORITATIVE_DISCLAIMER
 
@@ -168,19 +178,24 @@ class OpenAICompatibleLocalLLMProvider:
         user_prompt: str,
         temperature: float,
         max_output_tokens: int,
+        answer_schema: dict[str, Any] | None = None,
     ) -> str:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        payload = self._build_request_payload(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+        )
+        if answer_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": answer_schema}}
         response = httpx.post(
             f"{self.base_url}/chat/completions",
             headers=headers,
-            json=self._build_request_payload(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=temperature,
-                max_output_tokens=max_output_tokens,
-            ),
+            json=payload,
             timeout=self.timeout_seconds,
             trust_env=False,
             follow_redirects=False,
@@ -385,10 +400,21 @@ class LocalLLMService:
             raw_output = self.provider.generate_text(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                temperature=self.temperature,
-                max_output_tokens=self.max_output_tokens,
+                temperature=self.temperature if request.temperature is None else request.temperature,
+                max_output_tokens=self.max_output_tokens if request.max_output_tokens is None else request.max_output_tokens,
+                **({} if request.answer_schema is None else {"answer_schema": request.answer_schema}),
             )
-            assistant = self._parse_assistant_payload(raw_output, payload_type)
+            try:
+                assistant = self._parse_assistant_payload(raw_output, payload_type)
+            except ValueError as exc:
+                return LocalLLMAssistantResult(
+                    status="unavailable",
+                    error_message=self._error_message(exc),
+                    unusable=True,
+                    provider_name=self.provider.provider_name,
+                    model=self.provider.model,
+                    **result_base,
+                )
             return LocalLLMAssistantResult(
                 status="success",
                 assistant=assistant,
@@ -400,6 +426,7 @@ class LocalLLMService:
             return LocalLLMAssistantResult(
                 status="unavailable",
                 error_message=self._error_message(exc),
+                unusable=isinstance(exc, ValueError),  # It answered, with nothing in it.
                 provider_name=getattr(self.provider, "provider_name", None),
                 model=getattr(self.provider, "model", None),
                 **result_base,
@@ -415,7 +442,7 @@ class LocalLLMService:
         context_json = json.dumps(
             request.context,
             ensure_ascii=False,
-            indent=2,
+            indent=2 if request.answer_schema is None else None,
             default=str,
         )
         user_prompt = (
