@@ -1,0 +1,396 @@
+"""The local AI at the table: as the Keeper, as players, or both. The model here is a stand-in that picks at random."""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import json
+from random import Random
+import re
+from threading import Event
+from time import monotonic, sleep
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application import auto_table_words as words
+from coc_runner.application.auto_table import AutoTableService, Kind, WAITING, next_step
+from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnDraftUnavailable
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.config import Settings
+from coc_runner.domain import auto_table
+from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus
+from coc_runner.main import create_app
+from tests.table import Seat
+
+NAMES = ("林舟", "江宁", "周叙", "沈宜")
+_LINES = ("我凑近看那张票，对着灯照一照背面。", "我问值班的人今晚有谁来过，话说得慢一点。", "我沿着墙根走一圈，听听哪里有回声。",
+          "我把桌上的纸一张张翻过来看日期。", "窗外的灯闪了一下，有人在远处咳嗽。")
+
+
+class StandIn:
+    """Answers in the asked-for shape: any allowed choice, any harmless sentence."""
+
+    provider_kind, provider_name, model, base_url = "ollama", "stand-in", "stand-in", "http://127.0.0.1:11434/v1"
+
+    def __init__(self, seed: int = 1, *, nonsense: float = 0, says: Callable[[str, dict[str, Any]], str] | None = None,
+                 picks: Callable[[str, list[str]], str | None] | None = None) -> None:
+        self.random, self.nonsense, self.says, self.picks = Random(seed), nonsense, says, picks
+        self.asked: list[tuple[str, dict[str, Any]]] = []
+
+    def _fill(self, schema: dict[str, Any], key: str, context: dict[str, Any]) -> Any:
+        if schema["type"] == "object":
+            return {name: self._fill(part, name, context) for name, part in schema["properties"].items()}
+        if "enum" in schema:
+            wanted = self.picks(key, schema["enum"]) if self.picks else None
+            return wanted if wanted is not None else "否" if key == "wraps_up" else self.random.choice(schema["enum"])
+        return self.says(key, context) if self.says else f"{self.random.choice(_LINES)}{self.random.randrange(999)}"
+
+    def generate_text(self, *, system_prompt: str, user_prompt: str, temperature: float, max_output_tokens: int,
+                      answer_schema: dict[str, Any] | None = None) -> str:
+        assert answer_schema is not None and max_output_tokens >= 1000
+        context = json.loads(user_prompt[user_prompt.index("{"):user_prompt.rindex("}") + 1])
+        self.asked.append(("玩家" if "you_play" in context else "主持", context))
+        if self.random.random() < self.nonsense:
+            return self.random.choice(["", "对不起，我不能。", '{"x": 1}', '{"rulings": {}}'])
+        return json.dumps(self._fill(answer_schema, "", context), ensure_ascii=False)
+
+
+@pytest.fixture
+def app(tmp_path) -> Iterator[TestClient]:
+    with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'auto.db').as_posix()}"))) as client:
+        yield client
+
+
+def _open_table(client: TestClient, template: str, players: int, **answers: Any) -> tuple[Seat, str]:
+    keeper = Seat(client, "主持人")
+    keeper.open("/app")
+    keeper.open("/app/setup")
+    lobby = keeper.press("/app/setup", scenario_template=template, keeper_name="老赵",
+                         **{f"investigator_{seat}_name": name for seat, name in enumerate(NAMES[:players], start=1)}, **answers)
+    found = re.search(r"/app/sessions/([^/?#]+)", lobby.url)
+    assert found
+    keeper.press("/keeper/lifecycle")
+    return keeper, found[1]
+
+
+def _saved(client: TestClient, session_id: str) -> SessionState:
+    return client.app.state.session_service.repository.get(session_id)
+
+
+def _seat(client: TestClient, session_id: str, *, keeper: bool = True, names: tuple[str, ...] = NAMES) -> AutoTableService:
+    table, now = AutoTableService(client.app.state.session_service), _saved(client, session_id)
+    table.seat(session_id, operator_id=now.keeper_id, keeper=keeper, expected_version=now.state_version,
+               seats=[person.actor_id for person in now.participants if person.display_name in names])
+    return table
+
+
+def _play(table: AutoTableService, session_id: str, model: StandIn, *, steps: int = 400) -> list[Kind]:
+    llm, done = LocalLLMService(model, enabled=True), []
+    for _ in range(steps):
+        done.append(table.advance(session_id, llm).kind)
+        if done[-1] in WAITING:
+            break
+    return done
+
+
+@pytest.mark.parametrize(("template", "players", "nonsense"), [
+    ("fog_harbor_bells", 3, 0), ("whispering_guesthouse", 2, .3), ("midnight_archive", 4, 0), ("blackout_clinic", 1, 0),
+    ("three_minute_tide", 2, 0), ("last_goodnight", 3, 1), ("last_empty_car", 2, 1), ("missing_rainfall", 4, .3)])
+def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense) -> None:
+    _, session_id = _open_table(app, template, players)
+    done = _play(_seat(app, session_id), session_id, StandIn(players, nonsense=nonsense))
+    now = _saved(app, session_id)
+    assert done[-1] == Kind.CLOSED and now.status == SessionStatus.COMPLETED and now.scenario_resolution is not None
+    # The tide module only has its good ending for players who act at the same moment in two places.
+    if template != "three_minute_tide":
+        assert now.scenario_resolution.outcome == ScenarioConclusionOutcome.RESOLVED
+    assert done.count(Kind.TELL) <= 45
+    page = Seat(app, "主持人").open(f"/app/sessions/{session_id}/recap")
+    assert now.scenario_resolution.conclusion_title in page.text
+
+
+def test_players_are_only_shown_what_is_on_their_own_page(app) -> None:
+    _, session_id = _open_table(app, "whispering_guesthouse", 2)
+    table, model = _seat(app, session_id), StandIn(5)
+    llm = LocalLLMService(model, enabled=True)
+    for _ in range(60):
+        before, asked = _saved(app, session_id), len(model.asked)
+        step = table.advance(session_id, llm)
+        for who, context in model.asked[asked:]:
+            if who != "玩家":
+                continue
+            text = json.dumps(context, ensure_ascii=False)
+            for clue in before.scenario.clues:
+                assert clue.status != "undiscovered" or clue.text not in text
+            for note in (*(n for npc in before.scenario.npcs for n in npc.keeper_notes),
+                         *(n for scene in before.scenario.scenes for n in scene.keeper_notes)):
+                assert note[:30] not in text
+        if step.kind in WAITING:
+            break
+    assert any(who == "玩家" for who, _ in model.asked)
+
+
+def test_a_model_that_reads_out_its_notes_is_not_heard(app) -> None:
+    def blurt(key: str, context: dict[str, Any]) -> str:
+        if "you_play" in context:
+            return "我敲敲柜台，听听底下是不是空的。"
+        notes = [*context["place"]["keeper_notes"], *(note for person in context["people_here"] for note in person["notes"]),
+                 *(clue["text"] for clue in context.get("can_be_found", []))]
+        return "柜台后面很安静。" + "".join(notes)
+
+    _, session_id = _open_table(app, "whispering_guesthouse", 2)
+    table = _seat(app, session_id)
+    now = _saved(app, session_id)
+    secret = words.runs(*(clue.text for clue in now.scenario.clues), *(note for scene in now.scenario.scenes for note in scene.keeper_notes))
+    fair = words.runs(*(scene.summary for scene in now.scenario.scenes))
+    nothing = StandIn(3, says=blurt, picks=lambda key, choices: {"finds": "", "roll": "不用掷", "goes_to": "", "enters": ""}.get(key))
+    done = _play(table, session_id, nothing, steps=6)
+    assert Kind.TELL in done
+    said = [event.text for event in _saved(app, session_id).timeline if event.actor_id == now.keeper_id and "柜台后面很安静" in event.text]
+    assert said and not any(words.runs(text) & (secret - fair) for text in said)
+
+
+def test_people_and_ai_share_a_table(app) -> None:
+    """林舟 is a person, 江宁 and the Keeper are not. The table waits for the one and never for the others."""
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 2)
+    table = _seat(app, session_id, names=("江宁",))
+    roll = {"roll": "侦查", "finds": "旅店旧图纸", "enters": "", "goes_to": "", "fright": "不用"}
+    llm = LocalLLMService(StandIn(2, picks=lambda key, choices: roll.get(key) if roll.get(key) in choices else choices[0]), enabled=True)
+
+    def until_it_waits() -> Any:
+        for _ in range(20):
+            if (step := table.advance(session_id, llm)).kind in WAITING:
+                return step
+        raise AssertionError("the table never came to rest")
+
+    step = until_it_waits()
+    assert step.kind == Kind.PLAYERS and "林舟" in step.why
+    me = _saved(app, session_id).participants[0].actor_id
+    player = Seat(app, "林舟")
+    page = player.open(f"/app/sessions/{session_id}/investigator/{me}")
+    assert "这一桌由 AI 主持。江宁由 AI 来玩。" in page.text
+    player.press("/action", action_text="我把柜台下面的抽屉都拉开看看。")
+    step = until_it_waits()
+    assert step.kind == Kind.PLAYERS and "掷骰" in step.why
+
+    # A roll that fails belongs to the player: nobody goes on until they push it, pay for it, or let it be.
+    app.app.state.session_service.dice_execution_backend = None
+    for _ in range(30):
+        player.open(f"/app/sessions/{session_id}/investigator/{me}")
+        if player.page.has("/requested-check"):
+            player.press("/requested-check")
+        if player.page.has("/leave-it"):
+            assert next_step(_saved(app, session_id)).kind == Kind.PLAYERS
+            player.press("/leave-it")
+            assert not player.page.has("/leave-it")
+            player.browser.post(f"/app/sessions/{session_id}/investigator/{me}/leave-it", headers={"origin": "http://testserver"})
+            break
+        until_it_waits()
+        player.open(f"/app/sessions/{session_id}/investigator/{me}")
+        if player.page.has("/action") and not player.page.has("/requested-check"):
+            player.press("/action", action_text="我再换个地方找一找。")
+            until_it_waits()
+    else:
+        pytest.skip("thirty rolls and not one of them failed")
+    before = _saved(app, session_id).state_version
+    until_it_waits()
+    assert _saved(app, session_id).state_version > before
+
+
+def test_private_words_are_answered_in_private(app) -> None:
+    _, session_id = _open_table(app, "whispering_guesthouse", 2)
+    table = _seat(app, session_id, names=("江宁",))
+    me = _saved(app, session_id).participants[0].actor_id
+    player = Seat(app, "林舟")
+    player.open(f"/app/sessions/{session_id}/investigator/{me}")
+    player.press("/action", action_text="我悄悄翻一下账本夹层。", private_action=True)
+    model = StandIn(4, picks=lambda key, choices: "不用掷" if key == "roll" else "")
+    _play(table, session_id, model, steps=12)
+    now = _saved(app, session_id)
+    heard = [event for event in now.timeline if "账本夹层" in event.text or (event.actor_id == now.keeper_id and event.visible_to == [me])]
+    assert heard and all(event.visibility_scope == "investigator_private" for event in heard)
+    for who, context in model.asked:
+        assert who != "玩家" or "账本夹层" not in json.dumps(context, ensure_ascii=False)
+
+
+def test_no_model_no_guessing(app) -> None:
+    class Gone(StandIn):
+        def generate_text(self, **_: Any) -> str:
+            raise httpx.ConnectError("nobody home")
+
+    _, session_id = _open_table(app, "last_goodnight", 1)
+    table = _seat(app, session_id)
+    with pytest.raises(LocalTurnDraftUnavailable, match="连不上"):
+        _play(table, session_id, Gone())
+    assert not inspect_player_turn(_saved(app, session_id)).source_actions
+
+
+def test_a_model_elsewhere_is_never_asked(app) -> None:
+    _, session_id = _open_table(app, "last_goodnight", 1)
+    table, model = _seat(app, session_id), StandIn()
+    model.base_url = "https://example.com/v1"
+    with pytest.raises(LocalTurnDraftUnavailable):
+        _play(table, session_id, model)
+    assert not model.asked
+
+
+def test_nobody_is_seated_unless_the_host_asks(app) -> None:
+    keeper, session_id = _open_table(app, "last_goodnight", 1)
+    now = _saved(app, session_id)
+    assert now.auto_table is None and "auto_table" not in now.model_dump(mode="json")
+    page = keeper.open(f"/app/sessions/{session_id}/keeper")
+    assert "先打开本地 AI" in page.text and not page.has("/keeper/auto-table/run")
+    assert next_step(now).kind == Kind.CLOSED
+
+
+def _wait(check: Callable[[], bool], seconds: float = 20) -> None:
+    until = monotonic() + seconds
+    while not check():
+        assert monotonic() < until, "nothing happened"
+        sleep(.02)
+
+
+def test_the_host_runs_and_stops_it_from_the_desk(app) -> None:
+    app.app.state.local_llm_service = LocalLLMService(StandIn(6), enabled=True)
+    runner = app.app.state.session_service.auto_tables
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 2, ai_keeper=True, ai_seat_1=True, ai_seat_2=True, ai_seat_3=True)
+    now = _saved(app, session_id)
+    assert now.auto_table and now.auto_table.keeper and now.auto_table.seats == [person.actor_id for person in now.participants]
+    page = keeper.open(f"/app/sessions/{session_id}/keeper")
+    assert "AI 在主持" in page.text and not runner.status(session_id).running, "nothing plays itself before the button is pressed"
+    keeper.press("/keeper/auto-table/run", button="1")
+    _wait(lambda: not runner.status(session_id).running)
+    assert runner.status(session_id).doing == "走完了 1 轮。"
+    assert "走完了 1 轮。" in keeper.open(f"/app/sessions/{session_id}/keeper").text
+    keeper.press("/keeper/auto-table/run", button="end")
+    _wait(lambda: not runner.status(session_id).running, 60)
+    assert _saved(app, session_id).status == SessionStatus.COMPLETED
+    page = keeper.open(f"/app/sessions/{session_id}/keeper")
+    assert not page.has("/keeper/auto-table/run")
+
+
+def test_stop_means_the_answer_in_the_air_is_not_used(app) -> None:
+    asked, answer = Event(), Event()
+
+    class Slow(StandIn):
+        def generate_text(self, **given: Any) -> str:
+            asked.set()
+            answer.wait(10)
+            return super().generate_text(**given)
+
+    app.app.state.local_llm_service = LocalLLMService(Slow(6), enabled=True)
+    runner = app.app.state.session_service.auto_tables
+    keeper, session_id = _open_table(app, "last_goodnight", 1, ai_keeper=True, ai_seat_1=True)
+    keeper.open(f"/app/sessions/{session_id}/keeper")
+    keeper.press("/keeper/auto-table/run", button="5")
+    assert asked.wait(10)
+    version, page_version = _saved(app, session_id).state_version, runner.page_version(session_id)
+    keeper.press("/keeper/auto-table/run", button="stop")
+    assert "说完这句就停" in keeper.page.text
+    assert runner.page_version(session_id) != page_version, "the open desk is told"
+    answer.set()
+    _wait(lambda: not runner.status(session_id).running)
+    assert _saved(app, session_id).state_version == version
+    assert keeper.open(f"/app/sessions/{session_id}/keeper").has("/keeper/auto-table/run")
+
+
+def test_a_table_with_people_goes_on_by_itself_and_can_be_taken_back(app) -> None:
+    app.app.state.local_llm_service = LocalLLMService(StandIn(6), enabled=True)
+    runner = app.app.state.session_service.auto_tables
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 2)
+    seats = {person.display_name: person.actor_id for person in _saved(app, session_id).participants}
+    keeper.open(f"/app/sessions/{session_id}/keeper")
+    keeper.press("/keeper/auto-table", ai_keeper=True, ai_seat_2=True)
+    _wait(lambda: "林舟" in runner.status(session_id).doing)
+    turn = inspect_player_turn(_saved(app, session_id))
+    assert turn.submitted_actor_ids == (seats["江宁"],)
+    keeper.open(f"/app/sessions/{session_id}/keeper")
+    keeper.press("/keeper/auto-table", ai_keeper=False, ai_seat_1=False, ai_seat_2=False)
+    assert _saved(app, session_id).auto_table is None and not runner.status(session_id).running
+    assert "让 AI 主持或补位" in keeper.page.text
+
+
+def test_one_person_plays_with_an_ai_keeper_and_never_needs_the_desk(app) -> None:
+    class Flaky(StandIn):
+        gone = False
+
+        def generate_text(self, **given: Any) -> str:
+            if self.gone:
+                raise httpx.ConnectError("nobody home")
+            return super().generate_text(**given)
+
+    model = Flaky(6, picks=lambda key, choices: "不用掷" if key == "roll" else "" if "" in choices else choices[0])
+    app.app.state.local_llm_service = LocalLLMService(model, enabled=True)
+    runner = app.app.state.session_service.auto_tables
+    me = Seat(app, "林舟")
+    me.open("/app")
+    me.open("/app/setup")
+    lobby = me.press("/app/setup", scenario_template="whispering_guesthouse", keeper_name="老赵", ai_keeper=True, ai_seat_2=True,
+                     investigator_1_name="林舟", investigator_2_name="江宁")
+    assert lobby.text.count("复制加入链接") == 1 and "由 AI 来玩" in lobby.text and "自己也要玩的话就别翻" in lobby.text
+    session_id = re.search(r"/app/sessions/([^/?#]+)", lobby.url)[1]
+    page = me.press("/keeper/lifecycle")
+    mine = f"/app/sessions/{session_id}/investigator/{_saved(app, session_id).participants[0].actor_id}"
+    assert me.page.url.endswith(mine) and "这一桌由 AI 主持。江宁由 AI 来玩。" in page.text, "the desk would give the story away"
+    _wait(lambda: "林舟" in runner.status(session_id).doing)
+
+    model.gone = True
+    me.open(mine)
+    me.press("/action", action_text="我敲敲柜台，听听底下是不是空的。")
+    _wait(lambda: not runner.status(session_id).running)
+    page = me.open(mine)
+    assert "连不上本地模型服务" in page.text
+    model.gone = False
+    me.press("/auto-table/go")
+    _wait(lambda: "林舟" in runner.status(session_id).doing)
+    assert not me.open(mine).has("/auto-table/go")
+    assert any(event.actor_id == _saved(app, session_id).keeper_id and "柜台" not in event.text for event in _saved(app, session_id).timeline[-3:])
+
+
+def test_real_madness_is_left_to_a_person(app) -> None:
+    keeper, session_id = _open_table(app, "whispering_guesthouse", 1)
+    table, model = _seat(app, session_id), StandIn(1)
+    llm = LocalLLMService(model, enabled=True)
+    table._frighten(_saved(app, session_id), _saved(app, session_id).participants[0].actor_id, ("6", "6"))
+    assert table.advance(session_id, llm).kind == Kind.ROLL
+    step = table.advance(session_id, llm)
+    assert step.kind == Kind.KEEPER and "要由人来处理" in step.why and not model.asked
+
+
+def test_nothing_is_searched_for_where_nothing_is_left(app) -> None:
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    now = _saved(app, session_id)
+    player = Seat(app, "林舟")
+    player.open(f"/app/sessions/{session_id}/investigator/{now.participants[0].actor_id}")
+    player.press("/action", action_text="我把大堂仔细搜一遍。")
+    [source] = inspect_player_turn(_saved(app, session_id)).source_actions
+    looking, not_looking = (words.roll_choices(_saved(app, session_id), source, searching=searching) for searching in (True, False))
+    assert "侦查" in looking and "侦查" not in not_looking and not_looking
+
+
+@pytest.mark.parametrize("template", [
+    "fog_harbor_bells", "whispering_guesthouse", "midnight_archive", "blackout_clinic", "three_minute_tide", "last_goodnight",
+    "last_empty_car", "missing_rainfall"])
+def test_whoever_is_missing_does_not_stroll_into_the_first_scene(app, template) -> None:
+    _, session_id = _open_table(app, template, 1)
+    now = _saved(app, session_id)
+    lost = [npc.name for npc in now.scenario.npcs if re.search("失踪|被困|下落不明", (npc.role or "") + "".join(npc.keeper_notes[:1]))]
+    assert not set(lost) & {npc.name for npc in [*auto_table.may_enter(now), *auto_table.in_plain_sight(now)]}
+    assert auto_table.needs_two_groups(now) == (template == "three_minute_tide")
+
+
+def test_only_the_keeper_may_seat_the_ai(app) -> None:
+    _, session_id = _open_table(app, "last_goodnight", 1)
+    now = _saved(app, session_id)
+    table = AutoTableService(app.app.state.session_service)
+    with pytest.raises(PermissionError):
+        table.seat(session_id, operator_id=now.participants[0].actor_id, keeper=True, seats=[], expected_version=now.state_version)
+    with pytest.raises(ValueError):
+        table.seat(session_id, operator_id=now.keeper_id, keeper=True, seats=["somebody"], expected_version=now.state_version)
+
+
+def test_speech_and_sentences_are_tidied() -> None:
+    assert words.tidy("老板说‘没什么’，又说\"真没有\"。") == "老板说“没什么”，又说“真没有”。"
+    assert words.cut("第一句。第二句。第三句说到一半", 10) == "第一句。第二句。"
+    assert words.same_again("我去柜台问老板昨晚的事。", ["我去柜台问老板昨晚的事"]) and not words.same_again("我去后院看管子。", ["我去柜台问老板"])

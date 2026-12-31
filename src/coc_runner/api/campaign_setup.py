@@ -251,6 +251,8 @@ def default_setup_form_values() -> dict[str, Any]:
         "investigator_inventory": ["", "", "", ""],
         "investigator_weapon_profiles": ["", "", "", ""],
         "starting_inventory_confirmed": "",
+        "ai_keeper": False,
+        "ai_seats": [],
     }
 
 
@@ -293,6 +295,8 @@ def normalize_setup_form_values(form: dict[str, str]) -> dict[str, Any]:
     values["too_many_investigators"] = any(
         value.strip() for key, value in form.items() if key.startswith("investigator_5_"))
     values["starting_inventory_confirmed"] = form.get("starting_inventory_confirmed", "")
+    values["ai_keeper"] = form.get("ai_keeper") == "yes"
+    values["ai_seats"] = [str(index) for index in range(1, 5) if form.get(f"ai_seat_{index}") == "yes"]
     return values
 
 

@@ -328,6 +328,7 @@ from coc_runner.api.web_session_lobby import (
     render_delete_campaign, render_invites, render_lobby, render_public_events,
 )
 from coc_runner.api.web_setup_page import DRAFT_PREFIX, render_sample_start, render_setup_form, resolve_campaign_choices
+from coc_runner.api.web_auto_table import live_with_ai, render_auto_table, render_player_auto_table, the_only_player
 from coc_runner.api.web_app_layout import PageTab, local_time, render_desk, render_message_page, render_web_app_shell
 from coc_runner.api.web_character_card import render_character_card
 from coc_runner.api.dnd.parts import phrases
@@ -1533,6 +1534,7 @@ def _render_setup_page(
     detail: dict[str, Any] | str | None = None,
     status_code: int = status.HTTP_200_OK,
     own_scenarios: Sequence[SavedScenarioWorkCopy] = (),
+    local_ai_ready: bool = False,
 ) -> HTMLResponse:
     start_request_id = normalize_form_text(
         str(form_values.get("start_request_id") or "")
@@ -1551,6 +1553,7 @@ def _render_setup_page(
             profiles=setup_investigator_profiles(),
             imported_cards=imported_character_options or [],
             own_scenarios=own_scenarios,
+            local_ai_ready=local_ai_ready,
         )
     )
     return render_web_app_shell(
@@ -1876,6 +1879,7 @@ def _render_session_overview_page(
     scenario = snapshot.get("scenario") or {}
     title = str(scenario.get("title") or "未命名的团")
     keeper_href = f"/app/sessions/{session_id}/keeper"
+    played_by_ai = (snapshot.get("auto_table") or {}).get("seats") or []
     if snapshot.get("status") == SessionStatus.PLANNED.value:
         head = _page_head(
             eyebrow="准备开场", title=title,
@@ -1886,6 +1890,7 @@ def _render_session_overview_page(
             session_id=session_id, snapshot=snapshot, seats=seats, codes=role_codes,
             start_form=_render_start_form(session_id=session_id, snapshot=snapshot),
             can_swap_cards="" in seat_card_blockers(SessionState.model_validate(snapshot)).values(),
+            played_by_ai=played_by_ai,
         ) + render_campaign_settings(snapshot.get("campaign_settings"))
     else:
         events = list(reversed(_public_recap_items(snapshot.get("timeline") or [])))
@@ -1905,7 +1910,7 @@ def _render_session_overview_page(
             + _render_public_scenario_resolution(snapshot.get("scenario_resolution"))
             + render_party(snapshot)
             + (
-                f'<section class="surface" id="lobby-invite"><h2>请玩家入座</h2>{render_invites(session_id, seats, role_codes)}</section>'
+                f'<section class="surface" id="lobby-invite"><h2>请玩家入座</h2>{render_invites(session_id, seats, role_codes, played_by_ai=played_by_ai)}</section>'
                 if role_codes and not completed else ""
             )
             + f'<section class="surface" id="session-recent-events"><h2>最近发生</h2>{render_public_events(events)}</section>'
@@ -3842,6 +3847,7 @@ def _render_start_form(*, session_id: str, snapshot: dict[str, Any]) -> str:
         <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
         <input type="hidden" name="target_status" value="{SessionStatus.ACTIVE.value}" />
         <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+        <input type="hidden" name="opening" value="yes" />
         {render_keeper_ties(snapshot)}
         <button class="button-button large" type="submit">宣布开场</button>
       </form>"""
@@ -4304,6 +4310,7 @@ def _render_keeper_workspace_page(
     now = (
         agenda
         + '<div class="content-grid keeper-now"><div>'
+        + section("auto_table_html")
         + _render_keeper_next_step(session_id, snapshot)
         + conflict
         + _render_draft_cards(
@@ -4313,6 +4320,7 @@ def _render_keeper_workspace_page(
             session_id=session_id, snapshot=snapshot, local_ai_ready=local_ai_ready)
         + "</div><div>"
         + _render_prompt_cards(prompts, snapshot=snapshot, session_id=session_id, operator_id=operator_id)
+        + section("auto_table_tool")
         + '<section id="keeper-recent-table-events" class="surface"><div class="surface-header"><h2>最近发生</h2>'
         f'<a href="{keeper_history_href(session_id)}">完整记录</a></div>'
         + _render_event_cards(events, empty_text="开场之后，这里会留下最近的几件事。", limit=6,
@@ -4335,7 +4343,7 @@ def _render_keeper_workspace_page(
         title=f"主持台 · {(snapshot.get('scenario') or {}).get('title') or '跑团'}",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body_html=body,
-        live=keeper_table(snapshot),
+        live=snapshot.get("live_table") or keeper_table(snapshot),
     )
 
 
@@ -6100,10 +6108,12 @@ def _render_investigator_workspace_page(
     )
     now = (
         '<div class="content-grid keeper-now"><div>'
+        + str(view.get("auto_table_choice") or "")
         + render_requested(requested)
         + conflict
         + render_investigator_opening(view)
         + _render_investigator_turn_status(view, viewer_id=viewer_id)
+        + str(view.get("auto_table_note") or "")
         + render_active_investigator_next_action(viewer_id=viewer_id, view=view)
         + ("" if ended else render_scene_card(current_scene))
         + (render_player_note("investigator-first-aid-hint", "队友需要急救", extra_html=(
@@ -6223,7 +6233,7 @@ def _render_investigator_workspace_page(
             active_viewer_id=viewer_id,
         ),
         body_html=body,
-        live=player_table(session_id, viewer_id, view, requested=asked),
+        live=view.get("live_with_ai", lambda table: table)(player_table(session_id, viewer_id, view, requested=asked)),
     )
 
 
@@ -6382,6 +6392,11 @@ def _render_app_keeper_from_service(
     snapshot["loose_ends_notice"], snapshot["loose_ends_html"] = render_loose_ends(
         session, snapshot, ideas=kept_ideas(session, local_llm_service)
         if local_llm_service is not None and local_llm_service.enabled else None)
+    if service.auto_tables is not None:
+        service.auto_tables.visited(session)
+    snapshot["auto_table_html"], snapshot["auto_table_tool"] = render_auto_table(
+        session, service.auto_tables, ready=bool(local_llm_service is not None and local_llm_service.enabled))
+    snapshot["live_table"] = live_with_ai(keeper_table(snapshot), service.auto_tables, session)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
     snapshot['unopposed_npc_attack_choices'] = unopposed_attack_choices(session)
@@ -6480,6 +6495,11 @@ def _load_investigator_web_view(
     session, scoped_view = service.get_investigator_workspace(session_id, viewer_id=viewer_id)
     view = scoped_view.model_dump(mode="json")
     view["own_clue_handouts"] = investigator_clue_handouts(session, actor_id=viewer_id)
+    if session.auto_table is not None:
+        if service.auto_tables is not None:
+            service.auto_tables.visited(session)
+        view["auto_table_choice"], view["auto_table_note"] = render_player_auto_table(session, viewer_id, service.auto_tables)
+        view["live_with_ai"] = lambda table: live_with_ai(table, service.auto_tables, session, viewer_id)
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
     if service.can_deliver_personal_epilogues(session_id):
@@ -6664,6 +6684,7 @@ def web_app_setup(
             knowledge_service
         ),
         own_scenarios=own,
+        local_ai_ready=get_local_llm_service(request).enabled,
     )
 
 
@@ -6687,6 +6708,13 @@ async def web_app_create_session(
             request=request, service=service, start_request=start_request
         )
         response = service.start_session(start_request)
+        if service.auto_tables is not None and (form["ai_keeper"] or form["ai_seats"]):
+            made = service.repository.get(response.session_id)
+            filled = [str(number) for number, name in enumerate(zip(
+                form["investigator_names"], form["investigator_source_ids"]), start=1) if any(part.strip() for part in name)]
+            service.auto_tables.table.seat(
+                made.session_id, operator_id=made.keeper_id, keeper=form["ai_keeper"], expected_version=made.state_version,
+                seats=[person.actor_id for number, person in zip(filled, made.participants) if number in form["ai_seats"]])
         page = RedirectResponse(
             url=f"/app/sessions/{response.session_id}",
             status_code=status.HTTP_303_SEE_OTHER,
@@ -6704,6 +6732,7 @@ async def web_app_create_session(
     except (ValidationError, ConflictError, LookupError, PermissionError, ValueError) as exc:
         return _render_setup_page(
             own_scenarios=_own_scenarios(request),
+            local_ai_ready=get_local_llm_service(request).enabled,
             form_values=form,
             imported_character_options=list_imported_character_options(
                 knowledge_service
@@ -8422,6 +8451,8 @@ async def web_app_keeper_lifecycle(
                 ),
             ),
         )
+        if form.get("opening") == "yes" and (alone := the_only_player(service.repository.get(session_id))):
+            return RedirectResponse(investigator_href(session_id, alone), status_code=303)
         return _redirect_with_result(
             f"/app/sessions/{session_id}/keeper", result="keeper-lifecycle-updated",
             receipt_event_id=response.receipt_event_id, fragment="keeper-live-controls",

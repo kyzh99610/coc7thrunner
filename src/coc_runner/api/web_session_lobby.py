@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -11,8 +11,10 @@ from coc_runner.api.web_navigation import session_path
 from coc_runner.table_address import is_dnd, seat_path, table_path
 
 
-def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes: Mapping[str, str]) -> str:
-    """seats are (actor id, name, occupation); codes are only passed to the keeper.
+def render_invites(
+    session_id: str, seats: Sequence[tuple[str, str, str]], codes: Mapping[str, str], *, played_by_ai: Collection[str] = (),
+) -> str:
+    """seats are (actor id, name, occupation); codes are only passed to the keeper. Nobody is invited to a seat the AI plays.
 
     The invite link carries the code in the address fragment, so no server ever sees or logs it.
     """
@@ -30,8 +32,14 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
             <p class="helper">打开 <code>{escape(join)}</code>，输入：</p>
             <code class="role-code" data-actor-id="{escape(actor_id, quote=True)}">{escape(codes[actor_id])}</code></details>
         </div>"""
-        for actor_id, name, occupation in seats if actor_id in codes
+        for actor_id, name, occupation in seats if actor_id in codes and actor_id not in played_by_ai
+    ) + "".join(
+        f'''<div class="invite-row"><div><strong>{escape(name)}</strong> <span class="helper">{escape(occupation)}</span></div>
+          <div class="toolbar"><span class="tag">由 AI 来玩</span></div></div>'''
+        for actor_id, name, occupation in seats if actor_id in played_by_ai
     )
+    if all(actor_id in played_by_ai for actor_id, _, _ in seats):
+        return rows
     return f"""
       {rows}
       <p id="invite-status" class="helper" role="status" style="margin-top:10px"></p>
@@ -43,12 +51,13 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
 def render_lobby(
     *, session_id: str, snapshot: Mapping[str, Any], seats: Sequence[tuple[str, str, str]],
     codes: Mapping[str, str], start_form: str, can_swap_cards: bool,
+    played_by_ai: Collection[str] = (),
 ) -> str:
     cards = (f'<p style="margin-top:10px"><a href="{escape(session_path(session_id, "keeper", "setup-cards"), quote=True)}">'
              '给他们换上做好的人物卡</a></p>' if can_swap_cards else "")
     scenario = snapshot.get("scenario") or {}
     invites = (
-        render_invites(session_id, seats, codes) if codes else
+        render_invites(session_id, seats, codes, played_by_ai=played_by_ai) if codes else
         '<p class="helper">这个团没有启用加入码，本机浏览器可以直接打开每位调查员的页面。'
         f'<a href="{escape(session_path(session_id, "access"), quote=True)}">启用加入码</a></p>'
     )
@@ -58,7 +67,8 @@ def render_lobby(
           {cards}</li>
         <li class="surface" id="lobby-prepare"><h2>翻一遍主持手册</h2>
           <p>{escape(str(scenario.get("hook") or ""))}</p>
-          <p class="helper">手册里有真相、每个地点的线索和人物的打算，只有你能看到。</p>
+          <p class="helper">{"这一桌由 AI 主持。手册里写着真相，自己也要玩的话就别翻。" if (snapshot.get("auto_table") or {}).get("keeper") else
+            "手册里有真相、每个地点的线索和人物的打算，只有你能看到。"}</p>
           <div class="toolbar"><a class="button-link secondary" href="{escape(session_path(session_id, 'keeper', 'module'), quote=True)}">打开主持手册</a></div></li>
         <li class="surface" id="lobby-start"><h2>人到齐了就开场</h2>
           <p class="helper">开场后，玩家页会出现第一幕和行动框。随时可以暂停，进度自动保存。</p>

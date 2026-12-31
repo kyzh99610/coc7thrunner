@@ -16,6 +16,7 @@ import pytest
 from coc_runner import lan_player_runtime
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import session_role_cookie_name
+from coc_runner.application.auto_table import AutoTableService
 from coc_runner.config import Settings
 from coc_runner.launcher_player_gateway import playable_protected_sessions
 from coc_runner.local_server import RunRecord, listen_locally
@@ -310,6 +311,26 @@ def test_four_independent_player_connections_keep_own_secrets_and_write_only_the
             body = client.get(SESSION + f"/investigator/investigator-{i}/recap").text
             for j in range(1, 5):
                 assert (f"第 {j} 位调查员独立查勘。" in body) is (i == j)
+
+
+def test_a_player_at_an_ai_keepers_table_can_answer_it_but_not_run_it(table) -> None:
+    keeper, guest, _ = table
+    service = keeper.app.state.session_service
+    now = service.snapshot_session(SESSION_ID)
+    AutoTableService(service).seat(SESSION_ID, operator_id=now["keeper_id"], keeper=True, seats=["investigator-2"],
+                                   expected_version=now["state_version"])
+    assert sign_in(keeper, guest, "investigator-1").status_code == 303
+    mine = SESSION + "/investigator/investigator-1"
+    page = guest.get(mine)
+    assert page.status_code == 200 and "这一桌由 AI 主持。" in page.text and SECRET not in page.text and "/auto-table/" not in page.text
+    version = service.snapshot_session(SESSION_ID)["state_version"]
+    empty = {"origin": ORIGIN, "content-type": "application/x-www-form-urlencoded"}  # What a browser sends for a form with only a button.
+    refused = guest.post(mine + "/leave-it", headers=empty, follow_redirects=False)
+    assert refused.status_code == 409 and "没有等你决定的掷骰了" in refused.text
+    for path in (SESSION + "/keeper/auto-table", SESSION + "/keeper/auto-table/run", mine + "/auto-table/go", mine.replace("-1", "-2") + "/leave-it"):
+        assert guest.post(path, data={"run": "go", "ai_keeper": ""}, headers={"origin": ORIGIN}, follow_redirects=False).status_code == 403, path
+    assert guest.get(mine + "/auto-table/changes").status_code == 403
+    assert service.snapshot_session(SESSION_ID)["state_version"] == version
 
 
 def test_host_rotation_revokes_player_at_guest_without_changing_the_game(table) -> None:

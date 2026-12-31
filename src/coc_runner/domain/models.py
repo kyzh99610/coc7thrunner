@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from coc_runner.domain.auto_seats import AutoTable
 from coc_runner.domain.wound_treatment import TreatmentMethod as WoundTreatmentMethod, WoundTreatmentState
 
 import re
@@ -4492,6 +4493,7 @@ class SessionState(BaseModel):
         default_factory=dict, max_length=8, exclude_if=lambda value: not value
     )
     pictures: list[SessionPicture] = Field(default_factory=list, max_length=MAX_PICTURES, exclude_if=lambda value: not value)
+    auto_table: AutoTable | None = Field(default=None, exclude_if=lambda value: value is None)
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)

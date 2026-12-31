@@ -1,0 +1,703 @@
+"""A table that plays by itself: the local model speaks for the seats the host gave it, one step at a time.
+
+The model only chooses words and picks from lists. Dice, clues, places, decisions and endings go through the same service
+calls a person's buttons use, and are refused there if the module does not allow them. If the model has nothing usable to
+say, a plain ruling and a plain sentence take its place, so the table never stops for want of an answer.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel
+
+from coc_runner.application import auto_table_words as words
+from coc_runner.application.auto_table_words import ActionRuling, PlayerTurns, Ruling, Telling, Told
+from coc_runner.application.check_call import answer_check_call, check_call_block_reason, pending_check_calls, roll_check_prompt
+from coc_runner.application.check_prompt_workflow import pending_check_prompts
+from coc_runner.application.clue_share_workflow import pending_clue_share_requests
+from coc_runner.application.combined_skill_check_workflow import pending_combined_skill_check_prompts
+from coc_runner.application.local_llm_service import (
+    LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer,
+)
+from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
+from coc_runner.application.opposed_check_workflow import pending_opposed_check_prompts
+from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
+from coc_runner.application.push_check_workflow import (
+    pending_push_check_authorizations, pending_push_check_requests, push_allowed_for_result,
+)
+from coc_runner.application.san_check_workflow import pending_san_check_prompts
+from coc_runner.application.scenario_resolution import (
+    blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
+)
+from coc_runner.application.session_service import SessionService
+from coc_runner.domain import auto_table
+from coc_runner.domain.auto_seats import AutoTable
+from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, ClueDiscoveryOutcomeKind
+from coc_runner.domain.companion_check import task_resolution_payload
+from coc_runner.domain.dice import RollOutcome
+from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_activity import active_action_block_reason
+from coc_runner.domain.investigator_location import investigator_scene, player_declaration_audience
+from coc_runner.domain.models import (
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, AuthoritativeAction, ClueProgressState, InvestigatorCombinedSkillCheckRequest,
+    InvestigatorLuckSpendRequest, InvestigatorPromptedOpposedCheckRequest,
+    InvestigatorSanCheckRequest, KeeperCheckPromptRequest, KeeperClueDiscoveryResolutionRequest, KeeperClueShareDecision,
+    KeeperClueShareDecisionRequest, KeeperNarrationNpcOutcome, KeeperNarrationRequest, KeeperPromptStatus,
+    KeeperPushCheckDecision, KeeperPushCheckDecisionRequest, KeeperSanCheckPromptRequest, KeeperScenarioResolutionRequest, KeeperSceneTransitionRequest,
+    LanguagePreference, PlayerActionRequest, QueuedKPPrompt, ScenarioClue, ScenarioNPC, ScenarioScene, SessionState, SessionStatus,
+    UpdateKeeperPromptRequest, ViewerRole, VisibilityScope,
+)
+from coc_runner.domain.turn_evidence import KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE
+
+PLAYED_BY = "played_by"
+AI_SEAT = "local_ai"
+_CALM = 4  # Rounds between two frights, and how many one investigator has to stand in a game.
+_FRIGHTS_EACH = 3
+_LUCK_PRICE = 8
+_LUCK_KEPT = 30
+PATIENCE = 3  # Rounds without a step forward before the Keeper brings the next clue or the next place to the table.
+_LIVELY = 0.6
+_FAIR = 0.2
+_ANSWER_ROOM = 1500  # Four people with something to say each; a sentence cut short is no answer at all.
+_PUSH_PRICE = "再失手就会惊动别人，也要多耗掉一段时间。"
+_ROLL_WORDS = {RollOutcome.CRITICAL_SUCCESS: "大成功", RollOutcome.EXTREME_SUCCESS: "极难成功", RollOutcome.HARD_SUCCESS: "困难成功",
+               RollOutcome.SUCCESS: "成功", RollOutcome.FAILURE: "失败", RollOutcome.FUMBLE: "大失败"}
+
+
+class Kind(StrEnum):
+    DECLARE = "declare"  # AI players say what they do
+    ROLL = "roll"  # an AI player's dice
+    OPEN = "open"  # the story begins
+    ALLOW = "allow"  # a pushed roll or a shared clue the Keeper has to agree to
+    MEET = "meet"  # somebody standing here is introduced
+    RULE = "rule"
+    TELL = "tell"
+    END = "end"
+    PLAYERS = "players"  # waiting for the people at the table
+    KEEPER = "keeper"  # waiting for the person who runs it
+    CLOSED = "closed"
+
+
+WAITING = frozenset({Kind.PLAYERS, Kind.KEEPER, Kind.CLOSED})
+
+
+@dataclass(frozen=True, slots=True)
+class Next:
+    kind: Kind
+    actors: tuple[str, ...] = ()
+    sources: tuple[AuthoritativeAction, ...] = ()
+    why: str = ""
+    item: Any = None
+
+
+def _names(session: SessionState, actors: Sequence[str]) -> str:
+    called = words.names(session)
+    return "、".join(called.get(actor, actor) for actor in actors)
+
+
+def _batches(turn: PlayerTurnBatch) -> list[tuple[AuthoritativeAction, ...]]:
+    """Declarations that the same people may hear about are settled together, private ones on their own."""
+    groups: dict[tuple[str, tuple[str, ...]], list[AuthoritativeAction]] = {}
+    for source in turn.source_actions:
+        groups.setdefault((source.visibility_scope, tuple(sorted(source.visible_to))), []).append(source)
+    return [tuple(group) for group in groups.values()]
+
+
+def _rolls_for(session: SessionState, actors: Sequence[str]) -> Next | None:
+    """The first roll one of these investigators has been asked for."""
+    wanted = set(actors)
+    for prompt in pending_check_prompts(session):
+        if prompt.structured_action["target_actor_id"] in wanted:
+            return Next(Kind.ROLL, (prompt.structured_action["target_actor_id"],), item=("check", prompt))
+    for name, waiting in (("sanity", pending_san_check_prompts(session.authoritative_actions)),
+                          ("combined", pending_combined_skill_check_prompts(session.authoritative_actions)),
+                          ("opposed", pending_opposed_check_prompts(session.authoritative_actions))):
+        for prompt in waiting:
+            if prompt.structured_action.get("target_actor_id") in wanted:
+                return Next(Kind.ROLL, (str(prompt.structured_action["target_actor_id"]),), item=(name, prompt))
+    for call in pending_check_calls(session):
+        if call.structured_action["target_actor_id"] in wanted and not check_call_block_reason(session, call):
+            return Next(Kind.ROLL, (call.structured_action["target_actor_id"],), item=("call", call))
+    return None
+
+
+def undecided_failures(session: SessionState, actors: Sequence[str]) -> list[AuthoritativeAction]:
+    """Failed rolls that could still be pushed or paid for, and whose owners have not said they will leave it at that."""
+    table = session.auto_table
+    settled = set(table.settled) if table else set()
+    asked = {str(request.structured_action.get("rule_check_receipt_action_id") or "") for request in session.authoritative_actions
+             if request.structured_action.get("type") == "investigator_push_check_request"}
+    return [receipt for receipt in inspect_player_turn(session).rule_check_receipts
+            if receipt.actor_id in set(actors) and receipt.action_id not in settled | asked
+            and push_allowed_for_result(receipt.structured_action)]
+
+
+def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] | None = None) -> Next:
+    """Who has to do something now. Pure: the same saved game always gives the same answer."""
+    table = session.auto_table
+    if table is None or not table.on:
+        return Next(Kind.CLOSED, why="没有让 AI 上桌。")
+    if session.status != SessionStatus.ACTIVE:
+        return Next(Kind.CLOSED, why={SessionStatus.PLANNED: "还没开场。", SessionStatus.PAUSED: "暂停着。"}.get(session.status, "这局已经结束。"))
+    if session.combat_context and session.combat_context.status == "active":
+        return Next(Kind.KEEPER, why="打起来了。战斗要由人来主持。")
+    if session.chase_context and session.chase_context.status in {"setup", "active", "awaiting_keeper_resolution"}:
+        return Next(Kind.KEEPER, why="正在追逐。追逐要由人来主持。")
+    seats = [person.actor_id for person in session.participants if person.actor_id in table.seats]
+    people = [person.actor_id for person in session.participants if person.actor_id not in table.seats]
+    if roll := _rolls_for(session, seats):
+        return roll
+    turn = inspect_player_turn(session)
+    able = [actor for actor in turn.waiting_actor_ids if active_action_block_reason(session, actor) is None]
+    if table.keeper:
+        if len(_chores(session)) < len(scenario_resolution_blocking_prompts(session)):
+            return Next(Kind.KEEPER, why="有人伤得不轻，或者精神撑不住了，要由人来处理。处理完它就接着来。")
+        if not turn.source_actions and _untold(session):
+            return Next(Kind.OPEN)
+        if waiting := pending_push_check_requests(session.authoritative_actions):
+            return Next(Kind.ALLOW, (waiting[0].actor_id,), item=("push", waiting[0]))
+        if waiting := pending_clue_share_requests(session.authoritative_actions):
+            return Next(Kind.ALLOW, (waiting[0].actor_id,), item=("clue", waiting[0]))
+        if not _in_the_way(session, ignore="unresolved_player_turn") and (stranger := _stranger_here(session)):
+            return Next(Kind.MEET, item=stranger)
+        if not turn.source_actions and (last := _time_to_end(session)):
+            if roll := _rolls_for(session, people):
+                return Next(Kind.PLAYERS, roll.actors, why=f"等{_names(session, roll.actors)}掷骰。")
+            if blocked := _in_the_way(session):
+                return Next(Kind.KEEPER, why=f"故事可以收尾了，但{'、'.join(map(blocker_label, blocked))}。请主持人处理一下。")
+            return Next(Kind.END, item=last)
+    if silent := [actor for actor in able if actor in table.seats]:
+        return Next(Kind.DECLARE, tuple(silent))
+    if roll := _rolls_for(session, people):
+        return Next(Kind.PLAYERS, roll.actors, why=f"等{_names(session, roll.actors)}掷骰。")
+    if pushed := pending_push_check_authorizations(session.authoritative_actions):
+        return Next(Kind.PLAYERS, tuple(action.structured_action["target_actor_id"] for action in pushed), why="等人孤注一掷。")
+    if not table.keeper:
+        return Next(Kind.KEEPER, why="等主持人。")
+    if waiting := [actor for actor in able if actor not in table.seats]:
+        return Next(Kind.PLAYERS, tuple(waiting), why=f"等{_names(session, waiting)}说要做什么。")
+    if not turn.source_actions:
+        return Next(Kind.KEEPER, why="没有人能行动了，请主持人看一看。")
+    if turn.pending_draft_source_ids:
+        return Next(Kind.KEEPER, why="有一份草稿还没看。先采用或退回。")
+    if failed := undecided_failures(session, people):
+        owners = tuple(dict.fromkeys(receipt.actor_id for receipt in failed))
+        return Next(Kind.PLAYERS, owners, why=f"等{_names(session, owners)}决定要不要再试一次。")
+    batch = _batches(turn)[0]
+    decided = (rulings or {}).get(tuple(source.action_id for source in batch))
+    return Next(Kind.RULE if decided is None else Kind.TELL, tuple(source.actor_id for source in batch), batch, item=decided)
+
+
+def _untold(session: SessionState) -> bool:
+    """Nobody has said a word at this table yet."""
+    return not any(action.structured_action.get("type") in {KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE}
+                   for action in session.authoritative_actions)
+
+
+def _in_the_way(session: SessionState, *, ignore: str = "") -> list[str]:
+    """What the rules want settled first, apart from the reminders the automatic Keeper ticks off by itself."""
+    return [code for code in collect_scenario_resolution_runtime_blockers(session) if code != ignore and (
+        code != "active_keeper_prompt" or len(_chores(session)) < len(scenario_resolution_blocking_prompts(session)))]
+
+
+def _stranger_here(session: SessionState) -> ScenarioNPC | None:
+    """Somebody the module puts in this very place whom nobody has been introduced to."""
+    here = session.current_scene.scene_id
+    runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
+    standing = [npc for npc in session.scenario.npcs if (runtime := runtimes.get(npc.npc_id)) and runtime.present_in_scene
+                and runtime.active_scene_id == here and not runtime.known_to_investigators]
+    return next(iter([*standing, *auto_table.in_plain_sight(session)]), None)
+
+
+def _time_to_end(session: SessionState) -> auto_table.Finale | None:
+    """All that was hoped for has happened, or there is nothing left to find out here."""
+    if session.pending_clock_plan is not None or not (last := auto_table.finale(session)):
+        return None
+    table = session.auto_table
+    everyone = table is not None and all(person.actor_id in table.seats for person in session.participants)
+    if last.satisfying and (everyone or not auto_table.unseen(session)):
+        # One more turn at the table before the curtain, so that somebody can still open the door they have found.
+        return last if auto_table.rounds_without_a_find(session) or not everyone else None
+    if not last.satisfying and auto_table.better_to_come(session) and auto_table.rounds_without_a_find(session) < 3 * PATIENCE:
+        return None
+    decided = {*last.ending.required_completed_beat_ids, *(beat for route in last.ending.alternative_keeper_outcome_routes for beat in route)}
+    settled = {beat.beat_id for beat in session.scenario.beats if beat.keeper_outcome and beat.beat_id in session.progress_state.completed_beats}
+    return last if decided & settled or auto_table.nothing_left(session) else None
+
+
+@dataclass(slots=True)
+class AutoTableService:
+    """One step at a time, so that it can be stopped between any two of them."""
+
+    sessions: SessionService
+    calls: int = 0  # How often the model has been asked, for whoever wants to keep count.
+    _rulings: dict[str, dict[tuple[str, ...], Ruling]] = field(default_factory=dict)
+    _refused: dict[str, set[str]] = field(default_factory=dict)
+    _cues: dict[str, list[str]] = field(default_factory=dict)
+
+    # --- the host's switches -----------------------------------------------------------------------------------------
+
+    def seat(self, session_id: str, *, operator_id: str, keeper: bool, seats: Sequence[str], expected_version: int) -> AutoTable:
+        session = self._load(session_id)
+        if operator_id != session.keeper_id:
+            raise PermissionError("只有本团主持人可以这样做。")
+        if session.state_version != expected_version:
+            raise ConflictError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
+        if session.status == SessionStatus.COMPLETED:
+            raise ConflictError("这局已经结束了。")
+        people = [person.actor_id for person in session.participants]
+        if set(seats) - set(people):
+            raise ValueError("选的人不在这个团里，请重新选。")
+        settled = session.auto_table.settled if session.auto_table else []
+        table = AutoTable(keeper=keeper, seats=[actor for actor in people if actor in set(seats)], settled=settled)
+        session.auto_table = table if table.on else None
+        self._save(session, "auto_table_seats")
+        self._rulings.pop(session_id, None)
+        return table
+
+    def settle(self, session_id: str, actor_id: str) -> None:
+        """A player leaves a failed roll as it is, so the automatic Keeper can go on."""
+        session = self._load(session_id)
+        if session.auto_table is None or not session.auto_table.keeper:
+            raise ConflictError("现在不是 AI 在主持。")
+        if not (failed := undecided_failures(session, [actor_id])):
+            raise ConflictError("没有等你决定的掷骰了。")
+        kept = [*session.auto_table.settled, *(receipt.action_id for receipt in failed)][-64:]
+        session.auto_table = session.auto_table.model_copy(update={"settled": kept})
+        self._save(session, "auto_table_settled")
+
+    def _load(self, session_id: str) -> SessionState:
+        return self.sessions._load_session(session_id, language=LanguagePreference.ZH_CN)
+
+    def _save(self, session: SessionState, reason: str) -> None:
+        expected = session.state_version
+        session.state_version += 1
+        self.sessions._save_session(session, expected_version=expected, reason=reason, language=session.language_preference)
+
+    # --- one step ----------------------------------------------------------------------------------------------------
+
+    def look(self, session_id: str) -> Next:
+        return next_step(self._load(session_id), self._rulings.get(session_id))
+
+    def advance(self, session_id: str, llm: LocalLLMService, *, still_on: Callable[[], bool] = lambda: True) -> Next:
+        """Do the next thing if it is up to the AI. Returns what was done, or whom the table is waiting for."""
+        session = self._load(session_id)
+        step = next_step(session, self._rulings.get(session_id))
+        if step.kind in WAITING:
+            return step
+        if step.kind in {Kind.DECLARE, Kind.RULE, Kind.TELL}:
+            require_this_computer(llm)
+        doing = {Kind.DECLARE: self._declare, Kind.RULE: self._rule, Kind.TELL: self._tell}.get(step.kind)
+        if doing:
+            doing(session, step, llm, still_on)
+        else:
+            {Kind.ROLL: self._roll, Kind.ALLOW: self._allow, Kind.OPEN: self._open, Kind.MEET: self._meet, Kind.END: self._end}[step.kind](session, step)
+        return step
+
+    def _ask[Answer: BaseModel](
+        self, llm: LocalLLMService, key: str, label: str, context: dict[str, Any], schema: dict[str, Any], answer: type[Answer],
+        temperature: float,
+    ) -> Answer | None:
+        """One try and one more if the answer was unusable. No answer at all stops the table instead of guessing for ever."""
+        for _ in range(2):
+            self.calls += 1
+            result = llm.generate_assistant(LocalLLMAssistantRequest(
+                workspace_key=key, task_key=key, task_label=label, context=context, answer_schema=schema, temperature=temperature,
+                max_output_tokens=_ANSWER_ROOM), answer)
+            if isinstance(result.assistant, answer):
+                return result.assistant
+            if not result.unusable:
+                raise LocalTurnDraftUnavailable(result.error_message or "本地 AI 现在用不了。")
+        return None
+
+    # --- players -----------------------------------------------------------------------------------------------------
+
+    def _declare(self, session: SessionState, step: Next, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        session_id, seats = session.session_id, step.actors
+        views = {actor: self.sessions.get_session_view(session_id, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
+                 for actor in seats}
+        places = {actor: investigator_scene(session, actor).scene_id for actor in seats}
+        alone = [actor for actor in seats if words.knows_more(session, actor, views)]
+        rest: dict[str, list[str]] = {}
+        for actor in seats:
+            if actor not in alone:
+                rest.setdefault(places[actor], []).append(actor)
+        called = words.names(session)
+        # Whoever knows something the others do not thinks alone, so it cannot slip into a friend's mouth.
+        for group in [*rest.values(), *([actor] for actor in alone)]:
+            if not still_on():
+                return
+            said = [f"{called[source.actor_id]}：{words.cut(source.text, 120)}" for source in inspect_player_turn(self._load(session_id)).source_actions
+                    if source.visibility_scope == VisibilityScope.PUBLIC or set(group) <= set(source.visible_to)]
+            context, schema = words.player_context(session, group, views, said)
+            turns = self._ask(llm, "auto_player", "说出这一轮要做的事", context, schema, PlayerTurns, _LIVELY)
+            taken: list[str] = []
+            for actor in group:
+                turn = turns.root.get(called[actor]) if turns else None
+                text = words.as_declaration(turn) if turn else ""
+                if not text or words.same_again(text, [*words._own_words(session, actor, 3), *taken]):
+                    text = words.spare_action(session, actor, taken)
+                taken.append(text)
+                if not still_on():
+                    return
+                self._say(session_id, actor, text)
+
+    def _say(self, session_id: str, actor: str, text: str) -> None:
+        now = self._load(session_id)
+        if now.auto_table is None or actor not in now.auto_table.seats or actor not in inspect_player_turn(now).waiting_actor_ids:
+            return  # Somebody took the seat back, or it has spoken already.
+        self.sessions.submit_player_action(session_id, PlayerActionRequest(
+            actor_id=actor, action_text=text, expected_state_version=now.state_version,
+            structured_action={"type": "free_text_action", PLAYED_BY: AI_SEAT}, **player_declaration_audience(now, actor),
+        ), authenticated_investigator_id=actor)
+
+    def _roll(self, session: SessionState, step: Next) -> None:
+        (kind, prompt), actor = step.item, step.actors[0]
+        session_id, version = session.session_id, session.state_version
+        if kind == "call":
+            prompt_id = answer_check_call(self.sessions, session_id, actor_id=actor, call_action_id=prompt.action_id)
+            roll_check_prompt(self.sessions, session_id, actor_id=actor, prompt_id=prompt_id, authenticated_investigator_id=actor)
+        elif kind == "check":
+            roll_check_prompt(self.sessions, session_id, actor_id=actor, prompt_id=prompt.action_id, authenticated_investigator_id=actor,
+                              companion_choice="solo" if prompt.structured_action.get("companion_offer") else None)
+            self._pay_with_luck(session_id, actor)
+        elif kind == "sanity":
+            self.sessions.perform_investigator_san_check(session_id, InvestigatorSanCheckRequest(
+                actor_id=actor, san_check_prompt_action_id=prompt.action_id, expected_state_version=version))
+        elif kind == "combined":
+            self.sessions.perform_investigator_combined_skill_check(session_id, InvestigatorCombinedSkillCheckRequest(
+                actor_id=actor, combined_skill_prompt_action_id=prompt.action_id, expected_state_version=version))
+        else:
+            self.sessions.perform_investigator_prompted_opposed_check(session_id, InvestigatorPromptedOpposedCheckRequest(
+                actor_id=actor, opposed_check_prompt_action_id=prompt.action_id, expected_state_version=version))
+
+    def _pay_with_luck(self, session_id: str, actor: str) -> None:
+        """A near miss is worth a little Luck, as long as plenty is left."""
+        now = self._load(session_id)
+        state = now.character_states.get(actor)
+        near = [chance for chance in luck_spend_opportunities(now.authoritative_actions, actor_id=actor)
+                if chance.luck_cost <= _LUCK_PRICE and state and state.current_luck - chance.luck_cost >= _LUCK_KEPT]
+        if near:
+            self._quietly(lambda: self.sessions.spend_investigator_luck(session_id, InvestigatorLuckSpendRequest(
+                actor_id=actor, rule_check_receipt_action_id=near[-1].receipt.action_id, expected_state_version=now.state_version)))
+
+    # --- the Keeper --------------------------------------------------------------------------------------------------
+
+    def _allow(self, session: SessionState, step: Next) -> None:
+        kind, request = step.item
+        if kind == "push":
+            self.sessions.decide_investigator_pushed_check(session.session_id, KeeperPushCheckDecisionRequest(
+                operator_id=session.keeper_id, decision=KeeperPushCheckDecision.APPROVE, failure_consequence=_PUSH_PRICE,
+                expected_state_version=session.state_version), push_request_action_id=request.action_id)
+        else:
+            self.sessions.decide_investigator_clue_share(session.session_id, KeeperClueShareDecisionRequest(
+                operator_id=session.keeper_id, decision=KeeperClueShareDecision.APPROVE, expected_state_version=session.state_version),
+                clue_share_request_action_id=request.action_id)
+
+    def _open(self, session: SessionState, _: Next) -> None:
+        """The module's own first words, which are the players' to know anyway."""
+        said = dict.fromkeys(text.strip() for text in (session.scenario.hook, session.current_scene.summary) if text and text.strip())
+        self._narrate(session.session_id, "\n".join(said) or "故事开始了。", [])
+
+    def _meet(self, session: SessionState, step: Next) -> None:
+        self._introduce(session, step.item)
+
+    def _introduce(self, session: SessionState, npc: ScenarioNPC) -> None:
+        self._cues.setdefault(session.session_id, []).extend(_cues(session))
+        self._tidy(session.session_id)
+        session = self._load(session.session_id)
+        who = f"{npc.name}，{npc.role}" if npc.role else npc.name
+        self.sessions.record_keeper_narration(session.session_id, KeeperNarrationRequest(
+            operator_id=session.keeper_id, expected_state_version=session.state_version, narration_text=f"这里有个人：{who}。",
+            narration_confirmed=True, npc_outcome=KeeperNarrationNpcOutcome(
+                npc_id=npc.npc_id, introduction_only=True, present_in_current_scene=True, update_confirmed=True)))
+
+    def _rule(self, session: SessionState, step: Next, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        session_id, sources = session.session_id, step.sources
+        rolled = {str(receipt.structured_action.get("source_player_action_id")) for receipt in inspect_player_turn(session).rule_check_receipts}
+        public = sources[0].visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or len(session.participants) == 1
+        offered = words.offers(session, sources, rolled=rolled, refused=self._refused.get(session_id, ()), public=public,
+                               frights=words.FRIGHTS if _may_frighten(session, sources) else ())
+        waited = auto_table.rounds_without_a_find(session)
+        lost = waited >= PATIENCE
+        way = auto_table.best_way_on(session) if public else None
+        pace = ""
+        last = auto_table.finale(session)
+        if last and last.satisfying:
+            pace = "事情已经查清了。这是最后一轮：把他们要做的事做成，让故事有个着落。"
+        elif lost and offered.clues:
+            pace = f"大家已经几轮没有进展了。这一轮把“{next(iter(offered.clues))}”交到他们手里，不用掷骰。"
+        elif lost and way:
+            pace = f"这里已经没有要查的了。让他们想到去{way.title}。"
+        elif not offered.clues and way:
+            pace = f"这里的线索都找到了。可以自然地提到{way.title}。"
+        elif offered.decisions:
+            pace = "该查的差不多了，把眼前要做的选择摆到他们面前。"
+        reminders = [*self._cues.get(session_id, []), *_cues(session)][-3:]
+        context, schema = words.ruling_context(session, sources, offered, pace=pace, reminders=reminders)
+        ruling = self._ask(llm, "auto_ruling", "裁定这一轮的行动", context, schema, Ruling, _FAIR) or words.guess_ruling(session, sources, offered)
+        if not still_on():
+            return
+        ruling = self._fair(session, sources, offered, ruling, lost=lost, way=way)
+        self._cues.pop(session_id, None)
+        self._rulings.setdefault(session_id, {})[tuple(source.action_id for source in sources)] = ruling
+        called = words.names(session)
+        for source in sources:
+            one = ruling.rulings[called[source.actor_id]]
+            if one.roll == words.NO_ROLL or source.action_id in rolled:
+                continue
+            kind, _, name = offered.rolls[called[source.actor_id]][one.roll].partition(":")
+            self.sessions.request_investigator_check(session_id, KeeperCheckPromptRequest(
+                operator_id=session.keeper_id, target_actor_id=source.actor_id, source_player_action_id=source.action_id,
+                check_kind=kind, check_name=name, difficulty=words.DIFFICULTIES[one.difficulty],
+                expected_state_version=self._load(session_id).state_version))
+
+    def _fair(
+        self, session: SessionState, sources: Sequence[AuthoritativeAction], offered: words.Offers, ruling: Ruling, *,
+        lost: bool, way: ScenarioScene | None,
+    ) -> Ruling:
+        """Hold the model to what it was offered, and to a few promises this table makes to its players."""
+        called, taken, rulings = words.names(session), set(), {}
+        decision = ruling.decision if ruling.decision in offered.decisions else ""
+        for source in sources:
+            name = called[source.actor_id]
+            one = ruling.rulings.get(name) or ActionRuling()
+            finds = one.finds if one.finds in offered.clues and one.finds not in taken and not decision else ""
+            roll = one.roll if one.roll in offered.rolls[name] else words.NO_ROLL
+            if finds:
+                taken.add(finds)
+                if _tried_before(session, offered.clues[finds]):
+                    roll = words.NO_ROLL  # A second look always pays off: no clue is lost to bad dice for good.
+            hard = one.difficulty == "困难" and offered.rolls[name].get(roll) != "attribute:luck"
+            rulings[name] = ActionRuling(roll=roll, difficulty="困难" if hard else "普通", finds=finds)
+        spare = [title for title in offered.clues if title not in taken]
+        if spare and not taken and not decision:
+            # Somebody searches the right place with nothing in particular in mind: a good roll has to be worth something.
+            searching = next((source for source in sources if words.is_search(offered, called[source.actor_id], rulings[called[source.actor_id]].roll)), None)
+            if searching:
+                finds = words.nearest(offered, spare, searching.text)
+                rulings[called[searching.actor_id]].finds = finds
+                taken.add(finds)
+        if lost and not taken and spare and not decision:
+            first = called[sources[0].actor_id]
+            rulings[first] = ActionRuling(finds=spare[0])
+        goes_to = ruling.goes_to if ruling.goes_to in offered.ways else ""
+        table = session.auto_table
+        everyone = table is not None and all(person.actor_id in table.seats for person in session.participants)
+        # People may wander as long as they like. A table of nothing but AI players is led on.
+        if everyone and lost and not decision and offered.decisions and not offered.clues and not goes_to:
+            decision = next(iter(offered.decisions))
+        if everyone and not decision and not offered.clues and way and (lost or not goes_to and not offered.decisions):
+            goes_to = way.title
+        if decision:
+            goes_to = ""
+        told = {} if any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
+        return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "decision": decision, "results": told,
+                                         "enters": ruling.enters if ruling.enters in offered.entering else "",
+                                         "fright": ruling.fright if ruling.fright in offered.frights else "不用"})
+
+    def _tell(self, session: SessionState, step: Next, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        session_id, sources, ruling = session.session_id, step.sources, step.item
+        called, turn = words.names(session), inspect_player_turn(session)
+        receipts = {str(receipt.structured_action.get("source_player_action_id")): receipt for receipt in turn.rule_check_receipts}
+        clues = {clue.title: clue for clue in session.scenario.clues}
+        told, finds = [], {}
+        for source in sources:
+            name, receipt = called[source.actor_id], receipts.get(source.action_id)
+            payload = task_resolution_payload(receipt) if receipt else {}
+            passed = bool(payload.get("success")) if receipt else None
+            clue = clues.get(ruling.rulings[name].finds)
+            learns = ""
+            if clue is not None:
+                finds[source.action_id] = clue, receipt, passed
+                learns = clue.text if passed is not False else (clue.fail_forward_text or "") if clue.core_clue_flag else ""
+            roll = {"what": payload.get("check_label") or payload.get("check_name"),
+                    "result": _ROLL_WORDS.get(str(payload.get("effective_outcome") or (payload.get("roll") or {}).get("outcome")),
+                                              "成功" if passed else "失败") if passed or passed is None
+                    else "大失败" if (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE else "失败"} if receipt else None
+            told.append(Told(source, name, roll, learns, missed=passed is False))
+        then = {key: value for key, value in (("goes_to", ruling.goes_to), ("decision", ruling.decision),
+                                              ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
+        texts, after = ruling.results, ruling.after
+        if not all(texts.get(one.name, "").strip() for one in told):
+            context, schema = words.telling_context(session, told, then=then)
+            telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
+            texts, after = (telling.results, telling.after) if telling else ({}, "")
+        if not still_on():
+            return
+        audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
+        allowed = [*(one.learns for one in told), *(source.text for source in sources),
+                   *(clue.title for clue, _, passed in finds.values() if passed is not False)]
+        said = {one.name: words.cut(words.withhold(session, audience, words.tidy(texts.get(one.name, "")), allowed=allowed), 400) or words.plain_result(one)
+                for one in told}
+        after = words.cut(words.withhold(session, audience, words.tidy(after), allowed=allowed), 200)
+        self._publish(session, sources, ruling, told=said, after=after, finds=finds)
+        self._rulings.pop(session_id, None)
+
+    def _publish(
+        self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,
+        finds: Mapping[str, tuple[ScenarioClue, AuthoritativeAction | None, bool | None]],
+    ) -> None:
+        """Newcomers first, then what was found, then everything else, then the way out of here."""
+        session_id, called = session.session_id, words.names(session)
+        self._tidy(session_id)  # What the module wanted said has just been said.
+        comes_back = None
+        if npc := next((npc for npc in session.scenario.npcs if npc.name == ruling.enters), None):
+            runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
+            if runtime and runtime.known_to_investigators:
+                comes_back = KeeperNarrationNpcOutcome(
+                    npc_id=npc.npc_id, stance=runtime.stance, present_in_current_scene=True, update_confirmed=True)
+            else:
+                self._quietly(lambda: self._introduce(self._load(session_id), npc))
+        left = []
+        for source in sources:
+            text = told[called[source.actor_id]]
+            if source.action_id in finds and self._discover(session_id, source, text, *finds[source.action_id]):
+                continue
+            left.append((source, text))
+        scope: dict[str, Any] = {"visibility_scope": sources[0].visibility_scope}
+        if sources[0].visibility_scope == VisibilityScope.SHARED_SUBSET and len(sources[0].visible_to) > 1:
+            scope["recipient_actor_ids"] = list(sources[0].visible_to)
+        elif sources[0].visibility_scope != VisibilityScope.PUBLIC:
+            scope = {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "recipient_actor_id": sources[0].actor_id}
+        body = "\n".join([*(text for _, text in left), *([after] if after else [])])
+        ids = [source.action_id for source, _ in left]
+        if ruling.decision and left:
+            self._decide(session, ruling.decision, left, after, scope)
+        elif body and not (comes_back and self._quietly(
+                lambda: self._narrate(session_id, body, ids, npc_outcome=comes_back, **scope))):
+            self._narrate(session_id, body, ids, **scope)
+        if ruling.goes_to:
+            self._quietly(lambda: self._go(self._load(session_id), ruling.goes_to))
+        if losses := words.FRIGHTS[ruling.fright]:
+            for source in sources:
+                self._quietly(lambda actor=source.actor_id: self._frighten(self._load(session_id), actor, losses))
+            return
+        if ruling.wraps_up == "是" and not ruling.goes_to:
+            now = self._load(session_id)
+            if not inspect_player_turn(now).source_actions and (last := auto_table.finale(now)):
+                self._quietly(lambda: self._end(now, Next(Kind.END, item=last)))
+
+    def _narrate(self, session_id: str, text: str, ids: Sequence[str], **more: Any) -> None:
+        now = self._load(session_id)
+        self.sessions.record_keeper_narration(session_id, KeeperNarrationRequest(
+            operator_id=now.keeper_id, expected_state_version=now.state_version, narration_text=words.cut(text, 1900),
+            source_player_action_ids=list(ids), narration_confirmed=True, **more))
+
+    @staticmethod
+    def _quietly(change: Callable[[], object]) -> bool:
+        """Extras the rules may turn down. The table goes on without them."""
+        try:
+            change()
+        except (ValueError, LookupError, ConflictError):
+            return False
+        return True
+
+    def _discover(
+        self, session_id: str, source: AuthoritativeAction, text: str, clue: ScenarioClue, receipt: AuthoritativeAction | None, passed: bool | None,
+    ) -> bool:
+        now = self._load(session_id)
+        shared = {VisibilityScope.PUBLIC: ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
+                  VisibilityScope.SHARED_SUBSET: ClueDiscoveryOutcomeKind.SHARED_WITH_ORIGINAL_GROUP}.get(
+                      source.visibility_scope, ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR)
+        if source.visibility_scope == VisibilityScope.SHARED_SUBSET and len(source.visible_to) < 2:
+            shared = ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR
+        outcome = (shared if passed is not False
+                   else ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD if clue.core_clue_flag and (clue.fail_forward_text or clue.alternate_paths)
+                   else ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION)
+        return self._quietly(lambda: self.sessions.resolve_keeper_clue_discovery(session_id, clue.clue_id, KeeperClueDiscoveryResolutionRequest(
+            operator_id=now.keeper_id, expected_state_version=now.state_version, source_player_action_id=source.action_id,
+            rule_check_receipt_action_id=receipt.action_id if receipt else None, no_check_required_confirmed=receipt is None,
+            no_check_reason=None if receipt else "他们查对了地方。", outcome=outcome, result_narration=words.cut(text, 590),
+            resolution_confirmed=True)))
+
+    def _decide(
+        self, session: SessionState, decision: str, left: Sequence[tuple[AuthoritativeAction, str]], after: str, scope: dict[str, Any],
+    ) -> None:
+        """A decision the whole ending hangs on: the module says who must have spoken for it."""
+        session_id = session.session_id
+        beat = next(beat for beat in session.scenario.beats if beat.title == decision)
+        outcome = beat.keeper_outcome
+        mine, others = list(left), []
+        if outcome and outcome.requires_player_declaration:
+            mine, others = mine[:1], mine[1:]
+        body = "\n".join([*(text for _, text in mine), *([after] if after else [])])
+        ids = [source.action_id for source, _ in mine]
+        if not self._quietly(lambda: self._narrate(session_id, body, ids, confirmed_beat_id=beat.beat_id, beat_outcome_confirmed=True, **scope)):
+            self._refused.setdefault(session_id, set()).add(beat.beat_id)
+            self._narrate(session_id, body, ids, **scope)
+        if others:
+            self._narrate(session_id, "\n".join(text for _, text in others), [source.action_id for source, _ in others], **scope)
+
+    def _go(self, session: SessionState, title: str) -> None:
+        scene = next(scene for scene in auto_table.exits(session) if scene.title == title)
+        runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
+        been = runtime is not None and runtime.entry_count > 0
+        self.sessions.transition_keeper_scene(session.session_id, KeeperSceneTransitionRequest(
+            operator_id=session.keeper_id, expected_state_version=session.state_version, target_scene_id=scene.scene_id,
+            reason="大家又回到这里。" if been or not scene.summary.strip() else words.cut(scene.summary, 190), transition_confirmed=True, keeper_override_confirmed=not auto_table.is_open(session, scene)))
+        self._refused.pop(session.session_id, None)
+
+    def _frighten(self, session: SessionState, actor: str, losses: tuple[str, str]) -> None:
+        self.sessions.request_investigator_san_check(session.session_id, KeeperSanCheckPromptRequest(
+            operator_id=session.keeper_id, target_actor_id=actor, source_label="刚才的惊吓", success_loss=losses[0],
+            failure_loss=losses[1], expected_state_version=session.state_version))
+
+    def _tidy(self, session_id: str) -> None:
+        for prompt in _chores(self._load(session_id)):
+            now = self._load(session_id)
+            done = KeeperPromptStatus.DISMISSED if prompt.category == "san_aftermath" else KeeperPromptStatus.COMPLETED
+            self._quietly(lambda: self.sessions.update_keeper_prompt_status(session_id, prompt.prompt_id, UpdateKeeperPromptRequest(
+                operator_id=now.keeper_id, expected_state_version=now.state_version, status=done)))
+
+    def _end(self, session: SessionState, step: Next) -> None:
+        ending = step.item.ending
+        self._tidy(session.session_id)
+        session = self._load(session.session_id)
+        self.sessions.resolve_keeper_scenario(session.session_id, KeeperScenarioResolutionRequest(
+            operator_id=session.keeper_id, expected_state_version=session.state_version, conclusion_id=ending.conclusion_id,
+            public_epilogue=ending.public_epilogue, resolution_confirmed=True))
+        for memory in (self._rulings, self._refused, self._cues):
+            memory.pop(session.session_id, None)
+
+
+def _chores(session: SessionState) -> list[QueuedKPPrompt]:
+    """Reminders the automatic Keeper may tick off. Wounds and real madness stay on a person's desk."""
+    def only_shaken(prompt: QueuedKPPrompt) -> bool:
+        return (prompt.san_loss_applied or 0) < 5 and not (prompt.san_loss_period and prompt.san_loss_period.indefinite_review_suggested)
+
+    return [prompt for prompt in scenario_resolution_blocking_prompts(session)
+            if prompt.category != "combat_follow_up" and not prompt.combat_actor_id
+            and (prompt.category != "san_aftermath" or only_shaken(prompt))]
+
+
+def _cues(session: SessionState) -> list[str]:
+    """What the module asks the Keeper to bring up in this place."""
+    return [prompt.prompt_text for prompt in _chores(session)
+            if prompt.category != "san_aftermath" and prompt.scene_id in {None, session.current_scene.scene_id}]
+
+
+def _may_frighten(session: SessionState, sources: Sequence[AuthoritativeAction]) -> bool:
+    """Now and then, and never close to the point where the rules would call for madness."""
+    asked = [action for action in session.authoritative_actions
+             if action.structured_action.get("type") == KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE and action.invalidated_by_rollback_version is None]
+    if asked and auto_table.rounds_since(session, asked[-1].created_at) < _CALM:
+        return False
+    for source in sources:
+        state = session.character_states.get(source.actor_id)
+        period = state.sanity_loss_period if state else None
+        if state is None or state.current_sanity < 20 or (period and (period.loss_total + 3) * 5 >= period.baseline_sanity):
+            return False
+        if sum(action.structured_action.get("target_actor_id") == source.actor_id for action in asked) >= _FRIGHTS_EACH:
+            return False
+    return True
+
+
+def _tried_before(session: SessionState, clue: ScenarioClue) -> bool:
+    return clue.status == ClueProgressState.PARTIALLY_UNDERSTOOD or any(
+        action.structured_action.get("type") == KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
+        and action.structured_action.get("clue_id") == clue.clue_id and action.invalidated_by_rollback_version is None
+        for action in session.authoritative_actions)

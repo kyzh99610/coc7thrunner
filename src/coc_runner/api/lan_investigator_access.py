@@ -23,7 +23,7 @@ _FORM_NAMES = frozenset({
     "action", "action/withdraw", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
     "requested-check", "companion-relief", "opposed-check", "san-check", "clue-share-requests", "notebook",
     "consultations", "memories", "midway-reply", "open-letter", "answer-visit", "retrace", "field-visits",
-    "luck-spends", "push-check-requests", "development/luck", "development/skill", "chase/action",
+    "luck-spends", "push-check-requests", "leave-it", "development/luck", "development/skill", "chase/action",
     "chase/quarry-action", "chase/firearm-attack", "chase/melee-attack", "firearm-aim",
     "firearm-reload", "firearm-repair", "npc-melee-attack", "npc-firearm-attack", "npc-defense",
     "npc-fighting-maneuver", "npc-fighting-maneuver-defense", "npc-firearm-response",

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Project purpose
-Build a local-first, semi-automated tabletop assistant for Call of Cthulhu 7th edition and D&D 5e (2014 and 2024 rules).
+Build a local-first tabletop assistant, semi-automated by default, for Call of Cthulhu 7th edition and D&D 5e (2014 and 2024 rules).
 
 ## Local rules sources
 - Read `house_rules.md` at the repository root before changing rules, character creation, investigation, NPC behavior, or AI adjudication.
@@ -19,7 +19,8 @@ Build a local-first, semi-automated tabletop assistant for Call of Cthulhu 7th e
 - secret isolation
 - original scenarios, bundled or written in the editor
 - continuity across turns, scenes, restarts and follow-up cases
-- an optional local model that only drafts for the Keeper to review: narration, an NPC's reply, ideas for a stuck table
+- an optional local model that drafts for the Keeper to review: narration, an NPC's reply, ideas for a stuck table
+- an automatic table the host can switch on in Call of Cthulhu: the local model as Keeper, in empty seats, or both
 
 ## Non-negotiable rules
 1. Never let LLM outputs override deterministic rules.
@@ -30,7 +31,7 @@ Build a local-first, semi-automated tabletop assistant for Call of Cthulhu 7th e
 6. Every rule-engine change must include tests.
 7. Every secret-scoping change must include tests.
 8. Core clues must not be permanently missable from a single failed roll.
-9. High-risk AI outputs must always require explicit human approval.
+9. High-risk AI outputs must always require explicit human approval. The automatic table never decides combat, chases, serious wounds or madness: it stops and waits.
 10. Low-risk actions may use simplified review flow, but cannot directly mutate authoritative history before finalization.
 11. Human-edited approved outputs should be the default source for future behavior conditioning.
 
@@ -90,6 +91,14 @@ When implementing:
    - future action tendencies
 4. When a human edits an AI action, future AI behavior should condition on the edited version, not the discarded draft.
 5. Support full manual override at any point.
+
+### The automatic table (the one exception to the gate)
+1. Off by default. Only the host turns it on, per table and per seat, and can stop it or take any seat back at any time.
+2. While it is on, what the model writes is published without review. That is the only thing the switch allows.
+3. The model picks from options the program lists (which roll, which clue, where to go) and writes sentences. Dice, thresholds, clue ownership and endings stay deterministic and use the same operations people use.
+4. A seat played by the model is shown only what that investigator's own page shows.
+5. Sentences that repeat what the audience does not know yet are removed before publishing.
+6. No answer from the model stops the table. It never loops on a failing model.
 
 ### Chinese-first execution
 1. Default user-facing language is Simplified Chinese.

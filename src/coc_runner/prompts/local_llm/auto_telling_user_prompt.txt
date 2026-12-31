@@ -1,0 +1,7 @@
+当前任务：{{task_label}}
+
+place 是现在的地方；people_here 是在场的人物；known 是已经找到的线索；recently 是刚才发生的事（最后一条最新），不要重复；actions 是这一轮的行动和掷骰结果。
+
+{{context_json}}
+
+只返回 JSON。

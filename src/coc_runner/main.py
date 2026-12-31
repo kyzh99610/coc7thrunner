@@ -23,6 +23,7 @@ from coc_runner.api.local_web_trust import (
 from coc_runner.api.dependencies import set_local_llm_service
 from coc_runner.api.web_app_assets import router as web_app_assets_router
 from coc_runner.api.web_live_table import InPlaceRedirectMiddleware, router as live_table_router
+from coc_runner.api.routes.auto_table import player_router as auto_table_player_router, router as auto_table_router
 from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.host_access import router as host_access_router
 from coc_runner.api.routes.knowledge import router as knowledge_router
@@ -41,6 +42,7 @@ from coc_runner.api.routes.timed_plot import router as timed_plot_router
 from coc_runner.api.routes.npc_investigation import router as npc_investigation_router
 from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.sessions import router as sessions_router
+from coc_runner.application.auto_table_runner import AutoTableRunner
 from coc_runner.application.dice_execution import (
     DiceStyleExecutionBackend,
     DiceStyleSubprocessClient,
@@ -138,6 +140,8 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         )
         if not investigator_guest:
             app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
+            app.state.session_service.auto_tables = AutoTableRunner(
+                app.state.session_service, lambda: app.state.local_llm_service)
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.investigator_rolls = InvestigatorRollService(
             secret=investigator_roll_secret(database.session_factory),
@@ -147,7 +151,11 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
             app.state.investigator_rolls,
         )
         app.state.settings = runtime_settings
-        yield
+        try:
+            yield
+        finally:
+            if runner := app.state.session_service.auto_tables:
+                runner.close()
 
     @asynccontextmanager
     async def campaign_lifespan(app: FastAPI):
@@ -195,6 +203,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.include_router(web_app_assets_router)
     app.include_router(live_table_router)
+    app.include_router(auto_table_player_router)
     if investigator_guest:
         app.include_router(web_app_router)
         app.include_router(session_records_router)
@@ -207,6 +216,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.include_router(web_app_router)
     app.include_router(dnd_router)
     app.include_router(keeper_turn_draft_router)
+    app.include_router(auto_table_router)
     app.include_router(local_ai_configuration_router)
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)

@@ -86,13 +86,13 @@ GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），
 | `api/web_*.py` | 每块界面一个文件，直接拼 HTML |
 | `api/dnd/` | 龙与地下城的页面和表单 |
 | `api/static/` | 样式和脚本。`table.js` 负责不刷新页面就提交和更新 |
-| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词。`application/npc_voice.py` 决定模型替人物说话时能看到什么，`table_ideas.py` 给主持人出主意，`dnd_help.py` 在龙与地下城的桌上做这两件事 |
+| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词。`application/npc_voice.py` 决定模型替人物说话时能看到什么，`table_ideas.py` 给主持人出主意，`auto_table*.py` 让模型主持或补位，`dnd_help.py` 在龙与地下城的桌上做这两件事 |
 | `launcher*.py`、`local_server.py` | 启动器窗口和它开的服务 |
 | `lan_player_runtime.py` 等 | 给玩家设备用的入口 |
 
 ## 不能破坏的规矩
 
-- **AI 只写草稿**。主持人批准的那一版才算数，之后也只参考批准的那一版。
+- **AI 只写草稿**。主持人批准的那一版才算数，之后也只参考批准的那一版。唯一的例外是主持人自己打开的“让 AI 主持或补位”，默认关着，见下一节。
 - **秘密要隔离**。玩家的页面只能用 `domain/secrets.py` 投影过的数据，龙与地下城用 `dnd/view.py`。新加的字段先想清楚谁能看。
 - **骰子和规则由程序算**，任何模型的输出都不能改它们。
 - **每次修改都带版本号**。旧页面交上来的表单会被拒绝，不会盖掉新的结果。
@@ -110,3 +110,16 @@ GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），
 ## 资料导入的限制
 
 文字、Markdown 和简单排版的 PDF 可以导入。扫描件、表格和复杂排版的 PDF 读不出来。人物卡支持 JSON、CSV，以及 `coc7th rules and templates` 里那种 XLSX 空白卡。
+
+## AI 主持和补位
+
+开关存在存档的 `auto_table` 里：AI 当不当主持人，替谁玩。没打开过的团，存档里没有这一项。
+
+- `domain/auto_table.py`：照剧本看，这里还能找到什么、能去哪里、谁会走进来、该不该收尾。
+- `application/auto_table.py`：`next_step` 只看存档就能说出下一步该做什么，`advance` 做这一步。每一步都走主持人和玩家平时用的那些操作，所以规则、权限和版本号一样不少。
+- `application/auto_table_words.py`：模型能看到什么、能从哪些选项里挑、它写的话怎么收拾。玩家的那一份只用投影过的页面数据。
+- `application/auto_table_runner.py`：主持人电脑上的线程，每张桌子一条。给玩家设备用的入口没有它。
+
+模型只在给定的选项里挑，再写几句话：掷哪一项、找到哪条线索、去哪里。选项由程序按剧本列出。答非所问就再问一次，还不行就用一个稳妥的默认做法；连不上就停下来告诉主持人。写出来的话会和这一桌还不知道的内容比对，照抄的句子会删掉。
+
+`tests/test_auto_table.py` 用一个乱选的假模型把八个自带剧本都打到结局。改了剧本或这一块，先跑它。

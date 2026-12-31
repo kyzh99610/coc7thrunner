@@ -59,7 +59,7 @@ def _page(
             '<button name="operation" value="inspect" type="submit" class="button-button{tone}">{label}</button></form>')
     if active.enabled:
         now = (
-            f"<h2>正在用 {escape(active.model)}</h2><p>在主持台点“用 AI 起草”时才会用到，写出来的先给主持人看。第一次用要多等一会儿。</p>"
+            f"<h2>正在用 {escape(active.model)}</h2><p>主持台上点“用 AI 起草”，写出来的先给主持人看。克苏鲁的团还能让它主持或补位，在开新团时或主持台上选。第一次用要多等一会儿。</p>"
             f'<div class="toolbar">{find.format(tone=" secondary", label="换一个模型")}'
             f'<form method="post" action="{HERE}">{_hidden(revision)}'
             '<button name="operation" value="disable" type="submit" class="button-button ghost">不用了</button></form></div>')
@@ -69,7 +69,7 @@ def _page(
             + ("" if saved.configuration_valid else "<p>之前的设置读不出来了，请重新选。</p>")
             + "<p>先在这台电脑上装好并打开 Ollama（一个免费的软件，不用联网也能用），再点下面。</p>"
             f'<div class="toolbar">{find.format(tone="", label="找找这台电脑上的模型")}</div>')
-    body = f"""<header class="page-head"><h1>本地 AI</h1><p>让这台电脑上的 AI 帮主持人写草稿。不用它也能玩。</p></header>
+    body = f"""<header class="page-head"><h1>本地 AI</h1><p>让这台电脑上的 AI 帮主持人写草稿，或者直接上桌主持、补位。不用它也能玩。</p></header>
       {f'<section class="detail-error" role="alert"><h2>没有成功</h2><p>{escape(problem)}</p></section>' if problem else ""}
       <section class="surface">{now}</section>
       {_choices(models, {**revision, "provider": typed["provider"], "base_url": typed["base_url"]}, active.model if active.enabled else "") if models is not None else ""}

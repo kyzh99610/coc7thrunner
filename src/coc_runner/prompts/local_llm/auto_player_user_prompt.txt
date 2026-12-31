@@ -1,0 +1,8 @@
+当前任务：{{task_label}}
+
+place 是大家现在的地方，people_here 是在场的人，clues 是已经到手的线索，recently 是刚才发生的事（最后一条最新）。
+teammates_now 是队友这一轮已经说了要做的事，别和他们重复。
+
+{{context_json}}
+
+只返回 JSON。

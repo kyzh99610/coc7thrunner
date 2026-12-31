@@ -8,6 +8,7 @@ from typing import Any
 
 from coc_runner.api.setup_scenarios import SETUP_SCENARIOS
 from coc_runner.api.web_app_layout import local_time
+from coc_runner.api.web_auto_table import render_setup_choice
 from coc_runner.api.web_seats import options, render_seat
 from coc_runner.api.web_campaign_settings import WIDE_LABEL, investigation_rule_label
 from coc_runner.domain.campaign_settings import CampaignEra
@@ -131,6 +132,7 @@ def render_sample_start(*, start_request_id: str) -> str:
 def render_setup_form(
     values: Mapping[str, Any], *, start_request_id: str, profiles: Sequence[Mapping[str, Any]],
     imported_cards: Sequence[Mapping[str, Any]], own_scenarios: Sequence[SavedScenarioWorkCopy] = (),
+    local_ai_ready: bool = False,
 ) -> str:
     seats = "".join(_seat(index, values, profiles, imported_cards) for index in SEATS)
     return f"""
@@ -148,6 +150,7 @@ def render_setup_form(
             <input type="text" name="keeper_name" maxlength="80" value="{escape(str(values.get('keeper_name') or '主持人'), quote=True)}" required />
           </label>
           <div class="seat-grid" style="margin-top:14px">{seats}</div>
+          {render_setup_choice(ready=local_ai_ready, keeper=bool(values.get("ai_keeper")), seats=values.get("ai_seats") or [])}
         </section>
         <section class="surface setup-step" id="setup-confirm">
           <h2>确认并创建</h2>

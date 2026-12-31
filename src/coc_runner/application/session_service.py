@@ -177,7 +177,7 @@ from threading import RLock
 from datetime import datetime, timezone
 from html import escape as html_escape
 from random import randint
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -689,6 +689,9 @@ from knowledge.schemas import (
 )
 from knowledge.terminology import extract_term_matches
 
+if TYPE_CHECKING:
+    from coc_runner.application.auto_table_runner import AutoTableRunner
+
 
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+)(?:\+(\d+))?)$")
 _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
@@ -889,6 +892,7 @@ class SessionService:
         self.session_projection_service = session_projection_service or SessionProjectionService()
         self.default_language = default_language
         self.behavior_memory_limit = behavior_memory_limit
+        self.auto_tables: AutoTableRunner | None = None  # Set on the host's computer, never at the players' doorway.
         self.development_die_roller = development_die_roller or (
             lambda sides: randint(1, sides)
         )
@@ -24029,7 +24033,8 @@ class SessionService:
                 }
             )
             event_text = (
-                f"{participant.display_name}的调查结果：{request.result_narration}"
+                request.result_narration if participant.display_name in request.result_narration
+                else f"{participant.display_name}的调查结果：{request.result_narration}"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper resolved {participant.display_name}'s investigation: "
