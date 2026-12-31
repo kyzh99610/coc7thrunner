@@ -10,7 +10,7 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Any
 
 from coc_runner.infrastructure.local_campaign_archive import (
@@ -26,15 +26,18 @@ from coc_runner.launcher_service import KeeperService, PlayerEntrance, clear_old
 
 TITLE = "跑团桌"
 FONT = "Microsoft YaHei UI"
-LIGHT = {
-    "bg": "#f4efe4", "card": "#fffdf8", "ink": "#211c16", "muted": "#5f5548", "line": "#ddd2bf",
-    "main": "#1f4f4b", "main_hover": "#2a635e", "on_main": "#ffffff", "soft": "#f3ecdf", "soft_hover": "#e8decb",
-    "bad": "#8f2a2a", "good": "#1c5c3d",
+TITLE_FONTS = ("Noto Serif SC", "Source Han Serif SC", "STZhongsong", FONT)
+# The same table as in the browser: a wooden top, and sheets of paper lying on it.
+_TABLE = {
+    "bg": "#40382f", "ink": "#f4ecdb", "muted": "#cfc5af", "bad": "#ffb9af", "soft": "#574d42", "soft_hover": "#675c4f", "off": "#4d443a",
+    "main": "#f2dcae", "main_hover": "#f8e8c6", "on_main": "#2b1c08", "brass": "#d9ab57",
 }
-DARK = {
-    "bg": "#171512", "card": "#211e1a", "ink": "#ece3d3", "muted": "#b3a792", "line": "#3d372f",
-    "main": "#8cc7bd", "main_hover": "#a3d6cd", "on_main": "#10201d", "soft": "#2f2a24", "soft_hover": "#3b352d",
-    "bad": "#f0a29a", "good": "#97d2ab",
+LIGHT = _TABLE | {
+    "card": "#f5f2ea", "line": "#d6cebd", "paper_ink": "#1f1c17", "paper_muted": "#5b5447", "paper_bad": "#96271f", "paper_soft": "#e4ddcc", "paper_hover": "#d8cfba",
+}
+DARK = _TABLE | {
+    "bg": "#171411", "soft": "#2d2822", "soft_hover": "#3b352d", "off": "#24201b", "muted": "#b9ad96",
+    "card": "#24211d", "line": "#423c33", "paper_ink": "#ebe4d6", "paper_muted": "#b3aa98", "paper_bad": "#f5a99f", "paper_soft": "#38332c", "paper_hover": "#474037",
 }
 
 
@@ -89,34 +92,44 @@ def style_window(root: tk.Misc, colors: dict[str, str]) -> None:
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(".", background=colors["bg"], foreground=colors["ink"], font=(FONT, 10))
-    style.configure("Title.TLabel", font=(FONT, 19, "bold"))
+    known = set(tkfont.families(root))
+    style.configure("Title.TLabel", font=(next((one for one in TITLE_FONTS if one in known), FONT), 20, "bold"))
     style.configure("Head.TLabel", font=(FONT, 11, "bold"))
     style.configure("Muted.TLabel", foreground=colors["muted"])
     style.configure("Bad.TLabel", foreground=colors["bad"])
-    style.configure("Good.TLabel", foreground=colors["good"])
     style.configure("Card.TFrame", background=colors["card"], bordercolor=colors["line"], relief="solid", borderwidth=1)
-    for name in ("Head", "Muted", "Bad", "Good"):
-        style.configure(f"{name}Card.TLabel", background=colors["card"],
-                        foreground=style.lookup(f"{name}.TLabel", "foreground") or colors["ink"],
+    for name, ink in (("Head", "paper_ink"), ("Muted", "paper_muted"), ("Bad", "paper_bad")):
+        style.configure(f"{name}Card.TLabel", background=colors["card"], foreground=colors[ink],
                         font=style.lookup(f"{name}.TLabel", "font") or (FONT, 10))
     common = {"borderwidth": 0, "focusthickness": 2, "focuscolor": colors["muted"], "relief": "flat"}
     style.configure("Main.TButton", background=colors["main"], foreground=colors["on_main"],
                     font=(FONT, 14, "bold"), padding=(18, 14), **common)
-    style.map("Main.TButton", background=[("disabled", colors["line"]), ("active", colors["main_hover"])],
+    style.map("Main.TButton", background=[("disabled", colors["soft"]), ("active", colors["main_hover"])],
               foreground=[("disabled", colors["muted"])])
     style.configure("TButton", background=colors["soft"], foreground=colors["ink"], padding=(12, 7), **common)
-    style.map("TButton", background=[("active", colors["soft_hover"])], foreground=[("disabled", colors["muted"])])
+    style.map("TButton", background=[("disabled", colors["off"]), ("active", colors["soft_hover"])], foreground=[("disabled", colors["muted"])])
+    style.configure("Paper.TButton", background=colors["paper_soft"], foreground=colors["paper_ink"])
+    style.map("Paper.TButton", background=[("active", colors["paper_hover"])], foreground=[("disabled", colors["paper_muted"])])
     style.configure("Wide.TButton", font=(FONT, 11), padding=(14, 11))
     style.configure("Link.TButton", background=colors["bg"], foreground=colors["muted"], padding=(0, 4))
     style.map("Link.TButton", background=[("active", colors["bg"])], foreground=[("active", colors["ink"])])
     for kind in ("TEntry", "TCombobox"):
-        style.configure(kind, fieldbackground=colors["card"], background=colors["soft"], foreground=colors["ink"],
-                        bordercolor=colors["line"], arrowcolor=colors["ink"], insertcolor=colors["ink"], padding=6)
-        style.map(kind, fieldbackground=[("readonly", colors["card"])], foreground=[("readonly", colors["ink"])],
-                  selectbackground=[("readonly", colors["card"])], selectforeground=[("readonly", colors["ink"])])
+        style.configure(kind, fieldbackground=colors["card"], background=colors["paper_soft"], foreground=colors["paper_ink"],
+                        bordercolor=colors["line"], arrowcolor=colors["paper_ink"], insertcolor=colors["paper_ink"], padding=6)
+        style.map(kind, fieldbackground=[("readonly", colors["card"])], foreground=[("readonly", colors["paper_ink"])],
+                  selectbackground=[("readonly", colors["card"])], selectforeground=[("readonly", colors["paper_ink"])])
     root.option_add("*TCombobox*Listbox.background", colors["card"])
-    root.option_add("*TCombobox*Listbox.foreground", colors["ink"])
+    root.option_add("*TCombobox*Listbox.foreground", colors["paper_ink"])
     root.option_add("*TCombobox*Listbox.font", (FONT, 10))
+
+
+def draw_die(home: tk.Misc, size: int, colors: dict[str, str]) -> tk.Canvas:
+    """The twenty-sided die that stands for this program."""
+    die = tk.Canvas(home, width=size, height=size, background=colors["bg"], highlightthickness=0)
+    for line in ("12,2 21,7 21,17 12,22 3,17 3,7 12,2", "12,7.5 7,15.5 17,15.5 12,7.5", "12,7.5 12,2", "12,7.5 3,7", "12,7.5 21,7", "7,15.5 3,7", "17,15.5 21,7",
+                 "7,15.5 3,17", "17,15.5 21,17", "12,22 7,15.5", "12,22 17,15.5"):
+        die.create_line([float(one) * size / 24 for point in line.split() for one in point.split(",")], fill=colors["brass"], width=max(1, size // 20), joinstyle="round")
+    return die
 
 
 class LauncherWindow:
@@ -155,7 +168,10 @@ class LauncherWindow:
         outer = ttk.Frame(self.root, padding=(pixels(self.root, 26), pixels(self.root, 22)))
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1, minsize=width)
-        ttk.Label(outer, text=TITLE, style="Title.TLabel").grid(sticky="w")
+        name = ttk.Frame(outer)
+        name.grid(sticky="w")
+        draw_die(name, pixels(self.root, 34), self.colors).pack(side="left", padx=(0, pixels(self.root, 10)))
+        ttk.Label(name, text=TITLE, style="Title.TLabel").pack(side="left")
         self.saves_text = tk.StringVar()
         ttk.Label(outer, textvariable=self.saves_text, style="Muted.TLabel", wraplength=width).grid(
             sticky="w", pady=(2, 16))
@@ -190,11 +206,11 @@ class LauncherWindow:
         self._invite.grid(row=2, column=0, sticky="ew", pady=(0, 8))
         buttons = ttk.Frame(card, style="Card.TFrame", borderwidth=0)
         buttons.grid(row=3, column=0, sticky="w")
-        self._let_in = ttk.Button(buttons, text="开放…", command=self.let_players_in)
-        self._copy = ttk.Button(buttons, text="复制链接", command=self.copy_invite)
-        self._certificate = ttk.Button(buttons, text="存一份证书…", command=self.save_certificate)
-        self._next = ttk.Button(buttons, text="换到下一场…", command=self.move_players_on)
-        self._shut = ttk.Button(buttons, text="关闭入口", command=self.shut_players_out)
+        self._let_in = ttk.Button(buttons, text="开放…", style="Paper.TButton", command=self.let_players_in)
+        self._copy = ttk.Button(buttons, text="复制链接", style="Paper.TButton", command=self.copy_invite)
+        self._certificate = ttk.Button(buttons, text="存一份证书…", style="Paper.TButton", command=self.save_certificate)
+        self._next = ttk.Button(buttons, text="换到下一场…", style="Paper.TButton", command=self.move_players_on)
+        self._shut = ttk.Button(buttons, text="关闭入口", style="Paper.TButton", command=self.shut_players_out)
 
         card = self._card(outer, "存档")
         self.backup_text = tk.StringVar()
@@ -203,7 +219,7 @@ class LauncherWindow:
         buttons = ttk.Frame(card, style="Card.TFrame", borderwidth=0)
         buttons.grid(row=2, column=0, sticky="w")
         for text, command in (("现在备份", self.back_up), ("另存到别处…", self.export), ("恢复…", self.restore)):
-            ttk.Button(buttons, text=text, command=command).pack(side="left", padx=(0, 8))
+            ttk.Button(buttons, text=text, style="Paper.TButton", command=command).pack(side="left", padx=(0, 8))
 
         self._details_shown = False
         ttk.Button(outer, text="出问题了？", style="Link.TButton", command=self._toggle_details).grid(
@@ -215,7 +231,7 @@ class LauncherWindow:
             "记录里可能带着几句剧情，别发给玩家。")).grid(sticky="w", pady=(0, 6))
         self._log = tk.Text(
             self._details, height=8, wrap="word", state="disabled", relief="flat", padx=8, pady=6, font=(FONT, 9),
-            background=self.colors["card"], foreground=self.colors["ink"], insertbackground=self.colors["ink"])
+            background=self.colors["card"], foreground=self.colors["paper_ink"], insertbackground=self.colors["paper_ink"])
         self._log.grid(sticky="ew")
         tools = ttk.Frame(self._details)
         tools.grid(sticky="w", pady=(8, 0))
@@ -546,7 +562,7 @@ def choose_backup(root: tk.Misc, folder: Path, colors: dict[str, str]) -> Path |
     ttk.Label(frame, style="Head.TLabel", text="回到哪一份备份？" if kept else "这里还没有备份").pack(anchor="w")
     listing = tk.Listbox(
         frame, height=min(max(len(kept), 1), 9), width=46, activestyle="none", relief="flat", font=(FONT, 10),
-        background=colors["card"], foreground=colors["ink"], highlightthickness=1, highlightbackground=colors["line"],
+        background=colors["card"], foreground=colors["paper_ink"], highlightthickness=1, highlightbackground=colors["line"],
         selectbackground=colors["main"], selectforeground=colors["on_main"], exportselection=False)
     for backup in kept:
         moment = time.localtime(backup.path.stat().st_mtime)
