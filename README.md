@@ -2,9 +2,9 @@
 
 在自己电脑上跑团，用浏览器一起玩：《克苏鲁的呼唤》第七版，或者《龙与地下城》5e。一位主持人，一到四位玩家。
 
-规则和骰子由程序算，剧情由主持人决定。不联网也能玩，不需要注册账号，存档都在自己电脑上。
+规则和骰子由程序算，剧情由主持人决定。不联网也能玩，不需要注册账号，存档都在自己电脑上。人不够时，可以让自己电脑上的 AI 来主持或补位。
 
-> **In English:** TTRPG Master is a local-first virtual tabletop for *Call of Cthulhu* 7th edition and D&D 5e (2014 and 2024 rules), for one Keeper or DM and one to four players on the same network. The program does the rules and the dice, people tell the story, and an optional local model only writes drafts for the Keeper. The interface is in Simplified Chinese.
+> **In English:** TTRPG Master is a local-first virtual tabletop for *Call of Cthulhu* 7th edition and D&D 5e (2014 and 2024 rules), for one Keeper or DM and one to four players on the same network. The program does the rules and the dice, people tell the story, and an optional local model can write drafts for the Keeper or, in *Call of Cthulhu*, take the Keeper's chair and fill empty seats when you ask it to. The interface is in Simplified Chinese.
 
 - **能从头玩到尾**：十个自带剧本，有线索、战斗、追逐、理智、结局，打完可以接着开下一场。
 - **秘密守得住**：每位玩家用自己的手机或电脑，只看得到自己该知道的。
@@ -113,13 +113,27 @@
 
 ## 本地 AI（可选）
 
-如果电脑上装了 Ollama 之类的本地模型，可以在“本地 AI”页连上它，请它帮主持人：
+如果电脑上装了 Ollama 之类的本地模型，可以在“本地 AI”页连上它。内容只发给这台电脑上的模型。不用 AI，所有功能照样能用。
+
+### 帮主持人写草稿
 
 - **替人物回话**：选一个剧本里的人，按他的性格和知道的事答一句。说漏了秘密会标出来；
 - **出主意**：大家卡住时，想两三件接下来能发生的事；
 - **起草叙述**（只在克苏鲁）：照着玩家的行动写一段结果。
 
-AI 只写草稿。主持人看过、改过、批准了，才会进到团里。它不掷骰，不替玩家行动，也不改任何数值。内容只发给这台电脑上的模型。不用 AI，所有功能照样能用。
+主持人看过、改过、批准了，才会进到团里。
+
+### 让 AI 主持或补位（只在克苏鲁）
+
+开新团时展开“让本地 AI 主持或补位”，勾上谁由 AI 来当。开局以后也能在主持台上换，随时能停。不勾就全由真人来。
+
+- **一个人玩**：AI 当主持人，你直接在自己的页面上玩，不用看写着真相的主持台；
+- **人不够**：AI 玩空着的位置，只看得到那位调查员该知道的；
+- **看一局**：全由 AI 来，可以走一轮、连走五轮，或者一直走到结局。
+
+这时 AI 说的话直接进到团里，不经过谁批准。骰子、线索和结局仍然照规则和剧本来，它改不了。打斗、追逐、重伤和发疯它不碰，会停下来等真人主持；它也不会把大家分成两组。
+
+讲得好不好看模型。用 `qwen3:14b` 试玩过，情节通顺；更小的模型会差一些。
 
 ## 存档
 
