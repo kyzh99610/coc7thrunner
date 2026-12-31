@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -70,7 +71,8 @@ def add_licenses(folder: Path) -> None:
 
 def pack(folder: Path) -> Path:
     """A zip that unpacks to one folder. Its own name is plain letters: GitHub drops the others."""
-    target = ROOT / "build-artifacts" / f"paotuanzhuo-{metadata.version('coc-runner')}-windows.zip"
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    target = ROOT / "build-artifacts" / f"paotuanzhuo-{version}-windows.zip"
     with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(folder.rglob("*")):
             if path.is_file():

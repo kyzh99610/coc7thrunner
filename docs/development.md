@@ -68,7 +68,7 @@ py -3.12 -m venv .venv
 
 1. 改 `pyproject.toml` 和 `src/coc_runner/__init__.py` 里的版本号，两处要一样。
 2. 在 `docs/releases/<版本>.md` 写这一版有什么新东西。
-3. 合并到 `master`，再推一个标签，例如 `v0.2.0`。
+3. 合并到 `master`，再推一个标签，例如 `v0.3.0`。
 
 GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），下载页上就有了。
 

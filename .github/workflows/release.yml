@@ -1,4 +1,4 @@
-# A tag such as v0.1.0 builds the Windows program and publishes it with the notes in docs/releases/0.1.0.md.
+# A tag such as v0.2.0 builds the Windows program and publishes it with the notes in docs/releases/0.2.0.md.
 name: release
 
 on:
