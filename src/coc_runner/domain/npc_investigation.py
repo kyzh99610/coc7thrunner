@@ -10,9 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from coc_runner.domain.canonical_state import NpcRuntimeState, WorldTimeState
 from coc_runner.domain.chase import ChaseStatus
-from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
+from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty, outcomes_against
 from coc_runner.domain.combat import CombatStatus
-from coc_runner.domain.dice import D100Roll, InvestigationRule, evaluate_d100_roll
+from coc_runner.domain.dice import D100Roll, InvestigationRule
 from coc_runner.domain.npc_conversation import NpcConversationKind, NpcConversationRecord, NpcConversationStatus
 from coc_runner.domain.npc_letter import AddressedReport
 from coc_runner.domain.npc_seek import VisitPlan
@@ -417,8 +417,8 @@ class NpcInvestigation(NpcSearchTeam):
         if self.roll and (self.roll.target != self.skill_value
                           or self.roll.bonus_dice != max(0, self.effective_modifier)
                           or self.roll.penalty_dice != max(0, -self.effective_modifier)
-                          or self.roll.outcome != evaluate_d100_roll(
-                              self.roll.total, self.skill_value, rule=self.investigation_rule)):
+                          or self.roll.outcome not in outcomes_against(
+                              self.roll.total, self.skill_value, self.difficulty, rule=self.investigation_rule)):
             raise ValueError("人物调查的骰点与已登记的检定不一致。")
         return self
 

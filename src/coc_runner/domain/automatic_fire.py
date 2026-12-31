@@ -353,6 +353,7 @@ def resolve_automatic_fire_volley_parameters(
     range_bonus_dice: int = 0,
     aimed: bool = False,
     cover_penalty_dice: int = 0,
+    brawl_penalty_dice: int = 0,
 ) -> AutomaticFireVolleyParameters:
     if volley_number < 1:
         raise ValueError("automatic-fire volley number must be positive")
@@ -360,8 +361,10 @@ def resolve_automatic_fire_volley_parameters(
         raise ValueError("range bonus dice must not be negative")
     if cover_penalty_dice not in {0, 1}:
         raise ValueError("cover penalty dice must be zero or one")
+    if brawl_penalty_dice not in {0, 1}:
+        raise ValueError("brawl penalty dice must be zero or one")
 
-    accumulated_penalty = volley_number - 1 + cover_penalty_dice
+    accumulated_penalty = volley_number - 1 + cover_penalty_dice + brawl_penalty_dice
     bonus_dice = range_bonus_dice + int(aimed and volley_number == 1)
     net_penalty = accumulated_penalty - bonus_dice
     if net_penalty <= 0:

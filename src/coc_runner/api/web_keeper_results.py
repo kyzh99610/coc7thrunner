@@ -30,6 +30,13 @@ def _told(message: Any) -> str:
     return render_result_card(first, [rest.strip()]) if first else ""
 
 
+def _parried(npc: str, payload: Mapping[str, Any]) -> str:
+    if payload.get("defense_mode") == "caught":
+        return f"{npc}没反应过来"
+    return (f"{npc}{'反击' if payload.get('defense_mode') == 'counterattack' else '闪避'}："
+            f"{roll_versus(payload.get('defender_roll') or {}, payload.get('defense_target_value'))}")
+
+
 def _melee(payload: Mapping[str, Any]) -> str:
     resolution = str(payload.get("attack_resolution") or "")
     result = {
@@ -39,8 +46,7 @@ def _melee(payload: Mapping[str, Any]) -> str:
     hurt = payload.get("target_condition_label")
     return render_result_card(f"{shown_value(payload.get('attacker_actor_name'))}攻击{npc}：{result}", [
         f"{payload.get('weapon_name') or '徒手'}：{roll_versus(payload.get('roll') or {}, payload.get('attack_target_value'))}",
-        f"{npc}{'反击' if payload.get('defense_mode') == 'counterattack' else '闪避'}："
-        f"{roll_versus(payload.get('defender_roll') or {}, payload.get('defense_target_value'))}",
+        _parried(npc, payload),
         f"{payload.get('damage_target_name') or '目标'}受到 {damage} 点伤害" + (f" · {hurt}" if hurt else "") if damage else "",
     ], good=resolution == "hit")
 
@@ -81,8 +87,7 @@ def _maneuver(payload: Mapping[str, Any]) -> str:
         [
             f"攻击：{roll_versus(payload.get('roll') or {}, payload.get('attack_target_value'))}"
             + (f"（对方体格更大，有 {penalty} 个惩罚骰）" if penalty else ""),
-            f"{npc}{'反击' if payload.get('defense_mode') == 'counterattack' else '闪避'}："
-            f"{roll_versus(payload.get('defender_roll') or {}, payload.get('defense_target_value'))}",
+            _parried(npc, payload),
             f"{npc}现在：{effect}" if payload.get("effect_applied") else "",
             f"{payload.get('damage_target_name') or '目标'}受到 {damage} 点伤害" if damage else "",
         ],

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.dice import InvestigationRule, RollOutcome
+from coc_runner.domain.dice import D100Roll, InvestigationRule, RollOutcome, evaluate_d100_roll
 
 
 class CheckDifficulty(StrEnum):
@@ -26,6 +26,19 @@ def meets_difficulty(outcome: RollOutcome | str, difficulty: CheckDifficulty | s
     required = {CheckDifficulty.REGULAR: 1, CheckDifficulty.HARD: 2,
                 CheckDifficulty.EXTREME: 3}
     return rank[RollOutcome(outcome)] >= required[CheckDifficulty(difficulty)]
+
+
+def rolled_against(roll: D100Roll, difficulty: CheckDifficulty | str) -> D100Roll:
+    """The roll as this task sees it: a harder task widens the fumble, not the skill."""
+    return roll.needing(difficulty_target(roll.target, difficulty))
+
+
+def outcomes_against(
+    total: int, target: int, difficulty: CheckDifficulty | str, *, rule: InvestigationRule = InvestigationRule.STANDARD,
+) -> set[RollOutcome]:
+    """What a saved check may say; older saves called a 96 on a hard task a plain failure."""
+    needed = difficulty_target(target, difficulty)
+    return {evaluate_d100_roll(total, target, rule=rule), evaluate_d100_roll(total, target, rule=rule, needed=needed)}
 
 
 def difficulty_label(difficulty: CheckDifficulty | str, language: str = "zh-CN") -> str:

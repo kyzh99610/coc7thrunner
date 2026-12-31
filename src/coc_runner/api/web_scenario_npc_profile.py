@@ -11,7 +11,7 @@ PROFILE_LABELS = {
     "combat_profile": "战斗资料", "firearm_profile": "枪械资料",
     "strength": "力量", "constitution": "体质", "size": "体型", "dexterity": "敏捷",
     "fighting_brawl": "格斗（斗殴）", "dodge": "闪避", "armor_value": "护甲",
-    "attack_label": "近战武器", "damage_expression": "近战伤害（db 是伤害加值）",
+    "attack_label": "近战武器", "damage_expression": "近战伤害（db 是伤害加值）", "blows_per_round": "一轮能近战几次",
     "firearm_name": "枪的名字", "firearm_skill_name": "射击技能", "firearm_skill_value": "射击技能值",
     "firearm_damage": "枪的伤害", "firearm_range": "射程（码）", "firearm_attacks": "每轮能打几枪",
     "firearm_capacity": "弹匣容量", "firearm_loaded": "枪里的子弹", "firearm_reserve": "备用子弹",
@@ -47,6 +47,8 @@ def parse_npc_profile_fields(row: dict[str, str], number: int, *, alone: bool = 
         raise ValueError(f'{who}近战贯穿没有选好。')
     if row.get('melee_impaling') == 'true':
         result['melee_impaling'] = True
+    if row.get('blows_per_round', '') not in {'', '1'}:
+        result['blows_per_round'] = row['blows_per_round']
     if armed:
         try:
             bands = parse_firearm_damage_profile(damage_notation=row["firearm_damage"], range_notation=row["firearm_range"])
@@ -68,6 +70,7 @@ def npc_profile_form_values(profile: ScenarioNpcCombatProfile | None) -> dict[st
     fields = {field: str(getattr(profile, field)) for field in CORE_FIELDS}
     fields["combat_enabled"] = "true"
     fields['melee_impaling'] = 'true' if profile.melee_impaling else ''
+    fields['blows_per_round'] = str(profile.blows_per_round)
     gun = profile.firearm_profile
     if gun is not None:
         fields.update({field: "" if getattr(gun, key) is None else str(getattr(gun, key)) for key, field in GUN_FIELDS.items()})
@@ -87,20 +90,20 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
 
     def control(field: str) -> str:
         defaults = {"armor_value": "0", "attack_label": "格斗（斗殴）", "damage_expression": "1d3+db",
-                    "firearm_skill_name": "射击（手枪）", "firearm_attacks": "1", "firearm_reserve": "0",
+                    "firearm_skill_name": "射击（手枪）", "firearm_attacks": "1", "firearm_reserve": "0", "blows_per_round": "1",
                     "firearm_malfunction": "100"}
         raw = values.get(f'npc_{number}_{field}', defaults.get(field, ''))
         value = escape(raw, quote=True)
         attrs = ''
-        if field in CORE_FIELDS[:7] or field in {"firearm_skill_value", "firearm_capacity", "firearm_loaded", "firearm_reserve", "firearm_malfunction", "firearm_auto_skill_value"}:
+        if field in CORE_FIELDS[:7] or field in {"blows_per_round", "firearm_skill_value", "firearm_capacity", "firearm_loaded", "firearm_reserve", "firearm_malfunction", "firearm_auto_skill_value"}:
             minimum = 0 if field in {"armor_value", "firearm_loaded", "firearm_reserve"} else 1
-            maximum = 5000 if field == 'firearm_reserve' else 500 if field in {'firearm_capacity', 'firearm_loaded'} else 100 if field == 'firearm_malfunction' else 99
+            maximum = 5000 if field == 'firearm_reserve' else 500 if field in {'firearm_capacity', 'firearm_loaded'} else 100 if field == 'firearm_malfunction' else 600 if field in CORE_FIELDS[:3] else 6 if field == 'blows_per_round' else 99
             attrs = f' type="number" min="{minimum}" max="{maximum}" step="1"'
             if raw and not raw.lstrip('-').isdigit():
                 attrs = ' type="text" inputmode="numeric"'
         return f'<label>{PROFILE_LABELS[field]}<input name="npc_{number}_{field}" value="{value}" maxlength="{NPC_COMBAT_LIMITS[field]}"{attrs} /></label>'
 
-    core = "".join(control(field) for field in CORE_FIELDS)
+    core = "".join(control(field) for field in (*CORE_FIELDS, "blows_per_round"))
     gun = "".join(control(field) for field in NPC_COMBAT_FIELDS if field in PROFILE_LABELS and field.startswith("firearm_"))
     weapon_id = escape(values.get(f"npc_{number}_firearm_weapon_id", ""), quote=True)
     about = ("第一次填时按体质和体型算生命。以后再改，不会补满生命和弹药，也不能换枪。" if revision else
@@ -120,6 +123,8 @@ def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
     if profile is None:
         return '<p>没有战斗资料。</p>'
     rows = [('开场时的生命', str(profile.max_hit_points))] + [(PROFILE_LABELS[field], str(getattr(profile, field))) for field in CORE_FIELDS]
+    if profile.blows_per_round > 1:
+        rows.append((PROFILE_LABELS['blows_per_round'], str(profile.blows_per_round)))
     if profile.melee_impaling:
         rows.append(('近战贯穿', '能'))
     gun = profile.firearm_profile

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from coc_runner.domain.check_difficulty import rolled_against
 from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.companion_care import CompanionCare
 from coc_runner.domain.errors import ConflictError
@@ -443,7 +444,7 @@ def roll_npc_investigation(
     if blocker := partner_blocker(session, task):
         raise ValueError(blocker)
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.effective_modifier), penalty_dice=max(0, -task.effective_modifier))
-    roll = roll.for_investigation(task.investigation_rule, task.skill_value)
+    roll = rolled_against(roll.for_investigation(task.investigation_rule, task.skill_value), task.difficulty)
     if session.companion_care:
         name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
         session.companion_care.offer_decision(

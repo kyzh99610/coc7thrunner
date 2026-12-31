@@ -25,10 +25,12 @@ def _resolve(**kwargs):
     (50, 50, "regular", "beneficial", 1, 1),
     (51, 50, "regular", "no_effect", None, 0),
     (96, 49, "regular", "adverse", 6, -6),
-    (99, 50, "hard", "no_effect", None, 0),
+    (95, 60, "hard", "no_effect", None, 0),
+    (96, 60, "hard", "adverse", 6, -6),
+    (99, 60, "regular", "no_effect", None, 0),
     (100, 99, "regular", "adverse", 6, -6),
 ])
-def test_psychoanalysis_uses_skill_and_base_skill_fumble_threshold(roll, skill, difficulty, outcome, die, delta):
+def test_psychoanalysis_fumbles_by_what_the_task_leaves_to_roll_under(roll, skill, difficulty, outcome, die, delta):
     result = _resolve(roll_total=roll, therapist_skill=skill, difficulty=difficulty, effect_roll=die)
     assert result.outcome == outcome and result.delta == delta
     assert result.therapist_terminated == (outcome == "adverse")

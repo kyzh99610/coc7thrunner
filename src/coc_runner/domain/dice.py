@@ -32,8 +32,10 @@ class OpposedCheckResolution(StrEnum):
 
 
 class AttackDefenseMode(StrEnum):
+    """``CAUGHT``: the blow was never seen coming; only the Keeper may say so."""
     DODGE = "dodge"
     COUNTERATTACK = "counterattack"
+    CAUGHT = "caught"
 
 
 class AttackResolution(StrEnum):
@@ -81,6 +83,11 @@ class D100Roll(BaseModel):
             "target": target, "outcome": evaluate_d100_roll(self.total, target, rule=rule),
         })
 
+    def needing(self, number: int) -> D100Roll:
+        """The same dice for a task that leaves only this much to roll under."""
+        fumbled = self.outcome == RollOutcome.FAILURE and self.total >= 96 and number < 50
+        return self.model_copy(update={"outcome": RollOutcome.FUMBLE}) if fumbled else self
+
 
 def d100_success_thresholds(target: int) -> tuple[int, int, int]:
     """Return regular, hard, and extreme targets used by the dice engine."""
@@ -90,8 +97,9 @@ def d100_success_thresholds(target: int) -> tuple[int, int, int]:
 
 
 def evaluate_d100_roll(
-    total: int, target: int, *, rule: InvestigationRule = InvestigationRule.STANDARD,
+    total: int, target: int, *, rule: InvestigationRule = InvestigationRule.STANDARD, needed: int | None = None,
 ) -> RollOutcome:
+    """``needed``: what a harder task leaves to roll under. Below 50, 96 and up is already a fumble."""
     if not 1 <= total <= 100:
         raise ValueError("d100 total must be between 1 and 100")
     normal, hard, extreme = d100_success_thresholds(target)
@@ -99,7 +107,7 @@ def evaluate_d100_roll(
     wide = InvestigationRule(rule) == InvestigationRule.WIDE
     if total == 1 or (wide and total <= 5):
         return RollOutcome.CRITICAL_SUCCESS
-    if total == 100 or (total >= 96 and (wide or target < 50)):
+    if total == 100 or (total >= 96 and (wide or min(target, needed or target) < 50)):
         return RollOutcome.FUMBLE
     if total <= extreme:
         return RollOutcome.EXTREME_SUCCESS
@@ -161,9 +169,11 @@ def evaluate_opposed_rolls(
 
 def evaluate_melee_attack_resolution(
     actor_roll: D100Roll,
-    defender_roll: D100Roll,
+    defender_roll: D100Roll | None,
     defense_mode: AttackDefenseMode,
 ) -> AttackResolution:
+    if defender_roll is None:
+        return AttackResolution.MISS if actor_roll.outcome == RollOutcome.FUMBLE else AttackResolution.HIT
     actor_failed = actor_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
     defender_failed = defender_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
     if actor_failed and defender_failed:

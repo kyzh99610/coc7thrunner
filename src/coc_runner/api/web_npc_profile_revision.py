@@ -102,7 +102,7 @@ def render_keeper_npc_profile(
         <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
         <input type="hidden" name="expected_state_version" value="{escape(str(values.get('expected_state_version', session.state_version) if values is not None else session.state_version), quote=True)}" />
         {render_npc_profile_editor(fields, 1, revision=True)}
-        {('<label>现在的生命（可以不写）<input type="number" name="initial_hit_points" min="0" max="99" value="'
+        {('<label>现在的生命（可以不写）<input type="number" name="initial_hit_points" min="0" max="999" value="'
           + escape(values.get('initial_hit_points', '') if values else '', quote=True)
           + '" /></label><p class="helper">不填就按满生命算。</p>') if npc.combat_profile is None else ''}
         <label>为什么改（可以不写）<input name="reason" maxlength="300" value="{escape(values.get('reason', '') if values else '', quote=True)}" /></label>

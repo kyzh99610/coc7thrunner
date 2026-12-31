@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.case_ties import CaseTieBrief, CaseTieDistribution, TieKey, resolve_case_tie_keys
@@ -62,6 +62,7 @@ from coc_runner.domain.combat import (
     melee_impaling_extra_damage_expression,
 )
 from coc_runner.domain.clue_discovery import ClueContactChannel, ClueDiscoveryOutcomeKind
+from coc_runner.domain.dying import DyingRoll
 from coc_runner.domain.dice import (
     InvestigationRule, AttackDefenseMode, AttackResolution, D100Roll, OpposedCheckResolution, RollOutcome,
     maximum_damage_expression,
@@ -1999,6 +2000,7 @@ class SessionCharacterState(BaseModel):
     pending_damage_context: "PendingDamageContext | None" = None
     wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
     wound_treatment: WoundTreatmentState | None = Field(default=None, exclude_if=lambda value: value is None)
+    dying_roll: DyingRoll | None = Field(default=None, exclude_if=lambda value: value is None)
     wound_recovery_accounted_through_elapsed_minutes: int | None = Field(
         default=None,
         ge=0,
@@ -2346,7 +2348,13 @@ class CombatTurnEntry(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)
     dexterity: int = Field(ge=1, le=99)
+    gun_ready: bool = Field(default=False, exclude_if=lambda value: not value)
     actor_kind: CombatActorKind = CombatActorKind.INVESTIGATOR
+
+    @property
+    def initiative(self) -> int:
+        """Pulling a trigger is quicker than closing in, but only with the gun already up."""
+        return self.dexterity + (50 if self.gun_ready else 0)
 
 
 class CombatSweepTransitionFact(BaseModel):
@@ -2402,6 +2410,9 @@ class CombatContext(BaseModel):
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
     current_turn_action_recorded: bool = False
+    npc_blows_struck: int = Field(default=0, ge=0, exclude_if=lambda value: not value)
+    melee_reactions: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    melee_contacts: dict[str, dict[str, int]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     action_available_from_round: dict[str, int] = Field(
         default_factory=dict, max_length=8, exclude_if=lambda value: not value,
     )
@@ -5885,6 +5896,7 @@ class StartCombatContextRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     starting_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
     npc_actor_ids: list[str] = Field(default_factory=list, max_length=8)
+    gun_ready_actor_ids: list[str] = Field(default_factory=list, max_length=20)
     participant_npc_distance_feet: dict[str, dict[str, int]] = Field(
         default_factory=dict,
         max_length=8,
@@ -6091,9 +6103,9 @@ class KeeperNpcFightingManeuverDefenseResponse(BaseModel):
     attack_penalty_dice: int = Field(default=0, ge=0, le=2)
     defense_mode: AttackDefenseMode
     defense_label: str
-    defense_target_value: int = Field(ge=1)
+    defense_target_value: int | None = Field(default=None, ge=1)
     roll: D100Roll
-    defender_roll: D100Roll
+    defender_roll: D100Roll | None = None
     maneuver_resolution: FightingManeuverResolution
     effect_applied: bool = False
     applied_effect: NpcFightingManeuverEffectState | None = None
@@ -6173,9 +6185,9 @@ class KeeperNpcMeleeDefenseResponse(BaseModel):
     attack_target_value: int = Field(ge=1)
     defense_mode: AttackDefenseMode
     defense_label: str
-    defense_target_value: int = Field(ge=1)
+    defense_target_value: int | None = Field(default=None, ge=1)
     roll: D100Roll
-    defender_roll: D100Roll
+    defender_roll: D100Roll | None = None
     attack_resolution: AttackResolution
     success: bool
     damage_target_id: str | None = None
@@ -6613,9 +6625,18 @@ class KeeperNpcFirearmRepairResponse(BaseModel):
     combat_context: CombatContext
 
 
+def _seen_coming(mode: AttackDefenseMode) -> AttackDefenseMode:
+    if mode == AttackDefenseMode.CAUGHT:
+        raise ValueError("请选闪避或反击。")
+    return mode
+
+
+ActiveDefense = Annotated[AttackDefenseMode, AfterValidator(_seen_coming)]
+
+
 class InvestigatorNpcDefenseRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
-    defense_mode: AttackDefenseMode
+    defense_mode: ActiveDefense
     counterattack_weapon_id: str | None = Field(
         default=None,
         min_length=1,
@@ -6669,7 +6690,7 @@ class InvestigatorNpcDefenseResponse(BaseModel):
 
 class InvestigatorNpcFightingManeuverDefenseRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
-    defense_mode: AttackDefenseMode
+    defense_mode: ActiveDefense
     counterattack_weapon_id: str | None = Field(
         default=None,
         min_length=1,
@@ -7175,7 +7196,7 @@ class KeeperChaseNpcFirearmResolutionResponse(BaseModel):
 class KeeperChaseNpcMeleeDefenseRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
-    defense_mode: AttackDefenseMode
+    defense_mode: ActiveDefense
     expected_state_version: int = Field(ge=1)
     response_confirmed: bool = False
     language_preference: LanguagePreference | None = None
@@ -8119,6 +8140,12 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperDyingRollRequest(KeeperLiveControlRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_state_version: int = Field(ge=1)
 
 
 class KeeperClockPlanRequest(KeeperLiveControlRequest):

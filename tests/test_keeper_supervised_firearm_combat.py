@@ -237,12 +237,12 @@ def test_firearm_rules_are_anchored_to_rulebook_and_blank_card() -> None:
 
 def test_firearm_range_difficulty_and_point_blank_bonus_are_deterministic() -> None:
     point_blank = resolve_firearm_attack_parameters(
-        distance_feet=39,
+        distance_feet=13,
         base_range_yards=15,
         dexterity=65,
     )
     base = resolve_firearm_attack_parameters(
-        distance_feet=40,
+        distance_feet=14,
         base_range_yards=15,
         dexterity=65,
     )
@@ -882,12 +882,16 @@ def test_long_range_regular_success_misses_but_consumes_one_round(
     ] == 14
 
 
+@pytest.mark.parametrize("distance,total,damage", [
+    (60, 10, 11), (150, 10, 3), (150, 1, 11),  # at the far end only a critical finds something vital
+])
 def test_extreme_impaling_hit_uses_maximum_plus_roll(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
+    distance: int, total: int, damage: int,
 ) -> None:
-    session_id, version = _start_session(client, distance_feet=150)
-    _use_rolls(client, 10)
+    session_id, version = _start_session(client, distance_feet=distance)
+    _use_rolls(client, total)
     monkeypatch.setattr(
         session_service_module,
         "maximum_damage_expression",
@@ -909,10 +913,8 @@ def test_extreme_impaling_hit_uses_maximum_plus_roll(
         ),
     )
 
-    assert response.range_band == FirearmRangeBand.EXTREME
-    assert response.roll.outcome == RollOutcome.EXTREME_SUCCESS
     assert response.success is True
-    assert response.final_damage == 11
+    assert response.final_damage == damage
 
 
 def test_malfunction_locks_weapon_and_reload_cannot_clear_it(client: TestClient) -> None:

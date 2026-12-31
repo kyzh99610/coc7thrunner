@@ -165,7 +165,7 @@ from coc_runner.domain.chase_participation import (
     active_chase_actor_ids, plan_chase_participant_exit, validate_chase_investigator,
 )
 from coc_runner.domain.check_difficulty import (
-    CheckDifficulty, difficulty_target, difficulty_label, investigation_roll_note, meets_difficulty,
+    CheckDifficulty, difficulty_target, difficulty_label, investigation_roll_note, meets_difficulty, rolled_against,
 )
 from coc_runner.domain.models import (
     COMPANION_RELIEF_RECEIPT, InvestigatorCompanionReliefRequest, KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest,
@@ -205,11 +205,16 @@ from coc_runner.application.npc_attack_cancellation import record_npc_attack_can
 from coc_runner.domain.unopposed_npc_attack import KeeperUnopposedNpcAttackRequest, UnopposedAttackCalculation
 from coc_runner.application.unopposed_npc_attack import resolve_unopposed_npc_attack
 from coc_runner.domain.injury_after_damage import injury_after_damage
+from coc_runner.domain.melee_pressure import (
+    investigators_brawling_with, may_strike_again, net_dice, note_melee_exchange, npcs_brawling_with, outnumbered_bonus,
+)
 from coc_runner.domain.session_restore_copy import RestoreCopyReceipt, restoration_source_digest
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest
 from coc_runner.application.pending_attack_cancellation import record_pending_attack_cancellation
 from coc_runner.application.wound_consciousness import record_keeper_wound_consciousness
+from coc_runner.application.dying import record_dying_roll
+from coc_runner.domain.dying import DyingRoll
 from coc_runner.domain.session_record import SessionRecord, build_session_record
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
@@ -256,8 +261,10 @@ from coc_runner.domain.combat import (
     MeleeDamageBonusMode,
     NpcAttackMode,
     NpcCombatStatus,
+    firearm_deals_extreme_damage,
     firearm_outcome_meets_required_level,
     firearm_roll_malfunctions,
+    firearm_roll_needing,
     compare_fighting_maneuver_builds,
     fighting_maneuver_effect_label,
     compose_melee_damage_expression,
@@ -293,7 +300,7 @@ from coc_runner.domain.character_state_adjustment import (
 )
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.dice import (
-    D100Roll, AttackDefenseMode, AttackResolution, HitLocation, InvestigationRule, OpposedCheckResolution,
+    D100Roll, AttackDefenseMode, AttackResolution, HitLocation, InvestigationRule, OpposedCheckResolution, WoundAftermath,
     RollOutcome, compute_damage_bonus_expression, evaluate_luck_adjustment,
     evaluate_melee_attack_resolution, evaluate_opposed_rolls, opposed_success_rank,
     evaluate_wound_aftermath, maximum_damage_expression, roll_hit_location, roll_d100,
@@ -447,7 +454,7 @@ from coc_runner.domain.models import (
     KeeperPushCheckAuthorizationCancelResponse, KeeperSanCheckPromptCancelRequest,
     KeeperSanCheckPromptCancelResponse, KeeperSanCheckPromptRequest, KeeperSanCheckPromptResponse,
     KeeperWoundResolution, KeeperWoundRecoveryRequest, KeeperWoundRecoveryResponse,
-    KeeperWoundResolutionRequest, KeeperWoundResolutionResponse, KeeperLiveControlResponse,
+    KeeperDyingRollRequest, KeeperWoundResolutionRequest, KeeperWoundResolutionResponse, KeeperLiveControlResponse,
     CloseDevelopmentPhaseRequest, ListCheckpointsResponse, KeeperPromptPriority, KeeperWorkflowState,
     KeeperPromptStatus, KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
@@ -738,7 +745,7 @@ def _maximum_san_loss(expression: str) -> int:
 @dataclass(frozen=True, slots=True)
 class _InvestigatorNpcMeleeExchangeResult:
     defense_label: str
-    defense_target_value: int
+    defense_target_value: int | None
     dice_result: DiceExecutionResult
     attack_resolution: AttackResolution
     damage_target_id: str | None
@@ -907,10 +914,11 @@ class SessionService:
         opposed_target_value: int | None = None,
         opposed_bonus_dice: int = 0,
         opposed_penalty_dice: int = 0,
+        required_outcome: RollOutcome | None = None,
     ) -> DiceExecutionResult:
         backend = self._resolve_dice_execution_backend()
         try:
-            return backend.execute_check(
+            result = backend.execute_check(
                 DiceExecutionRequest(
                     session_id=session_id,
                     actor_id=actor_id,
@@ -929,6 +937,9 @@ class SessionService:
             )
         except (DiceExecutionUnavailableError, UnsupportedDiceCheckError) as exc:
             raise ValueError(self._message("dice_backend_unavailable", language)) from exc
+        if required_outcome is None:
+            return result
+        return result.model_copy(update={"roll": firearm_roll_needing(result.roll, required_outcome)})
 
     @classmethod
     def _attribute_check_label(cls, attribute_name: str) -> str:
@@ -3402,6 +3413,7 @@ class SessionService:
         roll = result.roll
         if rule == InvestigationRule.WIDE:
             roll = roll.for_investigation(rule, target)
+        roll = rolled_against(roll, metadata.get("difficulty", CheckDifficulty.REGULAR))
         return result.model_copy(update={
             "roll": roll,
             "success": meets_difficulty(roll.outcome, metadata.get("difficulty", CheckDifficulty.REGULAR)),
@@ -6967,9 +6979,11 @@ class SessionService:
                 request.npc_actor_ids,
                 language=effective_language,
             )
+            self._require_guns_to_hold_up(session, request.gun_ready_actor_ids, selected_npc_ids)
             turn_order = self._build_combat_turn_order(
                 session,
                 npc_actor_ids=selected_npc_ids,
+                gun_ready_actor_ids=request.gun_ready_actor_ids,
             )
             if not turn_order:
                 raise ValueError(self._message("combat_context_no_participants", effective_language))
@@ -7209,6 +7223,9 @@ class SessionService:
                 forfeited_action_counts=forfeited_action_counts,
                 action_available_from_round=current_context.action_available_from_round,
                 departed_action_debts=current_context.departed_action_debts,
+                melee_reactions=(current_context.melee_reactions
+                                 if round_number == current_context.round_number else None),
+                melee_contacts=current_context.melee_contacts,
             )
             if skipped_actor_ids:
                 skipped_names = [
@@ -8588,6 +8605,7 @@ class SessionService:
                 language=language,
                 bonus_dice=cautious_action_points,
             )
+            dice_result = dice_result.model_copy(update={"roll": rolled_against(dice_result.roll, obstacle.difficulty.value)})
             effective_success = chase_outcome_meets_difficulty(
                 dice_result.roll.outcome,
                 obstacle.difficulty,
@@ -9065,6 +9083,7 @@ class SessionService:
                     check_kind=DiceCheckKind.SKILL if request.check_kind == 'skill' else DiceCheckKind.ATTRIBUTE,
                     label=request.check_name, target_value=target, language=language,
                     bonus_dice=request.cautious_action_points)
+                dice = dice.model_copy(update={"roll": rolled_against(dice.roll, obstacle.difficulty.value)})
             delay = int(roll_damage_expression('1d3')) if dice is not None and not chase_outcome_meets_difficulty(
                 dice.roll.outcome, obstacle.difficulty) else 0
             record, debt = resolve_quarry_movement(chase, request, receipt_id=f'action-{uuid4().hex}',
@@ -9791,6 +9810,7 @@ class SessionService:
                 language=effective_language,
                 bonus_dice=modifiers.bonus_dice,
                 penalty_dice=modifiers.penalty_dice,
+                required_outcome=attack_parameters.required_outcome,
             )
             weapon_state.loaded_ammo -= 1
             shot_malfunctioned = firearm_roll_malfunctions(
@@ -9806,10 +9826,7 @@ class SessionService:
             )
             shot_damage = 0
             if shot_success:
-                if dice_result.roll.outcome in {
-                    RollOutcome.CRITICAL_SUCCESS,
-                    RollOutcome.EXTREME_SUCCESS,
-                }:
+                if firearm_deals_extreme_damage(dice_result.roll.outcome, attack_parameters.required_outcome):
                     raw_damage = maximum_damage_expression(
                         selected_damage_expression
                     )
@@ -10878,16 +10895,9 @@ class SessionService:
             raise ConflictError(
                 "人物卡变了，这次战技作废，请重新来。"
             )
-        defense_label = (
-            "闪避"
-            if request.defense_mode == AttackDefenseMode.DODGE
-            else profile.attack_label
-        )
-        defense_target_value = (
-            profile.dodge
-            if request.defense_mode == AttackDefenseMode.DODGE
-            else profile.fighting_brawl
-        )
+        defense_label, defense_target_value = self._npc_melee_defense(profile, request.defense_mode)
+        caught = request.defense_mode == AttackDefenseMode.CAUGHT
+        outnumbered = outnumbered_bonus(combat, npc.npc_id, reactions_per_round=profile.blows_per_round)
         npc_effect_penalty = (
             self._npc_next_melee_penalty_dice(npc_runtime)
             if request.defense_mode == AttackDefenseMode.COUNTERATTACK
@@ -10903,17 +10913,19 @@ class SessionService:
         dice_result = self._execute_dice_check(
             session_id=session.session_id,
             actor_id=attacker.actor_id,
-            check_kind=DiceCheckKind.ATTACK_MELEE,
+            check_kind=DiceCheckKind.ATTACK_MELEE if defense_target_value is not None else DiceCheckKind.SKILL,
             label=pending.attack_label,
             target_value=pending.attack_target_value,
             language=effective_language,
-            penalty_dice=attack_penalty_dice,
-            opposed_label=defense_label,
+            **net_dice(outnumbered + caught, attack_penalty_dice),
+            opposed_label=defense_label if not caught else None,
             opposed_target_value=defense_target_value,
             opposed_penalty_dice=npc_effect_penalty,
         )
-        if dice_result.opposed_roll is None:
+        if dice_result.opposed_roll is None and not caught:
             raise ValueError("fighting maneuver execution did not return an NPC roll")
+        note_melee_exchange(combat, investigator_id=attacker.actor_id, npc_id=npc.npc_id,
+                            reacted_id=None if caught else npc.npc_id)
         if npc_effect_penalty:
             self._consume_npc_next_melee_penalty(npc_runtime)
         if attacker_effect_penalty:
@@ -10923,6 +10935,8 @@ class SessionService:
             defender_roll=dice_result.opposed_roll,
             defense_mode=request.defense_mode,
         )
+        if caught and dice_result.roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}:
+            attack_resolution = AttackResolution.MISS  # Not being seen helps, but a hold still has to be landed.
         maneuver_resolution = {
             AttackResolution.HIT: FightingManeuverResolution.MANEUVER_SUCCESS,
             AttackResolution.MISS: FightingManeuverResolution.MANEUVER_FAILED,
@@ -10973,50 +10987,12 @@ class SessionService:
                 ),
             )
             final_damage = max(0, raw_damage - attacker.character.armor_value)
-            hp_before = attacker_state.current_hit_points
-            hp_after, wound = injury_after_damage(attacker_state, final_damage=final_damage,
-                max_hit_points=attacker.character.max_hit_points)
-            attacker_state.current_hit_points = hp_after
-            if hp_after != hp_before:
-                self._anchor_wound_recovery_to_current_world_time(
-                    session=session,
-                    character_state=attacker_state,
-                )
-            self._apply_humane_wound_state(
-                attacker_state,
-                heavy_wound=wound.heavy_wound,
-                unconscious=wound.unconscious,
-                dying=wound.dying,
-                stable=wound.stable,
-                rescue_window_open=wound.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
+            hp_before, hp_after, wound = self._hurt_investigator(
+                session, attacker, attacker_state, final_damage=final_damage, source_id=npc.npc_id,
+                attack_mode="melee", attack_label=profile.attack_label, current_time=current_time,
             )
             kp_follow_up_required = wound.kp_follow_up_required
             target_condition_label = self._render_wound_state_label(attacker_state)
-            if wound.kp_follow_up_required:
-                _hit_location_roll, hit_location = roll_hit_location()
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=PendingDamageContext(
-                        source_actor_id=npc.npc_id,
-                        target_actor_id=attacker.actor_id,
-                        target_display_name=attacker.display_name,
-                        attack_mode="melee",
-                        attack_label=profile.attack_label,
-                        created_at=current_time,
-                    ),
-                    target_actor_name=attacker.display_name,
-                    target_actor_id=attacker.actor_id,
-                    hit_location_status=HitLocationStatus.ROLLED,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=max(1, (attacker.character.max_hit_points + 1) // 2),
-                    dying=wound.dying,
-                    current_time=current_time,
-                )
 
         attacker_state.last_updated_at = current_time
         combat.pending_investigator_npc_fighting_maneuver = None
@@ -11025,7 +11001,7 @@ class SessionService:
             FightingManeuverResolution.MANEUVER_SUCCESS: (
                 f"成功。{npc.name}现在：{pending.effect_label}。"
             ),
-            FightingManeuverResolution.MANEUVER_FAILED: "双方都没有得手。",
+            FightingManeuverResolution.MANEUVER_FAILED: "没有得手。" if caught else "双方都没有得手。",
             FightingManeuverResolution.DODGE_SUCCESS: f"{npc.name}闪开了。",
             FightingManeuverResolution.COUNTERATTACK_SUCCESS: (
                 f"{npc.name}反击成功，{attacker.display_name}受到 {final_damage} 点伤害。"
@@ -11039,7 +11015,7 @@ class SessionService:
             "bonus_dice": dice_result.opposed_roll.bonus_dice,
             "penalty_dice": dice_result.opposed_roll.penalty_dice,
             "outcome": dice_result.opposed_roll.outcome.value,
-        }
+        } if dice_result.opposed_roll is not None else None
         safe_payload = {
             "control_type": "keeper_npc_fighting_maneuver_defense",
             "attacker_actor_id": attacker.actor_id,
@@ -11099,7 +11075,8 @@ class SessionService:
                     **safe_payload,
                     "target_build": build_comparison.target_build,
                     "defense_target_value": defense_target_value,
-                    "defender_roll": dice_result.opposed_roll.model_dump(mode="json"),
+                    "defender_roll": (dice_result.opposed_roll.model_dump(mode="json")
+                                      if dice_result.opposed_roll is not None else None),
                     "damage_expression": damage_expression,
                 },
                 created_at=current_time,
@@ -11456,6 +11433,7 @@ class SessionService:
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name}已经倒下了。")
         current_time = datetime.now(timezone.utc)
+        outnumbered = outnumbered_bonus(combat, npc.npc_id, reactions_per_round=profile.blows_per_round)
         exchange = self._resolve_investigator_npc_melee_exchange(
             session=session,
             attacker=attacker,
@@ -11467,7 +11445,11 @@ class SessionService:
             defense_mode=request.defense_mode,
             language=effective_language,
             current_time=current_time,
+            bonus_dice=outnumbered,
         )
+        caught = request.defense_mode == AttackDefenseMode.CAUGHT
+        note_melee_exchange(combat, investigator_id=attacker.actor_id, npc_id=npc.npc_id,
+                            reacted_id=None if caught else npc.npc_id)
         defense_label = exchange.defense_label
         defense_target_value = exchange.defense_target_value
         dice_result = exchange.dice_result
@@ -11488,6 +11470,7 @@ class SessionService:
         combat.current_turn_action_recorded = True
         resolution_label = self._attack_resolution_public_label(attack_resolution)
         event_text = (
+            f"{attacker.display_name}用{pending.weapon_name}攻击，{npc.name}没反应过来：{resolution_label}" if caught else
             f"{npc.name}{defense_label}，应对{attacker.display_name}的{pending.weapon_name}攻击：{resolution_label}"
         )
         if final_damage and damage_target_name:
@@ -11509,7 +11492,11 @@ class SessionService:
             "defense_label": defense_label,
             "defense_target_value": defense_target_value,
             "roll": {"total": dice_result.roll.total, "outcome": dice_result.roll.outcome.value},
-            "defender_roll": {"total": dice_result.opposed_roll.total, "outcome": dice_result.opposed_roll.outcome.value},
+            "defender_roll": (
+                {"total": dice_result.opposed_roll.total, "outcome": dice_result.opposed_roll.outcome.value}
+                if dice_result.opposed_roll is not None else None
+            ),
+            **({"outnumbered_bonus": True} if outnumbered else {}),
             "attack_resolution": attack_resolution.value,
             "damage_target_id": damage_target_id,
             "damage_target_name": damage_target_name,
@@ -12200,11 +12187,14 @@ class SessionService:
         shot_results: list[FirearmShotResolution] = []
         final_damage = 0
         hit_count = 0
+        brawl_penalty = int(bool(investigators_brawling_with(session, npc.npc_id, besides=attacker.actor_id)))
+        stray_text = ""
         for shot_number in range(1, request.shot_count + 1):
             modifiers: FirearmDiceModifiers = resolve_firearm_dice_modifiers(
                 range_bonus_dice=attack_parameters.bonus_dice,
                 aimed=aim_bonus_used and shot_number == 1,
                 multiple_shots=request.shot_count > 1,
+                brawl_penalty_dice=brawl_penalty,
             )
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
@@ -12215,6 +12205,7 @@ class SessionService:
                 language=effective_language,
                 bonus_dice=modifiers.bonus_dice,
                 penalty_dice=modifiers.penalty_dice,
+                required_outcome=attack_parameters.required_outcome,
             )
             weapon_state.loaded_ammo -= 1
             shot_malfunctioned = firearm_roll_malfunctions(
@@ -12230,10 +12221,7 @@ class SessionService:
             )
             shot_damage = 0
             if shot_success:
-                if dice_result.roll.outcome in {
-                    RollOutcome.CRITICAL_SUCCESS,
-                    RollOutcome.EXTREME_SUCCESS,
-                }:
+                if firearm_deals_extreme_damage(dice_result.roll.outcome, attack_parameters.required_outcome):
                     raw_damage = maximum_damage_expression(selected_damage_expression)
                     if weapon.impaling:
                         raw_damage += roll_damage_expression(selected_damage_expression)
@@ -12243,6 +12231,10 @@ class SessionService:
                 self._apply_npc_combat_damage(npc_runtime, shot_damage)
                 hit_count += 1
                 final_damage += shot_damage
+            stray_text += self._stray_bullet(
+                session, shooter_id=attacker.actor_id, weapon_label=weapon.name, target_id=npc.npc_id, roll=dice_result.roll,
+                malfunctioned=shot_malfunctioned, damage_expression=selected_damage_expression, current_time=current_time,
+            )
             shot_results.append(
                 FirearmShotResolution(
                     shot_number=shot_number,
@@ -12283,7 +12275,7 @@ class SessionService:
             event_text += (
                 f"；这个距离的伤害是 {selected_damage_expression}"
             )
-        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
+        event_text += f"{stray_text}；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -12506,12 +12498,15 @@ class SessionService:
         impaling_hit_count = 0
         final_damage = 0
         malfunctioned = False
+        brawl_penalty = int(bool(investigators_brawling_with(session, npc.npc_id, besides=attacker.actor_id)))
+        stray_text = ""
         for volley in volley_plan:
             volley_parameters = resolve_automatic_fire_volley_parameters(
                 volley_number=volley.volley_number,
                 base_required_outcome=attack_parameters.required_outcome,
                 range_bonus_dice=attack_parameters.bonus_dice,
                 aimed=aim_bonus_used,
+                brawl_penalty_dice=brawl_penalty,
             )
             weapon_state.loaded_ammo -= volley.bullets
             rounds_fired += volley.bullets
@@ -12536,10 +12531,15 @@ class SessionService:
                 language=effective_language,
                 bonus_dice=volley_parameters.bonus_dice,
                 penalty_dice=volley_parameters.penalty_dice,
+                required_outcome=volley_parameters.required_outcome,
             )
             malfunctioned = firearm_roll_malfunctions(
                 roll_total=attack_result.roll.total,
                 malfunction_threshold=weapon.malfunction_threshold,
+            )
+            stray_text += self._stray_bullet(
+                session, shooter_id=attacker.actor_id, weapon_label=weapon.name, target_id=npc.npc_id, roll=attack_result.roll,
+                malfunctioned=malfunctioned, damage_expression=selected_damage_expression, current_time=current_time,
             )
             hit_profile = (
                 resolve_automatic_fire_hit_profile(
@@ -12609,7 +12609,7 @@ class SessionService:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
         if aim_bonus_used:
             event_text += "；第一阵有瞄准奖励"
-        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
+        event_text += f"{stray_text}；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         public_payload = {
             "control_type": "investigator_npc_automatic_fire",
             "target_npc_id": npc.npc_id,
@@ -12875,6 +12875,7 @@ class SessionService:
         total_damage = 0
         malfunctioned = False
 
+        stray_text = ""
         for target_index, target_plan in enumerate(sweep_plan.targets):
             prepared = prepared_targets[target_plan.target_id]
             npc = prepared["npc"]
@@ -12901,12 +12902,14 @@ class SessionService:
             if malfunctioned:
                 skipped_reason = "武器在前一目标处故障，未继续扫射。"
             else:
+                brawl_penalty = int(bool(investigators_brawling_with(session, npc.npc_id, besides=attacker.actor_id)))
                 for volley in target_plan.volleys:
                     volley_parameters = resolve_automatic_fire_volley_parameters(
                         volley_number=volley.volley_number,
                         base_required_outcome=attack_parameters.required_outcome,
                         range_bonus_dice=attack_parameters.bonus_dice,
                         aimed=aim_bonus_used,
+                        brawl_penalty_dice=brawl_penalty,
                     )
                     weapon_state.loaded_ammo -= volley.bullets
                     target_rounds_fired += volley.bullets
@@ -12937,10 +12940,15 @@ class SessionService:
                         language=effective_language,
                         bonus_dice=volley_parameters.bonus_dice,
                         penalty_dice=volley_parameters.penalty_dice,
+                        required_outcome=volley_parameters.required_outcome,
                     )
                     malfunctioned = firearm_roll_malfunctions(
                         roll_total=attack_result.roll.total,
                         malfunction_threshold=weapon.malfunction_threshold,
+                    )
+                    stray_text += self._stray_bullet(
+                        session, shooter_id=attacker.actor_id, weapon_label=weapon.name, target_id=npc.npc_id, roll=attack_result.roll,
+                        malfunctioned=malfunctioned, damage_expression=damage_expression, current_time=current_time,
                     )
                     hit_profile = (
                         resolve_automatic_fire_hit_profile(
@@ -13043,7 +13051,7 @@ class SessionService:
             event_text += "；枪卡壳了"
         if aim_bonus_used:
             event_text += "；第一阵有瞄准奖励"
-        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
+        event_text += f"{stray_text}；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         public_target_results = [
             {
                 "target_npc_id": target.target_npc_id,
@@ -13339,7 +13347,9 @@ class SessionService:
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
-        if combat.current_turn_action_recorded:
+        if combat.current_turn_action_recorded and not (
+            request.attack_mode == NpcAttackMode.MELEE and self._npc_may_strike_again(session, combat, request.npc_id)
+        ):
             raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
             raise ConflictError("先等调查员应对这次攻击。")
@@ -13876,7 +13886,7 @@ class SessionService:
             actor_id=request.npc_id,
             actor_kind=CombatActorKind.NPC,
         )
-        if combat.current_turn_action_recorded:
+        if combat.current_turn_action_recorded and not self._npc_may_strike_again(session, combat, request.npc_id):
             raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
             raise ConflictError("先等调查员应对这次攻击。")
@@ -14606,6 +14616,7 @@ class SessionService:
                 damage_bonus_mode=damage_bonus_mode,
             )
             self._clear_character_firearm_aim(defender_state)
+        outnumbered = outnumbered_bonus(combat, defender.actor_id)
         npc_effect_penalty = self._npc_next_melee_penalty_dice(npc_runtime)
         defender_effect_penalty = (
             self._character_next_melee_penalty_dice(defender_state)
@@ -14619,13 +14630,14 @@ class SessionService:
             label=profile.attack_label,
             target_value=profile.fighting_brawl,
             language=effective_language,
-            penalty_dice=npc_effect_penalty,
+            **net_dice(outnumbered, npc_effect_penalty),
             opposed_label=defense_label,
             opposed_target_value=defense_target_value,
             opposed_penalty_dice=defender_effect_penalty,
         )
         if dice_result.opposed_roll is None:
             raise ValueError("NPC attack execution did not return an investigator defense roll")
+        note_melee_exchange(combat, investigator_id=defender.actor_id, npc_id=npc.npc_id, reacted_id=defender.actor_id)
         if npc_effect_penalty:
             self._consume_npc_next_melee_penalty(npc_runtime)
         if defender_effect_penalty:
@@ -14660,50 +14672,12 @@ class SessionService:
                 raw_damage += roll_damage_expression(profile.melee_impaling_extra_expression)
                 impaling_extra_damage_applied = True
             final_damage = max(0, raw_damage - defender.character.armor_value)
-            hp_before = defender_state.current_hit_points
-            hp_after, wound = injury_after_damage(defender_state, final_damage=final_damage,
-                max_hit_points=defender.character.max_hit_points)
-            defender_state.current_hit_points = hp_after
-            if hp_after != hp_before:
-                self._anchor_wound_recovery_to_current_world_time(
-                    session=session,
-                    character_state=defender_state,
-                )
-            self._apply_humane_wound_state(
-                defender_state,
-                heavy_wound=wound.heavy_wound,
-                unconscious=wound.unconscious,
-                dying=wound.dying,
-                stable=wound.stable,
-                rescue_window_open=wound.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
+            hp_before, hp_after, wound = self._hurt_investigator(
+                session, defender, defender_state, final_damage=final_damage, source_id=npc.npc_id,
+                attack_mode="melee", attack_label=profile.attack_label, current_time=current_time,
             )
             kp_follow_up_required = wound.kp_follow_up_required
             target_condition_label = self._render_wound_state_label(defender_state)
-            if wound.kp_follow_up_required:
-                _hit_location_roll, hit_location = roll_hit_location()
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=PendingDamageContext(
-                        source_actor_id=npc.npc_id,
-                        target_actor_id=defender.actor_id,
-                        target_display_name=defender.display_name,
-                        attack_mode="melee",
-                        attack_label=profile.attack_label,
-                        created_at=current_time,
-                    ),
-                    target_actor_name=defender.display_name,
-                    target_actor_id=defender.actor_id,
-                    hit_location_status=HitLocationStatus.ROLLED,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=max(1, (defender.character.max_hit_points + 1) // 2),
-                    dying=wound.dying,
-                    current_time=current_time,
-                )
         elif attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS:
             if base_damage_expression is None or damage_bonus_mode is None:
                 raise ValueError("调查员反击缺少人物卡伤害资料。")
@@ -14729,6 +14703,7 @@ class SessionService:
         defender_state.last_updated_at = current_time
         combat.pending_npc_attack = None
         combat.current_turn_action_recorded = True
+        combat.npc_blows_struck += 1
         resolution_label = self._attack_resolution_public_label(attack_resolution)
         response_choice_label = (
             "闪避"
@@ -14769,6 +14744,7 @@ class SessionService:
                     ),
                     "roll": {"total": dice_result.roll.total, "outcome": dice_result.roll.outcome.value},
                     "defender_roll": {"total": dice_result.opposed_roll.total, "outcome": dice_result.opposed_roll.outcome.value},
+                    **({"outnumbered_bonus": True} if outnumbered else {}),
                     "attack_resolution": attack_resolution.value,
                     "damage_target_id": damage_target_id,
                     "damage_target_name": damage_target_name,
@@ -15022,6 +14998,7 @@ class SessionService:
             )
             self._clear_character_firearm_aim(defender_state)
 
+        outnumbered = outnumbered_bonus(combat, defender.actor_id)
         npc_existing_disadvantage = self._npc_next_melee_penalty_dice(npc_runtime)
         defender_existing_disadvantage = (
             self._character_next_melee_penalty_dice(defender_state)
@@ -15039,13 +15016,14 @@ class SessionService:
             label=profile.attack_label,
             target_value=profile.fighting_brawl,
             language=effective_language,
-            penalty_dice=attack_penalty_dice,
+            **net_dice(outnumbered, attack_penalty_dice),
             opposed_label=defense_label,
             opposed_target_value=defense_target_value,
             opposed_penalty_dice=defender_existing_disadvantage,
         )
         if dice_result.opposed_roll is None:
             raise ValueError("人物战技执行未返回调查员防御骰。")
+        note_melee_exchange(combat, investigator_id=defender.actor_id, npc_id=npc.npc_id, reacted_id=defender.actor_id)
         if npc_existing_disadvantage:
             self._consume_npc_next_melee_penalty(npc_runtime)
         if defender_existing_disadvantage:
@@ -15112,6 +15090,7 @@ class SessionService:
         defender_state.last_updated_at = current_time
         combat.pending_npc_fighting_maneuver = None
         combat.current_turn_action_recorded = True
+        combat.npc_blows_struck += 1
         result_copy = {
             FightingManeuverResolution.MANEUVER_SUCCESS: (
                 f"成功。{defender.display_name}现在：{pending.effect_label}。"
@@ -15384,12 +15363,15 @@ class SessionService:
         hp_after: int | None = None
         target_condition_label: str | None = None
         follow_up: tuple[int, int, int, bool] | None = None
+        brawl_penalty = int(bool(npcs_brawling_with(session, defender.actor_id, besides=npc.npc_id)))
+        stray_text = ""
         for shot_number in range(1, pending.shot_count + 1):
             modifiers = resolve_firearm_dice_modifiers(
                 range_bonus_dice=attack_parameters.bonus_dice,
                 aimed=pending.aim_bonus_applies and shot_number == 1,
                 multiple_shots=pending.shot_count > 1,
                 cover_penalty_dice=int(dive_succeeded),
+                brawl_penalty_dice=brawl_penalty,
             )
             attack_result = self._execute_dice_check(
                 session_id=session.session_id,
@@ -15400,6 +15382,7 @@ class SessionService:
                 language=effective_language,
                 bonus_dice=modifiers.bonus_dice,
                 penalty_dice=modifiers.penalty_dice,
+                required_outcome=attack_parameters.required_outcome,
             )
             npc_runtime.firearm_loaded_ammo -= 1
             shot_malfunctioned = firearm_roll_malfunctions(
@@ -15415,10 +15398,7 @@ class SessionService:
             )
             shot_damage = 0
             if shot_success:
-                if attack_result.roll.outcome in {
-                    RollOutcome.CRITICAL_SUCCESS,
-                    RollOutcome.EXTREME_SUCCESS,
-                }:
+                if firearm_deals_extreme_damage(attack_result.roll.outcome, attack_parameters.required_outcome):
                     shot_damage = maximum_damage_expression(
                         selected_damage_expression
                     )
@@ -15473,6 +15453,10 @@ class SessionService:
                         shot_hp_after,
                         accumulated_dying,
                     )
+            stray_text += self._stray_bullet(
+                session, shooter_id=npc.npc_id, weapon_label=firearm.name, target_id=defender.actor_id, roll=attack_result.roll,
+                malfunctioned=shot_malfunctioned, damage_expression=selected_damage_expression, current_time=current_time,
+            )
             shot_results.append(
                 FirearmShotResolution(
                     shot_number=shot_number,
@@ -15558,7 +15542,7 @@ class SessionService:
             )
         if dive_attempted:
             event_text += "；因为卧倒，下一次行动跳过"
-        event_text += "。"
+        event_text += f"{stray_text}。"
         public_payload = {
             "control_type": "investigator_npc_firearm_response",
             "npc_id": npc.npc_id,
@@ -15806,6 +15790,8 @@ class SessionService:
         follow_up: tuple[int, int, int, bool] | None = None
         malfunctioned = False
 
+        brawl_penalty = int(bool(npcs_brawling_with(session, defender.actor_id, besides=npc.npc_id)))
+        stray_text = ""
         for volley in volley_plan:
             volley_parameters = resolve_automatic_fire_volley_parameters(
                 volley_number=volley.volley_number,
@@ -15813,6 +15799,7 @@ class SessionService:
                 range_bonus_dice=attack_parameters.bonus_dice,
                 aimed=pending.aim_bonus_applies,
                 cover_penalty_dice=int(dive_succeeded),
+                brawl_penalty_dice=brawl_penalty,
             )
             npc_runtime.firearm_loaded_ammo -= volley.bullets
             rounds_fired += volley.bullets
@@ -15837,10 +15824,15 @@ class SessionService:
                 language=effective_language,
                 bonus_dice=volley_parameters.bonus_dice,
                 penalty_dice=volley_parameters.penalty_dice,
+                required_outcome=volley_parameters.required_outcome,
             )
             malfunctioned = firearm_roll_malfunctions(
                 roll_total=attack_result.roll.total,
                 malfunction_threshold=firearm.malfunction_threshold,
+            )
+            stray_text += self._stray_bullet(
+                session, shooter_id=npc.npc_id, weapon_label=firearm.name, target_id=defender.actor_id, roll=attack_result.roll,
+                malfunctioned=malfunctioned, damage_expression=selected_damage_expression, current_time=current_time,
             )
             hit_profile = (
                 resolve_automatic_fire_hit_profile(
@@ -15991,7 +15983,7 @@ class SessionService:
             event_text += "；第一阵有瞄准奖励"
         if dive_attempted:
             event_text += "；因为卧倒，下一次行动跳过"
-        event_text += "。"
+        event_text += f"{stray_text}。"
         public_payload = {
             "control_type": "investigator_npc_automatic_fire_response",
             "npc_id": npc.npc_id,
@@ -16474,6 +16466,7 @@ class SessionService:
         total_impaling_hit_count = 0
         total_damage = 0
         malfunctioned = False
+        stray_text = ""
         for target_index, target_plan in enumerate(sweep_plan.targets):
             prepared = prepared_targets[target_plan.target_id]
             target_participant = prepared["participant"]
@@ -16502,6 +16495,7 @@ class SessionService:
             if malfunctioned:
                 skipped_reason = "武器在前一目标处故障，未继续扫射。"
             else:
+                brawl_penalty = int(bool(npcs_brawling_with(session, target_participant.actor_id, besides=npc.npc_id)))
                 for volley in target_plan.volleys:
                     volley_parameters = resolve_automatic_fire_volley_parameters(
                         volley_number=volley.volley_number,
@@ -16511,6 +16505,7 @@ class SessionService:
                         cover_penalty_dice=int(
                             pending_target.dive_for_cover_succeeded
                         ),
+                        brawl_penalty_dice=brawl_penalty,
                     )
                     npc_runtime.firearm_loaded_ammo -= volley.bullets
                     target_rounds_fired += volley.bullets
@@ -16541,10 +16536,15 @@ class SessionService:
                         language=effective_language,
                         bonus_dice=volley_parameters.bonus_dice,
                         penalty_dice=volley_parameters.penalty_dice,
+                        required_outcome=volley_parameters.required_outcome,
                     )
                     malfunctioned = firearm_roll_malfunctions(
                         roll_total=attack_result.roll.total,
                         malfunction_threshold=firearm.malfunction_threshold,
+                    )
+                    stray_text += self._stray_bullet(
+                        session, shooter_id=npc.npc_id, weapon_label=firearm.name, target_id=target_participant.actor_id, roll=attack_result.roll,
+                        malfunctioned=malfunctioned, damage_expression=damage_expression, current_time=current_time,
                     )
                     hit_profile = (
                         resolve_automatic_fire_hit_profile(
@@ -16719,7 +16719,7 @@ class SessionService:
             event_text += "；枪卡壳了"
         if pending.aim_bonus_applies:
             event_text += "；第一阵有瞄准奖励"
-        event_text += "。"
+        event_text += f"{stray_text}。"
         public_target_results = [
             {
                 "target_actor_id": target.target_actor_id,
@@ -17266,6 +17266,8 @@ class SessionService:
                 if target_state.wound_treatment and target_state.wound_treatment.temporary_hit_point:
                     target_state.current_hit_points = max(0, target_state.current_hit_points - 1)
                     target_state.wound_treatment.temporary_hit_point = False
+                if target_state.dying_roll and not target_state.dying_roll.held_on:
+                    target_state.dying_roll = DyingRoll(held_on=True, combat_round=target_state.dying_roll.combat_round)
                 self._apply_humane_wound_state(
                     target_state,
                     heavy_wound=target_state.heavy_wound_active,
@@ -17407,6 +17409,10 @@ class SessionService:
     ) -> str:
         with self._ordinary_check_lock:
             return record_keeper_wound_consciousness(self, session_id, actor_id, request)
+
+    def record_dying_roll(self, session_id: str, actor_id: str, request: KeeperDyingRollRequest) -> str:
+        with self._ordinary_check_lock:
+            return record_dying_roll(self, session_id, actor_id, request)
 
     def record_keeper_wound_treatment(
         self, session_id: str, actor_id: str, request: KeeperWoundTreatmentRequest,
@@ -28954,16 +28960,32 @@ class SessionService:
         return None
 
     @staticmethod
+    def _require_guns_to_hold_up(session: SessionState, actor_ids: Sequence[str], npc_ids: Sequence[str]) -> None:
+        for actor_id in actor_ids:
+            person = next((item for item in session.participants if item.actor_id == actor_id), None)
+            if person is not None and actor_id in investigators_at_scene(session):
+                name, armed = person.display_name, bool(person.character.weapons)
+            elif actor_id in npc_ids:
+                npc = next(item for item in session.scenario.npcs if item.npc_id == actor_id)
+                name, armed = npc.name, bool(npc.combat_profile and npc.combat_profile.firearm_profile)
+            else:
+                raise ValueError("举着枪的人不在这场战斗里。")
+            if not armed:
+                raise ValueError(f"{name}没有枪，不能先举着。")
+
+    @staticmethod
     def _build_combat_turn_order(
         session: SessionState,
         *,
         npc_actor_ids: list[str] | None = None,
+        gun_ready_actor_ids: Sequence[str] = (),
     ) -> list[CombatTurnEntry]:
         entries = [
             CombatTurnEntry(
                 actor_id=participant.actor_id,
                 display_name=participant.display_name,
                 dexterity=participant.character.attributes.dexterity,
+                gun_ready=participant.actor_id in gun_ready_actor_ids,
                 actor_kind=CombatActorKind.INVESTIGATOR,
             )
             for participant in session.participants
@@ -28980,10 +29002,11 @@ class SessionService:
                     actor_id=npc.npc_id,
                     display_name=npc.name,
                     dexterity=profile.dexterity,
+                    gun_ready=npc.npc_id in gun_ready_actor_ids,
                     actor_kind=CombatActorKind.NPC,
                 )
             )
-        return sorted(entries, key=lambda entry: (-entry.dexterity, entry.actor_id))
+        return sorted(entries, key=lambda entry: (-entry.initiative, entry.actor_id))
 
     @staticmethod
     def _validate_combat_npc_selection(
@@ -29052,12 +29075,13 @@ class SessionService:
         forfeited_action_counts: dict[str, int] | None = None,
         action_available_from_round: dict[str, int] | None = None,
         departed_action_debts: dict[str, int] | None = None,
+        melee_reactions: dict[str, int] | None = None,
+        melee_contacts: dict[str, dict[str, int]] | None = None,
     ) -> CombatContext:
         if not turn_order:
             raise ValueError("combat turn order must not be empty")
         normalized_index = current_turn_index % len(turn_order)
-        dexterity_values = [entry.dexterity for entry in turn_order]
-        manual_tie_break_required = len(dexterity_values) != len(set(dexterity_values))
+        manual_tie_break_required = len({entry.initiative for entry in turn_order}) != len(turn_order)
         return CombatContext(
             observer_actor_ids=list(observer_actor_ids) if observer_actor_ids is not None else None,
             participant_actor_ids=[entry.actor_id for entry in turn_order],
@@ -29082,6 +29106,8 @@ class SessionService:
             forfeited_action_counts=dict(forfeited_action_counts or {}),
             action_available_from_round=dict(action_available_from_round or {}),
             departed_action_debts=dict(departed_action_debts or {}),
+            melee_reactions=dict(melee_reactions or {}),
+            melee_contacts={npc_id: dict(rounds) for npc_id, rounds in (melee_contacts or {}).items()},
             started_at=started_at,
         )
 
@@ -29206,6 +29232,12 @@ class SessionService:
         raise ValueError("没有能行动的人了，请结束战斗。")
 
     @staticmethod
+    def _npc_may_strike_again(session: SessionState, combat: CombatContext, npc_id: str) -> bool:
+        npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
+        return bool(npc and npc.combat_profile
+                    and may_strike_again(combat, blows_per_round=npc.combat_profile.blows_per_round))
+
+    @staticmethod
     def _require_active_combat_context(session: SessionState) -> CombatContext:
         combat = session.combat_context
         if combat is None or combat.status != CombatStatus.ACTIVE:
@@ -29325,6 +29357,12 @@ class SessionService:
             created_at=current_time,
         )
 
+    @staticmethod
+    def _npc_melee_defense(profile: ScenarioNpcCombatProfile, mode: AttackDefenseMode) -> tuple[str, int | None]:
+        if mode == AttackDefenseMode.CAUGHT:
+            return "没反应过来", None
+        return ("闪避", profile.dodge) if mode == AttackDefenseMode.DODGE else (profile.attack_label, profile.fighting_brawl)
+
     def _resolve_investigator_npc_melee_exchange(
         self,
         *,
@@ -29338,15 +29376,9 @@ class SessionService:
         defense_mode: AttackDefenseMode,
         language: LanguagePreference,
         current_time: datetime,
+        bonus_dice: int = 0,
     ) -> _InvestigatorNpcMeleeExchangeResult:
-        defense_label = (
-            "闪避" if defense_mode == AttackDefenseMode.DODGE else profile.attack_label
-        )
-        defense_target_value = (
-            profile.dodge
-            if defense_mode == AttackDefenseMode.DODGE
-            else profile.fighting_brawl
-        )
+        defense_label, defense_target_value = self._npc_melee_defense(profile, defense_mode)
         npc_effect_penalty = (
             self._npc_next_melee_penalty_dice(npc_runtime)
             if defense_mode == AttackDefenseMode.COUNTERATTACK
@@ -29358,16 +29390,16 @@ class SessionService:
         dice_result = self._execute_dice_check(
             session_id=session.session_id,
             actor_id=attacker.actor_id,
-            check_kind=DiceCheckKind.ATTACK_MELEE,
+            check_kind=DiceCheckKind.ATTACK_MELEE if defense_target_value is not None else DiceCheckKind.SKILL,
             label=pending.attack_label,
             target_value=pending.attack_target_value,
             language=language,
-            penalty_dice=attacker_effect_penalty,
-            opposed_label=defense_label,
+            **net_dice(bonus_dice, attacker_effect_penalty),
+            opposed_label=defense_label if defense_target_value is not None else None,
             opposed_target_value=defense_target_value,
             opposed_penalty_dice=npc_effect_penalty,
         )
-        if dice_result.opposed_roll is None:
+        if dice_result.opposed_roll is None and defense_target_value is not None:
             raise ValueError("melee attack execution did not return an NPC defense roll")
         if npc_effect_penalty:
             self._consume_npc_next_melee_penalty(npc_runtime)
@@ -29439,50 +29471,12 @@ class SessionService:
                 db_expression=npc_damage_bonus_expression,
             )
             final_damage = max(0, raw_damage - attacker.character.armor_value)
-            hp_before = attacker_state.current_hit_points
-            hp_after, wound = injury_after_damage(attacker_state, final_damage=final_damage,
-                max_hit_points=attacker.character.max_hit_points)
-            attacker_state.current_hit_points = hp_after
-            if hp_after != hp_before:
-                self._anchor_wound_recovery_to_current_world_time(
-                    session=session,
-                    character_state=attacker_state,
-                )
-            self._apply_humane_wound_state(
-                attacker_state,
-                heavy_wound=wound.heavy_wound,
-                unconscious=wound.unconscious,
-                dying=wound.dying,
-                stable=wound.stable,
-                rescue_window_open=wound.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
+            hp_before, hp_after, wound = self._hurt_investigator(
+                session, attacker, attacker_state, final_damage=final_damage, source_id=npc.npc_id,
+                attack_mode="melee", attack_label=profile.attack_label, current_time=current_time,
             )
             kp_follow_up_required = wound.kp_follow_up_required
             target_condition_label = self._render_wound_state_label(attacker_state)
-            if wound.kp_follow_up_required:
-                _hit_location_roll, hit_location = roll_hit_location()
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=PendingDamageContext(
-                        source_actor_id=npc.npc_id,
-                        target_actor_id=attacker.actor_id,
-                        target_display_name=attacker.display_name,
-                        attack_mode="melee",
-                        attack_label=profile.attack_label,
-                        created_at=current_time,
-                    ),
-                    target_actor_name=attacker.display_name,
-                    target_actor_id=attacker.actor_id,
-                    hit_location_status=HitLocationStatus.ROLLED,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=max(1, (attacker.character.max_hit_points + 1) // 2),
-                    dying=wound.dying,
-                    current_time=current_time,
-                )
 
         attacker_state.last_updated_at = current_time
         return _InvestigatorNpcMeleeExchangeResult(
@@ -29737,6 +29731,8 @@ class SessionService:
         character_state.heavy_wound_active = heavy_wound and not death_confirmed
         character_state.is_unconscious = unconscious and not death_confirmed
         character_state.is_dying = dying and not death_confirmed
+        if not character_state.is_dying:
+            character_state.dying_roll = None
         character_state.is_stable = stable and not death_confirmed
         character_state.rescue_window_open = rescue_window_open and not death_confirmed
         character_state.death_confirmed = death_confirmed
@@ -29775,6 +29771,63 @@ class SessionService:
                     language=language,
                 )
 
+    def _hurt_investigator(
+        self, session: SessionState, target: SessionParticipant, state: SessionCharacterState, *, final_damage: int,
+        source_id: str, attack_mode: str, attack_label: str, current_time: datetime,
+    ) -> tuple[int, int, WoundAftermath]:
+        before = state.current_hit_points
+        after, wound = injury_after_damage(
+            state, final_damage=final_damage, max_hit_points=target.character.max_hit_points)
+        state.current_hit_points = after
+        if after != before:
+            self._anchor_wound_recovery_to_current_world_time(session=session, character_state=state)
+        self._apply_humane_wound_state(
+            state, heavy_wound=wound.heavy_wound, unconscious=wound.unconscious, dying=wound.dying,
+            stable=wound.stable, rescue_window_open=wound.rescue_window_open, death_confirmed=False,
+            current_time=current_time,
+        )
+        if wound.kp_follow_up_required:
+            _hit_location_roll, hit_location = roll_hit_location()
+            self._queue_heavy_wound_follow_up_prompt(
+                session=session,
+                pending_context=PendingDamageContext(
+                    source_actor_id=source_id, target_actor_id=target.actor_id, target_display_name=target.display_name,
+                    attack_mode=attack_mode, attack_label=attack_label, created_at=current_time,
+                ),
+                target_actor_name=target.display_name, target_actor_id=target.actor_id,
+                hit_location_status=HitLocationStatus.ROLLED, hit_location=hit_location, final_damage=final_damage,
+                hp_before=before, hp_after=after, threshold=max(1, (target.character.max_hit_points + 1) // 2),
+                dying=wound.dying, current_time=current_time,
+            )
+        return before, after, wound
+
+    def _stray_bullet(
+        self, session: SessionState, *, shooter_id: str, weapon_label: str, target_id: str, roll: D100Roll,
+        malfunctioned: bool, damage_expression: str, current_time: datetime,
+    ) -> str:
+        """A fumble into a brawl finds a friend of the shooter; what happened to them, or nothing."""
+        if malfunctioned or roll.outcome != RollOutcome.FUMBLE:
+            return ""
+        raw_damage = roll_damage_expression(damage_expression)
+        if target_id in session.character_states:
+            for npc_id in npcs_brawling_with(session, target_id, besides=shooter_id)[:1]:
+                npc, profile, runtime = self._require_combat_npc(session, npc_id)
+                damage = max(0, raw_damage - profile.armor_value)
+                self._apply_npc_combat_damage(runtime, damage)
+                return (f"；子弹偏了，打中了旁边的{npc.name}，{damage} 点伤害"
+                        f"（{self._npc_combat_condition_label(runtime.combat_status)}）")
+            return ""
+        for actor_id in investigators_brawling_with(session, target_id, besides=shooter_id)[:1]:
+            friend = next(item for item in session.participants if item.actor_id == actor_id)
+            state = session.character_states[actor_id]
+            damage = max(0, raw_damage - friend.character.armor_value)
+            self._hurt_investigator(
+                session, friend, state, final_damage=damage, source_id=shooter_id, attack_mode="ranged",
+                attack_label=weapon_label, current_time=current_time)
+            state.last_updated_at = current_time
+            return f"；子弹偏了，打中了{friend.display_name}，{damage} 点伤害（{self._render_wound_state_label(state)}）"
+        return ""
+
     def _queue_heavy_wound_follow_up_prompt(
         self,
         *,
@@ -29796,6 +29849,7 @@ class SessionService:
             if hit_location_status == HitLocationStatus.KP_OVERRIDE
             else self._render_hit_location_label(hit_location)
         )
+        most = next(item.character.max_hit_points for item in session.participants if item.actor_id == target_actor_id)
         session.progress_state.queued_kp_prompts.append(
             QueuedKPPrompt(
                 prompt_text=(
@@ -29816,6 +29870,8 @@ class SessionService:
                 trigger_reason=(
                     f"{pending_context.attack_label}命中{location_label}，造成 {final_damage} 点伤害，"
                     f"生命 {hp_before} -> {hp_after}，重伤阈值 {threshold}。"
+                    + (f"这一下超过了生命上限 {most}，照规则当场死亡；你也可以让他付出代价，留住一口气。"
+                       if final_damage > most else "")
                 ),
                 created_at=current_time,
                 updated_at=current_time,

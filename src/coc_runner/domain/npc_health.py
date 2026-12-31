@@ -26,9 +26,9 @@ class NpcHealthRulingRecord(BaseModel):
     npc_name: str = Field(min_length=1, max_length=80)
     operator_id: str = Field(min_length=1, max_length=80)
     kind: NpcHealthRulingKind
-    hp_before: int = Field(ge=0, le=99)
-    hp_after: int = Field(ge=0, le=99)
-    max_hit_points: int = Field(ge=1, le=99)
+    hp_before: int = Field(ge=0, le=999)
+    hp_after: int = Field(ge=0, le=999)
+    max_hit_points: int = Field(ge=1, le=999)
     status_before: NpcCombatStatus
     status_after: NpcCombatStatus
     reason: str = Field(min_length=1, max_length=300)

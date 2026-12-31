@@ -73,6 +73,7 @@ from coc_runner.api.web_weapon_upkeep import weapon_change_from_form
 from coc_runner.api.web_unopposed_npc_attack import render_unopposed_npc_attacks
 from coc_runner.domain.pending_attack_cancellation import KeeperPendingAttackCancelRequest, pending_attack_choices
 from coc_runner.api.web_pending_attack_cancellation import render_keeper_pending_attack_cancellations
+from coc_runner.domain.dying import DYING_ROLL_RECEIPT
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest, WOUND_CONSCIOUSNESS_RECEIPT
 
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
@@ -123,7 +124,7 @@ from coc_runner.api.web_investigator_travel_request import (
 )
 from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_start import (
-    combat_start_selection, read_combat_start_form,
+    combat_start_selection, guns_already_up, read_combat_start_form,
 )
 from coc_runner.api.web_keeper_party import render_keeper_party
 from coc_runner.api.web_keeper_npcs import AWAY, render_keeper_npcs
@@ -462,7 +463,7 @@ from coc_runner.domain.models import (
     KeeperClueShareDecisionRequest, KeeperChaseDecision, KeeperChaseDecisionRequest,
     KeeperChaseNpcFirearmResolutionRequest, KeeperChaseNpcMeleeDefenseRequest,
     KeeperPushCheckAuthorizationCancelRequest, KeeperSanCheckPromptCancelRequest,
-    KeeperSanCheckPromptRequest, KeeperWoundRecoveryRequest, KeeperWoundResolutionRequest,
+    KeeperDyingRollRequest, KeeperSanCheckPromptRequest, KeeperWoundRecoveryRequest, KeeperWoundResolutionRequest,
     OpenDevelopmentPhaseRequest, ParticipantAttendanceStatus, ParticipantKind, PlayerActionRequest,
     ReviewDraftRequest, SessionState, SessionStatus, StartCombatContextRequest, StartChaseRequest,
     UpdateChaseStageRequest, UpdateCheckpointRequest, UpdateKeeperPromptRequest,
@@ -605,6 +606,7 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     "wound-consciousness-recorded": (
         frozenset({WOUND_CONSCIOUSNESS_RECEIPT}), "重伤后的体质检定记下了",
     ),
+    "dying-roll-recorded": (frozenset({DYING_ROLL_RECEIPT}), "濒死时的体质检定记下了"),
     "keeper-npc-registered": (
         frozenset({"keeper_npc_registered", "keeper_npc_introduced"}), "人物加好了",
     ),
@@ -9274,6 +9276,7 @@ async def web_app_keeper_combat_start(
                 npc_actor_ids=npc_actor_ids,
                 participant_npc_distance_feet=pair_distances,
                 npc_distance_feet=legacy_distances,
+                gun_ready_actor_ids=guns_already_up(form, npc_actor_ids, session),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),
@@ -10436,6 +10439,21 @@ async def web_app_keeper_wound_consciousness(
         )
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="wound-consciousness-recorded",
                                    receipt_event_id=event_id)
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
+                                             detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/dying", response_class=HTMLResponse)
+async def web_app_keeper_dying_roll(
+    session_id: str, actor_id: str, request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    try:
+        roll = KeeperDyingRollRequest.model_validate(await read_form_payload(request))
+        return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="dying-roll-recorded",
+                                   receipt_event_id=service.record_dying_roll(session_id, actor_id, roll))
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id, local_llm_service=local_llm_service,
                                              detail=explain(exc), status_code=_exception_status_code(exc))

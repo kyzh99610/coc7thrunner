@@ -358,13 +358,13 @@ class NpcRuntimeState(BaseModel):
     max_hit_points: int | None = Field(
         default=None,
         ge=1,
-        le=99,
+        le=999,
         exclude_if=lambda value: value is None,
     )
     current_hit_points: int | None = Field(
         default=None,
         ge=0,
-        le=99,
+        le=999,
         exclude_if=lambda value: value is None,
     )
     combat_status: NpcCombatStatus | None = Field(
@@ -597,13 +597,13 @@ class CanonicalNpcProjection(BaseModel):
     max_hit_points: int | None = Field(
         default=None,
         ge=1,
-        le=99,
+        le=999,
         exclude_if=lambda value: value is None,
     )
     current_hit_points: int | None = Field(
         default=None,
         ge=0,
-        le=99,
+        le=999,
         exclude_if=lambda value: value is None,
     )
     combat_status: NpcCombatStatus | None = Field(

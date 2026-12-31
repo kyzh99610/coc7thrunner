@@ -14,6 +14,7 @@ from coc_runner.api.web_combat import (
     effect_label,
     firearm_numbers,
     hidden,
+    in_a_brawl,
     npc_condition_label,
     npc_distance,
     number,
@@ -24,6 +25,7 @@ from coc_runner.api.web_combat import (
 )
 from coc_runner.api.web_combat_arrival import render_keeper_combat_arrivals
 from coc_runner.api.web_combat_start import render_combat_start_selection
+from coc_runner.api.web_keeper_recovery import hanging_on
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
     automatic_fire_transition_rounds,
@@ -76,10 +78,17 @@ def _start(session_id: str, snapshot: dict[str, Any], combat: dict[str, Any]) ->
     return (
         f'{previous}<form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/combat/start">'
         + hidden(operator_id=snapshot.get("keeper_id") or "", expected_state_version=int(snapshot.get("state_version") or 0))
-        + render_combat_start_selection(opponents, here)
+        + render_combat_start_selection(opponents, here, _with_guns(snapshot, [*here, *opponents]))
         + pick("starting_actor_id", here, label="谁先动", empty="敏捷最高的先动", required=False)
         + '<button class="button-button" type="submit">开始战斗</button></form>'
     )
+
+
+def _with_guns(snapshot: dict[str, Any], people: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    armed = {str(p.get("actor_id")) for p in snapshot.get("participants") or [] if (p.get("character") or {}).get("weapons")}
+    armed |= {str(npc.get("npc_id")) for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+              if (npc.get("combat_profile") or {}).get("firearm_profile")}
+    return [(actor, name) for actor, name in people if actor in armed]
 
 
 class _Fight:
@@ -112,6 +121,7 @@ class _Fight:
             <p class="fight-head"><strong>第 {int(self.combat.get('round_number') or 1)} 轮 · 轮到{escape(name)}</strong></p>
             {turn_order(self.combat, self._notes())}
             {waiting}
+            {self._dying()}
             {self._now(name)}
             {self._next(name)}
             {self._effects()}
@@ -182,7 +192,10 @@ class _Fight:
             return ""
         if not self.npc_turn:
             return "" if self.acted else f'<p class="helper">等{escape(name)}的玩家决定做什么。</p>'
-        return "" if self.acted else self._npc_choices(name)
+        if self.acted:
+            left = int(self.profile(self.current).get("blows_per_round") or 1) - int(self.combat.get("npc_blows_struck") or 0)
+            return self._npc_choices(name, blows_left=left) if left > 0 and self.combat.get("npc_blows_struck") else ""
+        return self._npc_choices(name)
 
     @staticmethod
     def _panel(title: str, body: str, extra: str = "") -> str:
@@ -236,15 +249,19 @@ class _Fight:
             '<div class="toolbar">'
             f'<button class="button-button" type="submit" name="defense_mode" value="dodge">闪避（{escape(str(profile.get("dodge") or "—"))}）</button>'
             '<button class="button-button" type="submit" name="defense_mode" value="counterattack">'
-            f'反击（{escape(str(profile.get("fighting_brawl") or "—"))}）</button></div>',
+            f'反击（{escape(str(profile.get("fighting_brawl") or "—"))}）</button>'
+            '<button class="button-button secondary" type="submit" name="defense_mode" value="caught">没反应过来</button></div>',
             npc_id=npc_id, response_confirmed="true")
+        crowded = (f"{target}这一轮已经防过了，玩家有 1 个奖励骰。" if int((self.combat.get("melee_reactions") or {}).get(npc_id) or 0)
+                   >= int(profile.get("blows_per_round") or 1) else "")
+        unseen = "只要不是大失败就打中" if path == "npc-melee-defense" else "玩家多 1 个奖励骰"
         return self._panel(
             f"{attack.get('actor_display_name') or '调查员'}要{verb}{target}",
-            f"{target}怎么挡？{note}成功等级一样时，闪避算躲开，反击算没挡住。", buttons)
+            f"{target}怎么挡？{note}{crowded}成功等级一样时，闪避算躲开，反击算没挡住。从背后偷袭、对方动不了，选没反应过来，{unseen}。", buttons)
 
     # ---- the opposition's turn ----
 
-    def _npc_choices(self, name: str) -> str:
+    def _npc_choices(self, name: str, *, blows_left: int = 0) -> str:
         targets = [
             (actor, person) for actor, person in self.players
             if not (self.states.get(actor) or {}).get("is_unconscious") and not (self.states.get(actor) or {}).get("death_confirmed")
@@ -265,9 +282,9 @@ class _Fight:
             + f'<p class="helper">他的体格是 {build}。对方每大 1 点，他多 1 个惩罚骰；大 3 点以上就做不到。</p>',
             button="用战技", **common)
         return f"""
-          <section class="feedback-panel fight-now"><h4>{escape(name)}要做什么？</h4>
+          <section class="feedback-panel fight-now"><h4>{escape(f"{name}还能再打 {blows_left} 下" if blows_left else f"{name}要做什么？")}</h4>
             {melee}
-            {self._npc_gun(targets, common)}
+            {"" if blows_left else self._npc_gun(targets, common)}
             <details><summary>用战技：擒抱、缴械、击倒……</summary>{maneuver}</details>
           </section>
         """
@@ -289,8 +306,9 @@ class _Fight:
                 repair_confirmed="true", **npc))
         reload = self.form("npc-firearm/reload", "", button="装填（用掉这一轮）", tone="ghost", reload_confirmed="true", **npc) if (
             loaded < int(gun.get("magazine_capacity") or 0) and reserve) else ""
-        targets = [(actor, f"{person} · {distance} 英尺") for actor, person in people
-                   if (distance := npc_distance(self.combat, actor_id=actor, npc_id=self.current)) is not None]
+        targets = [(actor, f"{person} · {distance} 英尺" + (
+            "，和自己人缠斗着" if any(npc != self.current and in_a_brawl(self.combat, npc_id=npc, actor_id=actor) for npc, _ in self.opponents) else ""))
+            for actor, person in people if (distance := npc_distance(self.combat, actor_id=actor, npc_id=self.current)) is not None]
         damage, reach = firearm_numbers(gun)
         facts = f"{gun.get('skill_name') or '射击'} {gun.get('skill_value') or '—'} · 伤害 {damage} · 射程 {reach} 码 · {self._ammo(gun, state)}"
         if not loaded:
@@ -356,6 +374,12 @@ class _Fight:
             f'{rows}<p class="helper">按枪口扫过的先后填。要先在下面填好这几个人之间隔多远。</p>', button="扫射", **common) + "</details>"
 
     # ---- everything else ----
+
+    def _dying(self) -> str:
+        rows = "".join(
+            f'<h5><a href="#wound-treatment-{escape(actor, quote=True)}">{escape(name)}</a></h5>{line}'
+            for actor, name in self.players if (line := hanging_on(self.snapshot, actor)))
+        return self._panel("濒死的人", rows) if rows else ""
 
     def _next(self, name: str) -> str:
         if self.attack_open or self.other_open:

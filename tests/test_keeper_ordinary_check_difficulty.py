@@ -213,7 +213,7 @@ def test_a_foreign_seat_cannot_roll_and_an_older_page_still_can_exactly_once(cli
     assert len(backend.requests) == 1 and _snapshot(client, sid) == after
 
 
-@pytest.mark.parametrize("total,difficulty,cost", [(96, "hard", 66), (13, "extreme", 1)])
+@pytest.mark.parametrize("total,difficulty,cost", [(95, "hard", 65), (13, "extreme", 1)])
 def test_luck_opportunity_uses_task_threshold_not_roll_grade(client: TestClient, total: int, difficulty: str, cost: int) -> None:
     sid, source, service, _, prompt = _setup(client, total, difficulty)
     result = _roll(client, sid, source, service, prompt)
@@ -222,8 +222,9 @@ def test_luck_opportunity_uses_task_threshold_not_roll_grade(client: TestClient,
     assert opportunities[0].luck_cost == cost
 
 
-def test_fumble_never_becomes_luck_opportunity(client: TestClient) -> None:
-    sid, source, service, _, prompt = _setup(client, 100)
+@pytest.mark.parametrize("total,difficulty", [(100, "regular"), (96, "hard"), (97, "extreme")])
+def test_fumble_never_becomes_luck_opportunity(client: TestClient, total: int, difficulty: str) -> None:
+    sid, source, service, _, prompt = _setup(client, total, difficulty)
     result = _roll(client, sid, source, service, prompt)
     assert result.roll.outcome.value == "fumble"
     assert not luck_spend_opportunities(service.repository.get(sid).authoritative_actions)

@@ -15,6 +15,7 @@ from coc_runner.domain.models import SessionState
 COMBAT_SELECTION_FORMAT = "individual-distances-v1"
 NPC_FIELD_PREFIX = "combat_npc__"
 DISTANCE_FIELD_PREFIX = "combat_distance__"
+READY_GUN_FIELD_PREFIX = "combat_gun__"
 
 
 def combat_distance_field(actor_id: str, npc_id: str) -> str:
@@ -25,6 +26,7 @@ def combat_distance_field(actor_id: str, npc_id: str) -> str:
 
 def render_combat_start_selection(
     npc_candidates: Sequence[tuple[str, str]], participants: Sequence[tuple[str, str]],
+    armed: Sequence[tuple[str, str]] = (),
 ) -> str:
     cards: list[str] = []
     for npc_id, name in npc_candidates:
@@ -45,7 +47,16 @@ def render_combat_start_selection(
         '<fieldset><legend>哪些人物参加（最多 8 名）</legend>'
         '<p class="helper">勾选后填他和每个人之间的距离。</p>'
         + "".join(cards) + '</fieldset>'
+        + ('<fieldset><legend>谁已经举着枪</legend><p class="helper">开战前枪就在手里、对准了，行动顺序按敏捷 +50 算。</p>' + "".join(
+            f'<label class="checkbox-row"><input type="checkbox" name="{escape(READY_GUN_FIELD_PREFIX + actor_id, quote=True)}" value="true">'
+            f'{escape(name)}</label>' for actor_id, name in armed) + '</fieldset>' if armed else "")
     )
+
+
+def guns_already_up(form: Mapping[str, str], npc_ids: Sequence[str], session: SessionState) -> list[str]:
+    """Whoever was ticked, as long as they are in this fight."""
+    return [actor for actor in (*investigators_at_scene(session), *npc_ids)
+            if form.get(READY_GUN_FIELD_PREFIX + actor) == "true"]
 
 
 async def read_combat_start_form(request: Request) -> dict[str, str]:
@@ -84,6 +95,7 @@ def combat_start_selection(
     npc_ids = [npc.npc_id for npc in session.scenario.npcs]
     valid = common | {"combat_selection_format"}
     valid.update(NPC_FIELD_PREFIX + npc_id for npc_id in npc_ids)
+    valid.update(READY_GUN_FIELD_PREFIX + anyone for anyone in (*actor_ids, *npc_ids))
     valid.update(combat_distance_field(actor_id, npc_id) for actor_id in actor_ids for npc_id in npc_ids)
     if set(form) - valid:
         raise ValueError("没有开战，请检查人物和距离。")

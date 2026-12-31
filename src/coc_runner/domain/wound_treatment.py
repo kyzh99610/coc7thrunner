@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from coc_runner.domain.check_difficulty import CheckDifficulty, meets_difficulty
+from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_target, meets_difficulty
 from coc_runner.domain.dice import RollOutcome, evaluate_d100_roll
 
 
@@ -80,11 +80,13 @@ def plan_wound_treatment(
     dying: bool, dead: bool, game_minute: int | None, injury_age_minutes: int | None,
     same_day: bool | None, treatment_minutes: int, pushed: bool,
     timing_confirmed: bool, stability_elapsed_minutes: int | None = None,
-    cooperative_first_aid: bool = False, caregiver_actor_id: str | None = None,
+    cooperative_first_aid: bool = False, caregiver_actor_id: str | None = None, slipped_away: bool = False,
 ) -> TreatmentPlan:
     """Use table time, never wall time, and reject invalid work before any dice."""
     if dead or hp < 0 or hp > maximum:
         raise ValueError("他现在的状态不能这样治疗。")
+    if slipped_away:
+        raise ValueError("他没撑住。先决定是留一口气，还是确认死亡。")
     if not timing_confirmed:
         raise ValueError("没有保存，请再确认一次。")
     if cooperative_first_aid and (method != "first_aid" or pushed):
@@ -175,7 +177,7 @@ def resolve_wound_treatment(
     plan: TreatmentPlan, *, state: WoundTreatmentState, hp: int, maximum: int,
     dying: bool, skill_value: int, roll_total: int, healing_roll: int | None,
 ) -> TreatmentResolution:
-    outcome = evaluate_d100_roll(roll_total, skill_value)
+    outcome = evaluate_d100_roll(roll_total, skill_value, needed=difficulty_target(skill_value, plan.difficulty))
     success = meets_difficulty(outcome, plan.difficulty)
     if plan.method == "medicine" and success:
         if healing_roll is None or not 1 <= healing_roll <= 3:

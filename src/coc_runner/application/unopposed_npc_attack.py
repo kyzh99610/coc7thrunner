@@ -67,6 +67,7 @@ def resolve_unopposed_npc_attack(
     service._clear_npc_firearm_aim(runtime)
     combat.pending_npc_attack = None
     combat.current_turn_action_recorded = True
+    combat.npc_blows_struck += request.attack_mode == 'melee'
     health.last_updated_at = now
     text = (f'{npc.name}攻击了{target.display_name}，{target.display_name}没法防御：' + (f'命中，{calculation.final_damage} 点伤害。' if calculation.success else '没打中。'))
     if request.attack_mode == 'firearm':

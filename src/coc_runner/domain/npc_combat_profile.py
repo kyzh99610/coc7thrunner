@@ -60,9 +60,9 @@ class ScenarioNpcFirearmProfile(BaseModel):
 
 
 class ScenarioNpcCombatProfile(BaseModel):
-    strength: int = Field(ge=1, le=99)
-    constitution: int = Field(ge=1, le=99)
-    size: int = Field(ge=1, le=99)
+    strength: int = Field(ge=1, le=600)
+    constitution: int = Field(ge=1, le=600)
+    size: int = Field(ge=1, le=600)
     dexterity: int = Field(ge=1, le=99)
     fighting_brawl: int = Field(ge=1, le=99)
     dodge: int = Field(ge=1, le=99)
@@ -71,6 +71,7 @@ class ScenarioNpcCombatProfile(BaseModel):
     damage_expression: str = Field(default="1d3+db", min_length=1, max_length=40,
                                    pattern=r"^(?:\d+d\d+|\d+)(?:[+-](?:db|\d+d\d+|\d+))*$")
     melee_impaling: bool = Field(default=False, exclude_if=lambda value: not value)
+    blows_per_round: int = Field(default=1, ge=1, le=6, exclude_if=lambda value: value == 1)
     firearm_profile: ScenarioNpcFirearmProfile | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @computed_field

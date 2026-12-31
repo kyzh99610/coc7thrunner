@@ -12,12 +12,13 @@ from coc_runner.domain.automatic_fire import (
     resolve_reviewed_automatic_fire_skill,
 )
 from coc_runner.domain.combat import (
-    firearm_outcome_meets_required_level, firearm_roll_malfunctions, resolve_firearm_attack_parameters,
-    resolve_firearm_dice_modifiers, resolve_firearm_max_shots_per_round,
+    firearm_deals_extreme_damage, firearm_outcome_meets_required_level, firearm_roll_malfunctions,
+    resolve_firearm_attack_parameters, resolve_firearm_dice_modifiers, resolve_firearm_max_shots_per_round,
 )
 from coc_runner.domain.dice import D100Roll, RollOutcome, compute_damage_bonus_expression, maximum_damage_expression
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.melee_pressure import may_strike_again
 from coc_runner.domain.models import KeeperLiveControlRequest, SessionState
 from coc_runner.domain.npc_combat_profile import ScenarioNpcCombatProfile, bounded_preparation_damage
 from coc_runner.domain.scenario_runtime import is_npc_known_to_investigator
@@ -89,7 +90,10 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
     if (combat.started_at.isoformat() != request.context_id or combat.round_number != request.round_number
             or combat.current_actor_id != request.npc_id):
         raise ConflictError("战斗的情况变了，没有攻击。请刷新再试。")
-    if combat.current_turn_action_recorded:
+    if combat.current_turn_action_recorded and not (request.attack_mode == 'melee' and any(
+            npc.npc_id == request.npc_id and npc.combat_profile
+            and may_strike_again(combat, blows_per_round=npc.combat_profile.blows_per_round)
+            for npc in session.scenario.npcs)):
         raise ConflictError("这个人物的完整行动已经使用，不能再次攻击。")
     if (combat.pending_npc_fighting_maneuver or combat.pending_investigator_npc_melee_attack
             or combat.pending_investigator_npc_fighting_maneuver):
@@ -271,7 +275,7 @@ def calculate_unopposed_attack(
                 attack = roll(firearm.skill_name, firearm.skill_value, modifiers.bonus_dice, modifiers.penalty_dice)
                 broken = firearm_roll_malfunctions(roll_total=attack.total, malfunction_threshold=firearm.malfunction_threshold)
                 hit = not broken and firearm_outcome_meets_required_level(attack.outcome, parameters.required_outcome)
-                extreme = hit and attack.outcome in {RollOutcome.CRITICAL_SUCCESS, RollOutcome.EXTREME_SUCCESS}
+                extreme = hit and firearm_deals_extreme_damage(attack.outcome, parameters.required_outcome)
                 raw = ((maximum_damage_expression(expression) + (damage(expression, None) if firearm.impaling else 0))
                        if extreme else damage(expression, None)) if hit else 0
                 net = max(0, raw - plan.armor) if hit else 0

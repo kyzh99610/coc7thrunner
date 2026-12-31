@@ -7,6 +7,7 @@ from typing import Any
 
 from coc_runner.domain.combat import CombatEndReason, CombatStatus, NpcCombatStatus
 from coc_runner.domain.firearm_profiles import FirearmDamageBand, format_firearm_damage_profile
+from coc_runner.domain.melee_pressure import ARM_REACH_FEET
 
 MELEE_EFFECTS = (
     ("restrain", "擒抱，抓住对方"), ("disarm", "缴械，打掉手里的东西"),
@@ -120,8 +121,18 @@ def turn_order(combat: Mapping[str, Any], notes: Mapping[str, str]) -> str:
         items.append(
             f'<li{" aria-current=" + chr(34) + "step" + chr(34) if actor == current else ""}>'
             f'<strong>{escape(str(entry.get("display_name") or "没有名字的人"))}</strong>'
-            f'<span>敏捷 {escape(str(entry.get("dexterity") or "—"))}{escape(" · " + note if note else "")}</span></li>')
+            f'<span>敏捷 {escape(str(entry.get("dexterity") or "—"))}{"，举着枪 +50" if entry.get("gun_ready") else ""}'
+            f'{escape(" · " + note if note else "")}</span></li>')
     return f'<ol class="turn-order" aria-label="行动顺序">{"".join(items)}</ol>'
+
+
+def in_a_brawl(combat: Mapping[str, Any], *, npc_id: str, actor_id: str) -> bool:
+    """They traded blows this round or the last, and nobody has stepped away since."""
+    last = ((combat.get("melee_contacts") or {}).get(npc_id) or {}).get(actor_id)
+    if last is None or int(combat.get("round_number") or 1) - int(last) > 1:
+        return False
+    distance = npc_distance(combat, actor_id=actor_id, npc_id=npc_id)
+    return distance is None or distance <= ARM_REACH_FEET
 
 
 def current_name(combat: Mapping[str, Any]) -> str:

@@ -73,7 +73,7 @@ def plan_combat_arrival(session: SessionState, request: KeeperCombatArrivalReque
                             dexterity=participant.character.attributes.dexterity,
                             actor_kind=CombatActorKind.INVESTIGATOR)
     order = [item.model_copy(deep=True) for item in combat.turn_order]
-    ties = [item for item in order if item.dexterity == entry.dexterity]
+    ties = [item for item in order if item.initiative == entry.initiative]
     if ties and not request.tie_order_confirmed:
         raise ValueError("有人敏捷一样，请主持人先定谁先动。")
     if request.tie_before_actor_id is not None:
@@ -81,7 +81,7 @@ def plan_combat_arrival(session: SessionState, request: KeeperCombatArrivalReque
             raise ValueError("指定的同敏捷位置不属于同敏捷组。")
         insert_at = next(i for i, item in enumerate(order) if item.actor_id == request.tie_before_actor_id)
     else:
-        insert_at = next((i for i, item in enumerate(order) if item.dexterity < entry.dexterity), len(order))
+        insert_at = next((i for i, item in enumerate(order) if item.initiative < entry.initiative), len(order))
     order.insert(insert_at, entry)
     current_index = next(i for i, item in enumerate(order) if item.actor_id == combat.current_actor_id)
     eligible_round = combat.round_number + (request.arrival_timing == "next_round")
@@ -110,5 +110,5 @@ def plan_combat_arrival(session: SessionState, request: KeeperCombatArrivalReque
                 forfeited_action_counts={**combat.forfeited_action_counts, **({actor_id: debt} if debt else {})},
                 departed_action_debts={actor: count for actor, count in combat.departed_action_debts.items()
                                        if actor != actor_id},
-                manual_tie_break_required=len({item.dexterity for item in order}) != len(order))
+                manual_tie_break_required=len({item.initiative for item in order}) != len(order))
     return CombatContext.model_validate(data)

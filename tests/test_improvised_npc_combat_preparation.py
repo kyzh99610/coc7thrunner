@@ -82,7 +82,7 @@ def test_keeper_prepares_exact_private_combat_state_without_starting_conflict(cl
 
 
 @pytest.mark.parametrize('override',[
-    {'npc_1_strength':'bad'}, {'npc_1_strength':'100'}, {'npc_1_firearm_loaded':'7'},
+    {'npc_1_strength':'bad'}, {'npc_1_strength':'601'}, {'npc_1_firearm_loaded':'7'},
     {'npc_1_damage_expression':'0d6'}, {'npc_1_damage_expression':'10000000d6'},
     {'npc_1_firearm_damage':'1d6+db'}, {'npc_1_combat_enabled':'false'},
     {'registration_confirmed':'false'}, {'introduce_now':'true'},

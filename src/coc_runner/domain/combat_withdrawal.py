@@ -84,7 +84,8 @@ def plan_combat_withdrawal(
                               **{actor: combat.forfeited_action_counts[actor] for actor in departing_ids
                                  if actor in combat.forfeited_action_counts}},
         current_turn_action_recorded=False,
-        manual_tie_break_required=len({item.dexterity for item in remaining}) != len(remaining),
+        manual_tie_break_required=len({item.initiative for item in remaining}) != len(remaining),
+        npc_blows_struck=0,
     )
     if not any(item.actor_kind == CombatActorKind.INVESTIGATOR for item in remaining):
         data.update(status=CombatStatus.RESOLVED, end_reason=CombatEndReason.INVESTIGATORS_WITHDREW,
@@ -123,6 +124,8 @@ def plan_combat_withdrawal(
         data.update(current_turn_index=index, current_actor_id=candidate.actor_id,
                     next_actor_id=next_available_combat_actor(remaining, index, round_number, data['action_available_from_round']),
                     round_number=round_number)
+        if round_number != combat.round_number:
+            data.update(melee_reactions={})
         return CombatContext.model_validate(data), skipped
     raise ValueError("没有能行动的人了，请结束战斗。")
 

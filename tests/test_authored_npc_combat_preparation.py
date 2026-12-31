@@ -64,7 +64,7 @@ def test_typed_preparation_round_trips_form_workcopy_compile_export_and_import(c
 
 
 @pytest.mark.parametrize('field,value', [
-    ('strength','0'), ('constitution','100'), ('size','-1'), ('dexterity','bad'),
+    ('strength','0'), ('constitution','601'), ('size','-1'), ('dexterity','bad'),
     ('fighting_brawl',''), ('dodge','1.5'), ('armor_value','-1'), ('damage_expression','0d6'),
     ('damage_expression','999999999d6'), ('damage_expression','1d1001'),
     ('damage_expression','fetch(url)'), ('firearm_loaded','7'), ('firearm_range','0'),

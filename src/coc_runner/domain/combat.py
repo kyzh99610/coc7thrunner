@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.automatic_fire import parse_firearm_rate_profile
-from coc_runner.domain.dice import RollOutcome, maximum_damage_expression
+from coc_runner.domain.dice import D100Roll, RollOutcome, maximum_damage_expression
 from coc_runner.domain.firearm_profiles import FirearmDamageBand
 
 
@@ -336,6 +336,11 @@ def resolve_investigator_firearm_skill_value(
     raise ValueError(f"人物卡武器栏没有可用的{skill_name}技能值。")
 
 
+def _point_blank(distance_feet: int, dexterity: int) -> bool:
+    """Within a fifth of DEX in feet; with DEX 55 that is 11 feet, and 20 is already too far."""
+    return distance_feet * 5 <= dexterity
+
+
 def resolve_firearm_attack_parameters(
     *,
     distance_feet: int,
@@ -361,9 +366,7 @@ def resolve_firearm_attack_parameters(
         )
 
     base_range_feet = base_range_yards * 3
-    # The rulebook expresses point-blank range as DEX / 5 yards; compare in
-    # integer feet without rounding away a partial yard.
-    if distance_feet * 5 <= dexterity * 3:
+    if _point_blank(distance_feet, dexterity):
         return FirearmAttackParameters(
             range_band=FirearmRangeBand.POINT_BLANK,
             required_outcome=RollOutcome.SUCCESS,
@@ -414,7 +417,7 @@ def _resolve_range_dependent_firearm_parameters(
         raise ValueError("目标超出这把武器分段表的最大射程。")
 
     selected_band = range_damage_bands[selected_index]
-    if selected_index == 0 and distance_feet * 5 <= dexterity * 3:
+    if selected_index == 0 and _point_blank(distance_feet, dexterity):
         return FirearmAttackParameters(
             range_band=FirearmRangeBand.POINT_BLANK,
             required_outcome=RollOutcome.SUCCESS,
@@ -458,6 +461,17 @@ def firearm_outcome_meets_required_level(
     return outcome_rank >= required_rank
 
 
+def firearm_deals_extreme_damage(outcome: RollOutcome, required_outcome: RollOutcome) -> bool:
+    """At very long range an extreme success only just hits; there it takes a critical."""
+    return outcome == RollOutcome.CRITICAL_SUCCESS or (
+        outcome == RollOutcome.EXTREME_SUCCESS and required_outcome in {RollOutcome.SUCCESS, RollOutcome.HARD_SUCCESS})
+
+
+def firearm_roll_needing(roll: D100Roll, required_outcome: RollOutcome) -> D100Roll:
+    divisor = {RollOutcome.HARD_SUCCESS: 2, RollOutcome.EXTREME_SUCCESS: 5}.get(required_outcome, 1)
+    return roll.needing(1 if required_outcome == RollOutcome.CRITICAL_SUCCESS else max(1, roll.target // divisor))
+
+
 def firearm_roll_malfunctions(*, roll_total: int, malfunction_threshold: int) -> bool:
     if not 1 <= roll_total <= 100:
         raise ValueError("firearm roll must be between 1 and 100")
@@ -482,6 +496,7 @@ def resolve_firearm_dice_modifiers(
     multiple_shots: bool,
     cover_penalty_dice: int = 0,
     chase_moving_penalty_dice: int = 0,
+    brawl_penalty_dice: int = 0,
 ) -> FirearmDiceModifiers:
     """Combine rule-backed firearm modifiers into at most two net dice."""
 
@@ -491,12 +506,15 @@ def resolve_firearm_dice_modifiers(
         raise ValueError("cover penalty dice must be zero or one")
     if chase_moving_penalty_dice not in {0, 1}:
         raise ValueError("chase moving penalty dice must be zero or one")
+    if brawl_penalty_dice not in {0, 1}:
+        raise ValueError("brawl penalty dice must be zero or one")
     net_modifier = (
         range_bonus_dice
         + int(aimed)
         - int(multiple_shots)
         - cover_penalty_dice
         - chase_moving_penalty_dice
+        - brawl_penalty_dice
     )
     net_modifier = max(-2, min(2, net_modifier))
     return FirearmDiceModifiers(

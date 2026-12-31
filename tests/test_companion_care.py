@@ -164,7 +164,7 @@ def test_per_companion_not_per_player_exact_expiry_and_no_automatic_reveal(
 
 def test_use_actual_fumble_grade_and_allow_only_explicit_scoped_rulings(client: TestClient) -> None:
     sid = _prepare(client)
-    assert not _attempt(client, sid, 97, score=60).companion_care.conditions
+    assert not _attempt(client, sid, 95, score=60).companion_care.conditions
     s = _attempt(client, sid, 100, actor="investigator-2")
     for change in ({"evidence_id": "false"}, {"npc_id": "false"}, {"choice": "mark"}, {"confirmed": "false"},
                    {"remaining": 0}, {"operator_id": ACTOR}, {"choice": "clear", "reason": "长" * 401}):

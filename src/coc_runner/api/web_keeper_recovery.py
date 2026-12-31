@@ -52,10 +52,33 @@ def _critical(state: Mapping[str, Any]) -> bool:
                 or (state.get("is_unconscious") and not state.get("is_stable")))
 
 
+def slipped_away(state: Mapping[str, Any]) -> bool:
+    """The CON roll failed: nothing more to roll, the Keeper decides."""
+    return (state.get("dying_roll") or {}).get("held_on") is False
+
+
+def hanging_on(snapshot: Mapping[str, Any], actor_id: str) -> str:
+    """The round-by-round CON roll of somebody dying, or what a failed one means."""
+    state = (snapshot.get("character_states") or {}).get(actor_id) or {}
+    if not state.get("is_dying") or (state.get("wound_treatment") or {}).get("temporary_hit_point"):
+        return ""
+    if slipped_away(state):
+        return ('<p class="feedback-panel warn">他没撑住，照规则就是死了。你也可以让他付出代价，留一口气，'
+                '比如断一只手、毁了容，或者从此欠下一笔。</p>')
+    combat = snapshot.get("combat_context") or {}
+    last = (state.get("dying_roll") or {}).get("combat_round")
+    if combat.get("status") == "active" and last is not None and last == combat.get("round_number"):
+        return '<p class="helper">这一轮撑住了，下一轮再掷。</p>'
+    return (f'<form class="form-stack" method="post" action="{_path(snapshot, "wounds", actor_id, "dying")}">{_hidden(snapshot)}'
+            '<p class="helper">濒死之后，从下一轮起每轮掷一次体质，直到急救成功。</p>'
+            '<button class="button-button" type="submit">替他掷体质，看撑不撑得住</button></form>')
+
+
 def _resolution_buttons(snapshot: Mapping[str, Any], actor_id: str, state: Mapping[str, Any]) -> str:
-    choices = [(KeeperWoundResolution.STABILIZE_UNCONSCIOUS, "稳住了，还昏迷着", "secondary")]
+    gone = slipped_away(state)
+    choices = [(KeeperWoundResolution.STABILIZE_UNCONSCIOUS, "付出代价，留一口气" if gone else "稳住了，还昏迷着", "secondary")]
     if state.get("is_dying") or state.get("rescue_window_open"):
-        choices = [(KeeperWoundResolution.KEEP_RESCUE_WINDOW_OPEN, "还来得及抢救", "secondary"), *choices,
+        choices = [(KeeperWoundResolution.KEEP_RESCUE_WINDOW_OPEN, "再给他一轮" if gone else "还来得及抢救", "secondary"), *choices,
                    (KeeperWoundResolution.CONFIRM_DEATH, "确认死亡", "danger")]
     buttons = "".join(
         f'<form method="post" action="{_path(snapshot, "wounds", actor_id, "resolve")}">'
@@ -171,9 +194,10 @@ def render_keeper_wounds(snapshot: Mapping[str, Any], world_time: Mapping[str, A
             hurt = current < maximum
             rest = (blocked if blocked else "先处理完急救和治疗，再休养。" if unfinished else "")
             care = (
-                (_resolution_buttons(snapshot, actor_id, state) if critical else "")
+                hanging_on(snapshot, actor_id)
+                + (_resolution_buttons(snapshot, actor_id, state) if critical else "")
                 + (f'<details{" open" if unfinished else ""}><summary>急救和治疗</summary>'
-                   f'{_treatment_form(snapshot, actor_id, state, world_time)}</details>' if hurt else "")
+                   f'{_treatment_form(snapshot, actor_id, state, world_time)}</details>' if hurt and not slipped_away(state) else "")
                 + ("" if not hurt and not state.get("heavy_wound_active") else
                    "<details><summary>休养</summary>"
                    + (f'<p class="helper">{escape(rest)}</p>' if rest else _rest_form(snapshot, actor_id, state, world_time)) + "</details>"))

@@ -51,10 +51,9 @@ def treatment_effect(method: TreatmentMethod, roll: int, skill: int | None, diff
     if method == "psychoanalysis":
         if skill is None or not 1 <= skill <= 99:
             raise ValueError("请填治疗者的精神分析技能。")
-        result = evaluate_d100_roll(roll, skill)
-        if result == RollOutcome.FUMBLE:
-            return "adverse"
         threshold = skill if difficulty == "regular" else max(1, skill // 2)
+        if evaluate_d100_roll(roll, skill, needed=threshold) == RollOutcome.FUMBLE:
+            return "adverse"
         return "beneficial" if roll <= threshold else "no_effect"
     if method not in {"private_care", "institution"} or skill is not None or difficulty != "regular":
         raise ValueError("护理不用填治疗者的技能。")

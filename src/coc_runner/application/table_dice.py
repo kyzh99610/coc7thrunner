@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from coc_runner.application.check_call import KeeperCheckCallRequest, check_scores, named_on_card
 from coc_runner.application.dice_execution import DiceCheckKind
-from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, meets_difficulty
+from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, meets_difficulty, rolled_against
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_location import player_declaration_audience
 from coc_runner.domain.models import (
@@ -98,6 +98,7 @@ def roll_hidden_check(service: SessionService, session_id: str, request: KeeperC
                 label=label, target_value=scores[name], language=language,
                 bonus_dice=request.bonus_dice, penalty_dice=request.penalty_dice,
             ).roll.for_investigation(session.investigation_rule, scores[name])
+            roll = rolled_against(roll, request.difficulty)
             rolls.append({
                 "actor_id": actor_id, "name": person.display_name, "check_label": label, "value": scores[name],
                 "required_target": difficulty_target(scores[name], request.difficulty),

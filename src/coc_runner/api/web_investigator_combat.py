@@ -14,6 +14,7 @@ from coc_runner.api.web_combat import (
     effect_label,
     firearm_numbers,
     hidden,
+    in_a_brawl,
     npc_condition_label,
     npc_distance,
     number,
@@ -122,15 +123,18 @@ class _Side:
             penalty = int(maneuver.get("penalty_dice") or 0)
             return self._dodge_or_hit_back(
                 f"{who}想对你用战技：{effect_label(maneuver)}", "npc-fighting-maneuver-defense",
-                f"他体格吃亏，有 {penalty} 个惩罚骰。" if penalty else "")
+                (f"他体格吃亏，有 {penalty} 个惩罚骰。" if penalty else "") + self._surrounded())
         if attack.get("attack_mode") != NpcAttackMode.FIREARM.value:
-            return self._dodge_or_hit_back(f"{who}在打你", "npc-defense", f"用的是{attack.get('attack_label') or '拳脚'}。")
+            return self._dodge_or_hit_back(f"{who}在打你", "npc-defense", f"用的是{attack.get('attack_label') or '拳脚'}。{self._surrounded()}")
         automatic = str(attack.get("firing_mode") or "discrete") != FirearmFiringMode.DISCRETE.value
         distance = attack.get("distance_feet")
         body = f"用{attack.get('attack_label') or '枪'}{shots_label(attack)}" + (f"，离你 {distance} 英尺" if distance is not None else "") + "。"
         if attack.get("aim_bonus_applies"):
             body += "他瞄准过，第一下有奖励骰。"
         return self._dive(f"{who}朝你开枪", body, "npc-automatic-fire-response" if automatic else "npc-firearm-response")
+
+    def _surrounded(self) -> str:
+        return "你这一轮已经防过一次，他有 1 个奖励骰。" if (self.combat.get("melee_reactions") or {}).get(self.me) else ""
 
     def _swept(self, who: str, own: dict[str, Any]) -> str:
         if own.get("response_mode") is not None:
@@ -201,7 +205,9 @@ class _Side:
             f"（{npc_condition_label(npc.get('combat_status'))}）" if npc.get("combat_status") == NpcCombatStatus.WOUNDED.value else ""))
             for npc_id, npc in foes]
         melee = self.form(
-            "npc-melee-attack", pick("melee_weapon_id", self._melee(), label="用什么", empty=None, required=False) + pick("target_npc_id", targets, label="打谁"), button="打")
+            "npc-melee-attack", pick("melee_weapon_id", self._melee(), label="用什么", empty=None, required=False) + pick("target_npc_id", targets, label="打谁")
+            + ('<p class="helper">几个人打同一个对手：他这一轮防过之后，再打他有奖励骰。</p>'
+               if sum(e.get("actor_kind") != "npc" for e in self.combat.get("turn_order") or []) > 1 else ""), button="打")
         maneuver = self.form(
             "npc-fighting-maneuver",
             pick("target_npc_id", targets, label="对谁") + pick("effect", MELEE_EFFECTS, label="想做到什么")
@@ -246,7 +252,8 @@ class _Side:
         facts = f"{skill_name} {skill or '—'} · 伤害 {damage} · 射程 {reach} 码 · {loaded}/{capacity} 发，备用 {reserve}"
         if aimed:
             facts += f" · 正瞄准{aimed.get('name') or '对方'}"
-        ranged = [(npc_id, f"{label} · {distance} 英尺") for npc_id, label in targets
+        ranged = [(npc_id, f"{label} · {distance} 英尺" + ("，队友和他缠斗着" if self._friend_in_the_way(npc_id) else ""))
+                  for npc_id, label in targets
                   if (distance := npc_distance(self.combat, actor_id=self.me, npc_id=npc_id)) is not None]
         reload = self.form("firearm-reload", "", button="装填（用掉这一轮）", tone="ghost", weapon_id=weapon_id) if (
             loaded < capacity and reserve) else ""
@@ -261,13 +268,18 @@ class _Side:
         body = f'<p class="helper">{problem}</p>{reload}' if problem else self._shoot(weapon, weapon_id, loaded, ranged) + reload
         return self._gun_box(name, facts, body)
 
+    def _friend_in_the_way(self, npc_id: str) -> bool:
+        return any(actor != self.me and in_a_brawl(self.combat, npc_id=npc_id, actor_id=actor)
+                   for actor in self.combat.get("participant_actor_ids") or [])
+
     @staticmethod
     def _gun_box(name: str, facts: str, body: str) -> str:
         return f'<div class="fight-weapon"><h5>{escape(name)}</h5><p class="meta-line">{escape(facts)}</p>{body}</div>'
 
     def _shoot(self, weapon: dict[str, Any], weapon_id: str, loaded: int, ranged: list[tuple[str, str]]) -> str:
         rate = parse_firearm_rate_profile(str(weapon.get("attacks_per_round") or "1"))
-        html = ""
+        html = ('<p class="helper">队友和他缠斗着：开枪有惩罚骰，大失败会打中队友。</p>'
+                if any(self._friend_in_the_way(npc_id) for npc_id, _ in ranged) else "")
         if shots := min(rate.maximum_discrete_shots, loaded):
             html += self.form(
                 "npc-firearm-attack",

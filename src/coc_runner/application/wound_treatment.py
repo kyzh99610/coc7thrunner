@@ -73,6 +73,7 @@ def record_keeper_wound_treatment(
         treatment_minutes=request.treatment_minutes, pushed=request.pushed,
         timing_confirmed=request.timing_confirmed, stability_elapsed_minutes=request.stability_elapsed_minutes,
         cooperative_first_aid=request.cooperative_first_aid, caregiver_actor_id=request.caregiver_actor_id,
+        slipped_away=bool(state.dying_roll and not state.dying_roll.held_on),
     )
     if request.dice_source == "server":
         roll = service._execute_dice_check(

@@ -19,7 +19,7 @@ from coc_runner.domain.scenario_authoring_limits import (
 
 NPC_COMBAT_FIELDS = (
     "combat_enabled", "strength", "constitution", "size", "dexterity", "fighting_brawl", "dodge",
-    "armor_value", "attack_label", "damage_expression", "melee_impaling", "firearm_enabled", "firearm_weapon_id",
+    "armor_value", "attack_label", "damage_expression", "blows_per_round", "melee_impaling", "firearm_enabled", "firearm_weapon_id",
     "firearm_name", "firearm_skill_name", "firearm_skill_value", "firearm_damage", "firearm_range",
     "firearm_impaling", "firearm_attacks", "firearm_capacity", "firearm_loaded", "firearm_reserve",
     "firearm_malfunction", "firearm_auto_skill_name", "firearm_auto_skill_value", "firearm_source",

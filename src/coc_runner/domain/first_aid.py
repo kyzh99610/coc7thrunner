@@ -76,6 +76,8 @@ def validate_emergency_first_aid(
     if target_state is not None:
         if target_state.is_stable:
             raise ValueError("first_aid_target_already_stable")
+        if target_state.dying_roll and not target_state.dying_roll.held_on:
+            raise ValueError("他刚才没撑住，等主持人决定。")
         if target_state.is_dying and skill_name != "急救":
             raise ValueError("first_aid_dying_requires_first_aid")
     if any(session.character_states[actor_id].pending_damage_context is not None

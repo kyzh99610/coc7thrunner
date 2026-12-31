@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from coc_runner.domain.check_difficulty import difficulty_target, meets_difficulty
-from coc_runner.domain.dice import evaluate_d100_roll, evaluate_luck_adjustment
+from coc_runner.domain.check_difficulty import difficulty_target, meets_difficulty, outcomes_against
+from coc_runner.domain.dice import evaluate_luck_adjustment
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_travel_request import TRAVEL_REQUEST_KEY
 from coc_runner.domain.models import (
@@ -68,10 +68,11 @@ def _check_result(
             or result.get("difficulty") != request["difficulty"] or result.get("required_target") != request["required_target"]
             or type(total) is not int or (not luck and roll.get("target") != target)):
         raise ValueError("查阅检定与原定读者、行动或难度不一致。")
-    grade = evaluate_luck_adjustment if luck else evaluate_d100_roll
-    outcome = grade(total, target, rule=session.investigation_rule)
-    passed = meets_difficulty(outcome, request["difficulty"])
-    if (result.get("effective_outcome") if luck else roll.get("outcome")) != outcome or result.get("success") is not passed:
+    outcomes = ({evaluate_luck_adjustment(total, target, rule=session.investigation_rule)} if luck
+                else outcomes_against(total, target, request["difficulty"], rule=session.investigation_rule))
+    outcome = result.get("effective_outcome") if luck else roll.get("outcome")
+    passed = outcome in outcomes and meets_difficulty(outcome, request["difficulty"])
+    if outcome not in outcomes or result.get("success") is not passed:
         raise ValueError("查阅检定结果与实际骰点不符。")
     return total, passed
 
