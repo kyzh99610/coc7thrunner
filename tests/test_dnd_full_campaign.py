@@ -1,4 +1,4 @@
-"""The built-in D&D adventure from the front page to the ending, by one to four people pressing only what their own page offers."""
+"""The built-in D&D adventures from the front page to the ending, by one to four people pressing only what their own page offers."""
 from __future__ import annotations
 
 from collections import Counter
@@ -10,11 +10,12 @@ import pytest
 
 from coc_runner.config import Settings
 from coc_runner.dnd.adventures import built_in
+from coc_runner.dnd.ground import distances, read_spot
 from coc_runner.dnd.models import Foe, Hero
 from tests.dnd_party import Evening
 from tests.table import Form, Page, Seat
 
-STORY = built_in()[0]
+STORY, INN = built_in()[:2]
 
 
 class _Dice:
@@ -28,8 +29,8 @@ class _Dice:
 
 
 class Campaign(Evening):
-    def __init__(self, settings: Settings, players: Sequence[str], seed: str, **answers: object) -> None:
-        super().__init__(settings, players, adventure=STORY.adventure_id, **answers)
+    def __init__(self, settings: Settings, players: Sequence[str], seed: str, *, adventure: str = STORY.adventure_id, **answers: object) -> None:
+        super().__init__(settings, players, adventure=adventure, **answers)
         self.luck, self.dice = random.Random(seed), _Dice(seed)
         self.fights: list[tuple[str, int]] = []
         self.sit_down()
@@ -107,6 +108,7 @@ class Campaign(Evening):
         self.dm.press("/do/fight-start")
         assert all(ask.kind == "initiative" for ask in self.table().asks)
         self.settle()
+        assert (self.table().fight.ground is None) == (self.table().scene.ground is None)
         for turn in range(200):
             table = self.table()
             assert table.fight is not None and table.fight.round < 40, "this fight does not end"
@@ -146,10 +148,45 @@ class Campaign(Evening):
         if foe.hp and foe.friendly:
             self.dm.send(self._with("/do/foe-attack", foe_id=foe.foe_id), target=next(one for one in self.table().foes if one.hp and not one.friendly).foe_id)
         elif foe.hp and self.up():
-            self.dm.send(self._with("/do/foe-attack", foe_id=foe.foe_id), target=self.luck.choice(self.up()).hero_id)
-            self.settle()
+            target = min(self.up(), key=lambda one: self.apart(foe.who, one.hero_id)) if self.table().fight.ground else self.luck.choice(self.up())
+            if self.apart(foe.who, target.hero_id) > 5 and (squares := self.squares(self.dm.page, "/do/map")):
+                self.dm.press("/do/map", do="step", button=self.nearest(squares, target.hero_id))
+                self.settle()
+                self.desk()
+            if self.table().creature(foe.who).hp and target.hero_id in {one.hero_id for one in self.up()}:
+                self.dm.send(self._with("/do/foe-attack", foe_id=foe.foe_id), expected=self.either(foe.who, target.hero_id), target=target.hero_id)
+                self.settle()
         self.desk()
         self.dm.press("/do/next")
+
+    # -------------------------------------------------------- where everybody stands
+    def apart(self, one: str, other: str) -> int:
+        ground = self.table().fight.ground
+        if ground is None or not {one, other} <= set(ground.spots):
+            return 5
+        (left, top), (across, down) = read_spot(ground.spots[one]), read_spot(ground.spots[other])
+        return max(abs(left - across), abs(top - down)) * 5
+
+    def either(self, one: str, other: str) -> tuple[int, ...]:
+        """Next to each other a blow is always allowed; from afar a wall or the distance may forbid it."""
+        return (200,) if self.apart(one, other) <= 5 else (200, 409)
+
+    def squares(self, page: Page, ending: str) -> list[str]:
+        """Where whoever's turn it is can walk, as the page says it."""
+        return [one.value for form in page.forms if form.action.endswith(ending) for one in form.buttons
+                if one.name == "spot" and str(one.given.get("title", "")).startswith("走 ")]
+
+    def nearest(self, squares: Sequence[str], who: str) -> str:
+        left, top = read_spot(self.table().fight.ground.spots[who])
+        return min(squares, key=lambda one: max(abs(read_spot(one)[0] - left), abs(read_spot(one)[1] - top)))
+
+    def close_in(self, hero: Hero, who: str) -> Page:
+        page = self.own(hero.hero_id)
+        if self.apart(hero.hero_id, who) > 5 and (squares := self.squares(page, "/do/step")):
+            self.seats[hero.hero_id].press("/do/step", button=self.nearest(squares, who))
+            self.settle()
+            page = self.own(hero.hero_id)
+        return page
 
     def heros_turn(self, hero: Hero) -> None:
         seat, page = self.seats[hero.hero_id], self.own(hero.hero_id)
@@ -170,6 +207,9 @@ class Campaign(Evening):
         down = next((one for one in self.table().heroes if one.fate in {"dying", "stable"}), None)
         healing = next((one for one in hero.spells if one.how == "heal"), None)
         if down and healing and any(slot.left for slot in hero.slots.values()):
+            page = self.close_in(hero, down.hero_id)
+            if not self.table().hero(hero.hero_id).hp or self.apart(hero.hero_id, down.hero_id) > 5:
+                return
             seat.send(next(form for form in page.forms if form.action.endswith("/do/cast") and any(one.value == healing.spell_id for one in form.controls)),
                       **{f"target_{down.hero_id}": True})
             assert self.table().hero(down.hero_id).fate == "up"
@@ -178,14 +218,20 @@ class Campaign(Evening):
         if potion and hero.hp * 3 <= hero.max_hp:
             seat.send(next(form for form in page.forms if form.action.endswith("/do/item-use") and any(one.value == potion.item_id for one in form.controls)))
             return
-        prey = next(one for one in self.table().foes if one.hp and not one.friendly and not one.hidden)
+        prey = min((one for one in self.table().foes if one.hp and not one.friendly and not one.hidden), key=lambda one: self.apart(hero.hero_id, one.foe_id))
         spell = next((one for one in hero.spells if one.how in {"attack", "save"} and not one.level and one.dice), None)
         if spell:
             seat.send(next(form for form in page.forms if form.action.endswith("/do/cast") and any(one.value == spell.spell_id for one in form.controls)),
-                      **{f"target_{prey.foe_id}": True})
+                      expected=self.either(hero.hero_id, prey.foe_id), **{f"target_{prey.foe_id}": True})
         else:
-            best = max(hero.attacks, key=lambda one: hero.attack_bonus(one))
-            seat.press("/do/attack", attack_id=best.attack_id, target=prey.foe_id)
+            self.close_in(hero, prey.foe_id)
+            if not self.table().hero(hero.hero_id).hp:
+                return
+            far = self.apart(hero.hero_id, prey.foe_id)
+            able = [one for one in hero.attacks if max(distances(one.reach, one.ranged)) >= far]
+            if able:
+                best = max(able, key=lambda one: hero.attack_bonus(one))
+                seat.press("/do/attack", attack_id=best.attack_id, target=prey.foe_id, expected=self.either(hero.hero_id, prey.foe_id))
 
     # -------------------------------------------------------- between fights
     def sleep_and_grow(self) -> None:
@@ -211,12 +257,13 @@ class Campaign(Evening):
     def close(self, title: str) -> None:
         self.desk()
         self.dm.send(self._with("/do/finish", title=title))
-        ending = next(one for one in STORY.endings if one.title == title)
+        story = self.table().adventure
+        ending = next(one for one in story.endings if one.title == title)
         for hero in self.table().heroes:
             assert f"结局：{title}" in self.own(hero.hero_id).text
             recap = self.seats[hero.hero_id].open(f"{self.base}/player/{hero.hero_id}/recap").text
             assert title in recap and ending.text.split("\n")[0] in recap
-            assert not any(secret in recap for scene in STORY.scenes for secret in (scene.notes, scene.fight_note) if secret)
+            assert not any(secret in recap for scene in story.scenes for secret in (scene.notes, scene.fight_note) if secret)
 
 
 def _begin(tmp_path: Path, players: Sequence[str], seed: str, **answers: object) -> Campaign:
@@ -270,6 +317,37 @@ def test_a_party_fights_its_way_to_the_last_stroke_of_the_bell(tmp_path: Path, p
         assert {"attack", "end-turn", "foe-attack", "next", "roll", "tell", "reward", "level", "hit-die"} <= set(used)
 
 
+@pytest.mark.parametrize("players, edition", [(("阿岚", "小周"), "2024"), (("阿岚", "小周", "老白", "小满妈"), "2014")])
+def test_a_party_carries_the_egg_through_the_snow(tmp_path: Path, players: Sequence[str], edition: str) -> None:
+    with _begin(tmp_path, players, f"egg-{len(players)}", adventure=INN.adventure_id, edition=edition, heroes="ready") as game:
+        assert all(hero.level == 2 for hero in game.table().heroes)  # as the adventure says
+        for check in ("hall-box", "hall-cold"):
+            game.look_for(check)
+        game.go("rooms")
+        game.look_for("rooms-floor")
+        game.take("rooms-hush")
+        game.go("kitchen")
+        game.look_for("kitchen-girl")
+        game.look_for("kitchen-egg")
+        game.take("kitchen-soup")
+        game.go("siege")
+        assert game.fight(hidden=True)  # on the map that comes with the scene
+        game.patch_up()
+        game.go("pass")
+        game.look_for("pass-trail")
+        assert game.fight()
+        game.take("pass-hunter")
+        game.patch_up()
+        game.go("cave")
+        game.fight()
+        game.look_for("cave-calm")
+        game.take("cave-hoard")
+        game.go("hall")
+        game.close("雪停了")
+        assert {"step", "map", "attack"} <= {key for seat in (game.dm, *game.seats.values()) for key in seat.pressed}
+        assert all(hero.fate != "dead" for hero in game.table().heroes)
+
+
 def test_one_player_and_a_town_guard_talk_the_dead_to_sleep(tmp_path: Path) -> None:
     with _begin(tmp_path, ("阿岚",), "alone") as game:
         hero, = game.table().heroes
@@ -292,6 +370,7 @@ def test_one_player_and_a_town_guard_talk_the_dead_to_sleep(tmp_path: Path) -> N
         assert not game.fights and game.table().foes[0].hp
         game.dm.open(f"/app/dnd/new?after={game.table_id}")
         assert hero.name in game.dm.page.text
+        assert [one.value for form in game.dm.page.forms for one in form.controls if one.name == "adventure" and one.checked] == [INN.adventure_id]
 
 
 def test_the_story_goes_on_when_everybody_goes_down(tmp_path: Path) -> None:
