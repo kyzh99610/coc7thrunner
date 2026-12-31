@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from coc_runner.api.web_app_assets import asset_href
 
 
-PRODUCT_NAME = "克苏鲁跑团桌"
+PRODUCT_NAME = "跑团桌"
 # Runs before the first paint, so a chosen theme never flashes.
 _EARLY_SCRIPT = (
     'try{const t=localStorage.getItem("coc-theme");'

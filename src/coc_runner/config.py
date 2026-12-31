@@ -64,7 +64,7 @@ def resolve_ollama_model_selection(configured_model: str | None) -> OllamaModelS
 
 
 class Settings(BaseModel):
-    app_name: str = "克苏鲁跑团桌"
+    app_name: str = "跑团桌"
     db_url: str = Field(default=DEFAULT_LOCAL_DB_URL)
     default_language: LanguagePreference = LanguagePreference.ZH_CN
     behavior_memory_limit: int = Field(default=5, ge=1)

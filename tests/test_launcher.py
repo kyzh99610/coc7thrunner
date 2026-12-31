@@ -188,7 +188,7 @@ def test_a_redirected_or_doubled_save_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_packaged_program_keeps_everything_beside_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    program = tmp_path / "克苏鲁跑团桌" / "克苏鲁跑团桌.exe"
+    program = tmp_path / "跑团桌" / "跑团桌.exe"
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(program))
     assert launcher_files.program_root() == program.parent

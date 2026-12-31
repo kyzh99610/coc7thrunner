@@ -2,7 +2,7 @@
 
     .venv\\Scripts\\python scripts\\build_exe.py
 
-The result is build-artifacts/克苏鲁跑团桌/. Copy the whole folder; its saves stay inside it.
+The result is build-artifacts/跑团桌/. Copy the whole folder; its saves stay inside it.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / "coc_runner"
-NAME = "克苏鲁跑团桌"
+NAME = "跑团桌"
 TARGET = ROOT / "build-artifacts" / NAME
 WORK = ROOT / "build-artifacts" / "build"
 RESOURCES = ("prompts", "scenarios", "api/static")

@@ -15,7 +15,7 @@ from coc_runner.launcher_files import RUN_DIRECTORY, child_environment, is_packa
 from coc_runner.local_server import ParentWatch, RunRecord, use_log_file
 
 
-TITLE = "克苏鲁跑团桌"
+TITLE = "跑团桌"
 
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:
@@ -83,7 +83,7 @@ def _check(root: Path, target: Path) -> int:
         if result["started"]:
             service.open("/app/sessions")
             pages, browser = {}, build_opener(HTTPCookieProcessor())
-            for path in ("/app/sessions", "/app/setup?sample=1", "/app/join", "/app/scenarios/new"):
+            for path in ("/app/sessions", "/app/setup?sample=1", "/app/dnd/new", "/app/join", "/app/scenarios/new"):
                 with browser.open(service.address(path), timeout=20) as page:
                     pages[path] = page.status
             result["pages"] = pages

@@ -1,20 +1,20 @@
-# 克苏鲁跑团桌
+# 跑团桌
 
-在自己电脑上跑《克苏鲁的呼唤》第七版的团。一位主持人，一到四位调查员，用浏览器一起玩。
+在自己电脑上跑团，用浏览器一起玩：《克苏鲁的呼唤》第七版，或者《龙与地下城》5e。一位主持人，一到四位玩家。
 
 规则和骰子由程序算，剧情由主持人决定。不联网也能玩，不需要注册账号。
 
 ## 开始玩
 
-1. 把整个“克苏鲁跑团桌”文件夹放到一个能写文件的地方，例如桌面或 D 盘。不要只复制里面的 EXE。
-2. 双击“克苏鲁跑团桌.exe”。
-3. 第一次玩，点“试玩一局”；准备好了，点“开新团”。以后点“继续跑团”接着上次的进度。
+1. 把整个“跑团桌”文件夹放到一个能写文件的地方，例如桌面或 D 盘。不要只复制里面的 EXE。
+2. 双击“跑团桌.exe”。
+3. 第一次玩，点“试玩一局”；准备好了，点“开新团”，选玩哪一种。以后点“继续跑团”接着上次的进度。
 
 浏览器会自动打开。不用安装 Python，也不用打开命令行。
 
 ### 主持人
 
-开团时选一个剧本，写上每位调查员，就会得到一个主持台。你可以在主持台上：
+开团时选一个剧本，写上每位玩家，就会得到一个主持台。克苏鲁的主持台可以：
 
 - 描述场景，也可以私下告诉某一个人；
 - 看玩家交来的行动，要他们掷骰，再写结果；
@@ -41,7 +41,20 @@
 - 玩家的入口只有自己的调查员页面，打不开主持台和别的团。
 - 关掉启动器，入口就关了。
 
-## 自带的剧本
+## 龙与地下城
+
+开新团时选“龙与地下城”，再选用 2014 版还是 2024 版的规则。
+
+- **人物卡**：用四张现成的，跟着页面自己做一张，或者导入常见的 Excel 角色卡。升级、法术位、装备和金币都在卡上。
+- **检定**：主持人要一次检定，玩家按一下就掷。玩家也可以点自己的技能直接掷。
+- **战斗**：先攻、命中、伤害、专注、状态和濒死豁免由程序算。主持人看得到敌人的全部数值，玩家只看到伤势的大概。
+- **休息**：短休花生命骰，长休恢复法术位。
+- **敌人和帮手**：有 21 种常见的可以直接放上桌，数值随时能改，也能自己写。
+- **走错了**：主持台最上面有“撤销”，也能回到更早的一步。
+
+自带一个原创剧本《石桥镇的钟不响了》：1 级开始，7 个场景，3 种结局，三四个小时，可以打，也可以谈。剧本在主持台上随时能改，也能存成文件带到别的电脑。
+
+## 自带的克苏鲁剧本
 
 | 剧本 | 年代 | 大小 |
 | --- | --- | --- |
@@ -79,3 +92,13 @@ AI 只能写草稿。草稿要主持人看过、改过、批准，才会进到�
 ## 给开发者
 
 安装、运行、测试和打包，见[开发说明](docs/development.md)。
+
+## 规则出处
+
+龙与地下城部分的数字来自公开的规则文档，文字是重新写的。下面两段是授权要求保留的原文：
+
+This work includes material taken from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+这是玩家自己做的工具，和两套规则的出版方都没有关系。

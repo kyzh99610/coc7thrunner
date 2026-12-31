@@ -24,7 +24,7 @@ from coc_runner.launcher_saves import describe_archive_problem, restore_question
 from coc_runner.launcher_service import KeeperService, PlayerEntrance, clear_old_records
 
 
-TITLE = "克苏鲁跑团桌"
+TITLE = "跑团桌"
 FONT = "Microsoft YaHei UI"
 LIGHT = {
     "bg": "#f4efe4", "card": "#fffdf8", "ink": "#211c16", "muted": "#5f5548", "line": "#ddd2bf",
