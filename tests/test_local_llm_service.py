@@ -329,6 +329,8 @@ def test_ollama_local_llm_provider_normalizes_base_url_and_uses_chat_completions
         "max_tokens": 512,
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
+        "presence_penalty": 0,
+        "frequency_penalty": 0,
     }
     assert "Authorization" not in recorded["headers"]
 

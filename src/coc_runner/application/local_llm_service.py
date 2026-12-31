@@ -259,6 +259,8 @@ class OllamaLocalLLMProvider(OpenAICompatibleLocalLLMProvider):
         )
         payload["response_format"] = {"type": "json_object"}
         payload["reasoning_effort"] = "none"
+        # Some models come set to avoid words already used. Here they are asked to copy names and titles exactly.
+        payload["presence_penalty"] = payload["frequency_penalty"] = 0
         return payload
 
 

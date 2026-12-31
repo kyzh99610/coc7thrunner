@@ -501,7 +501,7 @@ button[aria-busy="true"]::after {
   .surface { padding: 14px; }
   .surface-header, .list-head { flex-wrap: wrap; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .surface-grid, .seat-grid,
+  .surface-grid, .seat-grid { grid-template-columns: minmax(0, 1fr); }
   .skill-allocation-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .skill-allocation-row label:first-child { grid-column: 1 / -1; }
   .fight-now .form-stack > :is(label, .button-button, .action-extras) { flex: 1 1 100%; }
