@@ -11,14 +11,13 @@ Build a local-first Call of Cthulhu 7th edition semi-automated tabletop assistan
 - Use original concise explanations and tested deterministic logic; do not copy long rulebook passages or silently turn pending house-rule questions into implemented rules.
 
 ## Primary goals
-- 1-4 remote human investigators
-- 0-4 AI investigators for testing
+- one human Keeper and 1-4 investigators, on one computer or the same Wi-Fi
+- playable from start to ending without AI
 - deterministic rules engine
 - secret isolation
-- scenario generation
-- interactive session progression
-- logic maps
-- optional local image generation on demand
+- original scenarios, bundled or written in the editor
+- continuity across turns, scenes, restarts and follow-up cases
+- an optional local model that only drafts for the Keeper to review
 
 ## Non-negotiable rules
 1. Never let LLM outputs override deterministic rules.
@@ -28,11 +27,10 @@ Build a local-first Call of Cthulhu 7th edition semi-automated tabletop assistan
 5. Domain logic must stay inside the domain layer.
 6. Every rule-engine change must include tests.
 7. Every secret-scoping change must include tests.
-8. Image generation is optional and must be isolated from map truth.
-9. Core clues must not be permanently missable from a single failed roll.
-10. High-risk AI outputs must always require explicit human approval.
-11. Low-risk actions may use simplified review flow, but cannot directly mutate authoritative history before finalization.
-12. Human-edited approved outputs should be the default source for future behavior conditioning.
+8. Core clues must not be permanently missable from a single failed roll.
+9. High-risk AI outputs must always require explicit human approval.
+10. Low-risk actions may use simplified review flow, but cannot directly mutate authoritative history before finalization.
+11. Human-edited approved outputs should be the default source for future behavior conditioning.
 
 ## Engineering style
 - Python 3.12
@@ -50,45 +48,22 @@ Build a local-first Call of Cthulhu 7th edition semi-automated tabletop assistan
 - application layer = orchestration
 - retrieval layer = grounding
 - LLM layer = narrative and suggestions
-- image_worker = optional asset generation only
-- secrets_manager = per-user scoped visibility
+- `domain/secrets.py` = per-user scoped visibility
 
-## Priority order
-1. skeleton repo
-2. rules engine
-3. schemas
-4. secrets manager
-5. session state machine
-6. retrieval
-7. character builder
-8. scenario generator
-9. AI investigator simulator
-10. image worker
+## Where things live
+- `src/coc_runner/domain/`: rules and saved state. No web, database or AI code here.
+- `src/coc_runner/application/`: one table's workflow (`session_service.py`) and the words it answers with (`session_messages.py`).
+- `src/coc_runner/api/`: pages as server-rendered HTML. `routes/web_app.py` wires them, each `web_*.py` is one panel, `static/` holds the only CSS and scripts.
+- `src/coc_runner/infrastructure/`: SQLite.
+- `src/coc_runner/launcher*.py`: the desktop window that starts the local server.
+- `src/coc_runner/prompts/`: prompts for the optional local model.
+- `docs/development.md` has the commands. `docs/writing-scenarios.md` is for people who write scenarios.
 
-- secret isolation
-- review gate
-- core clue fail-forward
-- deterministic rules
-- session state consistency
-
-## First implementation targets
-1. create repo structure
-2. implement API app boot
-3. implement Character schema
-4. implement Session schema
-5. implement deterministic dice engine
-6. implement secret-scoped message model
-7. implement session state model
-8. implement basic knowledge ingestion
-9. implement /sessions/start
-10. implement /sessions/{id}/player-action
-
-## Required tests first
-1. dice tests
-2. character validation tests
-3. secret leakage tests
-4. session progression tests
-5. rollback tests
+## Tests every change needs
+- a rule: a deterministic test with fixed dice
+- who may see something: a test that reads the other players' pages
+- a saved record: older saves must still open. Check what a record did, never how its sentence is worded.
+- a page: the words and the form fields a person needs, not the markup around them
 
 ## Output expectations for AI agents
 When implementing:
@@ -119,17 +94,3 @@ When implementing:
 3. Internal code, filenames, and schemas may remain English.
 4. Do not hardcode English-only UX copy.
 5. Add language fields to relevant schemas where user-visible content is generated.
-
-## New priority items
-1. review-gate workflow
-2. Chinese-first user-visible execution
-3. secret isolation
-4. deterministic rules
-5. session state consistency
-
-## Required first-class entities to add
-- DraftAction
-- ReviewedAction
-- ReviewDecision
-- LanguagePreference
-- VisibilityScope

@@ -1,0 +1,98 @@
+# 开发说明
+
+## 准备
+
+需要 Windows 和 Python 3.12。请用 python.org 的安装包，不要用微软商店的版本，它建出来的 `.venv` 不稳定。
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+`.venv` 坏了就删掉重建。
+
+## 运行
+
+打开启动器窗口：
+
+```powershell
+.\scripts\Start-Launcher.cmd
+```
+
+只开网页服务，改了代码会自动重启：
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn coc_runner.main:create_app --factory --reload
+```
+
+然后打开 <http://127.0.0.1:8000/>。接口文档在 `/docs`。
+
+### 用哪个数据库
+
+- 网页服务默认用 `build-artifacts/local-app/coc_runner.sqlite`。要换，就设环境变量 `COC_RUNNER_DB_URL`。
+- 启动器只用程序文件夹里的 `local-data/campaigns.sqlite`，不看环境变量。
+- `data/coc_runner.db` 是早期的正式数据，程序会拒绝打开它。不要绕过，也不要拿它做测试。
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m pytest -q -W error
+```
+
+警告按错误处理。整套要跑一个小时左右，平时只跑相关的文件就行。测试都用临时数据库。
+
+写测试时：
+
+- 新的规则和新的可见范围都要有测试；
+- 查行为，少查文字。文字改得很勤；
+- 自己打开的 `sqlite3` 连接要用 `closing(...)` 包住，不然 Windows 上删不掉临时文件。
+
+## 打包
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[launcher-build]"
+```
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_exe.py
+```
+
+结果在 `build-artifacts/克苏鲁跑团桌/`。脚本会先在空文件夹里把新程序完整地开关一遍，通过了才换掉旧的，存档不动。
+
+## 代码在哪里
+
+| 位置 | 做什么 |
+| --- | --- |
+| `domain/` | 规则、数据结构、谁能看到什么。不碰网页，也不碰数据库 |
+| `application/` | 一次操作的完整过程。`session_service.py` 是主要入口，`session_messages.py` 是给人看的话 |
+| `infrastructure/` | 数据库和存档文件 |
+| `api/routes/` | 网址和表单 |
+| `api/web_*.py` | 每块界面一个文件，直接拼 HTML |
+| `api/static/` | 样式和脚本。`table.js` 负责不刷新页面就提交和更新 |
+| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词 |
+| `launcher*.py`、`local_server.py` | 启动器窗口和它开的服务 |
+| `lan_player_runtime.py` 等 | 给玩家设备用的入口 |
+
+## 不能破坏的规矩
+
+- **AI 只写草稿**。主持人批准的那一版才算数，之后也只参考批准的那一版。
+- **秘密要隔离**。玩家的页面只能用 `domain/secrets.py` 投影过的数据。新加的字段先想清楚谁能看。
+- **骰子和规则由程序算**，任何模型的输出都不能改它们。
+- **每次修改都带版本号**。旧页面交上来的表单会被拒绝，不会盖掉新的结果。
+- **存过的文字不能改，也不能拿来比对**。旧存档里保存的是当时的说法；检查旧记录只看结构。要改说法，就改显示的那一层。
+- **核心线索不能因为一次失败就再也拿不到**。
+
+## 界面用语
+
+用简体中文，短句，常用词。
+
+- 主持人、调查员、人物（不说 NPC）、团、剧本、场景、线索、加入码、存档。
+- 按钮写会发生什么，例如“给出线索”，不写“提交”或“确认”。
+- 报错说清楚哪里不对、接下来怎么办，不出现英文代号。
+
+## 资料导入的限制
+
+文字、Markdown 和简单排版的 PDF 可以导入。扫描件、表格和复杂排版的 PDF 读不出来。人物卡支持 JSON、CSV，以及 `coc7th rules and templates` 里那种 XLSX 空白卡。
