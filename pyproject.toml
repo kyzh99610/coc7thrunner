@@ -15,17 +15,17 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    # The upper limits are the newest versions this was tried with; the program does not start with much newer ones.
+    # The upper limits are the newest versions the tests were run with.
     "fastapi>=0.111,<0.136",
     "starlette>=0.40,<1.0",
     "uvicorn[standard]>=0.30,<0.42",
     "pydantic>=2.8,<2.13",
     "sqlalchemy>=2.0,<2.1",
+    "httpx>=0.27,<1.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.27,<1.0",
     "pytest>=8.0,<9.0",
 ]
 launcher-build = [
