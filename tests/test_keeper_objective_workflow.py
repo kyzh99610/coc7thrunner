@@ -315,7 +315,7 @@ def test_conflicting_objective_keeps_unsent_reason_without_reversing_intent(clie
     assert response.status_code == 409
     copy = re.search(r'<section[^>]*id="keeper-objective-unsent-reason"[^>]*>(.*?)</section>', response.text, re.S)
     assert copy is not None
-    assert "没有保存的依据" in copy.group(1) and "readonly" in copy.group(1)
+    assert "没有保存的备注" in copy.group(1) and "readonly" in copy.group(1)
     assert escape(unsent) in copy.group(1) and unsent not in response.text
     assert 'name="reason"' not in copy.group(1) and "<form" not in copy.group(1)
     assert "写的字还在这一页" in copy.group(1)
@@ -333,7 +333,7 @@ def test_unavailable_objective_still_shows_read_only_unsent_reason() -> None:
     html = render_keeper_objectives({"session_id": "session-test", "keeper_id": "keeper-1", "state_version": 5,
         "status": "completed", "progress_state": {"active_scene_objectives": []}, "scenario": {"scenes": []}},
         values={"objective_id": "objective-gone", "operation": "reopen", "reason": "仍需保留的未提交私密依据。"})
-    assert "没有保存的依据" in html and "仍需保留的未提交私密依据。" in html
+    assert "没有保存的备注" in html and "仍需保留的未提交私密依据。" in html
     assert "readonly" in html and "<form" not in html
 
 

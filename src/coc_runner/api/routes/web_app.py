@@ -584,7 +584,7 @@ RESULT_MESSAGES: dict[str, str] = {
     "npc-conversation-recorded": "对话记下了。",
     "npc-dialogue-resolved": "人物的回答发出去了，调查员可以接着问。",
     "npc-conversation-followed-up": "跟进记下了。",
-    "npc-conversation-share-requested": "已请主持人同意转述。",
+    "npc-conversation-share-requested": "已经告诉主持人，同意后队友才看得到。",
     "npc-conversation-share-decided": "转述的事定下来了。",
     "keeper-clue-discovery-recorded": "线索结果保存了。",
     "keeper-clue-revealed": "线索已公开给全桌。",
@@ -1761,7 +1761,7 @@ def _render_own_personal_endings(narrations: list[str]) -> str:
     if not narrations:
         return ""
     return (
-        '<section class="surface" id="investigator-personal-endings"><h2>我的个人结局</h2>'
+        '<section class="surface" id="investigator-personal-endings"><h2>我的结局</h2>'
         + "".join(f'<p class="personal-epilogue-prose">{escape(text)}</p>' for text in narrations)
         + '</section>'
     )
@@ -2072,7 +2072,7 @@ def _render_draft_cards(
                   {offline_refresh}
                 </div>
                 <details><summary>更多</summary>
-                  <label>审阅备注（只有主持人看得到）
+                  <label>备注（只有主持人看得到）
                     <textarea name="editor_notes" rows="2" maxlength="1200"></textarea></label>
                   <div class="toolbar">
                     <button class="button-button ghost" type="button" data-review-reset>恢复草稿原文</button>
@@ -3500,7 +3500,7 @@ def _render_review_decision_feedback_panel(action_result: dict[str, Any] | None)
         "edit": ("success", "改过的文字已经发出去了", "能看到的人都看到了。"),
         "reject": ("warn", "草稿已退回", "没有发给任何人，玩家的行动还在等你处理。"),
         "regenerate": ("warn", "已换成新的草稿", "看过之后再采用。"),
-    }.get(decision, ("warn", "请审阅草稿", ""))
+    }.get(decision, ("warn", "请看看这份草稿", ""))
     notes = str(action_result.get("editor_notes") or "").strip()
     final_text = str(payload.get("final_text") or "") if payload.get("historical_receipt") else ""
     return (
@@ -3632,7 +3632,7 @@ def _render_ending_option(
     label, tone = _ending_readiness(assessment)
     missing = "".join(f"<li>{escape(text)}</li>" for text in _ending_missing_labels(session, conclusion, assessment))
     links = ""
-    running = session.status != SessionStatus.COMPLETED
+    running = session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}
     if running and assessment.missing_narrated_timed_plot_ids:
         links += '<a class="button-link ghost" href="#keeper-timed-plot">去处理定时事件</a>'
     separate = set(assessment.missing_keeper_confirmed_beat_ids).difference(conclusion.simultaneous_beat_ids)
@@ -4131,13 +4131,14 @@ def _render_keeper_workspace_page(
     def section(key: str) -> str:
         return str(snapshot.get(key) or "")
 
+    ended = snapshot.get("status") == SessionStatus.COMPLETED.value
     agenda = render_agenda([
         (f'<p>{escape("、".join(names.get(actor, actor) for actor in urgent))} 伤势危急。<a href="#keeper-tools-wounds">处理伤势</a></p>'
-         if urgent else ""),
+         if urgent and not ended else ""),
         (f'<p>等玩家掷骰：{len(san_prompts) + len(combined_prompts) + len(opposed_prompts)} 项。<a href="#keeper-tools-checks">查看或取消</a></p>'
-         if san_prompts or combined_prompts or opposed_prompts else ""),
+         if (san_prompts or combined_prompts or opposed_prompts) and not ended else ""),
         f'<p>{push_requests} 个孤注一掷的请求。<a href="#keeper-push-check-control">去决定</a></p>' if push_requests else "",
-        (f'<p>{collaboration_count} 条玩家之间的转达等你审阅。<a href="{base}/keeper/prompts?source=collaboration">去审阅</a></p>'
+        (f'<p>{collaboration_count} 条玩家之间的转达等你同意。<a href="{base}/keeper/prompts?source=collaboration">去看看</a></p>'
          if collaboration_count else ""),
         render_npc_schedule_notice(snapshot), section("npc_approach_html"), section("npc_visit_notice"),
         render_timed_plot_notice(timed_plot_count),
@@ -4148,7 +4149,6 @@ def _render_keeper_workspace_page(
         split_navigation,
     ])
     tool = render_keeper_tool
-    ended = snapshot.get("status") == SessionStatus.COMPLETED.value
     development = tool("幕间成长", _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
                        expanded=ended, hint="提高用过的技能")
     fighting = (snapshot.get("combat_context") or {}).get("status") == CombatStatus.ACTIVE.value
@@ -4169,7 +4169,7 @@ def _render_keeper_workspace_page(
                  expanded=bool(objective_form_values), hint="改目标或标记完成"),
             tool("现场变化", section("sightings_html"), expanded=bool(snapshot.get("sightings_notice_html"))),
             tool("现场复查", section("visits_html"), expanded=bool(snapshot.get("visits_notice_html"))),
-            tool("摘句求助", section("consultations_html"), expanded=bool(snapshot.get("consultations_notice_html"))),
+            tool("玩家互相问", section("consultations_html"), expanded=bool(snapshot.get("consultations_notice_html"))),
             tool("找回遗失的原件", section("recovery_html"), expanded=bool(snapshot.get("recovery_notice_html"))),
             tool("给出材料", section("handout_delivery_html"), expanded=bool(snapshot.get("pairing_notice_html")),
                  hint="剧本里写好的信件和文件"),
@@ -4191,7 +4191,7 @@ def _render_keeper_workspace_page(
         )), len(san_prompts) + len(combined_prompts) + len(opposed_prompts) + push_waiting),
         PageTab("keeper-tools-npcs", "人物", "".join((
             tool("登场人物", render_keeper_npcs(snapshot, npc_registration_values), expanded=True, hint="介绍、态度、去向、生命"),
-            tool("交涉结果", _render_keeper_npc_social_resolution_controls(
+            "" if ended else tool("交涉结果", _render_keeper_npc_social_resolution_controls(
                 session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow), hint="取悦、说服、恐吓之后"),
             tool("说过的话和约定", render_keeper_npc_conversations(session_id, snapshot),
                  hint="记下来，之后能翻到"),
@@ -4230,6 +4230,8 @@ def _render_keeper_workspace_page(
             "" if ended else development,
         )), timed_plot_count + schedule_count),
         PageTab("keeper-tools-ending", "结局", "".join((
+            tool("调查目标", render_keeper_objectives(snapshot, values=objective_form_values), expanded=True)
+            if ended and objective_form_values else "",
             _render_keeper_scenario_resolution_controls(
                 session_id=session_id, snapshot=snapshot,
                 allow_personal_epilogues=snapshot.get("personal_epilogue_available") is True),
@@ -4250,6 +4252,10 @@ def _render_keeper_workspace_page(
             invalidated=[item for item in keeper_view.get("keeper_rollback_invalidation_history") or [] if isinstance(item, dict)],
         )),
     ]
+    if ended:
+        # The story is over: what is left is how it ended, who was in it, and what goes on to the next one.
+        left = ("keeper-tools-ending", "keeper-tools-party", "keeper-tools-npcs", "keeper-tools-module", "keeper-tools-saves")
+        tabs = sorted((tab for tab in tabs if tab.key in left), key=lambda tab: left.index(tab.key))
     events = [event for event in reversed(list(keeper_view.get("visible_events") or [])) if isinstance(event, dict)]
     result_html = render_keeper_result(action_result)
     conflict = "".join((
@@ -5324,7 +5330,8 @@ def _render_investigator_clue_share_controls(
     if not human_requester:
         availability = '<p class="empty">由主持人来分享。</p>'
     elif not active:
-        availability = '<p class="empty">开场之后才能分享。</p>'
+        availability = ('<p class="empty">主持人继续之后才能分享。</p>' if session_status == SessionStatus.PAUSED.value
+                        else '<p class="empty">开场之后才能分享。</p>')
     elif not forms:
         availability = '<p class="empty">你没有只有自己知道的线索。</p>'
     else:
@@ -5351,8 +5358,8 @@ def _render_clue_share_recheck(
     scenario = payload.get("scenario") or {}
     body = _page_head(
         eyebrow="玩家页",
-        title="重新看线索分享",
-        summary="情况有变，刚才没有发出去。看一眼再决定要不要分享。",
+        title="线索还没分享出去",
+        summary="刚才桌上有了变化。看一眼，再决定要不要分享。",
         actions=[("← 回到我的调查", investigator_href(session_id, viewer_id), "ghost")],
     )
     if (viewer_id, submission.clue_id) in missing_copies(session):
@@ -5365,7 +5372,7 @@ def _render_clue_share_recheck(
             workflow={}, retry=submission,
         )
     response = render_web_app_shell(
-        title="重新看线索分享",
+        title="线索还没分享出去",
         sidebar_html=render_investigator_sidebar(
             session_id=session_id, viewer_id=viewer_id, view=payload, active_section="investigator",
         ),
@@ -11118,7 +11125,7 @@ def _private_exchange_page(
     except (LookupError, PermissionError, ValueError) as exc:
         return render_message_page("页面过期了，请从玩家页重新打开。", status_code=_exception_status_code(exc))
     url = investigator_href(session_id, viewer_id)
-    title = "我的个人抉择" if decisions else "摘句求助"
+    title = "我的决定" if decisions else "问队友"
     summary = ("只有你和主持人看得到，可以晚点再答。"
                if decisions else "各从自己的资料里摘一句，或只说看法。每次都先经过主持人。")
     actions = [("← 回到我的调查", url, "ghost")]

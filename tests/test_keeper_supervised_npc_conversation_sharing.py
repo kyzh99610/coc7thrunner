@@ -77,7 +77,7 @@ def test_keeper_approval_shares_frozen_secondhand_copy_not_original_witnesses_or
     known = _known(client)["visible_npc_conversations"][0]
     assert known["text"] == STATEMENT and known["status"] == "open" and known["relayed_by"]
     assert not any(key in known for key in ("operator_id", "heard_by_actor_ids", "shares", "source_scene_id"))
-    assert "非亲耳证言" in client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1").text
+    assert "不是亲耳听到" in client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1").text
     assert "pending_npc_conversation_share" not in collect_scenario_resolution_runtime_blockers(_session(client))
     for key in ("scenario", "canonical_state", "character_states", "progress_state", "behavior_memory", "draft_actions", "reviewed_actions", "authoritative_actions"):
         assert after[key] == before[key], key
@@ -159,7 +159,7 @@ def test_multi_target_approval_is_scoped_and_pending_request_prevents_discarding
         "keeper_note": "不能丢弃待审转述", "override_reason": "测试待审请求收束限制",
         "resolution_confirmed": True, "override_confirmed": True,
     })
-    assert response.status_code == 409 and "还有转述请求没回复" in response.text
+    assert response.status_code == 409 and "还有玩家想转告的话没处理" in response.text
     assert _snapshot(client) == before
     assert _decide(client, record_id).status_code == 200
     after = _snapshot(client)

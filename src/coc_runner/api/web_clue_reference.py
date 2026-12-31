@@ -68,7 +68,7 @@ def render_clue_action_selector(
     ) if show and comparison else ""
     return (
         '<div data-clue-comparison class="form-stack"><label>用到哪条线索'
-        '<select name="clue_id" aria-label="引用已知线索">'
+        '<select name="clue_id" aria-label="用到哪条线索">'
         '<option value="">不用线索</option>' + options + '</select></label>'
         + show + comparison
         + '<p data-comparison-status role="status" hidden></p>'

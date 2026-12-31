@@ -59,7 +59,7 @@ def _submit(client: TestClient, sid: str, actor: str, clue_id: str, **overrides)
 def test_known_clue_can_be_cited_as_a_frozen_pending_declaration(client: TestClient, players: int) -> None:
     sid, _, actors, clue_id = _setup(client, players)
     before = _snapshot(client, sid)
-    assert 'aria-label="引用已知线索"' in client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
+    assert 'aria-label="用到哪条线索"' in client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
     assert _submit(client, sid, actors[0], clue_id).status_code == 303
     session = client.app.state.session_service.repository.get(sid)
     action = inspect_player_turn(session).source_actions[0]

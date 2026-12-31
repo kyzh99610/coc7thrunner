@@ -303,7 +303,7 @@ def test_equal_dex_order_uses_public_opposed_checks_and_rerolls_stalemates(
     assert second.authoritative_action.structured_action[
         "dexterity_tie_break_roll_count"
     ] == 4
-    assert "周岚完成追逐速度检定" in second.authoritative_action.text
+    assert "周岚掷了追逐速度" in second.authoritative_action.text
     assert len(second.chase_context.quarry_movement_history) == 1
 
     keeper = client.get(f"/app/sessions/{session_id}/keeper")
@@ -447,7 +447,7 @@ def test_high_dex_quarry_moves_in_order_and_roundtrips_public_state(
     assert second.authoritative_action.structured_action[
         "quarry_movement_triggered"
     ] is True
-    assert "周岚完成追逐速度检定" in second.authoritative_action.text
+    assert "周岚掷了追逐速度" in second.authoritative_action.text
     assert len(chase.quarry_movement_history) == 1
     quarry_move = chase.quarry_movement_history[0]
     assert quarry_move.round_number == 1

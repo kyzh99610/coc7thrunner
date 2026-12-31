@@ -86,7 +86,7 @@ def validate_character_sheet_upload(
             if len(entries) > MAX_CHARACTER_SHEET_ARCHIVE_ENTRIES:
                 raise _upload_error(
                     "character_sheet_upload_too_many_entries",
-                    "XLSX 人物卡包含过多内部文件，不会解析或保存。",
+                    "这个表格里的内容太多了，读不了。",
                 )
             expanded_size = 0
             entry_names: set[str] = set()
@@ -106,12 +106,12 @@ def validate_character_sheet_upload(
                 ):
                     raise _upload_error(
                         "character_sheet_upload_unsafe_archive",
-                        "XLSX 人物卡包含重复条目、不安全路径或不支持的压缩/加密格式。",
+                        "这个表格加了密，或者坏了。用 Excel 打开，去掉密码后另存一份再试。",
                     )
                 if entry.file_size > MAX_CHARACTER_SHEET_ENTRY_BYTES:
                     raise _upload_error(
                         "character_sheet_upload_entry_too_large",
-                        "XLSX 人物卡包含过大的内部文件，不会解析或保存。",
+                        "这个表格太大了，读不了。删掉里面的大图再试。",
                     )
                 expanded_size += entry.file_size
                 if expanded_size > MAX_CHARACTER_SHEET_EXPANDED_BYTES:
@@ -140,7 +140,7 @@ def validate_character_sheet_upload(
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, ET.ParseError) as exc:
         raise _upload_error(
             "character_sheet_upload_invalid_workbook",
-            "所选文件不是可读取的 XLSX 工作簿。",
+            "这不是 Excel 表格（.xlsx），读不了。",
         ) from exc
 
     return CharacterSheetUploadIdentity(

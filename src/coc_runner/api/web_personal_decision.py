@@ -20,7 +20,7 @@ def decision_link(session: SessionState, actor: str, url: str) -> str:
                if a.actor_id == actor}
     count = sum(eid not in waiting and (actor, entry.decision_group) not in decisions
                 for eid, entry in entries.items())
-    label = f"有 {count} 段私下遭遇 · 查看抉择" if count else "查看我的个人抉择"
+    label = f"主持人私下问你 · {count} 件事等你决定" if count else "看我的决定"
     return f'<a class="button-link secondary" href="{escape(url)}/personal-decisions">{label}</a>'
 
 
@@ -29,7 +29,7 @@ def _delivery_place(session: SessionState, entry: TimedPlotEntry, actor: str) ->
         return ""
     place = entry.decision_scene_for(actor)
     title = next(s.title for s in session.scenario.scenes if s.scene_id == place)
-    return f'<p class="personal-prose">收到问题时：{escape(title)}</p>'
+    return f'<p class="personal-prose">那时你在：{escape(title)}</p>'
 
 
 def render_decisions(session: SessionState, actor: str, url: str) -> str:
@@ -48,12 +48,12 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
             reply = replies.get(result.source_action_id)
             if reply and reply.structured_action[ANSWER_TO] == event.event_id:
                 controls = f'<h3>我当时的回答</h3><p class="personal-prose">{escape(reply.text)}</p>'
-            controls += f'<h3>我的个人结局</h3><p class="personal-prose">{escape(result.narration)}</p>'
+            controls += f'<h3>我的结局</h3><p class="personal-prose">{escape(result.narration)}</p>'
         elif answer:
-            controls = (f'<h3>已经私下回应 · 等主持人说结果</h3><p class="personal-prose">{escape(answer.text)}</p>'
-                        f'<a href="{escape(url)}#investigator-turn-status">查看行动或申请撤回</a>')
+            controls = (f'<h3>已经回答 · 等主持人说结果</h3><p class="personal-prose">{escape(answer.text)}</p>'
+                        f'<a href="{escape(url)}#investigator-turn-status">看这个行动，或者收回</a>')
         elif pending:
-            controls = "<p>你还有行动在等结果，先等它处理完或撤回。</p>"
+            controls = "<p>你还有一个行动在等结果。等它处理完，或先收回。</p>"
         elif reason := response_blocker(session, actor, entry):
             controls = f'<p>{escape(reason)}</p>'
         else:
@@ -62,17 +62,17 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
               <input type="hidden" name="private_action" value="true">
               <input type="hidden" name="personal_answer_to" value="{escape(event.event_id)}">
               <label>你打算怎么做？<textarea required rows="3" maxlength="1200" name="action_text"
-                 placeholder="用自己的话回答。可以提出别的办法，也可以先离开。"></textarea></label>
-              <label class="checkline"><input type="checkbox" name="confirm_answer" value="true" required>
-                这是我自己的决定，只交给主持人，可能决定我的结局。</label>
-              <button class="button-button" type="submit">私下回应</button>
+                 placeholder="用自己的话回答，想怎么做都行。"></textarea></label>
+              <input type="hidden" name="confirm_answer" value="true" />
+              <p class="helper">只有主持人看得到，可能会决定你的结局。</p>
+              <button class="button-button" type="submit">这样做</button>
             </form>"""
         cards.append(f'<article class="surface">{memory_for_event(session, actor, event.event_id)}'
                      f'<h2>主持人对你说</h2>{_delivery_place(session, entry, actor)}'
                      f'<p class="personal-prose">{escape(event.text)}</p>'
                      + controls + '</article>')
     return ('<style>.personal-prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}</style>'
-            + "".join(cards)) if cards else '<p class="empty">还没有收到需要你亲自回应的遭遇。</p>'
+            + "".join(cards)) if cards else '<p class="empty">主持人还没有私下问你什么。</p>'
 
 
 def keeper_decision_context(session: SessionState | None) -> dict[str, str]:
@@ -84,12 +84,12 @@ def keeper_decision_context(session: SessionState | None) -> dict[str, str]:
         eid = source.structured_action.get(ANSWER_TO)
         if not eid or not (entry := received_questions(session, source.actor_id).get(eid)):
             continue
-        full_reply = (f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">回应全文：{escape(source.text)}</p>'
+        full_reply = (f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">他的回答：{escape(source.text)}</p>'
                       if len(source.text) > 220 else "")
         cards[source.action_id] = (
-            f'<aside class="list-card"><strong>本人私下回应 · {escape(entry.decision_group)}</strong>'
+            f'<aside class="list-card"><strong>他私下的决定 · {escape(entry.decision_group)}</strong>'
             f'{_delivery_place(session, entry, source.actor_id)}'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">你当时问：{escape(events[eid])}</p>'
-            f'{full_reply}<p>只选这一条，私下发给他。还没决定的话，可以先不选结局。</p></aside>'
+            f'{full_reply}<p>这一条要单独处理，结果只发给他。还没想好的话，可以先不选结局。</p></aside>'
         )
     return cards

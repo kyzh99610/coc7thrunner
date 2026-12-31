@@ -133,7 +133,7 @@ def render_keeper_combat_weapon_transfers(session_id: str, snapshot: dict[str, A
     session = SessionState.model_validate(snapshot)
     current_actor = session.combat_context.current_actor_id
     plans: list[WeaponTransferPlan] = []
-    blocked = "现在没有能交接的武器，或还没轮到这个人。"
+    blocked = "现在没有能递的武器，或者还没轮到他。"
     for source in session.participants:
         for destination in session.participants:
             if source.actor_id == destination.actor_id or current_actor not in {source.actor_id, destination.actor_id}:

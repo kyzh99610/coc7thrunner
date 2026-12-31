@@ -166,7 +166,7 @@ class NpcInvestigationPlan(NpcSearchTeam):
         if self.earliest_start and elapsed < self.earliest_start.elapsed_at(clock):
             return f"还没到时间，最早 {self.earliest_start.label(clock)} 出发"
         if self.latest_start and elapsed > self.latest_start.elapsed_at(clock):
-            return f"已错过出发时段（最晚 {self.latest_start.label(clock)}），请改走其他调查路径"
+            return f"来不及出发了（最晚 {self.latest_start.label(clock)}），换个办法查"
         return None
 
 
@@ -542,7 +542,7 @@ def investigation_branch_blocker(
             for _ in range(len(plans)):
                 if (clock and clock.clock_configured and step.latest_start
                         and step.latest_start.elapsed_at(clock) < clock.elapsed_minutes_total):
-                    return "更早的查访已错过出发时段，本路线不适用"
+                    return "前面的查访来不及了，这条路走不通"
                 if not step.previous_plan_id:
                     break
                 if step.previous_plan_id in tasks:

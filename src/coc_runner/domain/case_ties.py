@@ -58,7 +58,7 @@ def resolve_case_tie_keys(
     for actor, key in keys.items():
         tie = lookup.get(key)
         if tie is None or actor not in humans:
-            raise ValueError("开场关系与本局或接收人不符。")
+            raise ValueError("这个开场关系不能给他，请刷新页面。")
         if not tie.repeatable and tie in assigned.values():
             raise ValueError(f"开场关系 {key} 只能选一个人，请看看有没有选重。")
         assigned[actor] = tie

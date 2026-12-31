@@ -151,7 +151,7 @@ def test_same_and_opposite_personal_endings_remain_private_across_reopen_and_con
                                    follow_redirects=False).status_code == 303
                 path = f"/app/sessions/{sid}/investigator/{actor}/recap"
                 response = player.get(path)
-                assert response.status_code == 200 and ("我的个人结局" in response.text) == (index < 3)
+                assert response.status_code == 200 and ("我的结局" in response.text) == (index < 3)
                 assert escape(GROUP) not in response.text
                 assert player.get(path.replace(actor, actors[(index + 1) % len(actors)])).status_code == 403
                 for owner, copy in enumerate(COPY):

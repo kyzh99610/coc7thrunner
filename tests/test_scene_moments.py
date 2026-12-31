@@ -188,7 +188,7 @@ def test_scene_observations_can_be_compared_without_granting_any_clue(client: Te
     both = issue(client, state(client, sid), B, minute=1010, text=SECOND)
     a, b = (s.observed_at for s in both.sightings)
     with seat(client, sid, A) as p:
-        assert "和队友对照现场记录" in p.get(root(sid, A)).text
+        assert "和队友比比看到的" in p.get(root(sid, A)).text
         assert "16:42 · 现场见闻" in p.get(path(sid, A)).text
     for actor, line, stamp in ((A, "猫的胡须", b), (B, "玻璃上画", a), (A, FIRST, a)):
         assert act(client, both, actor, "ask", target=A if actor == B else B, clue_id=scene,

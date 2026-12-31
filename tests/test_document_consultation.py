@@ -92,15 +92,15 @@ def test_private_question_then_answer_requires_two_keeper_decisions_and_no_clue_
             assert page.status_code == 200
             assert not any(text in page.text for text in (identity, QUESTION, REMAINDER, LINE))
         assert p.post(f"/app/sessions/{sid}/keeper/consultations", data={}, follow_redirects=False).status_code == 403
-    assert "出示摘句和问题" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "给他看</button>" in client.get(f"/app/sessions/{sid}/keeper").text
     assert act(client, pending, B, "reply", message=REPLY).status_code == 400
     shown = advance(client, pending, "keeper", "show")
     assert not investigator_clue_handouts(shown, actor_id=B)
     with seat(client, sid, B) as p:
-        assert "1 条等我答复" in p.get(root(sid, B)).text
+        assert "1 条等我回答" in p.get(root(sid, B)).text
         page = p.get(path(sid, B))
         assert page.headers["cache-control"] == "no-store"
-        assert all(text in page.text for text in (identity, QUESTION, LINE, "提交答复"))
+        assert all(text in page.text for text in (identity, QUESTION, LINE, "回答他"))
         assert not any(text in page.text for text in (REMAINDER, shown.scenario.clues[0].clue_id, "提前的交班记录"))
     drafted = advance(client, shown, B, "reply", message=PRIVATE)
     returned = advance(client, drafted, "keeper", "return")
@@ -241,7 +241,7 @@ def test_follow_up_keeps_only_delivered_fragments_and_no_open_tasks(client: Test
         with seat(client, child, actor) as p:
             text = p.get(root(child, actor)).text
             assert (QUESTION in text) == (actor in {A, B})
-            assert PRIVATE not in text and "1 条等我答复" not in text
+            assert PRIVATE not in text and "1 条等我回答" not in text
 
 
 def test_single_player_keeps_personal_original_but_no_team_request(client: TestClient) -> None:

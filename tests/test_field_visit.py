@@ -213,7 +213,7 @@ def test_compare_only_approved_fragments_then_cite_privately(client: TestClient)
     delivered = advance(client, reply, "keeper", "relay")
     with seat(client, sid, A) as p:
         html = p.get(path(sid, A)).text
-        assert "依据这组对照发起行动" in html and "墨迹变浅" in html and "蓝线" not in html
+        assert "接着查下去" in html and "墨迹变浅" in html and "蓝线" not in html
         assert shown_stamp(other) in html
         assert cite(p, delivered, A).status_code == 303
     for actor in (C, D):
@@ -223,7 +223,7 @@ def test_compare_only_approved_fragments_then_cite_privately(client: TestClient)
                 output = p.get(page)
                 assert output.status_code == 200
                 assert not any(i in output.text for i in ("针孔", "墨迹变浅", "墨色很深", "蓝线", PROMPT, when, key))
-    assert "拿什么问的 · 私下现场对照" in client.get(desk(sid)).text
+    assert "两人私下比过看到的" in client.get(desk(sid)).text
     assert SessionState.model_validate_json(state(client, sid).model_dump_json()).observation_citations
 
 

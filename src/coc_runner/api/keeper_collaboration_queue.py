@@ -102,7 +102,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         proof = '<h3>要转告的线索</h3>' + _paragraph(item.get("clue_text") or "线索不见了，请回到主持台。")
         proof += render_clue_handout((snapshot.get("authored_clue_handouts") or {}).get(item.get("clue_id")), keeper_preview=True)
         if contact := CLUE_CONTACT_CHANNEL_LABELS.get(item.get("remote_contact_channel")):
-            proof += _paragraph(f"怎么隔地送到的：{contact[0]}。")
+            proof += _paragraph(f"怎么告诉的：{contact[0]}。")
         introductions = [event for event in snapshot.get("timeline") or []
                          if (event.get("structured_payload") or {}).get("type") == "keeper_scene_introduction"
                          and (event.get("structured_payload") or {}).get("scene_id") in item.get("introduced_scene_ids", [])
@@ -112,7 +112,7 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         if item["status"] == "completed" and (receipt := item.get("share_receipt_event_id")):
             href = root + "?" + urlencode({"done": "clue-share-approved", "receipt_event_id": receipt})
             proof += (f'<p><a class="button-link ghost" href="{escape(href, quote=True)}#keeper-clue-share-receipt">'
-                      '查看交接记录与可介绍的地点</a></p>')
+                      '看这次分享，和能顺便介绍的地方</a></p>')
     elif kind == "npc_share":
         copy = item["snapshot"]
         proof = '<h3>他听到的话</h3>' + _paragraph(copy["text"])

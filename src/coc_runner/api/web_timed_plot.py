@@ -61,7 +61,7 @@ def missing_timed_plot_reason(entry: TimedPlotEntry | None, clock: WorldTimeStat
 def _audience(plan: TimedPlotPlan, scenes: Mapping[str, str]) -> str:
     if plan.individual_narration:
         location = "、".join(scenes.get(place, "指定场景") for place in plan.delivery_scenes) or "不限地点"
-        prompt = (f"。个人抉择「{plan.decision_group}」：写一个问题给他。等他私下回应后，再写叙述。" if plan.decision_group else "")
+        prompt = (f"。这是要他自己决定的事（{plan.decision_group}）：写一个问题给他，等他回答了再写结果。" if plan.decision_group else "")
         if plan.additional_decision_scene_ids:
             prompt += " 分队时每人只问一次，按当时所在的地点处理。"
         if plan.memory_question:

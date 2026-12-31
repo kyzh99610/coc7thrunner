@@ -29,7 +29,7 @@ def render_san_int_result(payload: dict[str, Any], *, reviewed: bool = False) ->
         verdict = ("智力成功" if payload.get("int_success") else "智力失败") + "：主持人已经处理了"
     return (
         f'<p class="feedback-panel"><strong>{verdict}</strong><br />'
-        f'骰点 {escape(str(payload.get("roll_total")))} / 智力 {escape(str(payload.get("intelligence")))}。'
+        f'掷出 {escape(str(payload.get("roll_total")))} / 智力 {escape(str(payload.get("intelligence")))}。'
         '</p>'
     )
 

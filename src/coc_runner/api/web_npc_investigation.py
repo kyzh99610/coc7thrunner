@@ -554,7 +554,7 @@ def render_keeper_npc_investigations(
         if blocker:
             task_info += f'<p>{escape(blocker)}。</p>'
         if task.roll:
-            task_info += (f'<p>骰点 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
+            task_info += (f'<p>掷出 {task.roll.total} · {outcomes[task.roll.outcome.value]} · '
                           f'{"达到难度" if task.succeeded else "未达到难度"}</p>')
             if plan and not waiting:
                 next_steps = [

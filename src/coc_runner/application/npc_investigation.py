@@ -450,7 +450,7 @@ def roll_npc_investigation(
             task.npc_id, name, elapsed=clock.elapsed_minutes_total, source="independent",
             evidence_id=task.task_id, skill=task.skill, roll=roll,
         )
-    event = _private_event(session, language, "keeper_npc_investigation_rolled", f"人物调查已结算：{task.skill} {roll.total}，结果只有主持人看得到。")
+    event = _private_event(session, language, "keeper_npc_investigation_rolled", f"人物去查了：{task.skill}掷出 {roll.total}。")
     if task.source_plan_id:
         event.structured_payload.update(task_id=task.task_id, source_plan_id=task.source_plan_id, roll_total=roll.total)
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,

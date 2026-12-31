@@ -53,7 +53,7 @@ def test_follow_up_preserves_understanding_and_offers_archived_quote(client: Tes
     clue = _snapshot(client, sid)["character_states"][actors[0]]["case_memory_history"][-1]["known_clues"][0]
     assert clue["status"] == "partially_understood"
     page = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}")
-    assert 'aria-label="引用往期线索"' in page.text
+    assert 'aria-label="用到以前的线索"' in page.text
     archive = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}/case-history")
     before = _snapshot(client, sid)
     ref = _reference(client, sid, actors[0])
@@ -128,7 +128,7 @@ def test_archive_action_link_selects_exact_old_material_without_executing(client
     key = _reference(client, sid, actors[0]).reference_key
     assert f'value="{key}" selected' in selected.text
     assert selected.text.count(f'value="{key}"') == 1
-    assert 'aria-label="引用往期线索"' in selected.text
+    assert 'aria-label="用到以前的线索"' in selected.text
     assert _snapshot(client, sid) == before
 
 

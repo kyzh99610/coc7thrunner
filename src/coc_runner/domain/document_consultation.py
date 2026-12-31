@@ -186,11 +186,11 @@ def advance_consultation(
         other = step.counterquote
         if isinstance(other, OriginalQuote):
             if thread.passage.observed_at or not other.matches(originals):
-                raise ValueError("请用自己的资料原件回答摘句问题，只摘录一段连续原文。")
+                raise ValueError("只能从自己的线索里摘一段原话。")
         elif other:
             source = observations.get((step.actor, thread.passage.clue_id, other.observed_at), "")
             if not thread.passage.observed_at or not _fragment(other.quote, source):
-                raise ValueError("只能对照同一份资料中本人所见的一段原话。")
+                raise ValueError("只能用自己在同一个地方看到的一段原话。")
         thread.advance(step, keeper)
         return thread
     raise ValueError("这次请人看资料已经处理过了。")

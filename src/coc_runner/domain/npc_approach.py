@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.models import DevelopmentPhaseStatus, SessionState, SessionStatus
+from coc_runner.domain.npc_attitude import same_attitude
 from coc_runner.domain.npc_chronology import absolute_minute, dialogue_time, event_minutes
 from coc_runner.domain.npc_conversation import NpcConversationRecord
 from coc_runner.domain.npc_dialogue import private_listeners
@@ -113,7 +114,7 @@ def approach_cues(session: SessionState) -> list[ApproachCue]:
             if now and plan.latest_start and clock.elapsed_minutes_total + wait > plan.latest_start.elapsed_at(clock):
                 continue
             cues.append(ApproachCue(plan, actor, wait,
-                                    required is not None and personal.get(plan.npc_id, {}).get(actor) != required,
+                                    required is not None and not same_attitude(personal.get(plan.npc_id, {}).get(actor), required),
                                     needs_clock=not now))
     return cues
 
@@ -149,6 +150,6 @@ def validate_approach_history(session: SessionState, addresses: list[NpcConversa
         stamp = event.recorded_world_time
         stance = plan.approach.personal_stance
         if (not stamp or when is None or not when <= absolute_minute(stamp) <= absolute_minute(clock)
-                or stance is not None and personal.get((plan.npc_id, actor)) != stance):
+                or stance is not None and not same_attitude(personal.get((plan.npc_id, actor)), stance)):
             raise ValueError("主动搭话与当时的出示记录、守约人、时间或个人态度不符。")
         used.add(plan.plan_id)

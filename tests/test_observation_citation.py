@@ -45,7 +45,7 @@ def test_only_keeper_sees_comparison_beside_new_private_intent(client: TestClien
     thread = now.document_consultations[0].step_id
     with seat(client, sid, actor) as player:
         page = player.get(path(sid, actor)).text
-        assert "依据这组对照发起行动" in page and 'name="confirm_comparison"' in page
+        assert "接着查下去" in page and 'name="confirm_comparison"' in page
         saved = cite(player, now, actor)
         assert saved.status_code == 303, saved.text[:160]
         action_id = submitted_action_id(saved)
@@ -65,8 +65,8 @@ def test_only_keeper_sees_comparison_beside_new_private_intent(client: TestClien
         assert "已经交给主持人了。" in player.get(path(sid, actor)).text
         assert cite(player, pending, actor).status_code == 409
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert INTENT in keeper and "拿什么问的 · 私下现场对照" in keeper
-    evidence = keeper.split("拿什么问的 · 私下现场对照", 1)[1].split("</aside>", 1)[0]
+    assert INTENT in keeper and "两人私下比过看到的" in keeper
+    evidence = keeper.split("两人私下比过看到的", 1)[1].split("</aside>", 1)[0]
     assert all(item in evidence for item in (SHOWN_EARLY, SHOWN_LATE, QUOTE, OTHER, QUESTION, REPLY))
     assert not any(text in evidence for text in ("墨迹已晕开", "凌晨的水尺",))
     for viewer in (A, B, C, D):
@@ -88,7 +88,7 @@ def test_rejects_forged_public_unreviewed_or_mixed_actions_without_resubmission(
     waiting = reply(client, shown)
     with seat(client, sid, A) as player:
         assert cite(player, waiting, A).status_code == 400
-        assert "依据这组对照发起行动" not in player.get(path(sid, A)).text
+        assert "接着查下去" not in player.get(path(sid, A)).text
         now = advance(client, waiting, "keeper", "relay")
         draft = "留下</textarea><script>私密内容</script>"
         stale = cite(player, waiting, A, action_text=draft)
@@ -120,7 +120,7 @@ def test_words_alone_are_not_a_pair_of_observations(client: TestClient) -> None:
     verbal = advance(client, shown, B, "reply", message=OTHER)
     now = advance(client, verbal, "keeper", "relay")
     with seat(client, now.session_id, A) as player:
-        assert "依据这组对照发起行动" not in player.get(path(now.session_id, A)).text
+        assert "接着查下去" not in player.get(path(now.session_id, A)).text
         assert cite(player, now, A).status_code == 400
     assert state(client, now.session_id) == now
 
@@ -163,7 +163,7 @@ def test_follow_a_difference_to_a_private_discovery_only_after_adjudication(clie
     done = state(client, sid)
     assert not inspect_player_turn(done).source_actions
     assert done.scenario.clues[0].visible_to == [A]
-    assert "拿什么问的 · 私下现场对照" not in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "两人私下比过看到的" not in client.get(f"/app/sessions/{sid}/keeper").text
     with seat(client, sid, B) as other:
         assert sound.title not in other.get(root(sid, B)).text
 
@@ -204,15 +204,15 @@ def test_racing_tabs_restart_withdraw_and_rollback_preserve_only_valid_links(cli
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restored:
         _join(restored, "keeper", sid)
         assert state(restored, sid) == pending
-        assert "拿什么问的 · 私下现场对照" in restored.get(f"/app/sessions/{sid}/keeper").text
+        assert "两人私下比过看到的" in restored.get(f"/app/sessions/{sid}/keeper").text
         with seat(restored, sid, A) as player:
             response = player.post(root(sid, A) + "/action/withdraw", data={
                 "source_player_action_id": action_id, "expected_state_version": str(pending.state_version),
                 "reason": "我想先等柜员离开。", "withdrawal_confirmed": "true",
             }, follow_redirects=False)
             assert response.status_code == 303
-            assert "依据这组对照发起行动" in player.get(path(sid, A)).text
-        assert "拿什么问的 · 私下现场对照" not in restored.get(f"/app/sessions/{sid}/keeper").text
+            assert "接着查下去" in player.get(path(sid, A)).text
+        assert "两人私下比过看到的" not in restored.get(f"/app/sessions/{sid}/keeper").text
         assert restored.post(f"/sessions/{sid}/rollback", json={"target_version": now.state_version}).status_code == 200
         back = state(restored, sid)
         assert not back.observation_citations and not inspect_player_turn(back).source_actions

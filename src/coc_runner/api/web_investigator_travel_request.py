@@ -119,7 +119,7 @@ def _render_group_confirmation(
     destination = escape(destination_title)
     summary = (f"分头抵达会合：{destination}" if is_regroup
                else f"一起前往：{escape(origin_title)} → {destination}")
-    legend = ("选择来自至少两处出发地、并各自提出相同目的地的调查员" if is_regroup
+    legend = ("选谁一起到（他们从不同的地方出发，去同一个地方）" if is_regroup
               else "选一起走的人（至少 2 人，都要自己提过）")
     confirmation = ("他们都要去这里，到了会合" if is_regroup
                     else "选中的人都同意一起去")

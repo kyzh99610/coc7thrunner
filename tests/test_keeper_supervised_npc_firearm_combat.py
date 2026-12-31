@@ -555,7 +555,7 @@ def test_keeper_npc_aim_applies_only_to_first_shot_against_same_target(
     assert declared_snapshot["canonical_state"]["npc_runtime"][NPC_ID].get(
         "firearm_aimed_target_actor_id"
     ) is None
-    assert "首枪使用上一行动建立的瞄准奖励" in declared.message
+    assert "他上一轮瞄准过，第一枪有奖励骰" in declared.message
 
     calls = _use_rolls(client, 30, 80, 80)
     monkeypatch.setattr(
@@ -1373,7 +1373,7 @@ def test_web_npc_firearm_aim_round_trip_is_public_safe(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "首枪使用上一行动建立的瞄准奖励" in declared.text
+    assert "他上一轮瞄准过，第一枪有奖励骰" in declared.text
     target_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )

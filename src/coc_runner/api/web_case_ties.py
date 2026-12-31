@@ -61,7 +61,7 @@ def _initial(tie: ScenarioCaseTie, draft: ScenarioAuthoringDraft) -> str:
 
 def _keeper_card(tie: ScenarioCaseTie, draft: ScenarioAuthoringDraft, *, name: str = "") -> str:
     caption = f"{name} · " if name else f"{tie.key}. "
-    limit = "可多人选择" if tie.repeatable else "限一人"
+    limit = "可以多人选" if tie.repeatable else "限一人"
     private = f'<p class="helper">只给主持人看：{escape(tie.keeper_note)}</p>' if tie.keeper_note else ""
     return (
         '<details class="list-card" style="overflow-wrap:anywhere">'
@@ -92,7 +92,7 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
         )
         return f'<details id="keeper-case-ties"><summary>开场关系 · 已发给谁</summary>{rows}</details>'
     choices = "".join(
-        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}{" · 可多人选择" if tie.repeatable else ""}</option>'
+        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}{" · 可以多人选" if tie.repeatable else ""}</option>'
         for tie in draft.case_ties
     )
     controls = "".join(
@@ -104,7 +104,7 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
     )
     return (
         '<fieldset id="keeper-case-ties" class="form-stack" style="min-width:0"><legend>开场关系</legend>'
-        '<p>每人选一个。只有写着「可多人选择」的才能重复选。</p>'
+        '<p>每人选一个。只有写着“可以多人选”的才能重复选。</p>'
         f'{render_case_tie_options(draft)}{controls}'
         '<input type="hidden" name="case_ties_confirmed" value="true" /></fieldset>'
     )

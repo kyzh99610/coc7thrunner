@@ -84,7 +84,7 @@ def render_archived_clue_selector(
     )
     return (
         '<label>用到以前的哪条线索'
-        f'<select name="archived_clue_key" aria-label="引用往期线索">'
+        f'<select name="archived_clue_key" aria-label="用到以前的线索">'
         f'<option value=""{" selected" if selected_key not in sources else ""}>不用旧线索</option>{options}</select></label>'
         + ('<p class="helper">你的档案里没有刚才那条旧线索，请重新选。</p>'
            if selected_key is not None and selected_key not in sources else '')
@@ -114,5 +114,5 @@ def render_archived_clue_reference(structured_action: dict[str, Any]) -> str:
         f'<blockquote style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(reference["text"])}</blockquote>'
         + ('<p class="helper">以前只存了摘要，没有全文。</p>' if reference["summary_only"] else '')
         + ('<p class="helper">内容太长，这里只显示开头。</p>' if reference["text_is_excerpt"] else '')
-        + '<p class="helper">保留你提交时引用的那一版。</p></details>'
+        + '<p class="helper">以后线索改了，这里还是你交出去时的样子。</p></details>'
     )

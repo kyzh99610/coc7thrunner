@@ -46,7 +46,7 @@ _BLOCKER_LABELS = {
     "pending_opposed_check": "还有对抗检定没掷",
     "open_push_check": "还有孤注一掷没处理完",
     "pending_clue_share_request": "还有线索分享没回复",
-    "pending_npc_conversation_share": "还有转述请求没回复",
+    "pending_npc_conversation_share": "还有玩家想转告的话没处理",
     "active_keeper_prompt": "还有待办没处理",
     "active_san_aftermath": "还有理智后续没结束",
     "human_investigator_count_invalid": "要有 1–4 名调查员",

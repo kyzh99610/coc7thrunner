@@ -197,7 +197,7 @@ def _invite_control(actor: str, offer: PageOffer, url: str, identity: str, names
 def _reading_controls(
     session: SessionState, offer: PageOffer, rule: HandoutReading, url: str, identity: str, names: dict[str, str],
 ) -> str:
-    notes = [f"<p>原件语种：{escape(rule.language)}。自读需达到 {rule.minimum}，或另选下方途径。</p>"]
+    notes = [f"<p>写的是{escape(rule.language)}。自己读要有 {rule.minimum}，也可以用下面的办法。</p>"]
     if rule.interpreters:
         people = {n.key: n.name for n in session.scenario.authoring_source.npcs}
         interpreters = "、".join(escape(people[n]) for n in rule.interpreters)
@@ -322,7 +322,7 @@ def render_reading_hints(hints: list[str]) -> str:
         return ""
     return ('<section class="surface" id="investigator-reading"><h2>手里没读过的原件</h2><ul>'
             + "".join(f"<li>{escape(hint)}</li>" for hint in hints)
-            + '</ul><p>想尝试解读时，请说明做法。译文由主持人单独交给你。</p>'
+            + '</ul><p>想试着读懂，就写下你怎么做。译文由主持人单独给你。</p>'
               '<a class="button-link secondary" href="#investigator-free-action">描述我的做法</a></section>')
 
 

@@ -44,15 +44,14 @@ def default_keeper_tab(
     """Which tab opens first. It never decides what may be submitted."""
     if npc_feedback:
         return "keeper-tools-npcs"
+    if snapshot.get("status") == "completed":
+        return "keeper-tools-module" if reference_feedback else "keeper-tools-ending"
     if time_feedback:
         return "keeper-tools-time"
     if wound_feedback:
         return "keeper-tools-wounds"
     if reference_feedback:
         return "keeper-tools-module"
-    status = snapshot.get("status")
-    if status == "completed":
-        return "keeper-tools-ending"
     if urgent_actor_ids(snapshot):
         return "keeper-tools-wounds"
     if pending_checks:

@@ -138,7 +138,7 @@ def test_case_relative_inclusive_departure_only(client: TestClient, elapsed: int
         assert state(client, sid).npc_investigations[0].reply_delay_minutes == 30
     else:
         assert response.status_code == 400 and state(client, sid) == initial
-        assert ("已错过出发时段" if elapsed else "还没到时间") in page
+        assert ("来不及出发了" if elapsed else "还没到时间") in page
 
 
 def test_single_minute_window_after_midnight_escapes_private_clock_hint(client: TestClient) -> None:

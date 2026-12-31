@@ -19,13 +19,13 @@ def submit_consultation(
     service: SessionService, session_id: str, step: ConsultationStep, *, version: int, keeper: bool,
 ) -> None:
     if not service.has_role_isolation(session_id):
-        raise PermissionError("摘句求助需要以本人身份加入。")
+        raise PermissionError("请用自己的加入链接打开。")
     session = service._notebook_share_context(session_id, version)
     humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
     if keeper:
         service._authorize_operator(session, operator_id=step.actor, language=session.language_preference)
     elif step.actor not in humans:
-        raise PermissionError("请用本人身份处理摘句求助。")
+        raise PermissionError("请用自己的加入链接打开。")
     if keeper != (step.choice in {"show", "reject", "relay", "return"}):
         raise PermissionError("请用自己的加入链接打开。")
 
@@ -41,7 +41,7 @@ def submit_consultation(
     observations = personal_observations(session, step.actor) if citing else {}
     thread = advance_consultation(threads, step, session.keeper_id, humans, originals, observations)
     if step.passage and not may_pass(session, thread):
-        raise ValueError("只有在场且能当面交流的两人可发起摘句求助。")
+        raise ValueError("两个人在一起时才能这样问。")
 
     # Keep a slot for ending each outstanding request, including declining after a returned answer.
     reserved = sum({"pending": 3, "open": 1, "answering": 2}.get(t.status, 0) for t in threads.values())

@@ -291,7 +291,7 @@ def test_intro_form_previews_only_shareable_registry_description_and_requires_co
 ) -> None:
     case = private_discovery
     html = client.get(f"/app/sessions/{case.sid}/keeper").text
-    assert "确认介绍地点" in html
+    assert "告诉他们</button>" in html
     assert _scene(_snapshot(client, case.sid))["summary"] in html
 
 
@@ -301,4 +301,4 @@ def test_completed_session_cannot_advertise_new_introduction_forms(
     state = _snapshot(client, private_discovery.sid)
     state["status"] = "completed"
     html = render_keeper_scene_introductions(private_discovery.sid, state)
-    assert "<form" not in html and "确认介绍地点" not in html
+    assert "<form" not in html and "告诉他们</button>" not in html

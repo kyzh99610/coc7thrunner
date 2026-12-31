@@ -151,10 +151,10 @@ def plan_wound_treatment(
                 raise ValueError("这段治疗时间已经算过了，要重新治疗。")
         if state.temporary_hit_point and game_minute is not None and state.stabilized_game_minute is not None:
             if game_minute - treatment_minutes < state.stabilized_game_minute:
-                raise ValueError("要先完成急救稳定，再完整进行医学治疗。")
+                raise ValueError("要先用急救稳住伤势，才能做医学治疗。")
         elif state.temporary_hit_point and state.stabilized_injury_age_minutes is not None:
             if age - treatment_minutes < state.stabilized_injury_age_minutes:
-                raise ValueError("要先完成急救稳定，再完整进行医学治疗。")
+                raise ValueError("要先用急救稳住伤势，才能做医学治疗。")
         difficulty = CheckDifficulty.REGULAR if same_day else CheckDifficulty.HARD
     return TreatmentPlan(method, difficulty, age, game_minute, None)
 

@@ -92,7 +92,7 @@ def require_san_loss_source(session: SessionState, prompt: QueuedKPPrompt) -> Au
 
 def require_san_int_source(session: SessionState, prompt: QueuedKPPrompt) -> AuthoritativeAction:
     if prompt.category != "san_aftermath" or (prompt.san_loss_applied or 0) < 5:
-        raise ValueError("这条后续记录没有达到单次损失 5 点的智力检定条件。")
+        raise ValueError("一次失去 5 点理智以上，才要过智力。")
     source = require_san_loss_source(session, prompt)
     if int(source.structured_action.get("current_sanity") or 0) <= 0:
         raise ValueError("这次理智已归零，请由主持人处理角色状态，而不是再做临时疯狂智力检定。")

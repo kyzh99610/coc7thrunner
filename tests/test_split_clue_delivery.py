@@ -81,9 +81,9 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
     decision = after.authoritative_actions[-1]
     assert decision.structured_action["remote_contact_channel"] == "phone"
     assert decision.visible_to == ["investigator-1", "investigator-2"]
-    assert "已核实异地交接：电话" in decision.text
+    assert "是这样告诉的：电话" in decision.text
     assert after.scenario.clues[0].owner_actor_ids == before.scenario.clues[0].owner_actor_ids
-    assert "怎么隔地送到的：电话" in client.get(f"{keeper}/prompts?{params}").text
+    assert "怎么告诉的：电话" in client.get(f"{keeper}/prompts?{params}").text
     for seat in range(1, 5):
         actor = f"investigator-{seat}"
         with _network_client(client.app) as member:
@@ -91,7 +91,7 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
             recap = member.get(f"{investigators}/{actor}/recap")
             assert recap.status_code == 200 and (QUERY in recap.text) == (seat <= 2)
             public = member.get(f"{investigators}/{actor}/recap/export?format=json&scope=public")
-            assert public.status_code == 200 and QUERY not in public.text and "已核实异地交接" not in public.text
+            assert public.status_code == 200 and QUERY not in public.text and "是这样告诉的" not in public.text
 
 
 def test_old_contact_stays_pending_after_movement_and_same_place_needs_no_channel(client: TestClient) -> None:

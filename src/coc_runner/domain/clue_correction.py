@@ -54,7 +54,7 @@ def plan_clue_correction(
         raise LookupError("此线索不存在或身份不唯一，不能猜测要更正的记录。")
     clue = matches[0]
     if clue.text == request.text:
-        raise ValueError("正文没有变化，未创建重复更正。")
+        raise ValueError("内容没有变，不用更正。")
     if any(
         draft.review_status == ReviewStatus.PENDING and (
             draft.structured_action.get("clue_id") == clue_id

@@ -27,7 +27,7 @@ def render_clue_remote_contact(
         return ""
     options = "".join(f'<option value="{channel.value}">{escape(labels[0])}</option>'
                       for channel, labels in CLUE_CONTACT_CHANNEL_LABELS.items())
-    return ('<fieldset><legend>异地线索交接</legend>'
+    return ('<fieldset><legend>怎么告诉对方</legend>'
             '<p>两人不在一起。剧情里真的能把资料送到，才能同意。</p>'
             '<label>怎么联系上的<select name="remote_contact_channel" required>'
             f'<option value="">请选择</option>{options}</select></label>'

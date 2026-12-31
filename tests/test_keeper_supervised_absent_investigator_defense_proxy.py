@@ -537,7 +537,7 @@ def test_keeper_and_investigator_web_surfaces_enforce_bounded_proxy_scope(
         },
     )
     assert proxied.status_code == 200, proxied.text
-    assert "缺席防御代管授权" in proxied.text
+    assert "（主持人替他选的）" in proxied.text
 
     owner_after = client.get(
         f"/app/sessions/{session_id}/investigator/{TARGET_IDS[1]}"

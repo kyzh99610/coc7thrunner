@@ -52,7 +52,7 @@ def favor_blocker(
     if clock and clock.clock_configured and plan.latest_start and (
         plan.latest_start.elapsed_at(clock) < clock.elapsed_minutes_total
     ):
-        return "已错过出发时段"
+        return "来不及出发了"
     if reason := investigation_branch_blocker(plan, tasks, clock=clock):
         return reason
     if investigation_briefing(plan, session.npc_conversations).missing_after(shown):

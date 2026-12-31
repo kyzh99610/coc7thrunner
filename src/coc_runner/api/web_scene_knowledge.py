@@ -85,8 +85,8 @@ def _render_introduction_card(
         f'<input type="hidden" name="{field}" value="{escape(value, quote=True)}" />'
         for field, value in (("source_discovery_event_id", source_discovery_event_id),
                              ("source_clue_share_event_id", source_clue_share_event_id)) if value is not None)
-    label = "开放前往" if travel_permission else "介绍地点"
-    audience = "允许哪些调查员申请前往" if travel_permission else "把上方地点介绍发给谁"
+    label = "允许前往" if travel_permission else "介绍"
+    audience = "允许谁去" if travel_permission else "告诉谁"
     confirmation = (
         "把上面的描述发给他们，并允许他们申请前往"
         if travel_permission else "把上面的名称和描述告诉勾选的人"
@@ -101,7 +101,7 @@ def _render_introduction_card(
           {source_input}{mode_input}
           <fieldset><legend>{audience}</legend>{choices}</fieldset>
           <input type="hidden" name="introduction_confirmed" value="true" />
-          <button class="button-button secondary" type="submit">确认{label}</button>
+          <button class="button-button secondary" type="submit">{"允许他们去" if travel_permission else "告诉他们"}</button>
         </form>
       </details>
     """
@@ -122,12 +122,12 @@ def render_discovery_route_introductions(session: SessionState, event_id: str, *
         for scene in session.scenario.scenes if scene.scene_id in eligible
     )
     anchor = "keeper-clue-share-route-introductions" if from_share else "keeper-discovery-route-introductions"
-    title = "交接后可介绍的地点" if from_share else "根据已确认线索介绍可前往的地点"
-    basis = "已收到本次线索交接" if from_share else "看过这个结果"
+    title = "知道了线索，顺便介绍这些地方" if from_share else "看懂线索后，能去的地方"
+    basis = "收到这条线索" if from_share else "看过这个结果"
     return (
         f'<article id="{anchor}" class="list-card">'
         f'<h3>{title}</h3>'
-        f'<p>这里只列出{basis}、又知道怎么去的调查员。勾选谁收到。他们自己申请后才会动身。</p>'
+        f'<p>只列出{basis}、又知道怎么去的人。告诉他们以后，去不去由他们决定。</p>'
         f'<div class="card-list">{cards}</div></article>'
     )
 
@@ -169,7 +169,7 @@ def render_keeper_scene_introductions(session_id: str, snapshot: dict[str, Any])
                     travel_permission=True,
                 ))
     travel = (
-        '<section><h4>开放手动地点的前往申请</h4>'
+        '<section><h4>由你决定能不能去的地方</h4>'
         '<p>只有选中的人能去，也不会马上动身。</p>'
         f'<div class="card-list">{"".join(travel_cards)}</div></section>'
         if travel_cards else ""

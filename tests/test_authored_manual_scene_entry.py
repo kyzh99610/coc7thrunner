@@ -48,7 +48,7 @@ def test_open_to_selected_seats_then_confirm_own_request_without_moving_others(c
     first, second, third, fourth = (f"investigator-{i}" for i in range(1, 5))
     start, destination, evidence_only = before.scenario.scenes
     keeper = client.get(f"/app/sessions/{sid}/keeper")
-    assert "开放前往：邮政仓库" in keeper.text and "开放前往：堤岸灯塔" not in keeper.text
+    assert "允许前往：邮政仓库" in keeper.text and "允许前往：堤岸灯塔" not in keeper.text
     assert _introduce(client, before, (first, second), travel_permission_confirmed="false").status_code == 303
     introduced = state(client, sid)
     assert destination.title in view(client, sid, first) and destination.title not in view(client, sid, third)

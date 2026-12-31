@@ -80,7 +80,7 @@ def test_saved_delivery_offers_complete_routes_only_to_eligible_recipients(clien
         assert parse_qs(urlsplit(posted.headers['location']).query)['receipt_event_id'] == [receipt.event_id]
     result = client.get(href)
     panel = result.text.split('id="keeper-clue-share-route-introductions"', 1)[1].split('</article>', 1)[0]
-    assert '交接后可介绍的地点' in panel and '入口标有 &lt;药师的路牌&gt;' in panel
+    assert '知道了线索，顺便介绍这些地方' in panel and '入口标有 &lt;药师的路牌&gt;' in panel
     assert f'name="introduce_actor__{receiver}"' in panel and 'checked' not in panel and secret not in panel
     assert all(f'name="introduce_actor__{person}"' not in panel for person in (first, incomplete, outsider))
     assert state(client, sid) == approved

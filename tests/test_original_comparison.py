@@ -61,7 +61,7 @@ def test_exchange_only_two_lines_then_pursue_private_discovery(client: TestClien
     thread = now.document_consultations[0].step_id
     with seat(client, sid, B) as player:
         page = player.get(path(sid, B)).text
-        assert "请他对照" in page and SIGN in page and "我会写自己的名字" not in page
+        assert "里摘一句来回答" in page and SIGN in page and "我会写自己的名字" not in page
     draft = advance(client, now, B, "reply", **answer_fields(now))
     with seat(client, sid, A) as player:
         assert cite(player, draft, A).status_code == 400
@@ -104,7 +104,7 @@ def test_exchange_only_two_lines_then_pursue_private_discovery(client: TestClien
     pending = state(client, sid)
     assert pending.scenario == sent.scenario and pending.canonical_state == sent.canonical_state
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    panel = keeper.split("拿什么问的 · 私下原件对照", 1)[1].split("</aside>", 1)[0]
+    panel = keeper.split("两人私下比过线索", 1)[1].split("</aside>", 1)[0]
     assert all(x in panel for x in (SIGN, BELL, QUESTION, ANSWER))
     for text in (pending.timeline[-1].model_dump_json()):
         assert not any(x in text for x in (SIGN, BELL, QUESTION, ANSWER, thread))
@@ -159,7 +159,7 @@ def test_observation_cannot_be_answered_with_an_original(client: TestClient) -> 
     assert act(client, now, B, "reply", message=ANSWER, reply_clue_id=clue,
                line=original[:2], quote="").status_code == 400
     with seat(client, now.session_id, B) as player:
-        assert "请他对照" not in player.get(path(now.session_id, B)).text
+        assert "里摘一句来回答" not in player.get(path(now.session_id, B)).text
 
 
 def test_review_rechecks_presence_possession_and_one_delivery_across_restart(client: TestClient) -> None:

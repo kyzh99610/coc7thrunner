@@ -19,7 +19,7 @@ from coc_runner.domain.world_time import sighting_stamp
 
 
 DELIVERY = "keeper_handout_delivery"
-RECEIPT_TEXT = "主持人已当面交付资料附页。"
+RECEIPT_TEXT = "主持人把附页给了你。"
 
 
 def authored_clue_handouts(scenario: ScenarioScaffold) -> dict[str, str]:
@@ -240,7 +240,7 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                     if proof.check_receipt_id:
                         study = progress[key, actor]
                         result = "达标" if study.check.passed else "未达标，已补查"
-                        blockers[actor] += (f" · 骰点 {study.check.total} / 阈值 {study.check.threshold}"
+                        blockers[actor] += (f" · 掷出 {study.check.total}（要 {study.check.threshold} 或更低）"
                                             f" · {result} · 共 {study.spent} 分钟")
             elif key not in known:
                 blockers[actor] = "还没拿到全文"

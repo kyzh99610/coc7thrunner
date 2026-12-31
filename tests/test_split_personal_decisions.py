@@ -99,7 +99,7 @@ def test_split_table_reopens_and_rings_together_after_four_private_endings(clien
                 page = player.get(root(sid, actor) + "/personal-decisions").text
                 public = player.get(root(sid, actor) + "/recap/export?scope=public&format=json")
                 assert public.status_code == 200
-                assert "收到问题时：" + ("东门更衣间" if i < 2 else "西门磅房") in page
+                assert "那时你在：" + ("东门更衣间" if i < 2 else "西门磅房") in page
                 for j in range(4):
                     for line in (f"你的私问{j}", replies[j], f"私下收尾{j}"):
                         assert (line in page) == (i == j)
@@ -116,7 +116,7 @@ def test_moving_between_valid_rooms_neither_reissues_nor_reassigns_the_choice(cl
     assert client.post(event_path(west, 0), json=request_data(west, recipient_actor_id=A, text="再次提问")).status_code == 400
     with seat(client, sid, A) as player:
         page = player.get(root(sid, A) + "/personal-decisions").text
-        assert "收到问题时：东门更衣间" in page and "回到收到" in page and "私下回应</button>" not in page
+        assert "那时你在：东门更衣间" in page and "回到收到" in page and "这样做</button>" not in page
         assert send(player, west, A, **form(west, A, "改主意")).status_code == 409
     assert state(client, sid) == west
     move(client, west, A, 1)

@@ -479,7 +479,7 @@ def resolve_expected_skill_base_value(
         return InvestigatorSkillBaseValueExpectation(
             expected_base_value=attributes.dexterity // 2,
             rule=SkillBaseValueRule.DEXTERITY_HALF,
-            rule_label="敏捷敏捷 ÷ 2，向下取整",
+            rule_label="敏捷 ÷ 2，向下取整",
         )
     if skill_key == _skill_key("母语") or _skill_specialization(
         skill_key,

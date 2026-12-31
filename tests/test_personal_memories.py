@@ -86,7 +86,7 @@ def test_four_seats_separate_after_restart_during_decision_and_in_public_recap(c
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as host:
         _join(host, "keeper", sid)
         page = host.get(desk(sid))
-        assert DETAIL in page.text and OTHER in page.text and "本次不提供" in page.text
+        assert DETAIL in page.text and OTHER in page.text and "没有回答" in page.text
         assert page.headers["cache-control"] == "no-store"
         activate(host, sid)
         assert clock(host, sid, 7).status_code == 201

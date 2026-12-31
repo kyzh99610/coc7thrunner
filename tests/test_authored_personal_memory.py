@@ -103,7 +103,7 @@ def test_edited_question_before_clock_and_only_that_seat_in_that_scene(client: T
     assert clock(client, sid, 9).status_code == 201
     current = state(client, sid)
     revision = current.personal_memories[A].revision
-    assert "现在唤起" not in client.get(desk(sid)).text
+    assert "想起来</button>" not in client.get(desk(sid)).text
     assert post(client, desk(sid), keeper(current, recall=True)).status_code == 409
     html = client.get(desk(sid).removesuffix("/memories")).text
     assert "第 9 天 23:05" in html and html.count(f'value="{revision}"') == 1
@@ -150,7 +150,7 @@ def test_passing_the_moment_never_blocks_play_or_reuses_a_late_offer(client: Tes
         assert "已经结束" in html and "<textarea" not in html
         assert post(player, card(sid), response(delivered)).status_code == 409
         assert post(player, card(sid), response(delivered, detail="")).status_code == 303
-        assert "没有给出 · 已经结束" in player.get(card(sid)).text
+        assert "没有回答 · 已经结束" in player.get(card(sid)).text
     now = state(client, sid)
     assert client.post(event_path(now, 0), json=request_data(now, decision="skip")).status_code == 201
     skipped = state(client, sid)

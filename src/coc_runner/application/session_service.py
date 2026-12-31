@@ -3701,7 +3701,7 @@ class SessionService:
                 "有一项成功就行"
                 if request.resolution_mode
                 == CombinedSkillCheckResolutionMode.ANY_SUCCESS
-                else "全部技能都须成功"
+                else "要全部成功"
             )
             skill_summary = "、".join(
                 f"{skill_name} {skill_value}"
@@ -3887,7 +3887,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"主持人已取消 {participant.display_name} 的组合技能检定请求。"
+                f"主持人已取消 {participant.display_name} 的组合检定。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper cancelled {participant.display_name}'s "
@@ -4225,7 +4225,7 @@ class SessionService:
                 "有一项成功就行"
                 if resolution_mode
                 == CombinedSkillCheckResolutionMode.ANY_SUCCESS
-                else "全部技能都须成功"
+                else "要全部成功"
             )
             if effective_language == LanguagePreference.ZH_CN:
                 skill_summary = "；".join(
@@ -5077,11 +5077,11 @@ class SessionService:
             current_time = datetime.now(timezone.utc)
             if effective_language == LanguagePreference.ZH_CN:
                 decision_text = (
-                    f"主持人已批准 {target.display_name} 孤注一掷重试"
+                    f"主持人同意{target.display_name}孤注一掷，再试一次"
                     f"{request_payload['check_label']}；再失败的后果："
-                    f"{failure_consequence}。"
+                    f"{failure_consequence.rstrip('。')}。"
                     if approved
-                    else f"主持人已拒绝 {target.display_name} 的孤注一掷请求。"
+                    else f"主持人没有同意{target.display_name}孤注一掷。"
                 )
             else:
                 decision_text = (
@@ -5247,7 +5247,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"主持人已撤销 {target.display_name} 的孤注一掷授权；没有进行重掷或应用失败后果。"
+                f"主持人取消了{target.display_name}的孤注一掷，没有重掷。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Keeper withdrew {target.display_name}'s pushed-check authorization; "
@@ -5435,8 +5435,8 @@ class SessionService:
             current_time = datetime.now(timezone.utc)
             if effective_language == LanguagePreference.ZH_CN:
                 request_text = (
-                    f"{participant.display_name} 请求把线索“{clue.title}”定向分享给"
-                    f"{'、'.join(target_names)}；等待主持人确认后才会改变可见范围。"
+                    f"{participant.display_name}想把线索“{clue.title}”告诉"
+                    f"{'、'.join(target_names)}，等主持人同意。"
                 )
             else:
                 request_text = (
@@ -5672,7 +5672,7 @@ class SessionService:
             if effective_language == LanguagePreference.ZH_CN:
                 decision_text = (
                     f"主持人已批准 {source.display_name} 把线索“{clue.title}”"
-                    f"定向分享给{'、'.join(target_names)}。"
+                    f"告诉{'、'.join(target_names)}。"
                     if approved
                     else (
                         f"主持人已拒绝 {source.display_name} 分享线索"
@@ -5692,7 +5692,7 @@ class SessionService:
             if request.remote_contact_channel is not None:
                 channel_zh, channel_en = CLUE_CONTACT_CHANNEL_LABELS[request.remote_contact_channel]
                 decision_text += (
-                    f"已核实异地交接：{channel_zh}。" if effective_language == LanguagePreference.ZH_CN
+                    f"隔着地方，是这样告诉的：{channel_zh}。" if effective_language == LanguagePreference.ZH_CN
                     else f" Remote delivery verified by Keeper: {channel_en}."
                 )
             decision_action = self._build_authoritative_action(
@@ -8274,12 +8274,12 @@ class SessionService:
                     "keeper_resolution_required": chase.outcome_candidate is not None,
                 },
                 receipt_text_override=(
-                    f"{participant.display_name}完成追逐速度检定："
+                    f"{participant.display_name}掷了追逐速度："
                     f"移动力 {pursuer.movement_rate} → {adjusted_movement_rate}。"
                     + (
-                        "全部速度检定已完成；位置、行动点与敏捷顺序已经确定"
+                        "大家都掷完了，位置、行动点和先后顺序定下来了"
                         + (
-                            "（同敏捷已按对抗检定处理）。"
+                            "（敏捷一样的人对抗了一次）。"
                             if chase.dexterity_tie_break_history
                             else "。"
                         )
@@ -13478,7 +13478,7 @@ class SessionService:
                 f"{npc.name}用{attack_label}向{target.display_name}{firearm_action_label}。{target.display_name}要决定卧不卧倒。"
             )
             if aim_bonus_applies:
-                event_text += " 首枪使用上一行动建立的瞄准奖励。"
+                event_text += " 他上一轮瞄准过，第一枪有奖励骰。"
         else:
             event_text = (
                 f"{npc.name}用{attack_label}攻击{target.display_name}。{target.display_name}要选择闪避或反击。"
@@ -13683,7 +13683,7 @@ class SessionService:
                 language=effective_language,
             )
             if target.kind != ParticipantKind.HUMAN:
-                raise ValueError("人物多目标扫射要指向可亲自回应的人类调查员。")
+                raise ValueError("扫射的目标要是玩家的调查员。")
             if (
                 target.actor_id not in combat.participant_actor_ids
                 or target.actor_id in combat.selected_npc_ids
@@ -14930,7 +14930,7 @@ class SessionService:
         if pending is None:
             raise ValueError("现在没有等待回应的人物战技。")
         if pending.target_actor_id != request.actor_id:
-            raise PermissionError("只有战技目标调查员可以选择闪避或反击。")
+            raise PermissionError("只有被攻击的人能选闪避或反击。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.npc_id,
@@ -15708,7 +15708,7 @@ class SessionService:
         ):
             raise ValueError("现在没有要应对的扫射。")
         if pending.sweep_targets:
-            raise ValueError("人物多目标扫射要由每名目标通过多目标回应入口独立回应。")
+            raise ValueError("扫射打几个人，就要每个人各自回应。")
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被扫射的调查员能决定要不要卧倒。")
         self._require_current_combat_entry(
@@ -16195,7 +16195,7 @@ class SessionService:
                     "你现在是缺席状态，请主持人先改成在场。"
                 )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("本局进行中才能回应人物多目标扫射。")
+            raise ValueError("本局进行中才能回应扫射。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -16204,12 +16204,12 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_attack
         if pending is None or not pending.sweep_targets:
-            raise ValueError("现在没有等待回应的人物多目标扫射。")
+            raise ValueError("现在没有要回应的扫射。")
         if (
             pending.attack_mode != NpcAttackMode.FIREARM
             or pending.firing_mode != FirearmFiringMode.FULL_AUTO
         ):
-            raise ValueError("待回应行动不是人物全自动多目标扫射。")
+            raise ValueError("等着回应的不是扫射。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.npc_id,
@@ -16301,7 +16301,7 @@ class SessionService:
                 session_id=session.session_id,
                 actor_id=defender.actor_id,
                 check_kind=DiceCheckKind.SKILL,
-                label="多目标扫射：卧倒寻找掩护（闪避）",
+                label="扫射：卧倒（闪避）",
                 target_value=dodge_target_value,
                 language=effective_language,
             )
@@ -16346,14 +16346,13 @@ class SessionService:
         if remaining_response_count:
             if _keeper_proxy_operator_id is None:
                 private_text = (
-                    f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
-                    f"仍等待 {remaining_response_count} 名目标回应。还没掷骰，子弹也没扣。"
+                    f"{npc.name}扫射时，{defender.display_name}{response_label}。"
+                    f"还要等 {remaining_response_count} 个人回应，然后才掷骰。"
                 )
             else:
                 private_text = (
-                    f"主持人已在 {defender.display_name} 的缺席防御代管授权下，为 "
-                    f"{npc.name} 的多目标扫射选择“{response_label}”；仍等待 "
-                    f"{remaining_response_count} 名目标回应。还没掷骰，子弹也没扣。"
+                    f"{npc.name}扫射时，{defender.display_name}{response_label}（主持人替他选的）。"
+                    f"还要等 {remaining_response_count} 个人回应，然后才掷骰。"
                 )
             private_payload = {
                 "control_type": "investigator_npc_automatic_fire_sweep_response_pending",
@@ -22193,7 +22192,7 @@ class SessionService:
         if seat is None:
             raise ValueError("这个位置不能换卡。")
         if any(person.imported_character_source_id == request.source_id for person in session.participants):
-            raise ValueError("这张人物卡已经分配给本团的其他席位。")
+            raise ValueError("这张人物卡已经有人在用了。")
         source = self._load_character_import_source(request.source_id, language=language)
         if not is_reviewed_investigator_card(source):
             raise ValueError("只能用做好的人物卡。")
@@ -25380,11 +25379,11 @@ class SessionService:
                 "rules_reference": COMBAT_WEAPON_TRANSFER_REFERENCE,
             })
             acting_name = (plan.source if plan.combat_action_actor_id == source_actor_id else plan.destination).display_name
-            action_suffix = f" {acting_name} 已占用第 {plan.combat_round_number} 轮完整行动，等待主持人推进顺序。"
+            action_suffix = f" {acting_name}用掉了这一轮的行动。"
         transfer_description = (
-            f"{plan.destination.display_name} 从 {plan.source.display_name} 处取用{plan.weapon.name}"
+            f"{plan.destination.display_name}从{plan.source.display_name}那里拿了{plan.weapon.name}"
             if plan.combat_action_actor_id == request.destination_actor_id else
-            f"{plan.source.display_name} 将{plan.weapon.name}交给 {plan.destination.display_name}"
+            f"{plan.source.display_name}把{plan.weapon.name}给了{plan.destination.display_name}"
         )
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
@@ -26214,7 +26213,7 @@ class SessionService:
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
             raise ValueError("开局之后才能记对话。")
         if not request.record_confirmed:
-            raise ValueError("人物证言与约定需要主持人确认。")
+            raise ValueError("人物说的话要由主持人记下。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -26309,7 +26308,7 @@ class SessionService:
             raise ValueError("请先开始或恢复本局，再回应人物提问。")
         self._require_no_active_development_phase(session, language)
         if not request.dialogue_confirmed:
-            raise ValueError("请由主持人确认人物原话、提问和听众范围。")
+            raise ValueError("请先写人物说了什么，再选谁听到了。")
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         batch = inspect_player_turn(session)
         source = next((action for action in batch.source_actions
@@ -26572,7 +26571,7 @@ class SessionService:
         if any(item.status == "pending" and item.source_note_id == note_id
                and set(item.target_actor_ids).intersection(request.target_actor_ids)
                for item in session.notebook_share_requests):
-            raise ValueError("已向这些队友申请交流这条笔记，请先等待审阅或撤回原申请。")
+            raise ValueError("这条笔记已经在等主持人同意了。等一等，或者先收回。")
         record = prepare_share(request, entry, audience=self._npc_conversation_share_audience(session, request.actor_id),
                                now=datetime.now(timezone.utc))
         session.notebook_share_requests.append(record)
@@ -26646,7 +26645,7 @@ class SessionService:
             raise ValueError("请在进行中的团里申请转述。")
         self._require_no_active_development_phase(session, language)
         if not request.share_confirmed:
-            raise ValueError("请确认转述对象，并等待主持人审阅。")
+            raise ValueError("先选要转告谁。")
         expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         index = next((index for index, record in enumerate(session.npc_conversations)
                       if record.record_id == record_id), None)
@@ -26672,7 +26671,7 @@ class SessionService:
         event = SessionEvent(
             event_type=EventType.PLAYER_ACTION, actor_id=request.actor_id, actor_type=ActorType.INVESTIGATOR,
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
-            text=f"已申请转述 {record.npc_name} 的{KIND_LABELS[record.kind]}，等主持人决定。",
+            text=f"想转告{record.npc_name}说过的话，等主持人同意。",
             structured_payload={"control_type": "request_npc_conversation_share", "share_id": share.share_id,
                                 "record_id": record_id}, language_preference=language, created_at=now,
         )
@@ -26688,7 +26687,7 @@ class SessionService:
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
             raise ValueError("请在进行中或暂停的团里决定转述请求。")
         if not request.decision_confirmed:
-            raise ValueError("请由主持人确认转述决定与对象范围。")
+            raise ValueError("先选同意还是不同意。")
         expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         index = next((index for index, record in enumerate(session.npc_conversations)
                       if record.record_id == record_id), None)

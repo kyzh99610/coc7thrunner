@@ -94,15 +94,14 @@ def _advanced(values: Mapping[str, Any]) -> str:
     references = {AUTO: "随故事时代自动选择（推荐）"}
     references.update({key.value: f"{label}的美国物价" for key, label in INVESTIGATOR_FINANCIAL_ERA_LABELS.items()})
     return f"""
-      <details{" open" if changed else ""} id="setup-advanced"><summary>时代、财务与检定约定</summary>
+      <details{" open" if changed else ""} id="setup-advanced"><summary>时代、物价和团名</summary>
         <div class="field-grid">
           <label>故事时代<select name="campaign_era">{options(_ERA_CHOICES, era)}</select></label>
           <label>现金和物价<select name="financial_reference">{options(references, finance)}</select></label>
-          <label>归到哪个团（可选）
+          <label>归到哪个团（可以不写）
             <input type="text" name="playtest_group" maxlength="120" value="{escape(str(values.get('playtest_group') or ''), quote=True)}" placeholder="例如：周五晚上的团" /></label>
         </div>
-        <p class="helper" style="margin-top:8px">只影响人物开局有多少钱。
-          改了时代，请自己看看剧本、职业和装备还合不合适。</p>
+        <p class="helper" style="margin-top:8px">物价只影响开局有多少钱。改了时代，看看剧本、职业和装备还合不合适。</p>
         <label class="checkbox-line"><input type="checkbox" name="confirmed_investigation_rule"
           value="{InvestigationRule.WIDE.value}"{" checked" if wide else ""} />
           <span>用宽松的：{WIDE_LABEL}。不勾就按规则书：{investigation_rule_label(InvestigationRule.STANDARD)}</span></label>

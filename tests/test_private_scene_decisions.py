@@ -167,7 +167,7 @@ def test_different_answers_survive_reopening_without_closing_the_group(client: T
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         _join(resumed, "keeper", sid)
         html = resumed.get(f"/app/sessions/{sid}/keeper").text
-        assert html.count("本人私下回应 · " + GROUP) == 2
+        assert html.count("他私下的决定 · " + GROUP) == 2
         for i, actor in enumerate((A, B)):
             result = settle(resumed, state(resumed, sid), actor, refs[i], 6 + i)
             assert result.status_code == 201, result.text
@@ -188,7 +188,7 @@ def test_different_answers_survive_reopening_without_closing_the_group(client: T
                 url = root(sid, actor)
                 page = player.get(url + "/personal-decisions")
                 assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
-                assert "私下回应</button>" not in page.text and GROUP not in page.text
+                assert "这样做</button>" not in page.text and GROUP not in page.text
                 public = player.get(url + "/recap/export?scope=public&format=json")
                 assert public.status_code == 200
                 for i in range(2):
@@ -246,7 +246,7 @@ def test_stale_multi_tab_withdrawal_and_rollback_reopen_only_own_question(client
             "source_player_action_id": aid, "expected_state_version": str(current.state_version),
             "reason": "我还想再问一件事。", "withdrawal_confirmed": "true",
         }, follow_redirects=False).status_code == 303
-        assert "私下回应</button>" in first.get(root(sid, A) + "/personal-decisions").text
+        assert "这样做</button>" in first.get(root(sid, A) + "/personal-decisions").text
         assert settle(client, state(client, sid), A, aid, 6).status_code == 400
     updated = state(client, sid)
     second_id = answer(client, updated, A, REPLIES[0])

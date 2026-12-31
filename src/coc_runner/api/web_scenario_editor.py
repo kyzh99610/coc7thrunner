@@ -130,7 +130,7 @@ class _Fields:
     def refs(self, field: str, label: str, *, hint: str = "") -> str:
         """Choose any number of other entries. Without scripts it is a box for their numbers."""
         kind, shape = REFERENCES[(self.kind, field)]
-        example = "2,3；4 表示要 2 和 3，或者只要 4" if shape == "routes" else "编号，用逗号分开"
+        example = "2,3；4 表示要 2 和 3，或者只要 4" if shape == "routes" else "填编号，用逗号分开"
         return self.text(field, label, hint=hint, example=example, attributes=f' data-refs="{kind}" data-shape="{shape}"')
 
     def lines(self, field: str, label: str, columns: str, *, most: int, separator: str = "｜", hint: str = "", example: str = "") -> str:

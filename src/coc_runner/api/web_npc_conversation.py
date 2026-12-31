@@ -83,7 +83,7 @@ def _conversation_body(record: NpcConversationRecord | VisibleNpcConversation) -
         f'<p><strong>{escape(record.npc_name)} · {KIND_LABELS[record.kind]}{source}</strong>'
         f' <span class="tag">{STATUS_LABELS[record.status]}</span></p>'
         f'<blockquote>{escape(record.text)}</blockquote>'
-        + (f'<p class="meta-line">队友 {escape(record.relayed_by)} 转述，非亲耳证言。</p>'
+        + (f'<p class="meta-line">队友 {escape(record.relayed_by)} 转述的，不是亲耳听到。</p>'
            if isinstance(record, VisibleNpcConversation) and record.relayed_by else "")
         + (f'<details><summary>追问和核实（{len(notes)}）</summary><ol>{follow_ups}</ol></details>' if notes else "")
     )
@@ -606,7 +606,7 @@ def render_npc_conversation_action_selector(records: list[dict[str, Any]]) -> st
     )
     return (
         '<label>追问谁说过的话'
-        '<select name="npc_conversation_record_id" aria-label="引用已知人物对话">'
+        '<select name="npc_conversation_record_id" aria-label="用到哪句话">'
         '<option value="">不追问</option>' + options + '</select></label>'
     )
 

@@ -250,9 +250,9 @@ def build_automatic_fire_sweep_plan(
         raise ValueError("扫射目标标识不能为空。")
     target_ids = [target_id for target_id, _rounds in normalized_targets]
     if len(target_ids) != len(set(target_ids)):
-        raise ValueError("一次多目标扫射不能重复选择同一目标。")
+        raise ValueError("扫射时，同一个人不能选两次。")
     if len(transition_distances_feet) != len(normalized_targets) - 1:
-        raise ValueError("多目标扫射要具备每组相邻目标间距事实。")
+        raise ValueError("请填相邻两个人隔多远。")
 
     target_plans: list[AutomaticFireSweepTargetPlan] = []
     next_volley_number = 1
@@ -294,7 +294,7 @@ def build_automatic_fire_sweep_plan(
     transition_rounds = sum(item.rounds_wasted for item in transitions)
     total_rounds = allocated_rounds + transition_rounds
     if total_rounds > 500:
-        raise ValueError("多目标扫射的齐射与转移总耗弹不能超过 500 发。")
+        raise ValueError("一次扫射不能超过 500 发。")
     return AutomaticFireSweepPlan(
         targets=tuple(target_plans),
         transitions=transitions,

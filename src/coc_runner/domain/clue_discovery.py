@@ -35,7 +35,7 @@ CLUE_CONTACT_CHANNEL_LABELS = {
     ClueContactChannel.PHONE: ("电话", "telephone"),
     ClueContactChannel.RADIO: ("无线电", "radio"),
     ClueContactChannel.COURIER: ("托人送达", "messenger"),
-    ClueContactChannel.OTHER: ("其他已核实的方式", "another verified channel"),
+    ClueContactChannel.OTHER: ("别的办法", "another verified channel"),
 }
 
 

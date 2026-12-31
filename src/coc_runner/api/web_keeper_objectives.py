@@ -64,7 +64,7 @@ def _registration_form(snapshot: Mapping[str, Any], values: Mapping[str, str]) -
             return (f'<section class="list-card" id="keeper-objective-unsent-registration"><h4>没有保存的目标</h4>'
                     '<p>现在不能加目标。</p>'
                     f'<label>原来的目标<textarea readonly>{escape(values.get("objective_text", ""))}</textarea></label>'
-                    f'<label>原依据（只读，只有主持人看得到）<textarea readonly>{escape(values.get("reason", ""))}</textarea></label></section>')
+                    f'<label>你当时写的备注<textarea readonly>{escape(values.get("reason", ""))}</textarea></label></section>')
         return ""
     selected = values.get("target_scene_id", str((snapshot.get("current_scene") or {}).get("scene_id", "")))
     options = "".join(
@@ -104,9 +104,9 @@ def render_keeper_objectives(
     unsent = ""
     if values.get("operation") != "register" and values.get("reason", "").strip() and not (enabled and matching_intent):
         operation = {"complete": "确认目标完成", "reopen": "重新打开目标"}.get(values.get("operation", ""), "没有这个操作")
-        unsent = (f'<section class="list-card" id="keeper-objective-unsent-reason"><h4>没有保存的依据</h4>'
+        unsent = (f'<section class="list-card" id="keeper-objective-unsent-reason"><h4>没有保存的备注</h4>'
                   f'<p>原操作：{escape(operation)}。目标刚刚变了，这次没有保存。</p>'
-                  f'<label>原依据（只读，只有主持人看得到）<textarea rows="3" readonly>{escape(values["reason"])}</textarea></label>'
+                  f'<label>你当时写的备注<textarea rows="3" readonly>{escape(values["reason"])}</textarea></label>'
                   '<p class="helper">写的字还在这一页。请看看现在的目标再提交。</p></section>')
     pending: list[str] = []
     completed: list[str] = []

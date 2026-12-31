@@ -72,7 +72,7 @@ def test_give_or_take_consumes_only_declaring_actors_full_action_and_is_restart_
     assert result.json()['combat_action_consumed'] is True
     assert result.json()['combat_action_actor_id'] == acting
     assert result.json()['combat_round_number'] == 1
-    assert '完整行动' in result.json()['message']
+    assert '用掉了这一轮的行动' in result.json()['message']
     assert len(after.authoritative_actions) == len(before.authoritative_actions) + 1
     assert after.timeline[-1].structured_payload['combat_action_actor_id'] == acting
     assert after.timeline[-1].visible_to == [SOURCE, DEST]
@@ -104,7 +104,7 @@ def test_receiver_can_take_unconscious_companions_gun_without_healing_or_clearin
     assert result.status_code == 201, result.text
     after = service.repository.get(sid)
     assert after.character_states[SOURCE].is_unconscious
-    assert '从 调查员1 处取用' in after.timeline[-1].text
+    assert '从调查员1那里拿了' in after.timeline[-1].text
     assert after.character_states[DEST].weapon_states[result.json()['destination_weapon_id']].malfunctioned
     assert after.combat_context.current_actor_id == DEST
     assert after.combat_context.current_turn_action_recorded
@@ -276,7 +276,7 @@ def test_web_form_is_explicit_escaped_and_keeps_private_receipt_scoped(client: T
         payload[name] = 'true'
     response = client.post(f'/app/sessions/{sid}/keeper/combat/weapon-transfer', data=payload)
     assert response.status_code == 200, response.text
-    assert '已占用第 1 轮完整行动' in response.text
+    assert '用掉了这一轮的行动' in response.text
     after = service.repository.get(sid)
     for actor in (SOURCE, DEST, PEER, 'investigator-4'):
         view = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)

@@ -102,7 +102,7 @@ def test_repeatable_is_a_per_brief_opt_in_preserved_by_editor_and_workcopy(clien
     page = client.post("/app/scenarios/import", files={
         "scenario_file": ("friends.json", draft.model_dump_json(), "application/json"),
     })
-    assert page.status_code == 200 and "失约的故交 · 可多人选择" in page.text
+    assert page.status_code == 200 and "失约的故交 · 可以多人选" in page.text
     edited = EditorForm(page.text).values
     assert edited["tie_5_repeatable"] == "true" and "tie_1_repeatable" not in edited
     saved = client.post("/app/scenarios/workcopies/save", data=story(edited))
@@ -117,7 +117,7 @@ def test_repeated_opening_stays_private_and_tracks_are_independent(client: TestC
     fields = draft_form_values(_draft()) | {"tie_5_repeatable": "true"}
     sid = create(client, form_payload(count=4) | fields)
     path = f"/app/sessions/{sid}/keeper"
-    assert client.get(path).text.count("5. 失约的故交 · 可多人选择</option>") == 4
+    assert client.get(path).text.count("5. 失约的故交 · 可以多人选</option>") == 4
     before = state(client, sid)
     form = _opening(before) | {"case_tie__" + ACTORS[1]: "5"}
     duplicate = form | {"case_tie__" + ACTORS[3]: "12", "tie_12_repeatable": "true"}
@@ -153,7 +153,7 @@ def test_repeated_opening_stays_private_and_tracks_are_independent(client: TestC
             page = player.get(home)
             assert page.status_code == 200
             assert ("半点钟声&lt;img src=x&gt;" in page.text) == (index < 2)
-            assert "可多人选择" not in page.text and "寄件人从未上岸" not in page.text
+            assert "可以多人选" not in page.text and "寄件人从未上岸" not in page.text
             public = player.get(home + "/recap/export?format=json&scope=public")
             assert public.status_code == 200
             assert "半点钟声" not in public.text and "失约的故交" not in public.text
