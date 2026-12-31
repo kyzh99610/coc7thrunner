@@ -10,7 +10,7 @@ from coc_runner.api.dnd.forms import Form, amount, line, number, one_of, ticked,
 from coc_runner.dnd.cards import known_spell, refresh_ac, refresh_slots, weapon_attack
 from coc_runner.dnd.models import Attack, Feature, Hero, Resource, Spell
 from coc_runner.dnd.play import Play
-from coc_runner.dnd.rules import ABILITIES, CASTING, CONDITIONS, DAMAGE_TYPES, SKILLS, WEAPONS, Refusal
+from coc_runner.dnd.rules import ABILITIES, CASTING, DAMAGE_TYPES, SKILLS, STATES, STYLES, WEAPONS, Refusal
 from coc_runner.dnd.spells import SPELLS
 
 T = TypeVar("T")
@@ -53,6 +53,7 @@ def _basic(play: Play, me: str, form: Form) -> None:
     hero.initiative_bonus = number(form, "initiative_bonus", "先攻额外加", -20, 40, 0)
     hero.crit_from = number(form, "crit_from", "掷出几算重击", 15, 20, 20)
     hero.armor, hero.shield = line(form, "armor", "护甲", needed=True), ticked(form, "shield")
+    hero.style = one_of(form, "style", "战斗风格", {"", hero.style, *STYLES})
     hero.ac_bonus = number(form, "ac_bonus", "护甲等级额外加", -20, 40, 0)
     hero.halves, hero.ignores = split_list(form.get("halves", ""))[:12], split_list(form.get("ignores", ""))[:12]
     refresh_ac(hero)
@@ -72,18 +73,20 @@ def _numbers(play: Play, me: str, form: Form) -> None:
 def _attack(play: Play, me: str, form: Form) -> None:
     hero = play.hero(me)
     place = _place(hero.attacks, "attack_id", form.get("attack_id", ""))
+    old = hero.attacks[place] if place is not None else None
     one = Attack.model_validate({
-        **({"attack_id": form["attack_id"]} if place is not None else {}), "name": line(form, "name", "名字", limit=40, needed=True),
+        **({"attack_id": old.attack_id, "finesse": old.finesse} if old else {}), "name": line(form, "name", "名字", limit=40, needed=True),
         "dice": amount(form, "dice", "伤害骰", needed=True), "both_hands": amount(form, "both_hands", "双手伤害"),
         "kind": one_of(form, "kind", "伤害类型", DAMAGE_TYPES), "ability": one_of(form, "ability", "用哪项属性", ABILITIES),
         "bonus": number(form, "bonus", "魔法加值", -20, 40, 0), "reach": line(form, "reach", "距离"), "note": line(form, "note", "说明"),
-        "proficient": ticked(form, "proficient"), "add_ability": ticked(form, "add_ability"), "ranged": ticked(form, "ranged")})
+        "proficient": ticked(form, "proficient"), "add_ability": ticked(form, "add_ability"), "ranged": ticked(form, "ranged"),
+        "light": ticked(form, "light"), "magic": ticked(form, "magic"), "ammo": line(form, "ammo", "弹药", limit=40)})
     hero.attacks = _put(hero.attacks, place, one, 12, "武器最多 12 件，先去掉一件。")
 
 
 def _attack_add(play: Play, me: str, form: Form) -> None:
     hero = play.hero(me)
-    hero.attacks = _put(hero.attacks, None, weapon_attack(one_of(form, "weapon", "武器", WEAPONS), hero.scores), 12, "武器最多 12 件，先去掉一件。")
+    hero.attacks = _put(hero.attacks, None, weapon_attack(one_of(form, "weapon", "武器", WEAPONS), hero.scores, nimble=hero.calling == "武僧"), 12, "武器最多 12 件，先去掉一件。")
 
 
 def _spell(play: Play, me: str, form: Form) -> None:
@@ -91,14 +94,15 @@ def _spell(play: Play, me: str, form: Form) -> None:
     place = _place(hero.spells, "spell_id", form.get("spell_id", ""))
     old = hero.spells[place] if place is not None else None
     grows = (old.grows if old and old.grows else "dice") if ticked(form, "grows") else ""
-    how = one_of(form, "how", "怎么算", {"attack", "save", "hit", "heal", "effect"})
+    how = one_of(form, "how", "怎么算", {"attack", "save", "hit", "heal", "sleep", "effect"})
     one = Spell.model_validate({
         **({"spell_id": old.spell_id} if old else {}), "name": line(form, "name", "名字", limit=40, needed=True),
         "level": number(form, "level", "几环", 0, 9), "how": how, "cast": line(form, "cast", "施放要用", needed=True), "reach": line(form, "reach", "距离"),
-        "dice": amount(form, "dice", "骰子", needed=how in {"attack", "hit", "heal"}), "kind": one_of(form, "kind", "伤害类型", {"", *DAMAGE_TYPES}),
+        "dice": amount(form, "dice", "骰子", needed=how in {"attack", "hit", "heal", "sleep"}), "kind": one_of(form, "kind", "伤害类型", {"", *DAMAGE_TYPES}),
         "save": one_of(form, "save", "哪项豁免", ABILITIES, "dex") if how == "save" else "", "more": amount(form, "more", "每高一环多"),
         "shots": number(form, "shots", "打几下", 1, 12, 1), "more_shots": number(form, "more_shots", "每高一环多打几下", 0, 4, 0),
-        "condition": one_of(form, "condition", "失败会陷入", {"", *CONDITIONS}), "note": line(form, "note", "说明"), "grows": grows,
+        "condition": one_of(form, "condition", "状态", {"", *STATES}), "rounds": number(form, "rounds", "状态几轮", 0, 600, 0),
+        "again": ticked(form, "again"), "ritual": ticked(form, "ritual"), "note": line(form, "note", "说明"), "grows": grows,
         "concentration": ticked(form, "concentration"), "half": ticked(form, "half"), "add_ability": ticked(form, "add_ability")})
     hero.spells = _put(hero.spells, place, one, 80, "法术太多了，先去掉几个。")
 
@@ -107,7 +111,7 @@ def _spell_add(play: Play, me: str, form: Form) -> None:
     hero, name = play.hero(me), one_of(form, "spell", "法术", SPELLS)
     if any(one.name == name for one in hero.spells):
         raise Refusal(f"卡上已经有{name}了。")
-    hero.spells = _put(hero.spells, None, known_spell(name), 80, "法术太多了，先去掉几个。")
+    hero.spells = _put(hero.spells, None, known_spell(name, play.table.edition), 80, "法术太多了，先去掉几个。")
 
 
 def _casting(play: Play, me: str, form: Form) -> None:
@@ -146,7 +150,7 @@ def _resource(play: Play, me: str, form: Form) -> None:
     most = number(form, "most", "一共几次", 1, 9999)
     one = Resource.model_validate({
         **({"resource_id": form["resource_id"]} if place is not None else {}), "name": line(form, "name", "名字", limit=40, needed=True), "most": most,
-        "left": min(most, number(form, "left", "还剩几次", 0, 9999, most)), "rest": one_of(form, "rest", "怎么恢复", {"short", "long", ""})})
+        "left": min(most, number(form, "left", "还剩几次", 0, 9999, most)), "rest": one_of(form, "rest", "怎么恢复", {"short", "one", "long", ""})})
     hero.resources = _put(hero.resources, place, one, 20, "要数次数的太多了，先去掉几项。")
 
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from coc_runner.api.dnd.parts import Forms, card, count, drawer, e, lines, pick, prose, tick, write
+from coc_runner.api.dnd.player_fight import harm
 from coc_runner.dnd.cards import READY_MADE, STANDARD_ARRAY
 from coc_runner.dnd.models import Attack, Hero, Resource, Spell
+from coc_runner.dnd.features import PATHS, STYLE_LEVELS, path_level
+from coc_runner.dnd.magic import facts
 from coc_runner.dnd.rules import (
-    ABILITIES, ARMOR, BACKGROUNDS, CALLINGS, CASTING, CONDITIONS, DAMAGE_TYPES, PEOPLES, SKILLS, WEAPONS, signed,
+    ABILITIES, ARMOR, BACKGROUNDS, CALLINGS, CASTING, DAMAGE_TYPES, PEOPLES, SKILLS, STATES, STYLES, WEAPONS, signed,
 )
 from coc_runner.dnd.spells import SPELLS
 from coc_runner.dnd.view import PlayerView
@@ -14,9 +17,9 @@ from coc_runner.dnd.view import PlayerView
 _ABILITY_OPTIONS = tuple(ABILITIES.items())
 _KINDS = tuple((one, one) for one in DAMAGE_TYPES)
 _CASTS = tuple((one, one) for one in ("动作", "附赠动作", "反应", "1 分钟", "10 分钟"))
-_HOWS = (("attack", "掷命中"), ("save", "对方掷豁免"), ("hit", "不用掷，直接命中"), ("heal", "治疗"), ("effect", "别的效果"))
+_HOWS = (("attack", "掷命中"), ("save", "对方掷豁免"), ("hit", "不用掷，直接命中"), ("heal", "治疗"), ("sleep", "按生命总数放倒"), ("effect", "别的效果"))
 _RANKS = (("0", "不熟练"), ("1", "熟练"), ("2", "专精（熟练加倍）"))
-_RESTS = (("short", "短休"), ("long", "长休"), ("", "不会自己恢复"))
+_RESTS = (("short", "短休全恢复"), ("one", "短休恢复一次，长休全恢复"), ("long", "长休全恢复"), ("", "不会自己恢复"))
 
 
 # ---------------------------------------------------------------- the first card
@@ -25,16 +28,20 @@ def render_first_card(view: PlayerView, forms: Forms) -> str:
     jobs = "".join(
         f'<label class="scenario-choice"><input type="radio" name="calling" value="{e(job.name)}"{" checked" if job.name == "战士" else ""} />'
         f'<strong>{e(job.name)}</strong><span class="helper">{e(job.about)}</span></label>' for job in CALLINGS.values())
-    peoples = [(one.name, f"{one.name}（{one.traits[0]}）") for one in PEOPLES.values()]
+    peoples = [(one.name, f"{one.name}（{one.gifts(view.edition)[0]}）") for one in PEOPLES.values() if one.edition in {"", view.edition}]
     backgrounds = [(name, f"{name}（{'、'.join(SKILLS[skill][0] for skill in skills)}）") for name, skills in BACKGROUNDS.items()]
     array = "、".join(map(str, STANDARD_ARRAY))
     scores = (("array", f"按职业排好：{array}"), ("roll", "掷骰子：每项 4d6 去掉最低的一颗"), ("own", "自己填"))
     own = "".join(count(f"score_{key}", name, 10, low=3, high=18) for key, name in ABILITIES.items())
+    styled = "|".join(name for name, level in STYLE_LEVELS.items() if me.level >= level)
+    style = pick("style", "战斗风格", [(name, f"{name}：{note}") for name, note in STYLES.items()], blank="以后再选", when=f"calling={styled}") if styled else ""
+    paths = "".join(f'<p class="helper" data-when="calling={e(name)}">子职业先用<b>{e(one.name)}</b>：{e(one.about)}。</p>' for name, one in PATHS.items() if me.level >= path_level(name, view.edition))
+    path = write("path", "想走别的子职业，写在这里（可以不写）", limit=60, hint="常见能力会按上面那个配好；写了别的，那些能力就自己加在卡上。") if paths else ""
     build = forms("make", f"""
         <label>名字<input name="name" maxlength="40" required autocomplete="off" value="" /></label>
         <h3>职业</h3><div class="scenario-grid">{jobs}</div>
-        <div class="field-grid">{pick("people", "种族", peoples)}{pick("background", "背景", backgrounds, blank="先不选")}</div>
-        {pick("scores", "六项属性怎么来", scores, hint="种族的加值会自动加到职业最用得上的两项：一项加 2，一项加 1。")}
+        <div class="field-grid">{pick("people", "种族", peoples)}{pick("background", "背景", backgrounds, blank="先不选")}{style}</div>{paths}{path}
+        {pick("scores", "六项属性怎么来", scores, hint=f"{'种族' if view.edition == '2014' else '背景'}的加值会自动加到职业最用得上的两项：一项加 2，一项加 1。")}
         <div data-when="scores=own"><div class="field-grid small">{own}</div><p class="helper">这里填加值之前的数字。</p></div>""",
                   "做好这张卡", look="large")
     ready = "".join(
@@ -50,12 +57,38 @@ def render_first_card(view: PlayerView, forms: Forms) -> str:
 
 
 # ---------------------------------------------------------------- the whole card
-def render_card_tab(me: Hero, forms: Forms, *, lobby: bool, owner: bool) -> str:
+def render_card_tab(me: Hero, forms: Forms, *, lobby: bool, owner: bool, edition: str = "2014") -> str:
     again = (drawer("重新做一张", "<p>这张卡会整个换掉。</p>" + forms("remake", "", "重新做", look="danger", confirm="再点一次就重来"))
              if lobby and owner else "")
-    return (card("这个人", _basics(me, forms)) + card("属性和技能", _numbers(me, forms))
-            + card("武器", _attacks(me, forms)) + card("法术", _spells(me, forms)) + card("能力和次数", _features(me, forms))
-            + card("外貌和故事", _story(me, forms)) + again)
+    parts = (("basic", "这个人", "名字、职业、等级、生命、护甲", _basics(me, forms)), ("numbers", "属性和技能", "豁免和技能的熟练也在这里", _numbers(me, forms)),
+             ("attacks", "武器", "", _attacks(me, forms)), ("magic", "法术", "学新的，换掉旧的", _spells(me, forms, edition)),
+             ("features", "能力和次数", "专长、语言、工具", _features(me, forms)), ("story", "外貌和故事", "", _story(me, forms)))
+    return (_sheet(me) + _abilities(me)
+            + card("改这张卡", "".join(drawer(title, body, hint=hint, anchor=f"card-{key}") for key, title, hint, body in parts)) + again)
+
+
+def _sheet(me: Hero) -> str:
+    """The card to read: every number a player looks for, before the boxes that change them."""
+    scores = "".join(
+        f'<div><dt>{name}</dt><dd>{signed(me.modifier(key))}</dd><small>{me.scores[key]}</small><small{" class=known" if key in me.saves else ""}>豁免 {signed(me.save_bonus(key))}</small></div>'
+        for key, name in ABILITIES.items())
+    numbers = (("护甲等级", me.guard), ("先攻", signed(me.initiative)), ("速度", f"{me.speed} 尺"), ("熟练加值", signed(me.proficiency)),
+               ("被动察觉", 10 + me.skill_bonus("perception", "wis")), ("生命骰", f"{me.level}d{me.hit_die}"))
+    skilled = "".join(f"<li><span>{name}{'（专精）' if me.skills[key] > 1 else ''}</span><b>{signed(me.skill_bonus(key, ability))}</b></li>"
+                      for key, (name, ability) in SKILLS.items() if me.skills.get(key))
+    weapons = "".join(f"<li><span>{e(one.name)}</span><b>{signed(me.attack_bonus(one))}</b><small>{e(harm(me, one))}</small></li>" for one in me.attacks)
+    who = " · ".join(e(one) for one in (me.people, f"{me.calling} {me.level} 级", me.path, me.background, me.style and f"战斗风格：{me.style}") if one)
+    return card("", f"""<h2>{e(me.name)}</h2><p class="helper">{who}</p>
+      <dl class="six-scores">{scores}</dl>
+      <p class="party-stats">{"".join(f"<span>{name} <b>{e(value)}</b></span>" for name, value in numbers)}</p>"""
+                + (f'<h3>熟练的技能</h3><ul class="score-list">{skilled}</ul>' if skilled else "") + (f'<h3>武器</h3><ul class="score-list">{weapons}</ul>' if weapons else ""))
+
+
+def _abilities(me: Hero) -> str:
+    uses = {one.name: one for one in me.resources}
+    rows = "".join(f"<li><b>{e(one.name)}</b>" + (f"　剩 {found.left}/{found.most}" if (found := uses.get(one.name)) else "") + lines(one.note) + "</li>" for one in me.features)
+    more = f'<h3>会用什么，会说什么</h3>{lines(me.proficiencies)}' if me.proficiencies else ""
+    return card("会什么", (f'<ul class="event-list">{rows}</ul>' if rows else "") + more) if rows or more else ""
 
 
 def _basics(me: Hero, forms: Forms) -> str:
@@ -67,7 +100,7 @@ def _basics(me: Hero, forms: Forms) -> str:
       <div class="field-grid">
         {write("name", "名字", me.name, limit=40, needed=True)}{write("people", "种族", me.people)}
         {pick("calling", "职业", callings, me.calling)}{write("path", "子职业或兼职", me.path, example="例如 勇士，或者 法师 2")}
-        {write("background", "背景", me.background)}{count("level", "等级", me.level, low=1, high=20)}
+        {pick("style", "战斗风格", _styles(me), me.style, blank="没有")}{write("background", "背景", me.background)}{count("level", "等级", me.level, low=1, high=20)}
         {count("xp", "经验", me.xp, high=999999)}</div>
       <h3>打起来用的</h3>
       <div class="field-grid small">
@@ -79,6 +112,10 @@ def _basics(me: Hero, forms: Forms) -> str:
         {pick("armor", "护甲", armors, me.armor)}{count("ac_bonus", "护甲等级额外加", me.ac_bonus, low=-20, high=40, hint=f"现在是 {me.ac}")}
         {write("halves", "哪些伤害减半", "、".join(me.halves), example="例如 火焰、毒素")}{write("ignores", "哪些伤害不受影响", "、".join(me.ignores))}</div>
       {tick("shield", "拿着盾（+2）", on=me.shield)}""", "存下")
+
+
+def _styles(me: Hero) -> list[tuple[str, str]]:
+    return [(one, one) for one in STYLES] + ([] if not me.style or me.style in STYLES else [(me.style, me.style)])
 
 
 def _numbers(me: Hero, forms: Forms) -> str:
@@ -97,10 +134,10 @@ def _attack_fields(one: Attack) -> str:
       <div class="field-grid small">{write("name", "名字", one.name, limit=40, needed=True)}{write("dice", "伤害骰", one.dice, limit=20, needed=True)}
         {write("both_hands", "双手伤害", one.both_hands, limit=20)}{pick("kind", "伤害类型", _KINDS, one.kind)}
         {pick("ability", "用哪项属性", _ABILITY_OPTIONS, one.ability)}{count("bonus", "魔法加值", one.bonus, low=-20, high=40)}
-        {write("reach", "距离", one.reach)}</div>
+        {write("reach", "距离", one.reach, hint="地图按这里的数字算远近")}{write("ammo", "用什么弹药", one.ammo, limit=40, example="例如 箭，背包里会少一支")}</div>
       {write("note", "说明", one.note)}
       <fieldset class="people-choice"><legend>其他</legend>{tick("proficient", "加熟练加值", on=one.proficient)}{tick("add_ability", "伤害加属性", on=one.add_ability)}
-        {tick("ranged", "远程", on=one.ranged)}</fieldset>"""
+        {tick("ranged", "远程", on=one.ranged)}{tick("light", "轻型，能拿在副手", on=one.light)}{tick("magic", "魔法或者镀银的，加值是 0 也算", on=one.magic)}</fieldset>"""
 
 
 def _attacks(me: Hero, forms: Forms) -> str:
@@ -124,27 +161,29 @@ def _spell_fields(one: Spell) -> str:
         {pick("kind", "伤害类型", _KINDS, one.kind, blank="没有")}{pick("save", "哪项豁免", _ABILITY_OPTIONS, one.save or "dex", when="how=save")}
         {write("more", "每高一环多", one.more, limit=20)}{count("shots", "打几下", one.shots, low=1, high=12)}
         {count("more_shots", "每高一环多打几下", one.more_shots, high=4)}
-        {pick("condition", "失败会陷入", [(key, key) for key in CONDITIONS], one.condition, blank="没有")}</div>
+        {pick("condition", "会带来什么状态", [(key, key) for key in STATES], one.condition, blank="没有")}
+        {count("rounds", "状态几轮", one.rounds, high=600, hint="1 分钟是 10 轮，0 是一直到专注断掉")}</div>
       {prose("note", "说明", one.note, rows=2, limit=200)}
       <fieldset class="people-choice"><legend>其他</legend>{tick("concentration", "要专注", on=one.concentration)}{tick("half", "豁免成功还受一半", on=one.half)}
-        {tick("add_ability", "加施法属性", on=one.add_ability)}{tick("grows", "戏法随等级变强", on=bool(one.grows))}</fieldset>"""
+        {tick("add_ability", "加施法属性", on=one.add_ability)}{tick("grows", "戏法随等级变强", on=bool(one.grows))}
+        {tick("again", "每轮结束再豁免一次", on=one.again)}{tick("ritual", "能当仪式放", on=one.ritual)}</fieldset>"""
 
 
-def _spells(me: Hero, forms: Forms) -> str:
+def _spells(me: Hero, forms: Forms, edition: str) -> str:
     base = forms("card-casting", '<div class="field-grid">' + pick("casting", "法术位怎么算", tuple(CASTING.items()), me.casting)
                  + pick("spell_ability", "施法用哪项属性", _ABILITY_OPTIONS, me.spell_ability or "int", when="casting!=none") + "</div>", "存下")
     if me.casting == "none" and not me.spells:
         return '<p class="helper">这个职业不会施法。以后学会了，在这里改。</p>' + drawer("改成会施法", base)
     have = {one.name for one in me.spells}
     rows = "".join(
-        drawer(one.name, forms("card-spell", _spell_fields(one), "存下", hidden={"spell_id": one.spell_id})
+        drawer(one.name, forms("card-spell", _spell_fields(facts(one, edition)), "存下", hidden={"spell_id": one.spell_id})
                + forms("card-spell-drop", "", "去掉", hidden={"spell_id": one.spell_id}, look="danger", confirm="再点一次就去掉"),
                hint="戏法" if not one.level else f"{one.level} 环")
         for one in sorted(me.spells, key=lambda spell: (spell.level, spell.name)))
     groups = "".join(
         f'<optgroup label="{"戏法" if not level else f"{level} 环"}">'
         + "".join(f'<option value="{e(one.name)}">{e(one.name)}</option>' for one in SPELLS.values() if one.level == level and one.name not in have)
-        + "</optgroup>" for level in range(0, 4))
+        + "</optgroup>" for level in range(0, 10))
     add = forms("card-spell-add", f'<label>从常见法术里选<select name="spell" required><option value="">选一个</option>{groups}</select></label>', "加上", css="form-line")
     own = drawer("自己写一个", forms("card-spell", _spell_fields(Spell(name="新法术").model_copy(update={"name": ""})), "加上"))
     slots = "".join(f"<li><span>{ring} 环</span>" + forms("card-slot", f'<input type="number" name="left" value="{slot.left}" min="0" max="{slot.most}" aria-label="还剩几个 {ring} 环法术位" />',

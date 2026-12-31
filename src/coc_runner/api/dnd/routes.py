@@ -11,8 +11,10 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from coc_runner.api.dependencies import get_local_llm_service
 from coc_runner.api.dnd.adventure_page import render_adventure_tab
 from coc_runner.api.dnd.desk_actions import DESK_ACTIONS
+from coc_runner.api.dnd.desk_help import ANCHOR as HELP
 from coc_runner.api.dnd.desk_page import desk_live, render_desk_body, render_steps_body, render_unreadable_body
 from coc_runner.api.dnd.forms import Form, line, number, one_of
 from coc_runner.api.dnd.lobby_pages import EDITIONS, dm_sidebar, player_sidebar, render_dm_lobby, render_new_table, render_recap
@@ -30,12 +32,14 @@ from coc_runner.api.web_navigation import render_table_sidebar, seen_by_keeper
 from coc_runner.api.web_problems import explain_in_words
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.application.character_sheet_upload import validate_character_sheet_upload
+from coc_runner.application.dnd_help import answer_for, kept_help, think_of_ideas
+from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.dnd.adventures import MOST_BYTES, as_file, built_in, from_file
 from coc_runner.dnd.card_file import hero_from_card
 from coc_runner.dnd.cards import renewed
 from coc_runner.dnd.models import MAX_HEROES, Adventure, Entry, Hero, Table
 from coc_runner.dnd.play import Play
-from coc_runner.dnd.rules import Refusal
+from coc_runner.dnd.rules import NoTable, Refusal
 from coc_runner.dnd.service import DndService, StoredTableUnreadable
 from coc_runner.dnd.view import view_for
 from coc_runner.player_entrance_note import invite_url_for
@@ -44,7 +48,7 @@ from coc_runner.table_address import DND_PREFIX, seat_path, table_path
 router = APIRouter(prefix="/app/dnd", include_in_schema=False)
 # Steps that say what happened by themselves: no result card on top of the page.
 _NO_CARD = frozenset({"next", "end-turn", "fight-start", "fight-rest", "fight-end", "foe-add", "scene-foes", "foe-show", "foe-remove", "condition",
-                      "start", "make", "ready"})
+                      "start", "make", "ready", "step", "map", "ground", "shop"})
 MOST_SHOWN = 9
 
 
@@ -71,7 +75,7 @@ def _own_table(request: Request, table_id: str | None) -> Table | None:
         return None
     try:
         return _service(request).table(table_id)
-    except (LookupError, StoredTableUnreadable):
+    except (NoTable, StoredTableUnreadable):
         return None
 
 
@@ -136,7 +140,7 @@ def _open(request: Request, form: Form, adventure: Adventure | None = None) -> T
         raise Refusal("至少写一位玩家的名字。")
     return service.create(
         adventure=adventure, title=line(form, "title", "团名", limit=40), players=players, dm_name=line(form, "dm_name", "怎么称呼你", limit=40),
-        edition=one_of(form, "edition", "用哪一版规则", dict(EDITIONS), after.edition if after else "2014"), level=number(form, "level", "几级开始", 1, 20, 1),
+        edition=one_of(form, "edition", "用哪一版规则", dict(EDITIONS), after.edition if after else "2014"), level=number(form, "level", "几级开始", 1, 20, adventure.start_level),
         ready=form.get("heroes") == "ready", bring=going_on, came_from=after.table_id if after else "",
         table_id=f"{DND_PREFIX}{sha256(key.encode()).hexdigest()[:32]}" if len(key) >= 32 else "",
     )
@@ -149,7 +153,8 @@ def _desk(request: Request, table: Table, *, problem: str = "", rolled: Sequence
         codes = {hero.hero_id: access.code_for(table.table_id, hero.hero_id) for hero in table.heroes}
         body = render_dm_lobby(table, codes)
     else:
-        body = render_desk_body(table, undo=_service(request).last_step(table), rolled=rolled)
+        llm = get_local_llm_service(request)
+        body = render_desk_body(table, undo=_service(request).last_step(table), rolled=rolled, found=kept_help(table, llm) if llm.enabled else None)
     return _shell(table.title, dm_sidebar(table, "desk"), _problem(problem) + body, live=desk_live(table), status_code=409 if problem else 200)
 
 
@@ -157,7 +162,7 @@ def _desk(request: Request, table: Table, *, problem: str = "", rolled: Sequence
 def desk(table_id: str, request: Request, rolled: str = "") -> HTMLResponse:
     try:
         table = _service(request).table(table_id)
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id)
@@ -199,13 +204,15 @@ def _desk_action(request: Request, table_id: str, what: str, form: Form) -> Resp
         if what == "delete":
             service.tables.delete(table_id)
             return RedirectResponse("/app/sessions", status_code=303)
+        if what in {"think", "speak-for"}:
+            return _ask_the_model(request, table_id, what, form)
         action = DESK_ACTIONS.get(what)
         if action is None:
             return _missing()
         done = service.change(table_id, lambda play: action.run(play, form), label=action.label, once=_once(what, form))
     except Refusal as exc:
         return _refused(request, table_id, str(exc), partial(_desk, request))
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id)
@@ -213,6 +220,19 @@ def _desk_action(request: Request, table_id: str, what: str, form: Form) -> Resp
         return RedirectResponse(table_path(table_id, "adventure"), status_code=303)
     shown = [one.entry_id for one in done.news]
     return RedirectResponse(table_path(table_id) + _with_result(what, done.news, shown) + (f"#{action.then}" if action.then else ""), status_code=303)
+
+
+def _ask_the_model(request: Request, table_id: str, what: str, form: Form) -> Response:
+    """The model reads the table and leaves a draft for the DM. The table itself stays as it is."""
+    table, llm = _service(request).table(table_id), get_local_llm_service(request)
+    try:
+        if what == "think":
+            think_of_ideas(table, llm)
+        else:
+            answer_for(table, llm, person=form.get("person", ""), deed_id=form.get("deed", ""), asked=form.get("asked", "")[:600])
+    except LocalTurnDraftUnavailable as exc:
+        raise Refusal(str(exc)) from exc
+    return RedirectResponse(f"{table_path(table_id)}#{HELP}", status_code=303)
 
 
 def _once(what: str, form: Form) -> str:
@@ -230,7 +250,7 @@ def _refused(request: Request, table_id: str, why: str, draw: Callable[..., HTML
     """The page as it is now, with the reason on top. The browser keeps what was typed."""
     try:
         return draw(_service(request).table(table_id), problem=why)
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id, problem=why)
@@ -261,7 +281,7 @@ def _import_card(request: Request, table_id: str, upload: ParsedMultipartFileUpl
         _service(request).change(table_id, seat_it, label="导入了一张人物卡")
     except ValueError as exc:
         return _refused(request, table_id, explain_in_words(exc), partial(_desk, request))
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id)
@@ -273,7 +293,7 @@ def steps(table_id: str, request: Request) -> HTMLResponse:
     service = _service(request)
     try:
         table = service.table(table_id)
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id)
@@ -284,7 +304,7 @@ def steps(table_id: str, request: Request) -> HTMLResponse:
 def adventure(table_id: str, request: Request) -> Response:
     try:
         table = _service(request).table(table_id)
-    except (LookupError, StoredTableUnreadable):
+    except (NoTable, StoredTableUnreadable):
         return RedirectResponse(table_path(table_id), status_code=303)
     if table.status != "lobby":
         return RedirectResponse(f"{table_path(table_id)}#adventure", status_code=303)
@@ -298,7 +318,7 @@ def adventure(table_id: str, request: Request) -> Response:
 def adventure_file(table_id: str, request: Request) -> Response:
     try:
         table = _service(request).table(table_id)
-    except (LookupError, StoredTableUnreadable):
+    except (NoTable, StoredTableUnreadable):
         return _missing()
     return Response(as_file(table.adventure), media_type="application/json",
                     headers={"Content-Disposition": 'attachment; filename="dnd-adventure.json"', "Cache-Control": "no-store"})
@@ -311,7 +331,7 @@ def access_page(table_id: str, request: Request, access_updated: str = "") -> HT
         table = _service(request).table(table_id)
         people = [("keeper", table.dm_name), *((hero.hero_id, hero.player or hero.name) for hero in table.heroes)]
         sidebar = dm_sidebar(table, "access")
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         people = [("keeper", "主持人"), *((role, f"玩家 {place}") for place, role in enumerate(_service(request).roles(table_id), start=1))]
@@ -329,7 +349,7 @@ def entrance(table_id: str, request: Request) -> dict[str, str]:
 async def rotate(table_id: str, request: Request) -> Response:
     try:
         roles = _service(request).roles(table_id)
-    except LookupError:
+    except NoTable:
         return _missing()
     return await rotate_join_code(request, table_id, roles)
 
@@ -338,7 +358,7 @@ async def rotate(table_id: str, request: Request) -> Response:
 def recap(table_id: str, request: Request) -> HTMLResponse:
     try:
         table = _service(request).table(table_id)
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _unreadable(request, table_id)
@@ -361,7 +381,7 @@ def _closed_for_players() -> HTMLResponse:
 def seat(table_id: str, hero_id: str, request: Request, rolled: str = "") -> HTMLResponse:
     try:
         return _seat(request, hero_id, _service(request).table(table_id), rolled=_shown(rolled))
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _closed_for_players()
@@ -381,7 +401,7 @@ def _seat_action(request: Request, table_id: str, hero_id: str, what: str, form:
         done = _service(request).change(table_id, lambda play: action.run(play, hero_id, form), label=action.label, once=_once(what, form))
     except Refusal as exc:
         return _refused(request, table_id, str(exc), partial(_seat, request, hero_id))
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _closed_for_players()
@@ -396,7 +416,7 @@ def seat_recap(table_id: str, hero_id: str, request: Request) -> HTMLResponse:
     try:
         table = _service(request).table(table_id)
         view = view_for(table, hero_id)
-    except LookupError:
+    except NoTable:
         return _missing()
     except StoredTableUnreadable:
         return _closed_for_players()

@@ -19,8 +19,9 @@ def blank() -> Adventure:
 
 def built_in() -> tuple[Adventure, ...]:
     from coc_runner.dnd.adventures.silent_bell import SILENT_BELL
+    from coc_runner.dnd.adventures.snowline_inn import SNOWLINE_INN
 
-    return SILENT_BELL, blank()
+    return SILENT_BELL, SNOWLINE_INN, blank()
 
 
 def as_file(adventure: Adventure) -> str:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from coc_runner.api.dnd.desk_fight import kind_pick
 from coc_runner.api.dnd.parts import Forms, card, count, drawer, e, lines, pick, prose, write
-from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import Scene, Table
 from coc_runner.dnd.play import check_name
 from coc_runner.dnd.rules import ABILITIES, SKILLS
@@ -38,15 +38,15 @@ def _scene(table: Table, scene: Scene, forms: Forms) -> str:
     rewards = "".join(f"<li>{e(one.where)}：{e('、'.join(one.items))}{f' {one.gold} 金币' if one.gold else ''}{drop('reward', one.reward_id)}</li>" for one in scene.rewards)
     exits = "".join(f"<li>去{e(target.title)}{f'：{e(one.how)}' if one.how else ''}{drop('exit', one.to)}</li>" for one in scene.exits if (target := table.adventure.scene(one.to)))
     lists = "".join(f'<h4>{title}</h4><ul class="event-list">{rows}</ul>' for title, rows in (("可以掷的", checks), ("敌人", foes), ("能拿到的", rewards), ("能去哪", exits)) if rows)
-    kinds = [(name, name) for name in dict.fromkeys([*(one.name for one in table.adventure.foe_kinds), *BESTIARY])]
     others = [(one.scene_id, one.title) for one in table.adventure.scenes if one.scene_id != scene.scene_id]
-    body = (lines(scene.read_aloud, "read-aloud") + lines(scene.notes, "keeper-only") + lists
+    ground = '<p class="helper">这里有现成的战斗地图，开打时勾上就铺好。</p>' if scene.ground else ""
+    body = (lines(scene.read_aloud, "read-aloud") + lines(scene.notes, "keeper-only") + lists + ground
             + ("" if here or table.status != "playing" else forms("go", prose("text", "到了以后念给大家听", scene.read_aloud, rows=4), "带大家去这里", hidden=fixed))
             + drawer("改这一段", forms("scene", write("title", "地点或场面", scene.title, limit=40, needed=True) + prose("read_aloud", "到了以后念给大家听", scene.read_aloud, rows=6)
                                    + prose("notes", "只有你看得到的", scene.notes, rows=6) + prose("fight_note", "打起来的话", scene.fight_note, rows=3), "存下", hidden=fixed))
             + drawer("加一条检定", forms("scene-check", '<div class="field-grid">' + pick("what", "掷什么", _CHECKS) + count("dc", "难度 DC", 13, low=1, high=40)
                                     + write("when", "什么时候掷", example="例如 翻看钟楼的地板") + "</div>" + prose("passed", "过了告诉玩家什么", rows=2) + prose("failed", "没过呢", rows=2), "加上", hidden=fixed))
-            + drawer("加敌人", forms("scene-foe", '<div class="field-grid">' + pick("kind", "什么", kinds) + count("base", "固定几个", 0, high=40)
+            + drawer("加敌人", forms("scene-foe", '<div class="field-grid">' + kind_pick(table) + count("base", "固定几个", 0, high=40)
                                   + count("per_hero", "每位玩家再加几个", 1, high=10) + "</div>", "加上", hidden=fixed))
             + drawer("加能拿到的东西", forms("scene-reward", write("where", "在哪里") + write("items", "东西（用顿号隔开）") + count("gold", "金币", 0), "加上", hidden=fixed))
             + (drawer("加一条路", forms("scene-exit", pick("to", "通到哪里", others) + write("how", "怎么过去"), "加上", hidden=fixed)) if others else "")

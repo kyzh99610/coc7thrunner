@@ -12,16 +12,16 @@ def _check(check_id: str, what: str, dc: int, when: str, passed: str, failed: st
 
 
 DROWNED = FoeKind(
-    name="溺死者", ac=9, hp=11, speed=25, scores={"str": 13, "dex": 8, "con": 14, "int": 5, "wis": 8, "cha": 5},
-    attacks=[FoeAttack(name="冰冷的手", hit=3, dice="1d6+1", kind="钝击")], ignores=["毒素"], doubles=["光耀"], xp=50,
+    name="溺死者", sort="不死", ac=9, hp=11, speed=25, scores={"str": 13, "dex": 8, "con": 14, "int": 5, "wis": 8, "cha": 5},
+    attacks=[FoeAttack(name="冰冷的手", hit=3, dice="1d6+1", kind="钝击")], ignores=["毒素"], unmoved=["中毒"], doubles=["光耀"], xp=50,
     note="浑身滴水，走得慢，不说话。听见钟声（或者有人用力敲那根钟舌）会停住，这一轮什么也不做。")
 
 KNIGHT = FoeKind(
-    name="奥斯文爵士", ac=14, hp=14, speed=30, scores={"str": 15, "dex": 10, "con": 14, "int": 11, "wis": 12, "cha": 14},
+    name="奥斯文爵士", sort="不死", ac=14, hp=14, speed=30, scores={"str": 15, "dex": 10, "con": 14, "int": 11, "wis": 12, "cha": 14},
     saves={"wis": 3}, attacks=[
         FoeAttack(name="锈剑", hit=4, dice="1d8+2", kind="挥砍"),
-        FoeAttack(name="河水涌来", save="con", dc=11, dice="1d6", kind="冷冻", half=True, reach="10 尺内的所有人", note="一场战斗用一次，水从地缝里涌上来。"),
-    ], ignores=["毒素"], halves=["冷冻"], doubles=["光耀"], xp=200,
+        FoeAttack(name="河水涌来", save="con", dc=11, dice="1d6", kind="冷冻", half=True, reach="10 尺内的所有人", recharge=7, note="水从地缝里涌上来。"),
+    ], ignores=["毒素"], unmoved=["中毒"], halves=["冷冻"], doubles=["光耀"], xp=200,
     note="生命按玩家人数加。钟舌敲响时停住一轮，敲满三次就想起自己是谁，不打了。有人把戒指还给他，也不打了。")
 
 SILENT_BELL = Adventure(

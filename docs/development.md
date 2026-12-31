@@ -62,7 +62,15 @@ py -3.12 -m venv .venv
 
 结果在 `build-artifacts/跑团桌/`。脚本会先在空文件夹里把新程序完整地开关一遍，通过了才换掉旧的，存档不动。
 
-旁边还有一个 `coc7thrunner-<版本>-windows.zip`，里面没有存档，可以直接发给别人。版本号写在 `pyproject.toml` 和 `src/coc_runner/__init__.py`，发布新版前两处一起改，再重新运行 `pip install -e`。
+旁边还有一个 `paotuanzhuo-<版本>-windows.zip`，里面没有存档，可以直接发给别人。
+
+## 发布新版
+
+1. 改 `pyproject.toml` 和 `src/coc_runner/__init__.py` 里的版本号，两处要一样。
+2. 在 `docs/releases/<版本>.md` 写这一版有什么新东西。
+3. 合并到 `master`，再推一个标签，例如 `v0.2.0`。
+
+GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），下载页上就有了。
 
 ## 代码在哪里
 
@@ -70,13 +78,13 @@ py -3.12 -m venv .venv
 | --- | --- |
 | `domain/` | 克苏鲁的规则、数据结构、谁能看到什么。不碰网页，也不碰数据库 |
 | `application/` | 一次操作的完整过程。`session_service.py` 是主要入口，`session_messages.py` 是给人看的话 |
-| `dnd/` | 龙与地下城：`rules.py` 数字和骰子，`play.py` 每一步操作，`view.py` 谁能看到什么，`service.py` 读写和撤销，`adventures/` 自带剧本 |
+| `dnd/` | 龙与地下城：`rules.py`、`bestiary.py`、`spells.py`、`features.py` 是数字和资料；`play.py` 是一张桌子上能做的每一件事，按题目拆在 `fighting.py`、`magic.py`、`powers.py`、`ground.py`（地图）、`packs.py`（背包和商店）、`resting.py` 等文件里；`view.py` 谁能看到什么；`service.py` 读写和撤销；`adventures/` 自带剧本 |
 | `infrastructure/` | 数据库和存档文件 |
 | `api/routes/` | 网址和表单 |
 | `api/web_*.py` | 每块界面一个文件，直接拼 HTML |
 | `api/dnd/` | 龙与地下城的页面和表单 |
 | `api/static/` | 样式和脚本。`table.js` 负责不刷新页面就提交和更新 |
-| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词。`application/npc_voice.py` 决定模型替人物说话时能看到什么，`table_ideas.py` 给主持人出主意 |
+| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词。`application/npc_voice.py` 决定模型替人物说话时能看到什么，`table_ideas.py` 给主持人出主意，`dnd_help.py` 在龙与地下城的桌上做这两件事 |
 | `launcher*.py`、`local_server.py` | 启动器窗口和它开的服务 |
 | `lan_player_runtime.py` 等 | 给玩家设备用的入口 |
 

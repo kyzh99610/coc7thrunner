@@ -25,6 +25,10 @@ class Refusal(ValueError):
     """Something the rules or the state of the table do not allow. The text is shown to the person."""
 
 
+class NoTable(LookupError):
+    """There is no such table, or nobody sits in that seat."""
+
+
 ABILITIES = {"str": "力量", "dex": "敏捷", "con": "体质", "int": "智力", "wis": "感知", "cha": "魅力"}
 SKILLS: dict[str, tuple[str, str]] = {
     "athletics": ("运动", "str"),
@@ -57,6 +61,48 @@ CONDITIONS = {
     "昏迷": "倒在地上，什么都不知道。别人打自己有优势，贴身命中就是重击。",
     "闪避": "看得见的人打自己有劣势，敏捷豁免有优势。到自己下一轮开始为止。",
 }
+# Help and hindrance from spells, abilities and friends. They sit in the same list as the conditions and wear off the same way.
+BOONS = {
+    "飞行": "会飞，一轮能飞 60 尺，地面难不难走都一样。",
+    "祝福": "攻击和豁免都多加一颗 1d4。",
+    "灾祸": "攻击和豁免都要减去一颗 1d4。",
+    "诗人激励": "一次检定、攻击或者豁免可以多加这颗骰子，用掉就没了。",
+    "神导": "一次属性检定可以多加 1d4。",
+    "抗力": "一次豁免可以多加 1d4。",
+    "得到帮助": "下一次攻击或者检定有优势。",
+    "躲藏": "没有人看见。下一次攻击有优势，打完就露出来了。",
+    "狂暴": "力量检定和豁免有优势，力量近战更疼，挥砍、穿刺、钝击伤害减半。不能施法，也不能专注。",
+    "鲁莽攻击": "到自己下一轮开始为止，力量近战攻击有优势，别人打自己也有优势。",
+    "先天术法": "术士法术的命中有优势，豁免 DC 加 1。",
+    "神圣武器": "武器命中加上魅力。",
+    "虔诚护盾": "护甲等级加 2。",
+    "法师护甲": "没穿甲的时候，护甲等级是 13+敏捷。",
+    "护盾术": "护甲等级加 5，到自己下一轮开始为止。",
+    "加速": "护甲等级加 2，速度加倍，敏捷豁免有优势，每轮多一个动作。结束后歇一轮。",
+    "减速": "护甲等级和敏捷豁免减 2，速度减半，没有反应，一轮只能做一个动作或者附赠动作。",
+    "树肤": "护甲等级至少是 16。",
+    "援助": "生命上限变高了。",
+    "英雄气概": "不会恐慌，每一轮开始都有临时生命。",
+    "神恩": "武器每次打中多 1d4 光耀伤害。",
+    "灼热斩击": "下一次武器打中多火焰伤害。",
+    "猎人印记": "被人盯上了。标记的人用武器打中它，多 1d6 伤害。",
+    "妖术": "被人下了咒。下咒的人打中它，多 1d6 黯蚀伤害，它有一项属性的检定有劣势。",
+    "妖火": "身上发着光。打它有优势，也藏不起来。",
+    "引导箭": "身上闪着光。下一次打它的攻击有优势。",
+    "被嘲弄": "下一次攻击有劣势。",
+    "露出破绽": "打中它的人，下一次打它有优势。",
+    "朦胧": "身影模糊，打它有劣势。",
+    "石肤": "普通武器的挥砍、穿刺、钝击伤害减半。",
+    "防护善恶": "怪异、邪魔、元素、精类、天界、不死打它有劣势。",
+    "庇护": "想打它的人先过感知豁免。自己动手就没了。",
+    "防死结界": "下一次生命要降到 0 的时候，剩 1 点。",
+    "被驱散": "怕得只想逃开，没有反应。受到伤害就醒过来。",
+    "半掩体": "躲在矮墙、桌子或者别人身后。护甲等级和敏捷豁免加 2。",
+    "大半掩体": "只露出一点点。护甲等级和敏捷豁免加 5。",
+}
+STATES = {**CONDITIONS, **BOONS}
+UNTIL_NEXT_TURN = frozenset({"闪避", "护盾术", "鲁莽攻击"})  # gone when the creature's own next turn begins
+ONCE = frozenset({"得到帮助", "躲藏", "被嘲弄"})  # gone after the attack they helped or hindered
 HELPLESS = frozenset({"失能", "震慑", "麻痹", "石化", "昏迷"})
 AUTO_FAIL = frozenset({"震慑", "麻痹", "石化", "昏迷"})
 
@@ -101,6 +147,33 @@ def spell_slots(casting: str, level: int, *, edition: str = "2014") -> dict[int,
 
 def level_for_xp(xp: int) -> int:
     return sum(xp >= need for need in XP_FOR_LEVEL)
+
+
+# What one hero can take on in one fight, in experience: an easy one, a fair one, a hard one. From the SRD 5.2.1; it fits both editions.
+_FIGHT_BUDGET = (
+    (50, 75, 100), (100, 150, 200), (150, 225, 400), (250, 375, 500), (500, 750, 1100), (600, 1000, 1400), (750, 1300, 1700), (1000, 1700, 2100),
+    (1300, 2000, 2600), (1600, 2300, 3100), (1900, 2900, 4100), (2200, 3700, 4700), (2600, 4200, 5400), (2900, 4900, 6200), (3300, 5400, 7800),
+    (3800, 6100, 9800), (4500, 7200, 11700), (5000, 8700, 14200), (5500, 10700, 17200), (6400, 13200, 22000),
+)
+
+
+def how_hard(xp: int, levels: Sequence[int]) -> str:
+    """How a fight worth this much experience will feel to heroes of these levels."""
+    easy, fair, hard = (sum(_FIGHT_BUDGET[level - 1][step] for level in levels) for step in range(3))
+    if not xp or not levels:
+        return ""
+    if xp <= easy // 2:
+        return "随手就能打发"
+    return "轻松" if xp <= easy else "正好" if xp <= fair else "吃力" if xp <= hard else "很危险" if xp <= hard * 2 else "几乎打不过"
+
+
+# Experience by challenge rating, from 0 up. Some abilities only work on foes below a rating.
+RATING_XP = {"0": 10, "1/8": 25, "1/4": 50, "1/2": 100, "1": 200, "2": 450, "3": 700, "4": 1100, "5": 1800, "6": 2300, "7": 2900, "8": 3900, "9": 5000,
+             "10": 5900, "11": 7200, "12": 8400, "13": 10000, "14": 11500, "15": 13000, "16": 15000, "17": 18000, "18": 20000, "19": 22000, "20": 25000}
+
+
+def rating(xp: int) -> str:
+    return next((name for name, worth in RATING_XP.items() if xp <= worth), "20+")
 
 
 # ---------------------------------------------------------------- dice
@@ -214,26 +287,31 @@ class D20:
         return f"{head}d20{faces} {self.kept}{self.bonus:+d}{parts} = {self.total}"
 
 
-def roll_d20(bonus: int, dice: Dice, *, mode: str = "normal", extra: Sequence[Amount] = ()) -> D20:
+def roll_d20(bonus: int, dice: Dice, *, mode: str = "normal", extra: Sequence[Amount] = (), lucky: bool = False, floor: int = 1) -> D20:
+    """``lucky``: a one is thrown again, once. ``floor``: anything lower counts as this."""
     mode = combine(mode)
-    faces = tuple(dice.roll(20) for _ in range(1 if mode == "normal" else 2))
-    kept = min(faces) if mode == "disadvantage" else max(faces)
-    return D20(faces, kept, bonus, mode, tuple(roll_amount(part, dice) for part in extra))
+    faces = [dice.roll(20) for _ in range(1 if mode == "normal" else 2)]
+    if lucky and 1 in faces:
+        faces[faces.index(1)] = dice.roll(20)
+    kept = max(floor, min(faces) if mode == "disadvantage" else max(faces))
+    return D20(tuple(faces), kept, bonus, mode, tuple(roll_amount(part, dice) for part in extra))
 
 
 # ---------------------------------------------------------------- what conditions do to rolls
-def attack_mode(chosen: str, *, attacker: Sequence[str], target: Sequence[str], ranged: bool, tired: bool = False) -> Mode:
-    """Conditions on both sides, together with what the person at the table chose."""
+def attack_mode(chosen: str, *, attacker: Sequence[str], target: Sequence[str], ranged: bool, tired: bool = False, strong: bool = False) -> Mode:
+    """Conditions on both sides, together with what the person at the table chose. ``strong``: a melee blow that uses strength."""
     modes = [chosen]
-    if {"目盲", "恐慌", "束缚", "中毒", "倒地"} & set(attacker) or tired:
+    if {"目盲", "恐慌", "束缚", "中毒", "倒地", "被嘲弄", "被驱散"} & set(attacker) or tired:
         modes.append("disadvantage")
-    if "隐形" in attacker:
+    if {"隐形", "躲藏", "得到帮助"} & set(attacker) or strong and "鲁莽攻击" in attacker:
         modes.append("advantage")
-    if {"目盲", "束缚", "震慑", "麻痹", "石化", "昏迷"} & set(target):
+    if {"目盲", "束缚", "震慑", "麻痹", "石化", "昏迷", "鲁莽攻击", "妖火", "引导箭"} & set(target):
         modes.append("advantage")
+    if "朦胧" in target and not HELPLESS & set(target):
+        modes.append("disadvantage")
     if "倒地" in target:
         modes.append("disadvantage" if ranged else "advantage")
-    if {"隐形", "闪避"} & set(target) and not HELPLESS & set(target):
+    if "隐形" in target and "妖火" not in target or "闪避" in target and not HELPLESS & set(target):
         modes.append("disadvantage")
     return combine(*modes)
 
@@ -242,13 +320,14 @@ def save_mode(chosen: str, ability: str, conditions: Sequence[str], *, tired: bo
     modes = [chosen]
     if ability == "dex" and "束缚" in conditions or tired:
         modes.append("disadvantage")
-    if ability == "dex" and "闪避" in conditions and not HELPLESS & set(conditions):
+    if ability == "dex" and ("闪避" in conditions and not HELPLESS & set(conditions) or "加速" in conditions) or ability == "str" and "狂暴" in conditions:
         modes.append("advantage")
     return combine(*modes)
 
 
-def check_mode(chosen: str, conditions: Sequence[str], *, tired: bool = False) -> Mode:
-    return combine(chosen, "disadvantage" if tired or {"恐慌", "中毒"} & set(conditions) else "normal")
+def check_mode(chosen: str, conditions: Sequence[str], *, tired: bool = False, ability: str = "") -> Mode:
+    helped = "得到帮助" in conditions or ability == "str" and "狂暴" in conditions
+    return combine(chosen, "disadvantage" if tired or {"恐慌", "中毒", "被驱散"} & set(conditions) else "normal", "advantage" if helped else "normal")
 
 
 def fails_outright(ability: str, conditions: Sequence[str]) -> bool:
@@ -318,18 +397,26 @@ class People:
     name: str
     speed: int
     traits: tuple[str, ...]
+    newer: tuple[str, ...] = ()  # by the 2024 rules
+    edition: str = ""  # only in this one
+
+    def gifts(self, edition: str) -> tuple[str, ...]:
+        return self.newer if self.newer and edition == "2024" else self.traits
 
 
 PEOPLES = {one.name: one for one in (
-    People("人类", 30, ("多面手：多熟练一项技能",)),
+    People("人类", 30, ("多面手：多熟练一项技能",), ("多熟练一项技能", "长休后得到激励", "多一个起源专长：自己写在能力里")),
     People("精灵", 30, ("黑暗视觉 60 尺", "对魅惑的豁免有优势，不会被魔法弄睡着", "熟练察觉")),
-    People("矮人", 25, ("黑暗视觉 60 尺", "对毒素的豁免有优势，毒素伤害减半")),
+    People("矮人", 25, ("黑暗视觉 60 尺", "对毒素的豁免有优势，毒素伤害减半"),
+           ("黑暗视觉 120 尺", "对毒素的豁免有优势，毒素伤害减半", "每级多 1 点生命", "附赠动作能感觉到石头里的震动，60 尺，10 分钟")),
     People("半身人", 25, ("走运：掷出 1 可以重掷一次", "对恐慌的豁免有优势", "能从比自己大的人身边钻过去")),
     People("半精灵", 30, ("黑暗视觉 60 尺", "对魅惑的豁免有优势", "多熟练两项技能")),
-    People("半兽人", 30, ("黑暗视觉 60 尺", "不肯倒下：生命降到 0 时可以改成 1，长休后恢复", "近战重击多掷一颗武器骰")),
-    People("侏儒", 25, ("黑暗视觉 60 尺", "对魔法的智力、感知、魅力豁免有优势")),
-    People("龙裔", 30, ("龙息：短休后可用一次", "对自己龙族血统的伤害有抗性")),
+    People("半兽人", 30, ("黑暗视觉 60 尺", "不肯倒下：生命降到 0 时剩 1 点，长休后恢复", "近战重击多掷一颗武器骰", "熟练威吓")),
+    People("侏儒", 25, ("黑暗视觉 60 尺", "对魔法的智力、感知、魅力豁免有优势"), ("黑暗视觉 60 尺", "智力、感知、魅力豁免有优势")),
+    People("龙裔", 30, ("吐息：短休后可用一次", "对自己龙族血统的伤害有抗性"), ("吐息：算一下攻击，长休后恢复", "对自己龙族血统的伤害有抗性", "黑暗视觉 60 尺", "5 级起每天能飞 10 分钟")),
     People("提夫林", 30, ("黑暗视觉 60 尺", "火焰伤害减半")),
+    People("兽人", 30, (), ("黑暗视觉 120 尺", "不肯倒下：生命降到 0 时剩 1 点，长休后恢复", "附赠动作冲刺，还能得到熟练加值那么多的临时生命"), "2024"),
+    People("歌利亚", 35, (), ("个子大，挣脱擒抱有优势，能背的东西加倍", "巨人血统：挑一种，例如反应减少 1d12+体质 的伤害", "5 级起每天能变大 10 分钟"), "2024"),
 )}
 BACKGROUNDS: dict[str, tuple[str, str]] = {
     "侍僧": ("insight", "religion"), "罪犯": ("deception", "stealth"), "平民英雄": ("animal", "survival"),
@@ -341,7 +428,7 @@ BACKGROUNDS: dict[str, tuple[str, str]] = {
 # name: (base, how much dexterity counts, stealth is harder)
 ARMOR: dict[str, tuple[int, int, bool]] = {
     "无甲": (10, 99, False), "无甲（体质）": (10, 99, False), "无甲（感知）": (10, 99, False), "法师护甲": (13, 99, False),
-    "皮甲": (11, 99, False), "镶钉皮甲": (12, 99, False), "兽皮甲": (12, 2, False), "链甲衫": (13, 2, False),
+    "龙鳞（天生）": (13, 99, False), "布甲": (11, 99, True), "皮甲": (11, 99, False), "镶钉皮甲": (12, 99, False), "兽皮甲": (12, 2, False), "链甲衫": (13, 2, False),
     "鳞甲": (14, 2, True), "胸甲": (14, 2, False), "半身板甲": (15, 2, True), "环甲": (14, 0, True), "链甲": (16, 0, True),
     "板条甲": (17, 0, True), "板甲": (18, 0, True),
 }
@@ -357,21 +444,54 @@ class Weapon:
     reach: str = "5 尺"
     note: str = ""
     both_hands: str = ""
+    light: bool = False
+    ammo: str = ""
+
+    @property
+    def heavy_grip(self) -> bool:
+        """Always held in two hands."""
+        return self.note.startswith("双手")
 
 
 WEAPONS = {one.name: one for one in (
-    Weapon("徒手", "1", "钝击"), Weapon("短棒", "1d4", "钝击"), Weapon("匕首", "1d4", "穿刺", finesse=True, reach="5 尺，投掷 20/60 尺"),
-    Weapon("硬头锤", "1d6", "钝击"), Weapon("长棍", "1d6", "钝击", both_hands="1d8"),
-    Weapon("矛", "1d6", "穿刺", reach="5 尺，投掷 20/60 尺", both_hands="1d8"), Weapon("手斧", "1d6", "挥砍", reach="5 尺，投掷 20/60 尺"),
+    Weapon("徒手", "1", "钝击"), Weapon("短棒", "1d4", "钝击", light=True), Weapon("匕首", "1d4", "穿刺", finesse=True, reach="5 尺，投掷 20/60 尺", light=True),
+    Weapon("巨棒", "1d8", "钝击", note="双手"), Weapon("硬头锤", "1d6", "钝击"), Weapon("长棍", "1d6", "钝击", both_hands="1d8"),
+    Weapon("矛", "1d6", "穿刺", reach="5 尺，投掷 20/60 尺", both_hands="1d8"), Weapon("手斧", "1d6", "挥砍", reach="5 尺，投掷 20/60 尺", light=True),
+    Weapon("轻锤", "1d4", "钝击", reach="5 尺，投掷 20/60 尺", light=True), Weapon("镰刀", "1d4", "挥砍", light=True),
     Weapon("标枪", "1d6", "穿刺", reach="5 尺，投掷 30/120 尺"), Weapon("飞镖", "1d4", "穿刺", ranged=True, finesse=True, reach="20/60 尺"),
-    Weapon("短剑", "1d6", "穿刺", finesse=True), Weapon("弯刀", "1d6", "挥砍", finesse=True), Weapon("细剑", "1d8", "穿刺", finesse=True),
-    Weapon("长剑", "1d8", "挥砍", both_hands="1d10"), Weapon("战斧", "1d8", "挥砍", both_hands="1d10"),
-    Weapon("战锤", "1d8", "钝击", both_hands="1d10"), Weapon("链枷", "1d8", "钝击"), Weapon("晨星", "1d8", "穿刺"),
+    Weapon("投石索", "1d4", "钝击", ranged=True, reach="30/120 尺", ammo="弹丸"),
+    Weapon("短剑", "1d6", "穿刺", finesse=True, light=True), Weapon("弯刀", "1d6", "挥砍", finesse=True, light=True),
+    Weapon("细剑", "1d8", "穿刺", finesse=True), Weapon("长剑", "1d8", "挥砍", both_hands="1d10"), Weapon("战斧", "1d8", "挥砍", both_hands="1d10"),
+    Weapon("战锤", "1d8", "钝击", both_hands="1d10"), Weapon("链枷", "1d8", "钝击"), Weapon("晨星", "1d8", "穿刺"), Weapon("战镐", "1d8", "穿刺"),
+    Weapon("三叉戟", "1d6", "穿刺", reach="5 尺，投掷 20/60 尺", both_hands="1d8"), Weapon("鞭子", "1d4", "挥砍", finesse=True, reach="10 尺"),
+    Weapon("骑枪", "1d12", "穿刺", reach="10 尺", note="贴身 5 尺内攻击有劣势"),
     Weapon("巨剑", "2d6", "挥砍", note="双手"), Weapon("巨斧", "1d12", "挥砍", note="双手"), Weapon("巨锤", "2d6", "钝击", note="双手"),
-    Weapon("长戟", "1d10", "挥砍", reach="10 尺", note="双手"), Weapon("短弓", "1d6", "穿刺", ranged=True, reach="80/320 尺"),
-    Weapon("长弓", "1d8", "穿刺", ranged=True, reach="150/600 尺"), Weapon("轻弩", "1d8", "穿刺", ranged=True, reach="80/320 尺"),
-    Weapon("手弩", "1d6", "穿刺", ranged=True, reach="30/120 尺"), Weapon("重弩", "1d10", "穿刺", ranged=True, reach="100/400 尺"),
+    Weapon("长戟", "1d10", "挥砍", reach="10 尺", note="双手"), Weapon("长柄刀", "1d10", "挥砍", reach="10 尺", note="双手"),
+    Weapon("长矛", "1d10", "穿刺", reach="10 尺", note="双手"),
+    Weapon("短弓", "1d6", "穿刺", ranged=True, reach="80/320 尺", ammo="箭"), Weapon("长弓", "1d8", "穿刺", ranged=True, reach="150/600 尺", ammo="箭"),
+    Weapon("轻弩", "1d8", "穿刺", ranged=True, reach="80/320 尺", ammo="弩矢"), Weapon("手弩", "1d6", "穿刺", ranged=True, reach="30/120 尺", light=True, ammo="弩矢"),
+    Weapon("重弩", "1d10", "穿刺", ranged=True, reach="100/400 尺", ammo="弩矢"), Weapon("吹箭筒", "1", "穿刺", ranged=True, reach="25/100 尺", ammo="吹针"),
 )}
+STYLES = {
+    "防御": "穿着甲的时候，护甲等级加 1。",
+    "箭术": "远程武器命中加 2。",
+    "对决": "一只手拿近战武器、另一只手没有武器的时候，伤害加 2。",
+    "巨武器": "双手拿着打，伤害骰掷出 1 或 2 就重掷一次。",
+    "双武器": "副手那一下的伤害也加属性。",
+    "保护": "拿着盾，身边 5 尺内的同伴被打时，用反应让那一下有劣势。告诉主持人就好。",
+}
+# What a weapon does in trained hands, by the 2024 rules.
+MASTERY = {
+    "擦伤": ("巨剑", "长柄刀"), "削弱": ("长剑", "链枷", "硬头锤", "晨星", "矛", "战镐"), "恼扰": ("手斧", "飞镖", "短弓", "细剑", "短剑", "手弩", "吹箭筒"),
+    "绊倒": ("战斧", "长棍", "巨锤", "三叉戟", "骑枪"), "拖慢": ("短棒", "标枪", "轻弩", "长弓", "投石索", "鞭子"), "推开": ("巨棒", "长矛", "战锤", "重弩"),
+    "横扫": ("巨斧", "长戟"), "轻快": ("匕首", "轻锤", "镰刀", "弯刀"),
+}
+MASTERY_OF = {weapon: name for name, weapons in MASTERY.items() for weapon in weapons}
+MASTERY_NOTES = {
+    "擦伤": "没打中也造成等于属性调整值的伤害", "削弱": "打中后，对方下一次攻击有劣势", "恼扰": "打中后，你下一次打它有优势", "绊倒": "打中后，对方体质豁免，没过就倒地",
+    "拖慢": "打中后，对方这一轮速度少 10 尺", "推开": "打中后，可以把对方推开 10 尺", "横扫": "打中后，可以再打旁边一个，伤害不加属性", "轻快": "副手那一下算在攻击动作里，不用附赠动作",
+}
+MASTERS = frozenset({"野蛮人", "战士", "圣武士", "游侠", "游荡者"})
 
 
 def armor_class(armor: str, scores: dict[str, int], *, shield: bool) -> int:

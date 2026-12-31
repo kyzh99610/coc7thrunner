@@ -285,7 +285,7 @@ class KeeperTurnDraftService:
         reply = result.assistant
         if not isinstance(reply, NpcReplyPayload) or not reply.line.strip():
             raise LocalTurnDraftUnavailable("模型这次没写出能用的话。桌面没有变化，可以自己写，或再试一次。")
-        text = as_narration(npc, reply)
+        text = as_narration(npc.name, reply)
         told = slips(session, audience, npc, text, source.text)
         notes = ([f"小心，这句话说漏了：{'、'.join(told)}。"] if told else []) + (
             [f"没说出口的：{reply.holding_back.strip()}"] if reply.holding_back.strip() else [])

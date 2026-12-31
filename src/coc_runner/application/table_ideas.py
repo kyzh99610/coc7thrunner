@@ -53,11 +53,13 @@ def think_of_ideas(sessions: SessionService, session_id: str, operator_id: str, 
     if session.status != SessionStatus.ACTIVE:
         raise ConflictError("本局进行中才能用。")
     require_this_computer(llm)
+    context = _context(session)
     result = llm.generate_assistant(LocalLLMAssistantRequest(
-        workspace_key="table_ideas", task_key="ways_forward", task_label="给主持人出主意", context=_context(session),
+        workspace_key="table_ideas", task_key="ways_forward", task_label="给主持人出主意", context=context,
         language_preference=session.language_preference), TableIdeasPayload)
     if not isinstance(result.assistant, TableIdeasPayload):
         raise LocalTurnDraftUnavailable(f"这次没想出能用的主意，可以再试一次。{result.error_message or ''}")
     while len(llm.ideas) >= _TABLES:
         llm.ideas.pop(next(iter(llm.ideas)), None)
-    llm.ideas[session_id] = last_step(session), result.assistant.ideas
+    titles = {one["title"] for one in context["not_found_yet"]}  # a small model sometimes writes the name of the list instead
+    llm.ideas[session_id] = last_step(session), [one if one.leads_to in titles else one.model_copy(update={"leads_to": ""}) for one in result.assistant.ideas]

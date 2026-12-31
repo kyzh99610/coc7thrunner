@@ -11,7 +11,7 @@ from coc_runner.dnd.models import (
     MAX_HEROES, Exit, FoeAttack, FoeGroup, FoeKind, Hero, Person, Reward, Scene, SceneCheck,
 )
 from coc_runner.dnd.play import Play
-from coc_runner.dnd.rules import ABILITIES, CONDITIONS, DAMAGE_TYPES, MODES, SKILLS, Refusal
+from coc_runner.dnd.rules import ABILITIES, CONDITIONS, DAMAGE_TYPES, MODES, RATING_XP, SKILLS, Refusal, read_amount
 
 
 class Action(NamedTuple):
@@ -43,7 +43,7 @@ def _ask(play: Play, form: Form) -> None:
              dc=maybe(form, "dc", "难度 DC", 1, 40), mode=_mode(form), tell=not ticked(form, "quiet"), reason=line(form, "reason", "为了什么"),
              check_id=form.get("check_id", ""), dice=amount(form, "dice", "没过会受多少伤害"),
              kind_of_damage=one_of(form, "kind", "伤害类型", {"", *DAMAGE_TYPES}), half=ticked(form, "half"),
-             condition=one_of(form, "condition", "没过会陷入", {"", *CONDITIONS}))
+             condition=one_of(form, "condition", "没过会陷入", {"", *CONDITIONS}), together=ticked(form, "together"))
 
 
 def _quiet(play: Play, form: Form) -> None:
@@ -67,11 +67,40 @@ def _adjust(play: Play, form: Form) -> None:
 
 
 def _condition(play: Play, form: Form) -> None:
-    play.set_condition(form.get("who", ""), form.get("condition", ""), rounds=maybe(form, "rounds", "几轮", 1, 600), on=ticked(form, "on"))
+    play.set_condition(form.get("who", ""), form.get("condition", ""), rounds=maybe(form, "rounds", "几轮", 1, 600), on=ticked(form, "on"), by_hand=True)
 
 
 def _foe_attack(play: Play, form: Form) -> None:
-    play.foe_attack(form.get("foe_id", ""), number(form, "place", "用什么", 0, 20), [form.get("target", ""), *picked(form, "target_")], mode=_mode(form))
+    play.foe_attack(form.get("foe_id", ""), number(form, "place", "用什么", -1, 20), [form.get("target", ""), *picked(form, "target_")], mode=_mode(form),
+                    anywhere=ticked(form, "anywhere"))
+
+
+def _attack_and_next(play: Play, form: Form) -> None:
+    _foe_attack(play, form)
+    if play.table.fight and play.table.fight.current == form.get("foe_id"):
+        play.next_turn()
+
+
+def _map(play: Play, form: Form) -> None:
+    """One press on a square: somebody walks there, is put there, or the ground changes."""
+    what, _, who = form.get("do", "").partition(":")
+    spot = form.get("spot", "")
+    if what == "step" and play.table.fight:
+        play.step(play.table.fight.current, spot)
+    elif what == "put":
+        play.put(who, spot)
+    else:
+        play.draw(spot, what)
+
+
+def _ground(play: Play, form: Form) -> None:
+    how = one_of(form, "how", "地图", {"on", "off", "keep"})
+    if how == "on":
+        play.lay_ground(number(form, "wide", "宽几格", 6, 24, 14), number(form, "high", "高几格", 6, 20, 10))
+    elif how == "off":
+        play.clear_ground()
+    else:
+        play.keep_ground()
 
 
 def _foe_add(play: Play, form: Form) -> None:
@@ -84,16 +113,42 @@ def _foe_change(play: Play, form: Form) -> None:
                     hp=number(form, "hp", "现在的生命", 0, 9999, top))
 
 
+def _kind_blow(form: Form, place: int) -> FoeAttack | None:
+    end = f"_{place}"
+    name = line(form, f"attack{end}", "攻击", limit=40)
+    if not name:
+        return None
+    save = one_of(form, f"save{end}", "豁免", {"", *ABILITIES})
+    return FoeAttack.model_validate({
+        "name": name, "hit": 0 if save else number(form, f"hit{end}", "命中加值", -5, 20, 0), "dice": amount(form, f"dice{end}", "伤害"),
+        "kind": one_of(form, f"kind{end}", "伤害类型", DAMAGE_TYPES, "钝击"), "save": save, "dc": number(form, f"dc{end}", "豁免 DC", 1, 40, 12), "half": ticked(form, f"half{end}"),
+        "ranged": ticked(form, f"ranged{end}"), "reach": line(form, f"reach{end}", "距离", limit=40) or "5 尺", "recharge": number(form, f"recharge{end}", "用过以后", 0, 7, 0)})
+
+
 def _kind_add(play: Play, form: Form) -> None:
-    save = one_of(form, "save", "豁免", {"", *ABILITIES})
-    kind = FoeKind.model_validate({
+    attacks = [one for place in (1, 2) if (one := _kind_blow(form, place))]
+    swings = number(form, "swings", "一轮打几下", 1, 6, 1)
+    _into_the_book(play, FoeKind.model_validate({
         "name": line(form, "name", "名字", limit=40, needed=True), "ac": number(form, "ac", "护甲", 1, 40, 12), "hp": number(form, "hp", "生命", 1, 9999, 10),
-        "speed": number(form, "speed", "速度", 0, 500, 30), "xp": number(form, "xp", "经验", 0, 9999, 0),
+        "speed": number(form, "speed", "速度", 0, 500, 30), "xp": RATING_XP[one_of(form, "rating", "难度", RATING_XP, "1/8")], "sort": line(form, "sort", "是什么", limit=40),
         "scores": {key: number(form, f"score_{key}", name, 1, 30, 10) for key, name in ABILITIES.items()}, "note": words(form, "note", "别的本事", limit=1000),
-        "attacks": [FoeAttack.model_validate({
-            "name": line(form, "attack", "攻击", limit=40) or "攻击", "hit": 0 if save else number(form, "hit", "命中加值", -5, 20, 0),
-            "dice": amount(form, "dice", "伤害"), "kind": one_of(form, "kind", "伤害类型", DAMAGE_TYPES), "save": save,
-            "dc": number(form, "dc", "豁免 DC", 1, 40, 12), "half": ticked(form, "half"), "ranged": ticked(form, "ranged")})]})
+        "attacks": attacks, "combo": [attacks[0].name] * swings if attacks and swings > 1 and not attacks[0].save else [], "pack": ticked(form, "pack")}))
+
+
+def _kind_copy(play: Play, form: Form) -> None:
+    """A stronger, weaker or just renamed copy of a creature from the book."""
+    like = play.kinds().get(form.get("like", ""))
+    if like is None:
+        raise Refusal("先选照着谁。")
+    better, harm = number(form, "better", "命中、DC 都加", -5, 10, 0), amount(form, "more", "每一下多伤害")
+    attacks = [one.model_copy(update={"hit": one.hit + better, "dc": max(1, min(40, one.dc + better)),
+                                      "dice": str(read_amount(one.dice).plus(read_amount(harm))) if harm and one.dice else one.dice}) for one in like.attacks]
+    name = line(form, "name", "名字", limit=40, needed=True)
+    _into_the_book(play, like.model_copy(update={
+        "name": name, "hp": maybe(form, "hp", "生命", 1, 9999) or like.hp, "ac": maybe(form, "ac", "护甲", 1, 40) or like.ac, "attacks": attacks}, deep=True))
+
+
+def _into_the_book(play: Play, kind: FoeKind) -> None:
     story = play.table.adventure
     rows = [one for one in story.foe_kinds if one.name != kind.name]
     if len(rows) >= 60:
@@ -237,6 +292,7 @@ DESK_ACTIONS: Mapping[str, Action] = {
     "adjust": Action(_adjust, "改了生命"),
     "condition": Action(_condition, "改了状态"),
     "steady": Action(lambda play, form: play.steady(form.get("hero", "")), "让人物稳定下来", "heroes"),
+    "death-save": Action(lambda play, form: play.death_save(form.get("hero", "")), "让人物掷死亡豁免"),
     "bring-back": Action(lambda play, form: play.bring_back(form.get("hero", ""), number(form, "hp", "生命", 1, 9999, 1)), "救活了人物", "heroes"),
     "scene-foes": Action(lambda play, form: play.bring_scene(hidden=ticked(form, "hidden")), "放上了敌人", "foes"),
     "foe-add": Action(_foe_add, "放上了敌人", "foes"),
@@ -244,9 +300,14 @@ DESK_ACTIONS: Mapping[str, Action] = {
     "foe-change": Action(_foe_change, "改了敌人的数字", "foes"),
     "foe-remove": Action(lambda play, form: play.remove_foe(form.get("foe_id", "")), "拿走了敌人", "foes"),
     "foe-attack": Action(_foe_attack, "敌人攻击"),
+    "foe-attack-next": Action(_attack_and_next, "敌人攻击", "fight"),
+    "chance": Action(lambda play, form: play.take_chance(form.get("foe_id", ""), form.get("hero_id", ""), number(form, "place", "用什么", 0, 20)), "借机攻击", "fight"),
     "spare": Action(lambda play, form: play.spare(form.get("foe_id", "")), "留了活口", "fight"),
     "kind-add": Action(_kind_add, "写了一种怪物", "foes"),
-    "fight-start": Action(lambda play, form: play.start_fight(surprised=picked(form, "surprised_")), "开打", "fight"),
+    "kind-copy": Action(_kind_copy, "写了一种怪物", "foes"),
+    "map": Action(_map, "动了地图", "fight"),
+    "ground": Action(_ground, "动了地图", "fight"),
+    "fight-start": Action(lambda play, form: play.start_fight(surprised=picked(form, "surprised_"), ground=ticked(form, "ground")), "开打", "fight"),
     "fight-rest": Action(lambda play, form: play.roll_for_the_rest(), "替大家掷先攻", "fight"),
     "fight-end": Action(lambda play, form: play.end_fight(), "停手"),
     "next": Action(lambda play, form: play.next_turn(), "轮到下一个", "fight"),
@@ -257,6 +318,8 @@ DESK_ACTIONS: Mapping[str, Action] = {
     "inspire": Action(lambda play, form: play.inspire(form.get("hero", ""), ticked(form, "on")), "给了激励", "heroes"),
     "tire": Action(lambda play, form: play.tire(form.get("hero", ""), number(form, "level", "力竭几级", 0, 6)), "改了力竭", "heroes"),
     "rest": Action(lambda play, form: play.rest(form.get("how", "")), "休息"),
+    "shop": Action(lambda play, form: play.open_shop(ticked(form, "on"), number(form, "rate", "价钱", 10, 1000, 100)), "开店或者关门", "tools"),
+    "idea": Action(lambda play, form: play.idea(form.get("about", "")), "随手抽了一个"),
     "throw": Action(lambda play, form: play.throw(amount(form, "dice", "骰子", needed=True), secret=ticked(form, "secret")), "掷骰"),
     "notes": Action(_notes, "", "tools"),
     "seat-add": Action(_seat_add, "加了座位", ""),

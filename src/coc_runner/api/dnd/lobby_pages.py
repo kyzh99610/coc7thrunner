@@ -31,7 +31,8 @@ def render_new_table(
     request_id: str = "",
 ) -> str:
     """``again``: play the adventure of that table once more. ``after``: its heroes go on to the next adventure."""
-    chosen = form.get("adventure") or ("again" if again else adventures[0].adventure_id)
+    played = after.adventure.adventure_id if after else ""
+    chosen = form.get("adventure") or ("again" if again else next(one.adventure_id for one in adventures if one.adventure_id != played))
     cards = "".join(
         f'<label class="scenario-choice"><input type="radio" name="adventure" value="{e(one.adventure_id)}"{" checked" if one.adventure_id == chosen else ""} />'
         f'<strong>{e(one.title)}</strong><span class="pill-row">{"".join(tag(text) for text in (one.levels, one.length) if text)}</span><span class="helper">{e(one.hook) or "只有一个空场景，边玩边写也行。"}</span></label>'
@@ -49,7 +50,7 @@ def render_new_table(
             for place in range(1, MAX_HEROES + 1)) + "</div>"
             + '<p class="helper">写几个人就开几个座位。以后还能再加。</p>'
             + '<div class="field-grid">' + pick("heroes", "人物", (("own", "每个人在自己的页面上做"), ("ready", "先用现成的人物，马上能玩")), form.get("heroes", "own"))
-            + f'<label>几级开始<input type="number" name="level" value="{e(form.get("level", "1"))}" min="1" max="20" required /></label></div>')
+            + f'{_level(form.get("level", ""))}</div>')
     error = f'<section class="detail-error" role="alert"><p>{e(problem)}</p></section>' if problem else ""
     return f"""
       <section class="page-head"><h1>开新团</h1><p>先选玩哪一种。</p></section>{game_switch("dnd")}{error}
@@ -66,6 +67,10 @@ def render_new_table(
       <details class="surface"><summary>规则出处</summary><p>规则里的数字来自《龙与地下城》的公开规则文档，文字是重新写的。</p>{"".join(f'<p class="helper" lang="en">{e(one)}</p>' for one in CREDITS)}</details>"""
 
 
+def _level(value: str = "") -> str:
+    return f'<label>几级开始<input type="number" inputmode="numeric" name="level" value="{e(value)}" min="1" max="20" placeholder="不写就按剧本" /></label>'
+
+
 def _from_file(request_id: str) -> str:
     return f"""
       <details class="surface"><summary>从文件打开一个剧本</summary>
@@ -73,7 +78,7 @@ def _from_file(request_id: str) -> str:
           <input type="hidden" name="request_id" value="{e(request_id)}f" />
           <label>剧本文件<input type="file" name="file" accept=".json,application/json" required /></label>
           <div class="field-grid"><label>玩家（几个人就用顿号隔开）<input name="players" maxlength="300" required autocomplete="off" /></label>
-            <label>几级开始<input type="number" name="level" value="1" min="1" max="20" required /></label></div>
+            {_level()}</div>
           <button class="button-button secondary" type="submit">用它开团</button></form>
         <p class="helper">在主持台的“剧本”里可以把剧本存成文件，带到别的电脑上玩。</p></details>"""
 

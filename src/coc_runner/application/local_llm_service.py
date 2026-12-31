@@ -21,7 +21,7 @@ NON_AUTHORITATIVE_DISCLAIMER = (
 )
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
-LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft", "npc_reply", "table_ideas"]
+LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply"]
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
         "keeper_player_turn_draft_system_prompt.txt",
@@ -29,6 +29,8 @@ PROMPT_FILES = {
     ),
     "npc_reply": ("npc_reply_system_prompt.txt", "npc_reply_user_prompt.txt"),
     "table_ideas": ("table_ideas_system_prompt.txt", "table_ideas_user_prompt.txt"),
+    "dnd_ideas": ("dnd_ideas_system_prompt.txt", "dnd_ideas_user_prompt.txt"),
+    "dnd_reply": ("dnd_reply_system_prompt.txt", "dnd_reply_user_prompt.txt"),
 }
 
 
@@ -337,6 +339,7 @@ class LocalLLMService:
         self.enabled = enabled
         # Ideas for a stuck table, by session: kept while the program runs, never saved.
         self.ideas: dict[str, tuple[datetime | None, list[TableIdea]]] = {}
+        self.dnd_help: dict[str, object] = {}  # the same for D&D tables
         self.configuration_error = configuration_error
         provider_kind = getattr(
             provider,
