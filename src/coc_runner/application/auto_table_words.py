@@ -226,14 +226,27 @@ def _met(session: SessionState, npc: ScenarioNPC, actors: Sequence[str]) -> bool
 
 
 def tidy(text: str) -> str:
-    """Speech in the quotation marks the rest of the table uses."""
+    """Speech in the quotation marks the rest of the table uses, and no sentence that breaks off."""
     text = re.sub(r"[‘'「『]([^‘’'「」『』\n]+)[’'」』]", r"“\1”", text)
-    return re.sub(r'"([^"\n]+)"', r"“\1”", text).strip()
+    return _finished(re.sub(r'"([^"\n]+)"', r"“\1”", text).strip())
+
+
+def _finished(text: str) -> str:
+    """A model that opens a plain quotation mark closes its own answer: “她压低声音说：” and nothing after it."""
+    if not re.search(r"[：:，、“—（(]$", text):
+        return text
+    ends = [match.end() for match in re.finditer(r"[。！？!?…]”?", text)]
+    if ends:
+        return text[:ends[-1]]
+    rest = re.sub(r"[，、]?(?:开口|接着|轻声|低声|小声)?(?:说道|问道|答道|说|道)?[：:，、“—（(]+$", "", text)
+    return f"{rest}。" if len(rest) >= 4 else ""
 
 
 def as_declaration(turn: PlayerTurn) -> str:
     text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
     place = turn.goes_to.strip()
+    if not text:
+        return f"我去{place}。" if place else ""
     return f"{text.rstrip('。.')}，然后去{place}。" if place and place not in text else text
 
 

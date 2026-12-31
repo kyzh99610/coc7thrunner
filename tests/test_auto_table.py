@@ -50,6 +50,8 @@ class StandIn:
     def generate_text(self, *, system_prompt: str, user_prompt: str, temperature: float, max_output_tokens: int,
                       answer_schema: dict[str, Any] | None = None) -> str:
         assert answer_schema is not None and max_output_tokens >= 1000
+        people = answer_schema["properties"].get("rulings", {"properties": {}})["properties"].values()
+        assert all(next(iter(person["properties"])) == "finds" for person in people), "asked for the dice first, models hand out clues to everybody"
         context = json.loads(user_prompt[user_prompt.index("{"):user_prompt.rindex("}") + 1])
         self.asked.append(("玩家" if "you_play" in context else "主持", context))
         if self.random.random() < self.nonsense:
@@ -297,6 +299,14 @@ def test_the_players_speak_with_their_own_model_and_the_keeper_with_his(app) -> 
     for _ in range(30):
         table.advance(session_id, llm)
     assert {who for who, _ in player.asked} == {"玩家"} and {who for who, _ in keeper.asked} == {"主持"}
+
+
+@pytest.mark.parametrize(("said", "kept"), [
+    ("周磬没回头，端着杯子说：", "周磬没回头，端着杯子。"), ("陶岚压低声音说：", "陶岚压低声音。"),
+    ("雨停了。她推开窗，说：“", "雨停了。"), ("我问陶岚：“谁来过？”", "我问陶岚：“谁来过？”"), ("我靠在门边，问陶岚：", "我靠在门边，问陶岚。"), ("他说：", ""),
+])
+def test_a_sentence_that_breaks_off_is_not_shown(said: str, kept: str) -> None:
+    assert words.tidy(said) == kept
 
 
 def test_every_temper_has_its_words() -> None:
