@@ -59,9 +59,9 @@ class PlayerTurns(RootModel[dict[str, PlayerTurn]]):
 
 
 class ActionRuling(BaseModel):
+    finds: str = ""
     roll: str = NO_ROLL
     difficulty: str = "普通"
-    finds: str = ""
 
 
 class Ruling(BaseModel):
@@ -334,10 +334,11 @@ def ruling_context(
         **({"pace": pace} if pace else {}),
     }
     people = [called[source.actor_id] for source in sources]
+    # What was found comes before the dice: asked the other way round, every model hands out clues to people who did not look for any.
     schema = _object({
         "rulings": _object({name: _object({
-            "roll": _one_of([NO_ROLL, *offered.rolls[name]]), "difficulty": _one_of(DIFFICULTIES),
-            "finds": _one_of(["", *offered.clues])}) for name in people}),
+            "finds": _one_of(["", *offered.clues]), "roll": _one_of([NO_ROLL, *offered.rolls[name]]),
+            "difficulty": _one_of(DIFFICULTIES)}) for name in people}),
         **({"goes_to": _one_of(["", *offered.ways])} if offered.ways else {}),
         **({"decision": _one_of(["", *offered.decisions])} if offered.decisions else {}),
         **({"enters": _one_of(["", *offered.entering])} if offered.entering else {}),
