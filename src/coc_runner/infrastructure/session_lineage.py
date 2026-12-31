@@ -9,6 +9,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.expression import SQLColumnExpression
 
 from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
+from coc_runner.infrastructure.packed_text import plain
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ def follow_up_evidence(db: Session, source_id: str) -> FollowUpEvidence:
     if db.get_bind().dialect.name == 'sqlite':
         previous, valid = _sqlite_header(SessionRecord.session_json, SessionRecord.session_id,
                                          SessionRecord.current_version)
-        original, original_valid = _sqlite_header(opening.session_json, SessionRecord.session_id, opening.version)
+        original, original_valid = _sqlite_header(plain(opening.session_json), SessionRecord.session_id, opening.version)
         rows = db.execute(select(SessionRecord.session_id, previous, valid, original, original_valid)
                           .outerjoin(opening, initial)
                           .where(or_(previous == source_id, original == source_id, ~valid)))

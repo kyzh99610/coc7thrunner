@@ -9,6 +9,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.util import asbool
 
+from coc_runner.infrastructure.packed_text import unpack
 
 PROTECTED_SQLITE_ERROR = "data/coc_runner.db is read-only; choose an isolated local SQLite database."
 
@@ -119,6 +120,7 @@ class Database:
 
     @classmethod
     def _configure_sqlite_connection(cls, dbapi_connection, _connection_record) -> None:
+        dbapi_connection.create_function("saved_text", 1, unpack, deterministic=True)
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys = ON")

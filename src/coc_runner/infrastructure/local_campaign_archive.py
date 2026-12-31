@@ -175,6 +175,7 @@ def _check_database(path: Path) -> _DatabaseCheck:
 
 def _validate_saved_sessions(path: Path) -> None:
     from coc_runner.domain.errors import StoredSessionUnreadable
+    from coc_runner.infrastructure.packed_text import unpack
     from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
     try:
@@ -191,7 +192,7 @@ def _validate_saved_sessions(path: Path) -> None:
                 history_queries.append("SELECT source_session_id, source_session_version, snapshot_json FROM session_checkpoints")
             for query in history_queries:
                 for session_id, version, payload in connection.execute(query):
-                    read_stored_session(payload, session_id=session_id, state_version=version)
+                    read_stored_session(unpack(payload), session_id=session_id, state_version=version)
     except (sqlite3.DatabaseError, StoredSessionUnreadable):
         raise CampaignArchiveError("invalid_session_payload") from None
 

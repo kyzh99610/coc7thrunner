@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import ColumnElement, and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -41,11 +43,15 @@ from coc_runner.infrastructure.models import (
     SessionRoleCredentialRecord,
     SessionSnapshotRecord,
 )
+from coc_runner.infrastructure.packed_text import plain
 from coc_runner.infrastructure.session_lineage import follow_up_evidence
 from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
+_LOG = logging.getLogger(__name__)
+UNSTORABLE = "这一步没有保存：存进去以后会读不出来。桌面还是刚才的样子，换个写法再试一次。"
 
-_SAVED_TEXT = (SessionRecord.session_json, SessionSnapshotRecord.session_json, SessionCheckpointRecord.snapshot_json)
+
+_SAVED_TEXT = (SessionRecord.session_json, plain(SessionSnapshotRecord.session_json), SessionCheckpointRecord.snapshot_json)
 _PICTURE = re.compile(r'"picture_id": ?"([0-9a-f]{64})"')
 
 
@@ -201,10 +207,12 @@ class SqlAlchemySessionRepository:
         if not 1 <= limit <= 50:
             raise ValueError("自动存档每页数量要在 1 到 50 之间。")
         with self.session_factory() as db:
+            saved = plain(SessionSnapshotRecord.session_json)
+
             def newest_event(field: str) -> ColumnElement[str]:
                 # A damaged save still gets a row; it only has nothing to say about itself.
-                found = func.json_extract(SessionSnapshotRecord.session_json, f"$.timeline[#-1].{field}")
-                return func.coalesce(case((func.json_valid(SessionSnapshotRecord.session_json) == 1, found)), "")
+                found = func.json_extract(saved, f"$.timeline[#-1].{field}")
+                return func.coalesce(case((func.json_valid(saved) == 1, found)), "")
 
             statement = select(
                 SessionSnapshotRecord.snapshot_id, SessionSnapshotRecord.session_id,
@@ -579,7 +587,15 @@ class SqlAlchemySessionRepository:
 
     @staticmethod
     def _serialize_session(session: SessionState) -> str:
-        return json.dumps(session.model_dump(mode="json"), ensure_ascii=False)
+        """The text to store, read back first: a save that nobody can open must never replace one that opens."""
+        serialized = json.dumps(session.model_dump(mode="json"), ensure_ascii=False)
+        try:
+            SessionState.model_validate_json(serialized)
+        except ValidationError as exc:
+            _LOG.error("refused to store %s version %s: %s", session.session_id, session.state_version,
+                       [error["msg"] for error in exc.errors(include_input=False, include_url=False)][:5])
+            raise ConflictError(UNSTORABLE) from None
+        return serialized
 
     @staticmethod
     def _raise_if_sqlite_busy(exc: OperationalError) -> None:

@@ -6,6 +6,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, Stri
 from sqlalchemy.orm import Mapped, mapped_column
 
 from coc_runner.infrastructure.database import Base
+from coc_runner.infrastructure.packed_text import PackedText
 
 
 def utc_now() -> datetime:
@@ -115,7 +116,7 @@ class SessionSnapshotRecord(Base):
     session_id: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
     version: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     reason: Mapped[str] = mapped_column(String(64), nullable=False)
-    session_json: Mapped[str] = mapped_column(Text, nullable=False)
+    session_json: Mapped[str] = mapped_column(PackedText, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
