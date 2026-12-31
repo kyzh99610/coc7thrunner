@@ -89,6 +89,8 @@ def main() -> int:
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if not result.get("ok"):
         print("The new program did not pass its own check; the previous one was kept.", file=sys.stderr)
+        for log in sorted((WORK / "trial").rglob("*.log")):
+            print(f"--- {log.name}\n{log.read_text(encoding='utf-8', errors='replace')[-8000:]}", file=sys.stderr)
         return 1
     add_licenses(built)
     print(pack(built))

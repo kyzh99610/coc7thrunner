@@ -1,9 +1,11 @@
-# A tag such as v0.2.0 builds the Windows program and publishes it with the notes in docs/releases/0.2.0.md.
+# A tag such as v0.2.1 builds the Windows program and publishes it with the notes in docs/releases/0.2.1.md.
+# Started by hand from the Actions page, it only builds and checks, and publishes nothing.
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,16 +17,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: python -m pip install -e ".[launcher-build]"
+      - run: python -m pip install -e ".[launcher-build]" -c requirements-tested.txt
       - name: The tag has to match the version in the program
+        if: github.ref_type == 'tag'
         shell: bash
         run: test "v$(python -c 'import coc_runner; print(coc_runner.__version__)')" = "$GITHUB_REF_NAME"
       - run: python scripts/build_exe.py
       - name: Publish
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"

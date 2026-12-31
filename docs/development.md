@@ -9,7 +9,7 @@ py -3.12 -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]" -c requirements-tested.txt
 ```
 
 `.venv` 坏了就删掉重建。
@@ -53,7 +53,7 @@ py -3.12 -m venv .venv
 ## 打包
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[launcher-build]"
+.\.venv\Scripts\python.exe -m pip install -e ".[launcher-build]" -c requirements-tested.txt
 ```
 
 ```powershell
@@ -70,7 +70,9 @@ py -3.12 -m venv .venv
 2. 在 `docs/releases/<版本>.md` 写这一版有什么新东西。
 3. 合并到 `master`，再推一个标签，例如 `v0.3.0`。
 
-GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），下载页上就有了。
+GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），下载页上就有了。推标签前想先试一遍，在仓库的 Actions 页面手动运行 release：只打包和检查，不发布。
+
+`requirements-tested.txt` 是测过的依赖版本，打包用的就是这些。要升级依赖，先跑完整套测试，再改它和 `pyproject.toml` 里的上限。
 
 ## 代码在哪里
 
