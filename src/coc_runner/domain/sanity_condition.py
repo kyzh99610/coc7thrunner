@@ -16,7 +16,7 @@ InsanityPhase = Literal["bout", "underlying", "recovered"]
 RecoveryBasis = Literal["elapsed_duration", "safe_night_rest", "keeper_ruling", "monthly_care"]
 SANITY_CONDITION_RECEIPT = "keeper_sanity_condition_transition"
 KIND_LABELS = {"temporary": "临时疯狂", "indefinite": "不定性疯狂", "permanent": "永久性疯狂"}
-PHASE_LABELS = {"bout": "发作中", "underlying": "潜在疯狂（未康复）", "recovered": "已确认康复"}
+PHASE_LABELS = {"bout": "发作中", "underlying": "潜伏着，还没好", "recovered": "已经康复"}
 _RANK = {"temporary": 1, "indefinite": 2, "permanent": 3}
 
 

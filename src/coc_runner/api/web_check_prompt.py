@@ -3,19 +3,19 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from coc_runner.domain.character_creation import effective_investigator_skill_scores
+from coc_runner.api.web_roll_form import (
+    check_options, investigator_names, investigator_scores, read_dice, read_people_choice, render_people_choice, render_roll_terms,
+)
+from coc_runner.application.check_call import KeeperCheckCallRequest
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
-from coc_runner.domain.models import CharacterAttributes, CompanionCheckSpec
-
-ATTRIBUTE_LABELS = {
-    "strength": "力量", "constitution": "体质", "size": "体型",
-    "dexterity": "敏捷", "appearance": "外貌", "intelligence": "智力",
-    "power": "意志", "education": "教育",
-}
+from coc_runner.domain.models import CompanionCheckSpec
 
 COMPANION_FIELDS = ("companion_npc_id", "companion_value", "companion_modifier",
                     "allow_delegation", "companion_confirmed", "relief_npc_id", "relief_value",
                     "relief_modifier", "relief_confirmed")
+
+
+CALL_FIELD = "call_actor__"
 
 
 def parse_companion_spec(form: dict[str, str], *, relief: bool = False) -> CompanionCheckSpec | None:
@@ -85,6 +85,56 @@ def _companion_choice(payload: dict[str, Any]) -> str:
     </fieldset>'''
 
 
+def read_check_call(form: dict[str, str]) -> KeeperCheckCallRequest:
+    kind, _, name = str(form.get("check_selection") or "").partition(":")
+    if not name:
+        raise ValueError("请选要掷哪项技能或属性。")
+    bonus, penalty = read_dice(form.get("dice_modifier"))
+    return KeeperCheckCallRequest(
+        operator_id=str(form.get("operator_id") or ""), expected_state_version=form.get("expected_state_version"),
+        actor_ids=read_people_choice(form, CALL_FIELD), check_kind=kind, check_name=name, difficulty=form.get("difficulty") or "regular",
+        bonus_dice=bonus, penalty_dice=penalty, reason=form.get("reason") or "", private=form.get("private") == "true",
+    )
+
+
+def _call_form(session_id: str, snapshot: dict[str, Any], hidden: str) -> str:
+    candidates = (snapshot.get("player_turn_status") or {}).get("check_call_candidates") or {}
+    if snapshot.get("status") != "active" or not candidates:
+        return ""
+    names = investigator_names(snapshot)
+    free = [actor_id for actor_id, reason in candidates.items() if not reason]
+    if not free:
+        return ""
+    return f'''<form id="keeper-check-call" class="list-card form-stack" method="post"
+        action="/app/sessions/{escape(session_id, quote=True)}/keeper/check-calls">
+      <h4>让大家掷一次骰</h4>
+      <p class="helper">不用等玩家先行动。比如走廊有动静，让大家过一次聆听。</p>{hidden}
+      {render_people_choice(snapshot, candidates, CALL_FIELD, "谁来掷")}
+      {render_roll_terms(check_options([(names[actor_id], investigator_scores(snapshot, actor_id)) for actor_id in free]))}
+      <label>告诉玩家为什么掷（可以不写）<input name="reason" maxlength="300" placeholder="例如：楼上传来一声闷响。"></label>
+      <label class="checkbox-row"><input type="checkbox" name="private" value="true">结果只让本人和主持人知道</label>
+      <button class="button-button" type="submit">让他们掷骰</button></form>'''
+
+
+def _waiting_calls(session_id: str, snapshot: dict[str, Any], hidden: str) -> list[str]:
+    names = investigator_names(snapshot)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for call in (snapshot.get("player_turn_status") or {}).get("check_calls") or []:
+        groups.setdefault(call["call_id"], []).append(call)
+    cards: list[str] = []
+    for call_id, calls in groups.items():
+        first = calls[0]
+        level = "" if first["difficulty"] == "regular" else f"（{difficulty_label(first['difficulty'])}）"
+        held = "".join(f'<p class="helper">{escape(names.get(call["target_actor_id"], ""))}：{escape(call["block_reason"])}</p>'
+                       for call in calls if call["block_reason"])
+        cards.append(
+            f'<article class="list-card"><p>等{escape("、".join(names.get(call["target_actor_id"], "") for call in calls))}掷'
+            f'<strong>{escape(first["check_label"])}</strong>{level}。{escape(first["reason"])}</p>{held}'
+            f'<form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/check-calls/'
+            f'{escape(call_id, quote=True)}/cancel">{hidden}<button class="button-button secondary" type="submit">不用掷了</button></form></article>')
+    return cards
+
+
 def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> str:
     turn = snapshot.get("player_turn_status") or {}
     participants = {p["actor_id"]: p for p in snapshot.get("participants") or []}
@@ -96,7 +146,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     url = f"/app/sessions/{escape(session_id, quote=True)}/keeper/check-prompts"
     hidden = (f'<input type="hidden" name="operator_id" value="{escape(str(snapshot.get("keeper_id") or ""), quote=True)}">'
               f'<input type="hidden" name="expected_state_version" value="{int(snapshot.get("state_version") or 0)}">')
-    forms: list[str] = []
+    forms = _waiting_calls(session_id, snapshot, hidden)
     combat = snapshot.get("combat_context") or {}
     combat_active = combat.get("status") == "active"
     chase = snapshot.get('chase_context') or {}
@@ -132,42 +182,23 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
             elif combat_active and source["actor_id"] in (combat.get("participant_actor_ids") or []):
                 forms.append(_render_no_roll_combat_action(session_id, snapshot, source, hidden))
             actor = participants.get(source["actor_id"], {})
-            char = actor.get("character") or {}
-            state = (snapshot.get("character_states") or {}).get(source["actor_id"], {})
-            raw_attributes = char.get("attributes")
-            scores = effective_investigator_skill_scores(
-                attributes=CharacterAttributes.model_validate(raw_attributes) if raw_attributes else None,
-                listed_skills=char.get("skills") or {},
-                current_skills=state.get("skill_baseline") or {},
-            )
-            scores = dict(sorted(scores.items(), key=lambda item: (-item[1], item[0])))
-            options = ['<option value="" selected disabled>选一项</option>']
-            for kind, values in (("skill", scores), ("attribute", char.get("attributes") or {})):
-                for name, value in values.items():
-                    if not isinstance(value, int) or value < 1:
-                        continue
-                    label = ATTRIBUTE_LABELS.get(name, name) if kind == "attribute" else name
-                    options.append(f'<option value="{escape(kind + ":" + name, quote=True)}">{escape(label)} · {value}</option>')
+            options = check_options([("", investigator_scores(snapshot, source["actor_id"]))])
             forms.append(f'''<form class="list-card form-stack" method="post" action="{url}">
               <h4>{escape(str(actor.get("display_name") or source["actor_id"]))}</h4>
               <p>{escape(source["text"])}</p>{hidden}
               <input type="hidden" name="target_actor_id" value="{escape(source["actor_id"], quote=True)}">
               <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-              <div class="field-grid"><label>技能或属性<select name="check_selection" required>{''.join(options)}</select></label>
-              <label>难度<select name="difficulty"><option value="regular">常规</option>
-                <option value="hard">困难（减半）</option><option value="extreme">极难（五分之一）</option></select></label>
-              <label>奖惩骰<select name="dice_modifier"><option value="normal">没有</option>
-                <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
-                <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label></div>
+              {render_roll_terms(options)}
               {f'<label>花几个行动点<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
               {_companion_options(source.get("companion_candidates") or {}, turn)}
               <button class="button-button" type="submit">让玩家掷骰</button></form>''')
     return ('<article id="keeper-check-requests" class="list-card">'
-            '<p class="helper">你选技能和难度，玩家掷一次，结果出来后再由你描述发生了什么。没加点的技能按初始值算。</p>'
+            '<p class="helper">你选技能和难度，玩家掷一次，结果出来后再由你描述发生了什么。</p>'
             + ('<p class="helper">战斗中只能要求轮到的人掷骰，会用掉他这一轮的行动。先给出结果，再轮到下一位。</p>'
                if combat_active else '')
             + ('<p class="helper">追逐中做别的事要花行动点，花几点由你定。掷骰前可以取消，掷骰后先给出结果再继续追。</p>' if positioned else '')
-            + (''.join(forms) or '<p class="empty">现在没有等检定的行动。玩家提交行动后，可以在这里要求他们掷骰。</p>') + '</article>')
+            + '<div class="card-list">' + (''.join(forms) + _call_form(session_id, snapshot, hidden)
+               or '<p class="empty">现在没有要掷骰的行动。</p>') + '</div></article>')
 
 
 def _no_roll_audience_fields(snapshot: dict[str, Any], source: dict[str, Any]) -> str | None:
@@ -265,10 +296,24 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
           {f'<p>掷了会花掉 {int(payload["chase_action_context"]["action_point_cost"])} 个行动点。</p>' if payload.get('chase_action_context') else ''}
           {_dice_line(payload)}
           <form method="post" action="{url}">
-            <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
             <input type="hidden" name="check_prompt_action_id" value="{escape(prompt["action_id"], quote=True)}">
             {_companion_choice(payload)}
             <button class="button-button" type="submit"{disabled}>掷骰</button>
+          </form></article>''')
+    for call in (view.get("player_turn_status") or {}).get("check_calls") or []:
+        if call["target_actor_id"] != viewer_id:
+            continue
+        blocked = call["block_reason"]
+        playing = (view.get("session_status") or view.get("status")) == "active"
+        level = "" if call["difficulty"] == "regular" else f"，要{difficulty_label(call['difficulty'])}"
+        parts.append(f'''<article class="list-card"><h3>主持人要你掷{escape(call["check_label"])}</h3>
+          {f'<p>{escape(call["reason"])}</p>' if call["reason"] else ''}
+          <p>你的{escape(call["check_label"])}是 {int(call["value"])}{level}，掷出 {int(call["required_target"])} 或更低就成功。</p>
+          {'<p class="helper">结果只有你和主持人知道。</p>' if call["private"] else ''}{_dice_line(call)}
+          {f'<p>{escape(blocked)}</p>' if blocked else ''}
+          <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/requested-check">
+            <input type="hidden" name="check_call_action_id" value="{escape(call["action_id"], quote=True)}">
+            <button class="button-button" type="submit"{' disabled' if blocked or not playing else ''}>掷骰</button>
           </form></article>''')
     return '<div id="investigator-requested-checks" class="card-list">' + ''.join(parts) + '</div>' if parts else ''
 

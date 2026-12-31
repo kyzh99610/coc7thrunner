@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
 from coc_runner.api.local_web_trust import session_role_from_request
 from coc_runner.api.web_app_layout import render_message_page, render_web_app_shell
+from coc_runner.api.web_navigation import render_keeper_sidebar
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.setup_seat_card import (
@@ -120,9 +121,10 @@ async def _setup_seat_cards(
     roster = ''.join(f'<li>{escape(person.display_name)} · '
                      f'{"可以换" if person in seats else "不能换了"}</li>' for person in session.participants)
     page = render_web_app_shell(
-        title='换人物卡', sidebar_html=f'<a class="nav-link" href="{base}">返回主持台</a>',
+        title='换人物卡', sidebar_html=render_keeper_sidebar(session.model_dump(mode="json"), active_section="cards"),
         body_html=f'''<section class="page-head"><h1>换人物卡</h1>
-          <p class="summary">玩家可以先入座，人物卡做好了再换。加入码不变。</p></section>
+          <p class="summary">玩家可以先入座，人物卡做好了再换。加入码不变。</p>
+          <div class="toolbar"><a class="button-link ghost" href="{base.removesuffix('/keeper')}">返回</a></div></section>
           {notice}{error_html}<section class="surface"><ul class="meta-list" aria-label="桌上的调查员">{roster}</ul>
           {form_html}<div class="toolbar"><a class="button-link ghost" href="/app/knowledge">打开资料库</a></div></section>''',
         status_code=code,

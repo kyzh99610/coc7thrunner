@@ -71,6 +71,11 @@ def render_investigator_session_card(entry: dict[str, str]) -> str:
     """
 
 
+def tells_the_story(event: Mapping[str, Any]) -> bool:
+    """False for the steps between a Keeper's call for a check and its roll: the call and the roll already say it all."""
+    return not (event.get("structured_payload") or {}).get("check_call_action_id")
+
+
 def render_investigator_history(
     *, session_id: str, viewer_id: str, view: dict[str, Any], page: int, query: str = "", clue_query: str = "",
 ) -> str:
@@ -88,7 +93,7 @@ def render_investigator_history(
         )).casefold()
 
     events = [event for event in reversed(view.get("visible_events") or [])
-              if event.get("is_authoritative") is True
+              if event.get("is_authoritative") is True and tells_the_story(event)
               and needle in searchable_text(event)]
     page_size = 20
     page_count = max(1, (len(events) + page_size - 1) // page_size)

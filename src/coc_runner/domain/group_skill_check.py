@@ -23,6 +23,11 @@ class GroupSkillCheckSkillMode(StrEnum):
     COMPLEMENTARY_SKILLS = "complementary_skills"
 
 
+def group_skill_mode(skill_names: Sequence[str]) -> GroupSkillCheckSkillMode:
+    same = len({name.strip().casefold() for name in skill_names}) == 1
+    return GroupSkillCheckSkillMode.SHARED_SKILL if same else GroupSkillCheckSkillMode.COMPLEMENTARY_SKILLS
+
+
 def validate_group_skill_names(
     *,
     mode: GroupSkillCheckSkillMode,

@@ -170,11 +170,7 @@ def test_keeper_requested_check_targets_only_named_old_source_and_still_prevents
     ))
     _role(client, sid, "investigator-1")
     path = f"/app/sessions/{sid}/investigator/investigator-1/requested-check"
-    before = _state(client, sid).model_dump_json()
-    request = {"check_prompt_action_id": prompt.action_id, "expected_state_version": _state(client, sid).state_version}
-    stale = client.post(path, data={**request, "expected_state_version": request["expected_state_version"] - 1}, follow_redirects=False)
-    assert stale.status_code == 409 and backend.requests == []
-    assert _state(client, sid).model_dump_json() == before
+    request = {"check_prompt_action_id": prompt.action_id}
     # Reuse the running lifespan; starting it again would replace the dice backend.
     other_player = _network_client(client.app)
     try:

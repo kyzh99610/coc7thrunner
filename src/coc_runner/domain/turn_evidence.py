@@ -28,6 +28,9 @@ KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE = (
 )
 CHECK_PROMPT = "keeper_ordinary_check_prompt"
 CHECK_CANCEL = "keeper_ordinary_check_cancel"
+CHECK_CALL = "keeper_check_call"
+CHECK_CALL_CANCEL = "keeper_check_call_cancel"
+LUCK_CHECK = "luck"
 
 
 def extract_source_player_action_ids(

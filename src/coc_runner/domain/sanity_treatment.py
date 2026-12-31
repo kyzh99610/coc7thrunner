@@ -19,9 +19,9 @@ def treatment_month_index(value: str) -> int:
     try:
         parsed = date.fromisoformat(value + "-01")
     except (ValueError, TypeError) as exc:
-        raise ValueError("请填写游戏年月（YYYY-MM），由主持人确认完整月度疗程。") from exc
+        raise ValueError("请选是哪个月。") from exc
     if value != f"{parsed.year:04d}-{parsed.month:02d}":
-        raise ValueError("游戏年月须使用 YYYY-MM。")
+        raise ValueError("请选是哪个月。")
     return parsed.year * 12 + parsed.month
 
 
@@ -50,14 +50,14 @@ def treatment_effect(method: TreatmentMethod, roll: int, skill: int | None, diff
         raise ValueError("治疗掷骰的点数或难度不对。")
     if method == "psychoanalysis":
         if skill is None or not 1 <= skill <= 99:
-            raise ValueError("精神分析须确认治疗者的有效技能值。")
+            raise ValueError("请填治疗者的精神分析技能。")
         result = evaluate_d100_roll(roll, skill)
         if result == RollOutcome.FUMBLE:
             return "adverse"
         threshold = skill if difficulty == "regular" else max(1, skill // 2)
         return "beneficial" if roll <= threshold else "no_effect"
     if method not in {"private_care", "institution"} or skill is not None or difficulty != "regular":
-        raise ValueError("护理使用疗效表，不使用治疗者技能或困难难度。")
+        raise ValueError("护理不用填治疗者的技能。")
     if roll >= 96:
         return "adverse"
     return "beneficial" if roll <= (95 if method == "private_care" else 50) else "no_effect"
@@ -75,13 +75,13 @@ def resolve_sanity_treatment(
     needs_die = outcome == "adverse" or (outcome == "beneficial" and method != "private_care")
     sides = 6 if outcome == "adverse" else 3
     if needs_die != (effect_roll is not None) or (effect_roll is not None and not 1 <= effect_roll <= sides):
-        raise ValueError("疗效骰要与结果对应：成功 1D3（私人护理固定 3），不良结果 1D6，无效果不掷骰。")
+        raise ValueError("疗效骰和结果对不上：成功掷 1D3（私人护理固定 3 点，不用掷），恶化掷 1D6，没效果不用掷。")
     amount = -(effect_roll or 0) if outcome == "adverse" else (3 if method == "private_care" else effect_roll or 0) if outcome == "beneficial" else 0
     # Existing surplus is not silently reduced by a recovery award.
     after = max(0, sanity_before + amount) if amount < 0 else max(sanity_before, min(99 - mythos, sanity_before + amount))
     check_allowed = method != "psychoanalysis" and outcome == "beneficial" and clinical_check_allowed
     if check_allowed != (recovery_roll is not None) or (recovery_roll is not None and not 1 <= recovery_roll <= 100):
-        raise ValueError("只有有效的护理成功才进行康复理智检定。")
+        raise ValueError("康复骰只在护理成功、正处于不定性疯狂时才掷。")
     return TreatmentResolution(
         method=method, roll_total=roll_total, therapist_skill=therapist_skill, difficulty=difficulty,
         effect_roll=effect_roll, recovery_roll=recovery_roll, sanity_before=sanity_before, mythos=mythos,

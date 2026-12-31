@@ -50,11 +50,14 @@
     try { id = decodeURIComponent(id); } catch (_) {}
     return id ? document.getElementById(id) : null;
   };
+  // The first thing inside a drawer is reached by its title, so the title stays in view.
+  const landing = (target) =>
+    target.parentElement?.matches(".keeper-tool-body") && !target.previousElementSibling ? target.closest("details") : target;
   function fromAddress() {
     const target = byHash(location.hash);
     apply();
     clearTheBar();
-    if (target) { reveal(target); target.scrollIntoView({ block: "start" }); }
+    if (target) { reveal(target); landing(target).scrollIntoView({ block: "start" }); }
   }
   document.addEventListener("click", (event) => {
     const link = event.target.closest?.('a[href*="#"]');
@@ -73,7 +76,7 @@
     event.preventDefault();
     reveal(target);
     history.replaceState(null, "", location.search + url.hash);
-    target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    landing(target).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     if (target.matches("input, textarea, select")) target.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", (event) => {

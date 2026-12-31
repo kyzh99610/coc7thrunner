@@ -92,13 +92,16 @@ _CONDITIONS = (
 )
 
 
-def render_party(snapshot: Mapping[str, Any]) -> str:
+def render_party(snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None = None) -> str:
     """Who is where, in what shape, and whether they have spoken this round."""
     session_id = quote(str(snapshot.get("session_id") or ""), safe="")
     turn = snapshot.get("player_turn_status") or {}
     active = snapshot.get("status") == "active"
     submitted = {str(action.get("actor_id")) for action in turn.get("pending_actions") or []}
     waiting = {str(actor) for actor in turn.get("waiting_actor_ids") or []}
+    asked = {str(call["target_actor_id"]): str(call["check_label"]) for call in turn.get("check_calls") or []}
+    asked |= {str(prompt["structured_action"]["target_actor_id"]): str(prompt["structured_action"]["check_label"])
+              for prompt in turn.get("ordinary_check_prompts") or []} | dict(prompted or {})
     attendance = snapshot.get("participant_attendance") or {}
     cards = []
     for person in snapshot.get("participants") or []:
@@ -113,6 +116,8 @@ def render_party(snapshot: Mapping[str, Any]) -> str:
             tags.append(("疯狂发作" if phase == "bout" else "潜伏疯狂", "danger" if phase == "bout" else "warn"))
         if (attendance.get(actor_id) or {}).get("status") == "absent":
             tags.append(("暂时缺席", ""))
+        elif active and actor_id in asked:
+            tags.append((f"等掷{asked[actor_id]}", "warn"))
         elif active and actor_id in submitted:
             tags.append(("已提交行动", "success"))
         elif active and actor_id in waiting:

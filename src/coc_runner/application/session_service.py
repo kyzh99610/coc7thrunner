@@ -544,7 +544,7 @@ from coc_runner.application.player_turn_resolution import (
     require_rule_check_adjustment_open,
 )
 from coc_runner.domain.turn_evidence import (
-    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+    LUCK_CHECK, KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE, KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     action_resolved_player_action_ids,
 )
@@ -563,7 +563,7 @@ from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
     GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     evaluate_group_skill_check,
-    validate_group_skill_names,
+    group_skill_mode, validate_group_skill_names,
 )
 from coc_runner.domain.combined_skill_check import (
     COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
@@ -682,7 +682,7 @@ from knowledge.schemas import (
 from knowledge.terminology import extract_term_matches
 
 
-_SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
+_SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+)(?:\+(\d+))?)$")
 _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
     {
         MIDWAY_KIND,
@@ -715,17 +715,23 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
 )
 
 
-def _roll_san_loss_value(expression: str) -> int:
-    normalized = expression.strip().lower()
-    match = _SAN_LOSS_EXPRESSION_PATTERN.fullmatch(normalized)
+def _san_loss_terms(expression: str) -> tuple[int, int, int]:
+    """(dice, sides, flat points) of a loss such as "1", "1d6" or "1d6+1"."""
+    match = _SAN_LOSS_EXPRESSION_PATTERN.fullmatch(expression.strip().lower())
     if match is None:
         raise ValueError(f"invalid SAN loss expression: {expression}")
-    static_value, dice_count, dice_sides = match.groups()
-    if static_value is not None:
-        return int(static_value)
-    count = int(dice_count or "0")
-    sides = int(dice_sides or "0")
-    return sum(randint(1, sides) for _ in range(count))
+    flat, count, sides, extra = (int(value or 0) for value in match.groups())
+    return count, sides, flat + extra
+
+
+def _roll_san_loss_value(expression: str) -> int:
+    count, sides, flat = _san_loss_terms(expression)
+    return flat + sum(randint(1, sides) for _ in range(count))
+
+
+def _maximum_san_loss(expression: str) -> int:
+    count, sides, flat = _san_loss_terms(expression)
+    return flat + count * sides
 
 
 @dataclass(frozen=True, slots=True)
@@ -761,6 +767,7 @@ class SessionService:
         "intelligence": "智力",
         "power": "意志",
         "education": "教育",
+        LUCK_CHECK: "幸运",
     }
     _RULES_QUERY_FALLBACK_SIGNALS = (
         "检定",
@@ -938,6 +945,14 @@ class SessionService:
                 character_state.skill_baseline if character_state is not None else None
             ),
         )
+
+    @staticmethod
+    def _current_attribute_scores(
+        participant: SessionParticipant, character_state: SessionCharacterState | None,
+    ) -> dict[str, int]:
+        """Characteristics from the card, plus Luck as it stands now."""
+        attributes = participant.character.attributes.model_dump(mode="json")
+        return attributes | ({LUCK_CHECK: character_state.current_luck} if character_state is not None else {})
 
     def _roll_development_die(self, sides: int) -> int:
         value = int(self.development_die_roller(sides))
@@ -3153,6 +3168,15 @@ class SessionService:
         expected = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
+        action = self._record_check_prompt(session, request, language=language, study_clue_id=study_clue_id)
+        self._save_session(session, expected_version=expected, reason="keeper_check_requested", language=language)
+        return action
+
+    def _record_check_prompt(
+        self, session: SessionState, request: KeeperCheckPromptRequest, *, language: LanguagePreference,
+        study_clue_id: str | None = None, check_call_id: str | None = None,
+    ) -> AuthoritativeAction:
+        """Lock what one investigator will roll for one declaration. The caller saves."""
         batch = inspect_player_turn(session)
         source = next((a for a in batch.source_actions
                        if a.action_id == request.source_player_action_id
@@ -3169,8 +3193,9 @@ class SessionService:
             raise ConflictError("check_prompt_competing_request")
         participant = self._get_participant(session, request.target_actor_id, language=language)
         name = request.check_name.strip()
-        scores = (self._current_skill_scores(participant, session.character_states.get(request.target_actor_id))
-                  if request.check_kind == "skill" else participant.character.attributes.model_dump(mode="json"))
+        state = session.character_states.get(request.target_actor_id)
+        scores = (self._current_skill_scores(participant, state) if request.check_kind == "skill"
+                  else self._current_attribute_scores(participant, state))
         value = int(scores.get(name) or 0)
         if value < 1:
             raise ValueError("check_prompt_unknown_or_zero_score")
@@ -3219,6 +3244,7 @@ class SessionService:
             text=text, structured_action={
                 "type": CHECK_PROMPT, "target_actor_id": request.target_actor_id,
                 **({"study_clue_id": study_clue_id} if study_clue_id else {}),
+                **({"check_call_action_id": check_call_id} if check_call_id else {}),
                 "source_player_action_id": source.action_id, "check_kind": request.check_kind,
                 "check_name": name, "check_label": label, "target_value": value,
                 "difficulty": request.difficulty.value, "required_target": threshold,
@@ -3243,7 +3269,6 @@ class SessionService:
             chase_actor.movement_actions_remaining = chase_slot['action_points_after']
         session.state_version += 1
         session.updated_at = now
-        self._save_session(session, expected_version=expected, reason="keeper_check_requested", language=language)
         return action
 
     def cancel_investigator_check(
@@ -4457,8 +4482,9 @@ class SessionService:
             )
 
             normalized_attribute_name = request.attribute_name.strip()
-            attribute_scores = participant.character.attributes.model_dump(mode="json")
-            if normalized_attribute_name not in attribute_scores:
+            attribute_scores = self._current_attribute_scores(participant, session.character_states.get(request.actor_id))
+            if (normalized_attribute_name not in attribute_scores
+                    or normalized_attribute_name == LUCK_CHECK and not request.check_prompt_action_id):
                 raise ValueError(
                     self._message(
                         "attribute_check_attribute_not_found",
@@ -4471,6 +4497,8 @@ class SessionService:
             check_metadata, _ = self._ordinary_check_parameters(
                 session, request, kind="attribute", name=normalized_attribute_name, value=attribute_value,
             )
+            if normalized_attribute_name == LUCK_CHECK:
+                check_metadata["luck_check"] = True
             dice_result = self._execute_dice_check(
                 session_id=session.session_id,
                 actor_id=request.actor_id,
@@ -20245,17 +20273,16 @@ class SessionService:
                     effective_language,
                 )
             )
+        skill_names = [result.skill_name for result in participant_results]
+        skill_mode = request.skill_mode or group_skill_mode(skill_names)
         try:
-            validate_group_skill_names(
-                mode=request.skill_mode,
-                skill_names=[result.skill_name for result in participant_results],
-            )
+            validate_group_skill_names(mode=skill_mode, skill_names=skill_names)
         except ValueError:
             raise ValueError(
                 self._message(
                     (
                         "keeper_group_skill_check_shared_skill_required"
-                        if request.skill_mode.value == "shared_skill"
+                        if skill_mode.value == "shared_skill"
                         else "keeper_group_skill_check_complementary_skills_required"
                     ),
                     effective_language,
@@ -20320,7 +20347,7 @@ class SessionService:
             "rule_check_receipt_action_ids": [
                 receipt.action_id for receipt in selected_receipts
             ],
-            "skill_mode": request.skill_mode.value,
+            "skill_mode": skill_mode.value,
             "participants_colocated": True,
             "participants_only": request.participants_only,
             "keeper_focus_confirmed": True,
@@ -20383,7 +20410,7 @@ class SessionService:
             current_time=current_time,
             details={
                 "control_type": "resolve_group_skill_check",
-                "skill_mode": request.skill_mode.value,
+                "skill_mode": skill_mode.value,
                 "resolution_mode": request.resolution_mode.value,
                 "source_player_action_ids": source_player_action_ids,
                 "source_actor_ids": source_actor_ids,
@@ -20411,7 +20438,7 @@ class SessionService:
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=effective_language,
-            skill_mode=request.skill_mode,
+            skill_mode=skill_mode,
             resolution_mode=request.resolution_mode,
             objective_label=request.objective_label,
             participant_results=participant_results,
@@ -21124,8 +21151,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             prompt_text = (
-                f"主持人请求 {target.display_name} 针对“{source_label}”进行理智检定："
-                f"成功损失 {success_loss}，失败损失 {failure_loss}。"
+                f"请{target.display_name}掷理智（{source_label}）：成功失去 {success_loss} 点，失败失去 {failure_loss} 点。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Keeper requested a SAN check for {target.display_name} against "
@@ -21215,7 +21241,8 @@ class SessionService:
                 if marker == "san_check_prompt_session_not_active"
                 else "san_check_prompt_invalid"
             )
-            message = self._message(code, effective_language)
+            # A sentence already says what to change; a bare code does not.
+            message = marker if " " in marker or "。" in marker else self._message(code, effective_language)
             raise ValueError(
                 build_session_action_error_detail(
                     code=code,
@@ -21358,7 +21385,8 @@ class SessionService:
                 if marker == "san_check_prompt_not_found"
                 else "san_check_prompt_invalid"
             )
-            message = self._message(code, effective_language)
+            # A sentence already says what to change; a bare code does not.
+            message = marker if " " in marker or "。" in marker else self._message(code, effective_language)
             raise ValueError(
                 build_session_action_error_detail(
                     code=code,
@@ -21374,39 +21402,15 @@ class SessionService:
         *,
         language: LanguagePreference,
     ) -> str:
-        normalized = expression.strip().lower()
-        match = _SAN_LOSS_EXPRESSION_PATTERN.fullmatch(normalized)
-        if match is None:
-            raise ValueError(
-                self._message(
-                    "san_check_loss_invalid",
-                    language,
-                    expression=expression,
-                )
-            )
-        static_value, dice_count, dice_sides = match.groups()
-        if static_value is not None:
-            normalized_static = int(static_value)
-            if normalized_static > 99:
-                raise ValueError(
-                    self._message(
-                        "san_check_loss_invalid",
-                        language,
-                        expression=expression,
-                    )
-                )
-            return str(normalized_static)
-        count = int(dice_count or "0")
-        sides = int(dice_sides or "0")
-        if count <= 0 or count > 10 or sides <= 0 or sides > 100:
-            raise ValueError(
-                self._message(
-                    "san_check_loss_invalid",
-                    language,
-                    expression=expression,
-                )
-            )
-        return f"{count}d{sides}"
+        refused = self._message("san_check_loss_invalid", language, expression=expression)
+        try:
+            count, sides, flat = _san_loss_terms(expression)
+        except ValueError:
+            raise ValueError(refused) from None
+        dice = "d" in expression.lower()
+        if flat > 99 or dice and not (1 <= count <= 10 and 1 <= sides <= 100):
+            raise ValueError(refused)
+        return f"{count}d{sides}" + (f"+{flat}" if flat else "") if dice else str(flat)
 
     def _queue_san_aftermath_prompt(
         self,
@@ -21585,13 +21589,17 @@ class SessionService:
             roll = dice_result.roll
             success = dice_result.success
             applied_loss_expression = success_loss if success else failure_loss
-            resolved_sanity_loss = _roll_san_loss_value(applied_loss_expression)
+            # A fumbled Sanity roll costs the most it could.
+            fumbled = roll.outcome == RollOutcome.FUMBLE
+            resolved_sanity_loss = (
+                _maximum_san_loss(applied_loss_expression) if fumbled else _roll_san_loss_value(applied_loss_expression)
+            )
             applied_sanity_loss = min(previous_sanity, resolved_sanity_loss)
             current_sanity = previous_sanity - applied_sanity_loss
             outcome_label = (
-                "成功" if success else "失败"
+                "成功" if success else "大失败，扣最大值" if fumbled else "失败"
             ) if effective_language == LanguagePreference.ZH_CN else (
-                "success" if success else "failure"
+                "success" if success else "fumble, maximum loss" if fumbled else "failure"
             )
             if effective_language == LanguagePreference.ZH_CN:
                 receipt_text = (
@@ -21627,6 +21635,7 @@ class SessionService:
                 "narrative_consequence_applied": False,
                 "keeper_aftermath_required": applied_sanity_loss > 0,
                 "temporary_insanity_review_suggested": applied_sanity_loss >= 5,
+                **({"maximum_loss_applied": True} if fumbled else {}),
             }
             if prompt_action is not None:
                 structured_action["san_check_prompt_action_id"] = prompt_action.action_id
@@ -24522,71 +24531,54 @@ class SessionService:
         session.updated_at = now
         self._save_session(session, expected_version=version, reason="keeper_sanity_treatment_override", language=language)
 
-    def begin_keeper_sanity_period(
-        self,
-        session_id: str,
-        target_actor_id: str,
-        request: KeeperSanityPeriodRequest,
-    ) -> None:
+    def begin_keeper_sanity_period(self, session_id: str, request: KeeperSanityPeriodRequest) -> None:
+        """A new day for these investigators: what they lose from here on is counted afresh."""
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只能在进行中或暂停的团里确认新的理智统计周期。")
+            raise ValueError("本局进行中或暂停时才能开始新的一天。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
-        if not request.period_confirmed:
-            raise ValueError("没有保存，请再确认一次。")
-        participant = self._get_participant(session, target_actor_id, language=language)
-        if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
-            raise ValueError("这位调查员还有理智检定没掷，先掷完或取消。")
         current_time = datetime.now(timezone.utc)
-        state = self._ensure_character_state(
-            session, actor_id=target_actor_id, current_time=current_time, language=language,
-        )
-        if state.current_sanity <= 0:
-            raise ValueError("理智已归零，请先由主持人处理角色状态，不能开始新统计周期。")
-        period = SanityLossPeriod(
-            period_id=str(uuid4()), baseline_sanity=state.current_sanity,
-            baseline_source="keeper_confirmed",
-        )
-        action = self._build_authoritative_action(
-            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
-            actor_id=request.operator_id,
-            actor_type=ActorType.KEEPER,
-            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
-            visible_to=[target_actor_id],
-            text=(
-                f"{participant.display_name}的理智损失从 {state.current_sanity} 重新开始累计。原因：{request.reason}。"
-                if language == LanguagePreference.ZH_CN else
-                f"The Keeper started a new SAN tracking period for {participant.display_name}, "
-                f"baseline {state.current_sanity}. Reason: {request.reason}. "
-                "This does not restore SAN or end conditions or pending reviews."
-            ),
-            structured_action={
-                "type": "keeper_sanity_period_started",
-                "target_actor_id": target_actor_id,
-                "previous_period": (
-                    state.sanity_loss_period.model_dump(mode="json")
-                    if state.sanity_loss_period else None
+        for actor_id in dict.fromkeys(request.actor_ids):
+            participant = self._get_participant(session, actor_id, language=language)
+            if pending_san_check_prompts(session.authoritative_actions, target_actor_id=actor_id):
+                raise ValueError(f"{participant.display_name}还有理智检定没掷，先掷完或取消。")
+            state = self._ensure_character_state(
+                session, actor_id=actor_id, current_time=current_time, language=language,
+            )
+            if state.current_sanity <= 0:
+                raise ValueError(f"{participant.display_name}的理智已经归零，不能再累计。")
+            period = SanityLossPeriod(
+                period_id=str(uuid4()), baseline_sanity=state.current_sanity, baseline_source="keeper_confirmed",
+            )
+            action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id, actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
+                text=(
+                    f"新的一天，{participant.display_name}失去的理智重新累计（现在 {state.current_sanity}）。"
+                    if language == LanguagePreference.ZH_CN else
+                    f"A new day: Sanity lost by {participant.display_name} is counted afresh from {state.current_sanity}."
                 ),
-                "new_period": period.model_dump(mode="json"),
-                "reason": request.reason,
-                "keeper_confirmed": True,
-            },
-            effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
-            rules_grounding=None, language_preference=language, created_at=current_time,
-        )
-        self._apply_authoritative_action(
-            session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
-            language=language, current_time=current_time,
-        )
-        state.sanity_loss_period = period
-        state.last_updated_at = current_time
+                structured_action={
+                    "type": "keeper_sanity_period_started", "target_actor_id": actor_id,
+                    "previous_period": state.sanity_loss_period.model_dump(mode="json") if state.sanity_loss_period else None,
+                    "new_period": period.model_dump(mode="json"), "keeper_confirmed": True,
+                },
+                effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None, language_preference=language, created_at=current_time,
+            )
+            self._apply_authoritative_action(
+                session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
+                language=language, current_time=current_time,
+            )
+            state.sanity_loss_period = period
+            state.last_updated_at = current_time
         session.state_version += 1
         session.updated_at = current_time
         self._save_session(
-            session, expected_version=expected_version,
-            reason="keeper_sanity_period_started", language=language,
+            session, expected_version=expected_version, reason="keeper_sanity_period_started", language=language,
         )
 
     def _record_track_update(

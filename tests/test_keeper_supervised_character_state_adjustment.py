@@ -479,7 +479,7 @@ def test_pending_damage_active_wound_and_pending_san_lock_only_their_stats(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={
             "operator_id": KEEPER_ID,
-            "target_actor_id": TARGET_ID,
+            f"san_target__{TARGET_ID}": "true",
             "source_label": "雾中不自然的回声",
             "success_loss": "0",
             "failure_loss": "1d4",

@@ -22,7 +22,7 @@ def _has_keeper_ruling(payload: dict[str, Any], actions: list[dict[str, Any]]) -
 
 def render_san_int_result(payload: dict[str, Any], *, reviewed: bool = False) -> str:
     verdict = (
-        "智力成功：可能临时疯狂，等你决定"
+        "智力成功：会临时疯狂，等主持人决定"
         if payload.get("int_success") else "智力失败：没有陷入临时疯狂"
     )
     if reviewed:
@@ -43,12 +43,12 @@ def render_san_int_form(
         f'<input type="hidden" name="operator_id" value="{escape(actor_id, quote=True)}" />'
         if keeper else ""
     )
-    label = "主持人代掷智力检定" if keeper else "掷智力检定"
+    label = "替他掷智力" if keeper else "掷智力"
     return f"""
       <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/{role_path}/san-aftermath/{escape(prompt_id, quote=True)}/int-check">
         {operator}
         <input type="hidden" name="expected_state_version" value="{state_version}" />
-        <p class="helper">一次失去 5 点以上理智，要掷智力。成功表示他明白了发生的事，可能临时疯狂。失败就没事。不能重掷，也不能花幸运。</p>
+        <p class="helper">一次失去 5 点以上理智要掷智力：成功就是看懂了眼前的事，会临时疯狂；失败就没事。</p>
         <button class="button-button secondary" type="submit">{label}</button>
       </form>
     """
@@ -60,7 +60,7 @@ def render_keeper_san_int(
     condition: dict[str, Any] | None = None,
 ) -> str:
     if int(prompt.get("san_loss_applied") or 0) < 5:
-        return '<p class="helper">这次损失不到 5 点，不用做智力检定。</p>'
+        return '<p class="helper">不到 5 点，不会临时疯狂。</p>'
     receipt = next((a.get("structured_action") for a in actions
                     if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE
                     and a["structured_action"].get("san_aftermath_prompt_id") == prompt["prompt_id"]), None)
@@ -99,4 +99,4 @@ def render_investigator_san_int(*, session_id: str, actor_id: str, view: dict[st
     cards.extend(render_san_int_result(item, reviewed=_has_keeper_ruling(item, actions)) for item in receipts[-5:])
     if not cards:
         return ""
-    return '<section id="investigator-san-int"><h4>理智冲击后的智力检定</h4>' + "".join(cards) + '</section>'
+    return '<section id="investigator-san-int"><h4>你看懂了吗</h4>' + "".join(cards) + '</section>'

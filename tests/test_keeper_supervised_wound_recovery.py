@@ -458,7 +458,7 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
     for page in (main_page, ):
         assert page.status_code == 200
         assert "休养" in page.text
-        assert "记录普通伤势恢复" in page.text
+        assert "休养了几天" in page.text
         assert f'name="expected_state_version" value="{version}"' in page.text
 
     response = client.post(
@@ -472,7 +472,7 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
         },
     )
     assert response.status_code == 200
-    assert "最近恢复：2 天 · 生命 +2 · 5 → 7" in response.text
+    assert "上次休养 2 天，生命 5 → 7" in response.text
     investigator_main = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )

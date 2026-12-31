@@ -193,21 +193,24 @@ def test_competing_direct_combined_check_is_blocked(client: TestClient) -> None:
     assert not backend.requests and _snapshot(client, sid) == before
 
 
-def test_stale_and_foreign_owner_requests_do_not_roll_or_write(client: TestClient) -> None:
+def test_a_foreign_seat_cannot_roll_and_an_older_page_still_can_exactly_once(client: TestClient) -> None:
     sid, source, service, backend, prompt = _setup(client)
     before = _snapshot(client, sid)
     response = client.post(f"/app/sessions/{sid}/investigator/investigator-2/requested-check", data={
         "check_prompt_action_id": prompt.action_id, "expected_state_version": before["state_version"],
     }, follow_redirects=False)
     assert response.status_code in {400, 403, 409}
-    response = client.post(f"/app/sessions/{sid}/investigator/investigator-1/requested-check", data={
-        "check_prompt_action_id": prompt.action_id, "expected_state_version": before["state_version"] - 1,
-    }, follow_redirects=False)
-    assert response.status_code in {400, 409}
     with pytest.raises(PermissionError):
         service.cancel_investigator_check(sid, prompt.action_id, KeeperCheckPromptCancelRequest(
             operator_id="investigator-1", expected_state_version=before["state_version"]))
     assert not backend.requests and _snapshot(client, sid) == before
+    # The request locks its own terms, so a page opened before a teammate acted can still roll it.
+    own = f"/app/sessions/{sid}/investigator/investigator-1/requested-check"
+    data = {"check_prompt_action_id": prompt.action_id, "expected_state_version": before["state_version"] - 1}
+    assert client.post(own, data=data, follow_redirects=False).status_code == 303
+    after = _snapshot(client, sid)
+    assert client.post(own, data=data, follow_redirects=False).status_code == 409
+    assert len(backend.requests) == 1 and _snapshot(client, sid) == after
 
 
 @pytest.mark.parametrize("total,difficulty,cost", [(96, "hard", 66), (13, "extreme", 1)])

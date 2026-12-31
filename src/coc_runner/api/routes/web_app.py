@@ -58,7 +58,7 @@ from coc_runner.domain.first_aid import FIRST_AID_RECEIPT, first_aid_combat_acti
 from coc_runner.domain.wound_treatment import WOUND_TREATMENT_RECEIPT
 from coc_runner.domain.models import KeeperWoundTreatmentRequest
 from coc_runner.api.web_wound_treatment import (
-    keeper_treatment_form, read_treatment_form, treatment_summary,
+    read_treatment_form, treatment_summary,
 )
 from coc_runner.api.web_wound_consciousness import render_wound_consciousness
 from coc_runner.domain.investigator_activity import (
@@ -95,9 +95,9 @@ from coc_runner.api.web_keeper_ending_copy import (
     human_ending_recipients, personal_epilogues_from_form, read_keeper_ending_form,
     render_personal_epilogue_fields, render_saved_personal_epilogues,
 )
-from coc_runner.api.web_sanity_loss import render_keeper_sanity_periods, render_sanity_loss_summary
+from coc_runner.api.web_sanity_loss import REST_FIELD, render_keeper_sanity_periods, render_sanity_loss_summary
 from coc_runner.domain.models import KeeperSanityConditionRequest, KeeperSanityPeriodRequest
-from coc_runner.api.web_sanity_condition import render_keeper_sanity_conditions, render_sanity_condition
+from coc_runner.api.web_sanity_condition import render_sanity_condition
 from coc_runner.api.web_campaign_roster import (
     parse_follow_up_roster, parse_previous_browser_join, render_follow_up_roster, render_follow_up_time_notice,
     roster_validation_copy,
@@ -106,7 +106,7 @@ from coc_runner.domain.secrets import project_investigator_follow_up
 from coc_runner.api.web_sanity_treatment import render_keeper_sanity_treatments, render_sanity_treatment
 from coc_runner.domain.models import KeeperSanityTreatmentRequest, KeeperSanityTreatmentRulingRequest
 from coc_runner.domain.models import SanIntCheckRequest
-from coc_runner.api.web_san_int import render_investigator_san_int, render_keeper_san_int
+from coc_runner.api.web_san_int import render_investigator_san_int
 
 from coc_runner.domain.investigator_location import (
     investigator_scene, investigators_at_scene, player_declaration_audience, investigator_movement_blocker,
@@ -202,6 +202,10 @@ from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
     KeeperNpcDialogueResolutionRequest,
 )
+from coc_runner.application.check_call import (
+    KeeperCheckCallCancelRequest, answer_check_call, call_checks, cancel_check_call, check_call_candidates,
+    check_call_payload, pending_check_calls, roll_check_prompt,
+)
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, unresolved_combat_check_sources
 from coc_runner.application.check_prompt_workflow import relief_options, unresolved_chase_check_sources
 from coc_runner.domain.chase_course import KeeperChaseObstacleRemovalRequest, KeeperChaseObstaclePlacementRequest
@@ -212,8 +216,17 @@ from coc_runner.domain.companion_check import companion_candidates, relief_day, 
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 from coc_runner.api.web_check_prompt import (
     COMPANION_FIELDS, parse_companion_spec, render_relief_choices,
-    render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
+    read_check_call, render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
     no_roll_action_cost_copy,
+)
+from coc_runner.api.web_keeper_recovery import recovery_blocker, render_keeper_magic_recovery, render_keeper_wounds
+from coc_runner.api.web_keeper_sanity import render_keeper_sanity
+from coc_runner.api.web_keeper_rolls import (
+    GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX, SAN_TARGET_FIELD, render_keeper_combined_requests, render_keeper_group_results,
+    render_keeper_opposed_requests, render_keeper_push_requests, render_keeper_san_requests, san_request_reasons,
+)
+from coc_runner.api.web_roll_form import (
+    effective_roll, extra_dice, investigator_names, read_dice, read_people_choice, roll_outcome_label,
 )
 from coc_runner.api.web_investigator_next_action import (
     render_active_investigator_next_action, render_investigator_lifecycle_next_action,
@@ -275,7 +288,7 @@ from coc_runner.domain.scene_knowledge import KeeperSceneIntroductionRequest
 from coc_runner.api.web_investigator_navigation import (
     investigator_href, render_investigator_sidebar,
     render_investigator_directory_sidebar, render_investigator_session_card,
-    render_investigator_history, render_investigator_clues,
+    render_investigator_history, render_investigator_clues, tells_the_story,
 )
 from coc_runner.api.web_world_memory import (
     location_access_label as _location_access_label,
@@ -351,7 +364,6 @@ from coc_runner.domain.investigator_finances import format_usd_cents
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.group_skill_check import (
     GroupSkillCheckResolutionMode,
-    GroupSkillCheckSkillMode,
 )
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.opposed_check import OpposedCheckReferenceKind
@@ -362,11 +374,7 @@ from coc_runner.domain.npc_social import (
 )
 from coc_runner.domain.location_state import LocationAccessState
 from coc_runner.domain.game_calendar import game_calendar_date
-from coc_runner.domain.world_time import (
-    MINUTES_PER_DAY,
-    format_elapsed_minutes,
-    format_world_time,
-)
+from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
     event_time_html, missing_timed_plot_reason, render_clock_checkpoint_hint, render_clock_plan_completion_notice,
@@ -413,8 +421,7 @@ from coc_runner.domain.models import (
     InvestigatorSkillDevelopmentRequest, KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
-    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
-    KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE, KeeperClueDiscoveryResolutionRequest,
+    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE, KeeperClueDiscoveryResolutionRequest,
     KeeperCampaignThreadContinuationRequest, KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest, KeeperInvestigatorTrackRequest, KeeperSharedTrackRequest,
     KeeperInventoryAdjustmentRequest, KeeperFollowUpSessionRequest, KeeperScenarioResolutionRequest,
@@ -443,11 +450,11 @@ from coc_runner.domain.models import (
     KeeperClueShareDecisionRequest, KeeperChaseDecision, KeeperChaseDecisionRequest,
     KeeperChaseNpcFirearmResolutionRequest, KeeperChaseNpcMeleeDefenseRequest,
     KeeperPushCheckAuthorizationCancelRequest, KeeperSanCheckPromptCancelRequest,
-    KeeperSanCheckPromptRequest, KeeperWoundResolution, KeeperWoundRecoveryRequest,
-    KeeperWoundResolutionRequest, OpenDevelopmentPhaseRequest, ParticipantAttendanceStatus,
-    ParticipantKind, PlayerActionRequest, ReviewDraftRequest, SessionState, SessionStatus,
-    StartCombatContextRequest, StartChaseRequest, UpdateChaseStageRequest, UpdateCheckpointRequest,
-    UpdateKeeperPromptRequest, UpdateSessionLifecycleRequest, VisibilityScope, ViewerRole,
+    KeeperSanCheckPromptRequest, KeeperWoundRecoveryRequest, KeeperWoundResolutionRequest,
+    OpenDevelopmentPhaseRequest, ParticipantAttendanceStatus, ParticipantKind, PlayerActionRequest,
+    ReviewDraftRequest, SessionState, SessionStatus, StartCombatContextRequest, StartChaseRequest,
+    UpdateChaseStageRequest, UpdateCheckpointRequest, UpdateKeeperPromptRequest,
+    UpdateSessionLifecycleRequest, VisibilityScope, ViewerRole,
 )
 from coc_runner.domain.scenario_beat_outcome import (
     investigator_personal_ending_choices,
@@ -827,7 +834,7 @@ def _clue_discovery_check_summary(payload: dict[str, Any]) -> str:
         return "不用检定，主持人直接给了结果。"
     return (
         f"{payload.get('check_label') or '检定'}：掷出 {payload.get('effective_roll_total') or '—'}，"
-        f"{_roll_outcome_label(payload.get('effective_outcome'))}。"
+        f"{roll_outcome_label(payload.get('effective_outcome'))}。"
     )
 
 
@@ -1047,7 +1054,6 @@ def _parse_optional_state_version(value: str | int | None) -> int | None:
 
 
 PLAYER_TURN_RESOLUTION_FIELD_PREFIX = "resolve_player_action__"
-GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX = "group_skill_check_receipt__"
 
 
 def _player_turn_status_payload(
@@ -1105,7 +1111,11 @@ def _player_turn_status_payload(
             p.model_dump(mode="json") for p in pending_check_prompts(session)
             if visible_to_viewer(p)
         ],
+        "check_calls": [
+            check_call_payload(session, call) for call in pending_check_calls(session) if visible_to_viewer(call)
+        ],
         **({
+            "check_call_candidates": check_call_candidates(session),
             "pending_check_source_ids": sorted(pending_check_source_ids(session)),
             "relief_day": relief_day(session),
             "relief_spent": sorted(spent_relief(session)),
@@ -1313,49 +1323,6 @@ def _render_cannot_open(
         f'<h1>{escape(title)}</h1><p class="summary">{escape(said)}{"" if said[-1:] in "。！？" else "。"}{hint}</p>'
         '<div class="toolbar"><a class="button-link" href="/app/sessions">我的团</a></div></section>',
     )
-
-
-def _roll_outcome_label(outcome_value: Any) -> str:
-    return {
-        "critical_success": "大成功",
-        "extreme_success": "极难成功",
-        "hard_success": "困难成功",
-        "regular_success": "成功",
-        "success": "成功",
-        "failure": "失败",
-        "fumble": "大失败",
-    }.get(str(outcome_value or ""), str(outcome_value or "未知"))
-
-
-def _effective_rule_check_display(
-    structured_action: dict[str, Any],
-) -> tuple[int | str, str]:
-    roll = (
-        structured_action.get("roll")
-        if isinstance(structured_action.get("roll"), dict)
-        else {}
-    )
-    total = structured_action.get("effective_roll_total") or roll.get("total") or "—"
-    outcome = str(
-        structured_action.get("effective_outcome")
-        or roll.get("outcome")
-        or ""
-    )
-    return total, outcome
-
-
-def _parse_investigator_dice_modifier(dice_modifier: str) -> tuple[int, int]:
-    if dice_modifier == "bonus_1":
-        return (1, 0)
-    if dice_modifier == "bonus_2":
-        return (2, 0)
-    if dice_modifier == "penalty_1":
-        return (0, 1)
-    if dice_modifier == "penalty_2":
-        return (0, 2)
-    if dice_modifier == "normal":
-        return (0, 0)
-    raise ValueError("invalid investigator dice modifier")
 
 
 def _parse_opposed_check_reference(
@@ -1742,7 +1709,7 @@ def _render_keeper_next_step(session_id: str, snapshot: dict[str, Any]) -> str:
         saved = "；".join(
             f"{len(turn.get(key) or [])} {label}" for key, label in (
                 ("pending_actions", "条行动等你处理"), ("pending_draft_source_ids", "条行动有草稿待审"),
-                ("pending_check_source_ids", "条行动等玩家掷骰"),
+                ("pending_check_source_ids", "条行动等玩家掷骰"), ("check_calls", "次检定还没掷"),
             ) if turn.get(key)
         )
         return render_next_step(
@@ -1812,7 +1779,7 @@ def _render_event_cards(
     empty_text: str,
     limit: int = 6,
 ) -> str:
-    items = events[:limit]
+    items = [event for event in events if tells_the_story(event)][:limit]
     if not items:
         return f'<p class="empty">{escape(empty_text)}</p>'
     return '<ol class="event-list">' + "".join(
@@ -2187,235 +2154,6 @@ def _render_draft_cards(
     )
 
 
-def _render_wound_cards(
-    *,
-    character_states: dict[str, dict[str, Any]],
-    participant_by_id: dict[str, dict[str, Any]],
-    session_id: str,
-    operator_id: str,
-    state_version: int,
-    recovery_blocked_reason: str | None,
-    world_time: dict[str, Any],
-    session_status: str,
-    caregiver_blocked_actor_ids: list[str],
-) -> str:
-    rows: list[str] = []
-    for actor_id, state in character_states.items():
-        participant = participant_by_id.get(actor_id) or {}
-        character = participant.get("character") or {}
-        attributes = character.get("attributes") or {}
-        max_hit_points = character.get("max_hit_points")
-        if max_hit_points is None:
-            constitution = int(attributes.get("constitution") or 0)
-            size = int(attributes.get("size") or 0)
-            max_hit_points = max(1, (constitution + size) // 10)
-        current_hit_points = int(state.get("current_hit_points") or 0)
-        if not any(
-            [
-                current_hit_points < int(max_hit_points),
-                state.get("heavy_wound_active"),
-                state.get("is_unconscious"),
-                state.get("is_dying"),
-                state.get("death_confirmed"),
-                state.get("rescue_window_open"),
-            ]
-        ):
-            continue
-        name = str(participant.get("display_name") or actor_id)
-        flags = []
-        if state.get("heavy_wound_active"):
-            flags.append("重伤")
-        if state.get("is_unconscious"):
-            flags.append("昏迷")
-        if state.get("is_dying"):
-            flags.append("濒死")
-        if state.get("is_stable"):
-            flags.append("已稳定")
-        if state.get("rescue_window_open"):
-            flags.append("短时可救")
-        if state.get("death_confirmed"):
-            flags.append("已死亡")
-        if state.get("death_confirmed"):
-            action_toolbar = '<p class="meta-line">已经死亡。</p>'
-        elif state.get("is_dying") or state.get("rescue_window_open"):
-            action_toolbar = f"""
-              <div class="inline-form-grid">
-                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                  <input type="hidden" name="resolution" value="{escape(KeeperWoundResolution.KEEP_RESCUE_WINDOW_OPEN.value)}" />
-                  <button class="button-button ghost" type="submit">还来得及抢救</button>
-                </form>
-                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                  <input type="hidden" name="resolution" value="{escape(KeeperWoundResolution.STABILIZE_UNCONSCIOUS.value)}" />
-                  <button class="button-button secondary" type="submit">判定为稳定昏迷</button>
-                </form>
-                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                  <input type="hidden" name="resolution" value="{escape(KeeperWoundResolution.CONFIRM_DEATH.value)}" />
-                  <button class="button-button danger" type="submit">确认死亡</button>
-                </form>
-              </div>
-            """
-        elif state.get("is_unconscious") and not state.get("is_stable"):
-            action_toolbar = f"""
-              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
-                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <input type="hidden" name="resolution" value="{escape(KeeperWoundResolution.STABILIZE_UNCONSCIOUS.value)}" />
-                <button class="button-button secondary" type="submit">判定为稳定昏迷</button>
-              </form>
-            """
-        else:
-            action_toolbar = '<p class="meta-line">现在没有危急伤势，可以直接记录休养。</p>'
-        caregiver_options = ['<option value="">无额外医学照护</option>']
-        for candidate_id, candidate in participant_by_id.items():
-            medicine = dict(_investigator_skill_options(candidate, character_states.get(candidate_id) or {})).get("医学", 0)
-            if medicine < 1:
-                continue
-            blocked = candidate_id in caregiver_blocked_actor_ids
-            label = f'{candidate.get("display_name") or candidate_id}（医学 {medicine}'
-            label += '；现在不能护理别人）' if blocked else '）'
-            caregiver_options.append(
-                f'<option value="{escape(candidate_id)}"{" disabled" if blocked else ""}>{escape(label)}</option>'
-            )
-        caregiver_option_html = "".join(caregiver_options)
-        recovery_blocked = (
-            state.get("death_confirmed")
-            or (state.get("wound_treatment") or {}).get("needs_medical_care")
-            or state.get("is_dying")
-            or state.get("rescue_window_open")
-            or (state.get("is_unconscious") and not state.get("is_stable"))
-        )
-        clock_configured = bool(world_time.get("clock_configured"))
-        accounted_through = state.get(
-            "wound_recovery_accounted_through_elapsed_minutes"
-        )
-        accounted_through = int(accounted_through) if accounted_through is not None else 0
-        available_minutes = max(
-            0,
-            int(world_time.get("elapsed_minutes_total") or 0) - accounted_through,
-        )
-        available_days = min(30, available_minutes // MINUTES_PER_DAY)
-        clock_field = (
-            '<input type="hidden" name="use_world_clock" value="true" />'
-            if clock_configured
-            else '<input type="hidden" name="use_world_clock" value="false" />'
-        )
-        interval_copy = (
-            f"时钟中有 {available_days} 天可以算进休养"
-            if clock_configured
-            else "没有设剧情时间，请自己填过了多久"
-        )
-        if recovery_blocked_reason is not None:
-            recovery_form = f'<p class="meta-line">{escape(recovery_blocked_reason)}</p>'
-        elif recovery_blocked:
-            recovery_form = '<p class="meta-line">先处理急救和危急伤势，再休养。</p>'
-        elif current_hit_points >= int(max_hit_points) and not state.get("heavy_wound_active"):
-            recovery_form = '<p class="meta-line">生命是满的，不用休养。</p>'
-        elif state.get("heavy_wound_active") and clock_configured and available_days < 7:
-            recovery_form = (
-                f'<p class="meta-line">重伤恢复要休养满 7 天，现在只有 {available_days} 天。</p>'
-            )
-        elif state.get("heavy_wound_active"):
-            recovery_form = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/recover">
-                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <input type="hidden" name="elapsed_days" value="7" />
-                {clock_field}
-                <label>休养环境
-                  <select name="rest_quality">
-                    <option value="standard">一般休养</option>
-                    <option value="good">良好休养（奖励骰）</option>
-                    <option value="poor">恶劣休养（惩罚骰）</option>
-                  </select>
-                </label>
-                <label>医学照护
-                  <select name="medical_caregiver_actor_id">{caregiver_option_html}</select>
-                </label>
-                <p class="helper">只选这周真正在照顾伤者的调查员。</p>
-                <p class="meta-line">{escape(interval_copy)}</p>
-                <input type="hidden" name="elapsed_interval_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">进行每周重伤恢复检定</button>
-              </form>
-            """
-        elif clock_configured and available_days < 1:
-            recovery_form = (
-                '<p class="meta-line">还没过满一天，先让剧情时间往前走。</p>'
-            )
-        else:
-            max_days = available_days if clock_configured else 30
-            recovery_form = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/recover">
-                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <input type="hidden" name="rest_quality" value="standard" />
-                {clock_field}
-                <label>已经过的休养天数
-                  <input type="number" name="elapsed_days" value="1" min="1" max="{escape(str(max_days))}" required />
-                </label>
-                <p class="meta-line">{escape(interval_copy)}</p>
-                <input type="hidden" name="elapsed_interval_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">记录普通伤势恢复</button>
-              </form>
-            """
-        latest_recovery = (state.get("wound_recovery_history") or [])[-1:]
-        latest_recovery_html = ""
-        if latest_recovery:
-            recovery = latest_recovery[0]
-            clock_copy = " · 按剧情时间算" if recovery.get("world_clock_bound") else ""
-            latest_recovery_html = (
-                '<p class="meta-line">最近恢复：'
-                f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
-                f'生命 +{escape(str(recovery.get("hp_recovered") or 0))} · '
-                f'{escape(str(recovery.get("hp_before") or 0))} → {escape(str(recovery.get("hp_after") or 0))}{clock_copy}</p>'
-            )
-        rows.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head">
-                <h3>{escape(name)}</h3>
-                <span class="tag danger">{escape(str(state.get('current_hit_points', '—')))} 生命</span>
-              </div>
-              <p>{escape(' / '.join(flags) or '一般伤势')}</p>
-              <p class="meta-line">生命 {escape(str(current_hit_points))} / {escape(str(max_hit_points))}</p>
-              {latest_recovery_html}
-              {action_toolbar}
-              <p class="helper">“判定为稳定昏迷”是破例：不恢复生命。</p>
-              {keeper_treatment_form(session_id=session_id, actor_id=actor_id, operator_id=operator_id,
-                  state_version=state_version, state=state, participants=participant_by_id, world_time=world_time,
-                  session_status=session_status)}
-              <div class="divider"></div>
-              <h4>休养</h4>
-              {recovery_form}
-            </article>
-            """
-        )
-    return "".join(rows) if rows else '<p class="empty">没有人受伤。</p>'
-
-
-def _keeper_wound_recovery_blocker(snapshot: dict[str, Any]) -> str | None:
-    status = str(snapshot.get("status") or "")
-    if status not in {"active", "paused"}:
-        return "本局已结束。" if status == "completed" else "开场之后再用。"
-    combat_context = snapshot.get("combat_context") or {}
-    if combat_context.get("status") == "active":
-        return "先结束战斗。"
-    chase_context = snapshot.get("chase_context") or {}
-    if chase_context.get("status") in {
-        "setup",
-        "active",
-        "awaiting_keeper_resolution",
-    }:
-        return "先结束追逐。"
-    if any(
-        isinstance(state, dict) and state.get("pending_damage_context") is not None
-        for state in (snapshot.get("character_states") or {}).values()
-    ):
-        return "先算完伤害。"
-    return None
-
-
 def _world_time_state(payload: dict[str, Any]) -> dict[str, Any]:
     canonical = payload.get("canonical_state") or payload.get("canonical_projection") or {}
     world_time = canonical.get("world_time_state") or {}
@@ -2443,7 +2181,7 @@ def _render_keeper_world_time_controls(
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
     world_time = _world_time_state(snapshot)
-    blocked_reason = _keeper_wound_recovery_blocker(snapshot)
+    blocked_reason = recovery_blocker(snapshot)
     configured = bool(world_time.get("clock_configured"))
     current_label = _world_time_label(world_time)
     total_elapsed = int(world_time.get("elapsed_minutes_total") or 0)
@@ -2651,7 +2389,7 @@ def _render_keeper_scene_transition_controls(
     state_version = int(snapshot.get("state_version") or 0)
     current_scene = snapshot.get("current_scene") or {}
     current_scene_id = str(current_scene.get("scene_id") or "")
-    blocked_reason = _keeper_wound_recovery_blocker(snapshot)
+    blocked_reason = recovery_blocker(snapshot)
     participant_by_id = _participant_map(snapshot.get("participants") or [])
     turn_status = snapshot.get("player_turn_status") or {}
     pending_draft_source_ids = {
@@ -2817,153 +2555,6 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any], 
     """
 
 
-def _render_keeper_group_skill_check_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    push_check_workflow: dict[str, list[dict[str, Any]]],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_status = str(snapshot.get("status") or "")
-    participant_by_id = _participant_map(snapshot.get("participants") or [])
-    turn_status = snapshot.get("player_turn_status") or {}
-    pending_action_by_id = {
-        str(action.get("action_id") or ""): action
-        for action in turn_status.get("pending_actions") or []
-        if isinstance(action, dict) and action.get("action_id")
-    }
-    pending_draft_source_ids = {
-        str(source_id)
-        for source_id in turn_status.get("pending_draft_source_ids") or []
-    }
-    open_push_receipt_ids = {
-        str((item.get("receipt") or {}).get("action_id") or "")
-        for item in (
-            *(push_check_workflow.get("pending_requests") or []),
-            *(push_check_workflow.get("pending_authorizations") or []),
-        )
-        if isinstance(item, dict)
-    }
-    current_scene = snapshot.get("current_scene") or {}
-    current_scene_id = str(current_scene.get("scene_id") or "")
-    current_scene_title = str(current_scene.get("title") or "你正在主持的地点")
-    investigator_scenes = snapshot.get("investigator_scenes") or {}
-
-    receipt_controls: list[str] = []
-    eligible_count = 0
-    local_source_available = False
-    for receipt in turn_status.get("rule_check_receipts") or []:
-        if not isinstance(receipt, dict):
-            continue
-        structured = receipt.get("structured_action") or {}
-        if (not isinstance(structured, dict) or structured.get("check_kind") != "skill"
-                or structured.get("companion_result")):
-            continue
-        source_action_id = str(structured.get("source_player_action_id") or "")
-        source_action = pending_action_by_id.get(source_action_id)
-        if source_action is None or source_action.get("visibility_scope") not in {"public", "shared_subset"}:
-            continue
-        actor_id = str(source_action.get("actor_id") or "")
-        actor_name = str(
-            (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
-        )
-        actor_scene = investigator_scenes.get(actor_id) or current_scene
-        actor_scene_id = str(actor_scene.get("scene_id") or "")
-        actor_scene_title = str(actor_scene.get("title") or "未命名地点")
-        receipt_action_id = str(receipt.get("action_id") or "")
-        if not receipt_action_id:
-            continue
-        base_receipt_action_id = str(
-            structured.get("rule_check_receipt_action_id") or receipt_action_id
-        )
-        disabled_reason = ""
-        if source_action_id in pending_draft_source_ids:
-            disabled_reason = "先处理那份 AI 草稿。"
-        elif base_receipt_action_id in open_push_receipt_ids:
-            disabled_reason = "先处理完孤注一掷。"
-        elif actor_scene_id != current_scene_id:
-            disabled_reason = (
-                f"调查员在“{actor_scene_title}”，请先切到那一组。"
-            )
-        else:
-            eligible_count += 1
-            local_source_available |= source_action.get("visibility_scope") == "shared_subset"
-        effective_total, effective_outcome = _effective_rule_check_display(structured)
-        check_label = str(structured.get("check_label") or "技能")
-        check_summary = (
-            f"{check_label} {effective_total}/"
-            f"{structured.get('target_value') or '—'} · "
-            f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
-        )
-        field_name = GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX + receipt_action_id
-        disabled = " disabled" if disabled_reason else ""
-        tag = (
-            '<span class="tag warn">暂不可选</span>'
-            if disabled_reason
-            else '<span class="tag">已经掷过</span>'
-        )
-        helper = disabled_reason or (
-            f"地点：{actor_scene_title}。选上之后，会和其他人的结果一起算。"
-        )
-        receipt_controls.append(
-            f"""
-            <label class="checkbox-row keeper-group-skill-check-receipt">
-              <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
-              <span><strong>{escape(actor_name)} · {escape(check_summary)}</strong> {tag}<br />{escape(_excerpt(source_action.get('text'), limit=180))}<span class="helper">{escape(helper)}</span></span>
-            </label>
-            """
-        )
-
-    receipts_html = "".join(receipt_controls)
-    if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
-        form_html = '<p class="meta-line">现在不能做多人检定。</p>'
-    elif eligible_count < 2:
-        form_html = (
-            receipts_html
-            + '<p class="empty">要有两位在同一地点的调查员，各自掷过一次技能检定。</p>'
-        )
-    else:
-        form_html = f"""
-          <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/group-skill-check-resolution">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-            <p class="meta-line">你在看的地点：{escape(current_scene_title)}。只有在这里的调查员能一起掷。</p>
-            <fieldset><legend>选这里 2–4 个人的检定结果</legend>{receipts_html}</fieldset>
-            <label>共同目标
-              <input type="text" name="objective_label" maxlength="120" placeholder="例如：在档案库中找到失踪船员名册" required />
-            </label>
-            <label>技能配合方式
-              <select name="skill_mode" required>
-                <option value="{GroupSkillCheckSkillMode.SHARED_SKILL.value}">同技能协作（例如共同检索或侦查）</option>
-                <option value="{GroupSkillCheckSkillMode.COMPLEMENTARY_SKILLS.value}">互补技能配合（例如魅惑与恐吓共同审讯）</option>
-              </select>
-            </label>
-            <label>规则聚合方式
-              <select name="resolution_mode" required>
-                <option value="{GroupSkillCheckResolutionMode.ANY_SUCCESS.value}">有一人成功就行（研究、侦查、急救协作）</option>
-                <option value="{GroupSkillCheckResolutionMode.ALL_SUCCEED.value}">每个人都要成功（比如一起潜行）</option>
-              </select>
-            </label>
-            <label>结果叙事
-              <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写所选接收者可知的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
-            </label>
-            <label class="checkbox-row"><input type="checkbox" name="participants_only" value="true"{" checked" if local_source_available else ""} /> 只给参加的人看（有私下行动时要勾）</label>
-            <input type="hidden" name="resolution_confirmed" value="true" />
-            <button class="button-button secondary" type="submit">合并结果</button>
-          </form>
-        """
-    if not receipt_controls:
-        form_html = '<p class="empty">还没有能合并的检定结果。</p>'
-    return f"""
-      <article id="keeper-group-skill-check-resolution" class="list-card">
-        <p>先让每个人各自掷完，再在这里合成一个结果，不会重掷。</p>
-        <p class="meta-line">失败也要给出代价或新的机会。</p>
-        {form_html}
-      </article>
-    """
-
-
 def _render_keeper_narration_controls(
     *,
     session_id: str,
@@ -3018,10 +2609,10 @@ def _render_keeper_narration_controls(
         structured = receipt_by_source_id.get(action_id)
         check_copy = ""
         if structured is not None:
-            total, outcome = _effective_rule_check_display(structured)
+            total, outcome = effective_roll(structured)
             check_copy = (
                 f'<span class="check-result"><strong>{escape(str(structured.get("check_label") or "检定"))}</strong> '
-                f'{escape(str(total))}/{escape(str(structured.get("target_value") or "—"))} · {escape(_roll_outcome_label(outcome))}'
+                f'{escape(str(total))}/{escape(str(structured.get("target_value") or "—"))} · {escape(roll_outcome_label(outcome))}'
                 + (escape(required_difficulty_copy(structured)) if structured.get("companion_result") else "")
                 + "</span>"
             )
@@ -3456,7 +3047,7 @@ def _render_keeper_clue_discovery_resolution_controls(
             structured.get("rule_check_receipt_action_id") or receipt_action_id
         )
         check_label = str(structured.get("check_label") or "检定")
-        effective_total, effective_outcome = _effective_rule_check_display(structured)
+        effective_total, effective_outcome = effective_roll(structured)
         check_succeeded = bool(structured.get("success")) if receipt is not None else None
         if receipt is None:
             check_summary = "不用检定 · 主持人决定"
@@ -3469,7 +3060,7 @@ def _render_keeper_clue_discovery_resolution_controls(
             )
             per_skill_summary = "；".join(
                 f"{item.get('skill_name') or '技能'} {item.get('skill_value') or '—'}="
-                f"{_roll_outcome_label(item.get('outcome'))}"
+                f"{roll_outcome_label(item.get('outcome'))}"
                 for item in structured.get("skill_results") or []
                 if isinstance(item, dict)
             )
@@ -3481,7 +3072,7 @@ def _render_keeper_clue_discovery_resolution_controls(
             check_summary = (
                 f"{check_label} {effective_total}/"
                 f"{structured.get('target_value') or '—'} · "
-                f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
+                f"{roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
             )
         if base_receipt_action_id in open_push_receipt_ids:
             cards.append(
@@ -3709,11 +3300,11 @@ def _render_keeper_npc_social_resolution_controls(
         base_receipt_action_id = str(
             structured.get("rule_check_receipt_action_id") or receipt_action_id
         )
-        effective_total, effective_outcome = _effective_rule_check_display(structured)
+        effective_total, effective_outcome = effective_roll(structured)
         check_summary = (
             f"{check_label} {effective_total}/"
             f"{structured.get('target_value') or '—'} · "
-            f"{_roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
+            f"{roll_outcome_label(effective_outcome)}{required_difficulty_copy(structured)}"
         )
         actor_scene = (snapshot.get("investigator_scenes") or {}).get(actor_id) or snapshot.get("current_scene") or {}
         if str(actor_scene.get("scene_id") or "") != current_scene_id:
@@ -4378,107 +3969,6 @@ def _render_keeper_inventory_adjustment_controls(
     """
 
 
-def _render_magic_point_recovery_cards(
-    *,
-    character_states: dict[str, dict[str, Any]],
-    participant_by_id: dict[str, dict[str, Any]],
-    session_id: str,
-    operator_id: str,
-    state_version: int,
-    recovery_blocked_reason: str | None,
-    world_time: dict[str, Any],
-) -> str:
-    rows: list[str] = []
-    for actor_id, state in character_states.items():
-        participant = participant_by_id.get(actor_id) or {}
-        character = participant.get("character") or {}
-        attributes = character.get("attributes") or {}
-        power = int(attributes.get("power") or 0)
-        natural_max = max(1, power // 5) if power > 0 else 0
-        recovery_rate = power // 100 + 1 if power > 0 else 0
-        current_mp = int(state.get("current_magic_points") or 0)
-        actor_name = str(participant.get("display_name") or actor_id)
-        latest = (state.get("magic_point_recovery_history") or [])[-1:]
-        latest_html = ""
-        if latest:
-            recovery = latest[0]
-            clock_copy = " · 按剧情时间算" if recovery.get("world_clock_bound") else ""
-            latest_html = (
-                '<p class="meta-line">最近自然恢复：'
-                f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
-                f'魔法 +{escape(str(recovery.get("mp_recovered") or 0))} · '
-                f'{escape(str(recovery.get("mp_before") or 0))} → '
-                f'{escape(str(recovery.get("mp_after") or 0))}{clock_copy}</p>'
-            )
-        clock_configured = bool(world_time.get("clock_configured"))
-        accounted_through = state.get(
-            "magic_point_recovery_accounted_through_elapsed_minutes"
-        )
-        accounted_through = int(accounted_through) if accounted_through is not None else 0
-        available_minutes = max(
-            0,
-            int(world_time.get("elapsed_minutes_total") or 0) - accounted_through,
-        )
-        available_hours = min(168, available_minutes // 60)
-        emergency_state = (
-            state.get("death_confirmed")
-            or state.get("is_dying")
-            or state.get("rescue_window_open")
-            or (state.get("is_unconscious") and not state.get("is_stable"))
-        )
-        if recovery_blocked_reason is not None:
-            recovery_form = f'<p class="meta-line">{escape(recovery_blocked_reason)}</p>'
-        elif emergency_state:
-            recovery_form = '<p class="meta-line">请先处理急救和危急的伤势。</p>'
-        elif current_mp >= natural_max:
-            recovery_form = (
-                '<p class="meta-line">魔法值是满的。</p>'
-            )
-        elif clock_configured and available_hours < 1:
-            recovery_form = (
-                '<p class="meta-line">还没过满一小时，先让剧情时间往前走。</p>'
-            )
-        else:
-            clock_field = (
-                '<input type="hidden" name="use_world_clock" value="true" />'
-                if clock_configured
-                else '<input type="hidden" name="use_world_clock" value="false" />'
-            )
-            max_hours = available_hours if clock_configured else 168
-            interval_copy = (
-                f"时钟中有 {available_hours} 小时可以算进恢复"
-                if clock_configured
-                else "没有设剧情时间，请自己填过了多久"
-            )
-            recovery_form = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/magic-points/{escape(actor_id)}/recover">
-                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                {clock_field}
-                <label>已经过的游戏内小时
-                  <input type="number" name="elapsed_hours" value="1" min="1" max="{escape(str(max_hours))}" required />
-                </label>
-                <p class="meta-line">{escape(interval_copy)}</p>
-                <input type="hidden" name="elapsed_interval_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">记录魔法自然恢复</button>
-              </form>
-            """
-        rows.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head">
-                <h3>{escape(actor_name)}</h3>
-                <span class="tag">{escape(str(current_mp))} / {escape(str(natural_max))} 魔法</span>
-              </div>
-              <p class="meta-line">意志 {escape(str(power))}，每小时恢复 {escape(str(recovery_rate))} 点魔法</p>
-              {latest_html}
-              {recovery_form}
-            </article>
-            """
-        )
-    return "".join(rows) if rows else '<p class="empty">还没有调查员。</p>'
-
-
 def _render_review_decision_feedback_panel(action_result: dict[str, Any] | None) -> str:
     if (action_result or {}).get("kind") != "draft_review":
         return ""
@@ -5060,531 +4550,6 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
     """
 
 
-def _combined_skill_modifier_display(
-    *,
-    bonus_dice: int,
-    penalty_dice: int,
-) -> str:
-    if bonus_dice:
-        return f"奖励骰 x{bonus_dice}"
-    if penalty_dice:
-        return f"惩罚骰 x{penalty_dice}"
-    return "普通检定"
-
-
-def _render_keeper_combined_skill_check_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    pending_prompts: list[dict[str, Any]],
-    competing_prompts: list[dict[str, Any]],
-) -> str:
-    participants = [
-        participant
-        for participant in snapshot.get("participants") or []
-        if isinstance(participant, dict)
-    ]
-    participant_by_id = _participant_map(participants)
-    character_states = {
-        str(actor_id): state
-        for actor_id, state in (snapshot.get("character_states") or {}).items()
-        if isinstance(state, dict)
-    }
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_active = str(snapshot.get("status") or "") == SessionStatus.ACTIVE.value
-    turn_status = snapshot.get("player_turn_status") or {}
-    pending_actions = [
-        action
-        for action in turn_status.get("pending_actions") or []
-        if isinstance(action, dict) and action.get("action_id")
-    ]
-    receipted_source_ids = {
-        str(
-            (receipt.get("structured_action") or {}).get("source_player_action_id")
-            or ""
-        )
-        for receipt in turn_status.get("rule_check_receipts") or []
-        if isinstance(receipt, dict)
-    }
-    pending_draft_source_ids = {
-        str(source_id)
-        for source_id in turn_status.get("pending_draft_source_ids") or []
-    }
-    all_rule_prompts = [*pending_prompts, *competing_prompts]
-    pending_target_ids = {
-        str(prompt.get("target_actor_id") or "") for prompt in all_rule_prompts
-    }
-    pending_source_ids = {
-        str(prompt.get("source_player_action_id") or "")
-        for prompt in all_rule_prompts
-    }
-    source_action_by_id = {
-        str(action.get("action_id") or ""): action for action in pending_actions
-    }
-
-    request_cards: list[str] = []
-    if session_active:
-        for action in pending_actions:
-            source_action_id = str(action.get("action_id") or "")
-            target_actor_id = str(action.get("actor_id") or "")
-            participant = participant_by_id.get(target_actor_id) or {}
-            if (
-                not source_action_id
-                or not target_actor_id
-                or source_action_id in receipted_source_ids
-                or source_action_id in pending_draft_source_ids
-                or source_action_id in pending_source_ids
-                or target_actor_id in pending_target_ids
-                or str(participant.get("kind") or "") != "human"
-            ):
-                continue
-            skill_options = [
-                item
-                for item in _investigator_skill_options(
-                    participant,
-                    character_states.get(target_actor_id) or {},
-                )
-                if item[1] > 0
-            ]
-            if len(skill_options) < 2:
-                continue
-
-            def options_html(*, optional: bool) -> str:
-                empty_option = (
-                    '<option value="">不用第三项</option>'
-                    if optional
-                    else '<option value="" selected disabled>请明确选择技能</option>'
-                )
-                return empty_option + "".join(
-                    f'<option value="{escape(skill_name, quote=True)}">'
-                    f"{escape(skill_name)} ({escape(str(skill_value))})</option>"
-                    for skill_name, skill_value in skill_options
-                )
-
-            target_name = str(
-                participant.get("display_name") or target_actor_id or "调查员"
-            )
-            request_cards.append(
-                f"""
-                <form class="list-card form-stack keeper-combined-skill-prompt-form" method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/combined-skill-check-prompts">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                  <input type="hidden" name="target_actor_id" value="{escape(target_actor_id, quote=True)}" />
-                  <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
-                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                  <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag">待指定规则</span></div>
-                  <p><strong>玩家写道：</strong>{escape(_excerpt(action.get('text'), limit=220))}</p>
-                  <div class="field-grid">
-                    <label>第一项技能<select name="skill_name_1" required>{options_html(optional=False)}</select></label>
-                    <label>第二项技能<select name="skill_name_2" required>{options_html(optional=False)}</select></label>
-                    <label>第三项技能（可选）<select name="skill_name_3">{options_html(optional=True)}</select></label>
-                    <label>第四项技能（可选）<select name="skill_name_4">{options_html(optional=True)}</select></label>
-                  </div>
-                  <label>聚合方式
-                    <select name="resolution_mode" required>
-                      <option value="{CombinedSkillCheckResolutionMode.ANY_SUCCESS.value}">有一项成功就行</option>
-                      <option value="{CombinedSkillCheckResolutionMode.ALL_SUCCEED.value}">每项都要成功</option>
-                    </select>
-                  </label>
-                  <label>奖惩骰
-                    <select name="dice_modifier">
-                      <option value="normal">普通检定</option>
-                      <option value="bonus_1">奖励骰 x1</option>
-                      <option value="bonus_2">奖励骰 x2</option>
-                      <option value="penalty_1">惩罚骰 x1</option>
-                      <option value="penalty_2">惩罚骰 x2</option>
-                    </select>
-                  </label>
-                  <p class="helper">提交后玩家只能按这里定好的条件掷一次。</p>
-                  <button class="button-button secondary" type="submit">让他做组合检定</button>
-                </form>
-                """
-            )
-    pending_cards = []
-    for prompt in pending_prompts:
-        target_actor_id = str(prompt.get("target_actor_id") or "")
-        target_name = str(
-            (participant_by_id.get(target_actor_id) or {}).get("display_name")
-            or target_actor_id
-            or "调查员"
-        )
-        source_action_id = str(prompt.get("source_player_action_id") or "")
-        source_action = source_action_by_id.get(source_action_id) or {}
-        skill_summary = "、".join(
-            f"{item.get('skill_name') or '技能'} {item.get('skill_value') or '—'}"
-            for item in prompt.get("skill_results") or []
-            if isinstance(item, dict)
-        )
-        mode_label = (
-            "有一项成功就行"
-            if prompt.get("resolution_mode")
-            == CombinedSkillCheckResolutionMode.ANY_SUCCESS.value
-            else "全部技能都须成功"
-        )
-        modifier_label = _combined_skill_modifier_display(
-            bonus_dice=int(prompt.get("bonus_dice") or 0),
-            penalty_dice=int(prompt.get("penalty_dice") or 0),
-        )
-        pending_cards.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag warn">等玩家掷骰</span></div>
-              <p><strong>玩家写道：</strong>{escape(_excerpt(source_action.get('text') or source_action_id, limit=220))}</p>
-              <p><strong>锁定技能：</strong>{escape(skill_summary or '—')}</p>
-              <p><strong>锁定方式：</strong>{escape(mode_label)} · {escape(modifier_label)} · 一起做 {escape(str(prompt.get('aggregate_target') or '—'))}</p>
-              <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/combined-skill-check-prompts/{escape(str(prompt.get('action_id') or ''), quote=True)}/cancel">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <button class="button-button ghost" type="submit">取消这条请求</button>
-              </form>
-            </article>
-            """
-        )
-    if not session_active:
-        request_html = '<p class="empty">开场之后才能要求组合检定。</p>'
-    else:
-        request_html = "".join(request_cards) or (
-            '<p class="empty">现在没有等检定的行动。</p>'
-        )
-    return f"""
-      <article id="keeper-combined-skill-check-control" class="list-card">
-        <div class="list-head">
-          <div><h3>发起组合技能检定</h3></div>
-          <span class="tag">{escape(str(len(pending_prompts)))} 条待执行</span>
-        </div>
-        <p>一次掷骰同时对照 2–4 项技能。</p>
-        <div class="card-list">{request_html}</div>
-        <div class="divider"></div>
-        <h4>待执行请求</h4>
-        <div class="card-list">{''.join(pending_cards) or '<p class="empty">没有等着掷的组合检定。</p>'}</div>
-      </article>
-    """
-
-
-def _render_keeper_opposed_check_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    pending_prompts: list[dict[str, Any]],
-    competing_prompts: list[dict[str, Any]],
-) -> str:
-    participants = [
-        participant
-        for participant in snapshot.get("participants") or []
-        if isinstance(participant, dict)
-    ]
-    participant_by_id = _participant_map(participants)
-    character_states = {
-        str(actor_id): state
-        for actor_id, state in (snapshot.get("character_states") or {}).items()
-        if isinstance(state, dict)
-    }
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_active = str(snapshot.get("status") or "") == SessionStatus.ACTIVE.value
-    turn_status = snapshot.get("player_turn_status") or {}
-    pending_actions = [
-        action
-        for action in turn_status.get("pending_actions") or []
-        if isinstance(action, dict) and action.get("action_id")
-    ]
-    receipted_source_ids = {
-        str(
-            (receipt.get("structured_action") or {}).get("source_player_action_id")
-            or ""
-        )
-        for receipt in turn_status.get("rule_check_receipts") or []
-        if isinstance(receipt, dict)
-    }
-    pending_draft_source_ids = {
-        str(source_id)
-        for source_id in turn_status.get("pending_draft_source_ids") or []
-    }
-    all_rule_prompts = [*pending_prompts, *competing_prompts]
-    pending_target_ids = {
-        str(prompt.get("target_actor_id") or "") for prompt in all_rule_prompts
-    }
-    pending_source_ids = {
-        str(prompt.get("source_player_action_id") or "")
-        for prompt in all_rule_prompts
-    }
-    source_action_by_id = {
-        str(action.get("action_id") or ""): action for action in pending_actions
-    }
-
-    request_cards: list[str] = []
-    if session_active:
-        for action in pending_actions:
-            source_action_id = str(action.get("action_id") or "")
-            target_actor_id = str(action.get("actor_id") or "")
-            participant = participant_by_id.get(target_actor_id) or {}
-            if (
-                not source_action_id
-                or not target_actor_id
-                or source_action_id in receipted_source_ids
-                or source_action_id in pending_draft_source_ids
-                or source_action_id in pending_source_ids
-                or target_actor_id in pending_target_ids
-                or str(participant.get("kind") or "") != "human"
-            ):
-                continue
-            skill_options = [
-                item
-                for item in _investigator_skill_options(
-                    participant,
-                    character_states.get(target_actor_id) or {},
-                )
-                if item[1] > 0
-            ]
-            attribute_options = _investigator_attribute_options(participant)
-            check_options = "".join(
-                f'<option value="skill:{escape(skill_name, quote=True)}">'
-                f"技能 · {escape(skill_name)} ({escape(str(skill_value))})</option>"
-                for skill_name, skill_value in skill_options
-            ) + "".join(
-                f'<option value="attribute:{escape(attribute_name, quote=True)}">'
-                f"属性 · {escape(label)} ({escape(str(attribute_value))})</option>"
-                for attribute_name, label, attribute_value in attribute_options
-            )
-            if not check_options:
-                continue
-            target_name = str(
-                participant.get("display_name") or target_actor_id or "调查员"
-            )
-            request_cards.append(
-                f"""
-                <form class="list-card form-stack keeper-opposed-check-prompt-form" method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/opposed-check-prompts">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                  <input type="hidden" name="target_actor_id" value="{escape(target_actor_id, quote=True)}" />
-                  <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
-                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                  <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag">待指定对抗</span></div>
-                  <p><strong>调查员想做：</strong>{escape(_excerpt(action.get('text'), limit=220))}</p>
-                  <label>调查员使用的技能或属性<select name="actor_check_ref" required><option value="" selected disabled>请明确选择技能或属性</option>{check_options}</select></label>
-                  <div class="field-grid">
-                    <label>对手用什么<input name="opponent_label" maxlength="80" required placeholder="例如：守卫的意志" /></label>
-                    <label>对手的数值<input type="number" name="opponent_target_value" min="1" max="999" required value="50" /></label>
-                  </div>
-                  <label>对手想做什么<textarea name="opponent_goal" maxlength="300" required placeholder="例如：阻止调查员进入档案室"></textarea></label>
-                  <div class="field-grid">
-                    <label>调查员奖惩骰<select name="actor_dice_modifier">
-                      <option value="normal">普通检定</option><option value="bonus_1">奖励骰 x1</option><option value="bonus_2">奖励骰 x2</option><option value="penalty_1">惩罚骰 x1</option><option value="penalty_2">惩罚骰 x2</option>
-                    </select></label>
-                    <label>对手奖惩骰<select name="opponent_dice_modifier">
-                      <option value="normal">普通检定</option><option value="bonus_1">奖励骰 x1</option><option value="bonus_2">奖励骰 x2</option><option value="penalty_1">惩罚骰 x1</option><option value="penalty_2">惩罚骰 x2</option>
-                    </select></label>
-                  </div>
-                  <p class="helper">发出后不能改。双方各掷一次，成功等级相同就比数值，还相同就是僵持。</p>
-                  <button class="button-button secondary" type="submit">让他做对抗检定</button>
-                </form>
-                """
-            )
-
-    pending_cards: list[str] = []
-    for prompt in pending_prompts:
-        target_actor_id = str(prompt.get("target_actor_id") or "")
-        target_name = str(
-            (participant_by_id.get(target_actor_id) or {}).get("display_name")
-            or target_actor_id
-            or "调查员"
-        )
-        source_action_id = str(prompt.get("source_player_action_id") or "")
-        source_action = source_action_by_id.get(source_action_id) or {}
-        actor_modifier = _combined_skill_modifier_display(
-            bonus_dice=int(prompt.get("actor_bonus_dice") or 0),
-            penalty_dice=int(prompt.get("actor_penalty_dice") or 0),
-        )
-        opponent_modifier = _combined_skill_modifier_display(
-            bonus_dice=int(prompt.get("opponent_bonus_dice") or 0),
-            penalty_dice=int(prompt.get("opponent_penalty_dice") or 0),
-        )
-        pending_cards.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag warn">等玩家掷骰</span></div>
-              <p><strong>调查员想做：</strong>{escape(_excerpt(source_action.get('text') or prompt.get('actor_goal') or source_action_id, limit=220))}</p>
-              <p><strong>对手目标：</strong>{escape(_excerpt(prompt.get('opponent_goal'), limit=220))}</p>
-              <p><strong>锁定对抗：</strong>{escape(str(prompt.get('actor_check_label') or '—'))} {escape(str(prompt.get('actor_target_value') or '—'))}（{escape(actor_modifier)}） vs {escape(str(prompt.get('opponent_label') or '—'))} {escape(str(prompt.get('opponent_target_value') or '—'))}（{escape(opponent_modifier)}）</p>
-              <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/opposed-check-prompts/{escape(str(prompt.get('action_id') or ''), quote=True)}/cancel">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <button class="button-button ghost" type="submit">取消这条请求</button>
-              </form>
-            </article>
-            """
-        )
-    if not session_active:
-        request_html = '<p class="empty">开场之后才能要求对抗检定。</p>'
-    else:
-        request_html = "".join(request_cards) or (
-            '<p class="empty">现在没有等检定的行动。</p>'
-        )
-    return f"""
-      <article id="keeper-opposed-check-control" class="list-card">
-        <div class="list-head">
-          <div><h3>发起对抗检定</h3></div>
-          <span class="tag">{escape(str(len(pending_prompts)))} 条待执行</span>
-        </div>
-        <p>调查员和对手各掷一次，谁高谁赢。不能孤注一掷。</p>
-        <div class="card-list">{request_html}</div>
-        <div class="divider"></div>
-        <h4>待执行请求</h4>
-        <div class="card-list">{"".join(pending_cards) or '<p class="empty">没有等着掷的对抗检定。</p>'}</div>
-
-      </article>
-    """
-
-
-def _render_keeper_san_check_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    pending_prompts: list[dict[str, Any]],
-) -> str:
-    participant_by_id = _participant_map(
-        [
-            participant
-            for participant in snapshot.get("participants") or []
-            if isinstance(participant, dict)
-        ]
-    )
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    pending_target_ids = {
-        str(prompt.get("target_actor_id") or "") for prompt in pending_prompts
-    }
-    target_options = "".join(
-        f'<option value="{escape(actor_id, quote=True)}">'
-        f'{escape(str(participant.get("display_name") or actor_id))}</option>'
-        for actor_id, participant in participant_by_id.items()
-        if actor_id and actor_id not in pending_target_ids
-    )
-    if str(snapshot.get("status") or "") != SessionStatus.ACTIVE.value:
-        request_form = (
-            '<p class="empty">本局进行中才能做理智检定。先在页面顶部点「开始」。</p>'
-        )
-    elif not target_options:
-        request_form = '<p class="empty">每个人都有一次检定还没掷。</p>'
-    else:
-        request_form = f"""
-          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-check-prompts">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <label>
-              目标调查员
-              <select name="target_actor_id">{target_options}</select>
-            </label>
-            <label>
-              恐怖来源
-              <input type="text" name="source_label" maxlength="120" placeholder="例如：雾中响起失踪者的声音" required />
-            </label>
-            <div class="field-grid">
-              <label>成功损失<input type="text" name="success_loss" value="0" maxlength="20" required /></label>
-              <label>失败损失<input type="text" name="failure_loss" value="1d3" maxlength="20" required /></label>
-            </div>
-            <p class="helper">发出后不能改。每人同时最多一次。</p>
-            <button class="button-button secondary" type="submit">向调查员发起理智检定</button>
-          </form>
-        """
-    pending_cards = "".join(
-        f"""
-        <article class="list-card">
-          <div class="list-head">
-            <h4>{escape(str((participant_by_id.get(str(prompt.get('target_actor_id') or '')) or {}).get('display_name') or prompt.get('target_actor_id') or '调查员'))}</h4>
-            <span class="tag warn">等玩家掷骰</span>
-          </div>
-          <p><strong>来源：</strong>{escape(str(prompt.get('source_label') or '—'))}</p>
-          <p><strong>锁定损失：</strong>成功 {escape(str(prompt.get('success_loss') or '0'))} / 失败 {escape(str(prompt.get('failure_loss') or '0'))}</p>
-          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-check-prompts/{escape(str(prompt.get('action_id') or ''), quote=True)}/cancel">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <button class="button-button ghost" type="submit">取消这条请求</button>
-          </form>
-        </article>
-        """
-        for prompt in pending_prompts
-    )
-    return f"""
-      <article id="keeper-san-check-control" class="list-card">
-        <div class="list-head">
-          <div>
-            <h3>发起理智检定</h3>
-          </div>
-          <span class="tag">{escape(str(len(pending_prompts)))} 条待执行</span>
-        </div>
-        <p>由你决定看到了什么、损失多少，玩家掷一次。</p>
-        {request_form}
-        <div class="card-list">{pending_cards}</div>
-      </article>
-    """
-
-
-def _render_keeper_push_check_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    participant_by_id: dict[str, dict[str, Any]],
-    workflow: dict[str, list[dict[str, Any]]],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    pending_requests = workflow.get("pending_requests") or []
-    pending_authorizations = workflow.get("pending_authorizations") or []
-    request_cards = "".join(
-        f"""
-        <article class="list-card">
-          <div class="list-head">
-            <h4>{escape(str((participant_by_id.get(str(item.get('actor_id') or '')) or {}).get('display_name') or item.get('actor_id') or '调查员'))}</h4>
-            <span class="tag warn">等主持人决定</span>
-          </div>
-          <p><strong>失败检定：</strong>{escape(str((item.get('receipt') or {}).get('check_label') or '—'))} · {escape(str((item.get('receipt') or {}).get('roll_total') or '—'))}/{escape(str((item.get('receipt') or {}).get('target_value') or '—'))}</p>
-          <p><strong>重试方式：</strong>{escape(str(item.get('justification') or '—'))}</p>
-          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/push-check-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <label>再次失败的后果<input type="text" name="failure_consequence" maxlength="300" placeholder="答应之前要说清，例如：惊动守卫并失去这条潜入路径" /></label>
-            <div class="inline-form-grid">
-              <button class="button-button secondary" type="submit" name="decision" value="approve">批准并锁定后果</button>
-              <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝这次重试</button>
-            </div>
-          </form>
-        </article>
-        """
-        for item in pending_requests
-    )
-    authorization_cards = "".join(
-        f"""
-        <article class="list-card">
-          <div class="list-head">
-            <h4>{escape(str((participant_by_id.get(str(item.get('actor_id') or '')) or {}).get('display_name') or item.get('actor_id') or '调查员'))}</h4>
-            <span class="tag">已同意 · 等玩家掷骰</span>
-          </div>
-          <p><strong>锁定检定：</strong>{escape(str((item.get('receipt') or {}).get('check_label') or '—'))} ({escape(str((item.get('receipt') or {}).get('target_value') or '—'))})</p>
-          <p><strong>失败后果：</strong>{escape(str(item.get('failure_consequence') or '—'))}</p>
-          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/push-check-authorizations/{escape(str(item.get('authorization_action_id') or ''), quote=True)}/cancel">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <button class="button-button ghost" type="submit">撤销这次授权</button>
-          </form>
-        </article>
-        """
-        for item in pending_authorizations
-    )
-    cards = request_cards + authorization_cards
-    return f"""
-      <article id="keeper-push-check-control" class="list-card">
-        <div class="list-head">
-          <div>
-            <h3>孤注一掷审批</h3>
-          </div>
-          <span class="tag">{escape(str(len(pending_requests) + len(pending_authorizations)))} 条进行中</span>
-        </div>
-        <p>同意前先说好：再失败会怎样。</p>
-        <div class="card-list">{cards or '<p class="empty">没有等着处理的孤注一掷。</p>'}</div>
-      </article>
-    """
-
-
 def _render_keeper_clue_share_controls(
     *,
     session_id: str,
@@ -5661,183 +4626,6 @@ def _render_keeper_clue_share_controls(
         <p>玩家想把线索告诉别人时，在这里批准。</p>
         <div class="card-list">{''.join(cards) or '<p class="empty">没有人想分享线索。</p>'}</div>
       </article>
-    """
-
-
-def _active_san_aftermath_payloads(
-    actions: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    cleared_ids = {
-        str(structured.get("resolution_action_id") or "")
-        for action in actions
-        if isinstance((structured := action.get("structured_action")), dict)
-        and structured.get("type") == KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE
-    }
-    payloads: list[dict[str, Any]] = []
-    for action in actions:
-        structured = action.get("structured_action")
-        action_id = str(action.get("action_id") or "")
-        if (
-            not isinstance(structured, dict)
-            or structured.get("type")
-            != KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE
-            or action_id in cleared_ids
-            or action.get("source_type") != "manual_operator"
-            or action.get("actor_type") != "keeper"
-        ):
-            continue
-        try:
-            duration_rounds = int(structured.get("duration_rounds") or 0)
-        except (TypeError, ValueError):
-            continue
-        target_actor_id = str(structured.get("target_actor_id") or "").strip()
-        target_actor_name = str(structured.get("target_actor_name") or "").strip()
-        aftermath_label = str(structured.get("aftermath_label") or "").strip()
-        temporary_condition = str(
-            structured.get("temporary_condition") or ""
-        ).strip()
-        if (
-            not action_id
-            or not target_actor_id
-            or not target_actor_name
-            or not aftermath_label
-            or not temporary_condition
-            or duration_rounds < 1
-        ):
-            continue
-        payloads.append(
-            {
-                "action_id": action_id,
-                "target_actor_id": target_actor_id,
-                "target_actor_name": target_actor_name,
-                "aftermath_label": aftermath_label,
-                "duration_rounds": duration_rounds,
-                "temporary_condition": temporary_condition,
-            }
-        )
-    return payloads
-
-
-def _render_keeper_san_aftermath_workspace(
-    *,
-    session_id: str,
-    operator_id: str,
-    state_version: int,
-    session_status: str,
-    progress_state: dict[str, Any],
-    authoritative_actions: list[dict[str, Any]],
-    suggestions_by_prompt_id: dict[str, list[dict[str, Any]]],
-    character_states: dict[str, Any] | None = None,
-) -> str:
-    pending_prompts = [
-        prompt
-        for prompt in progress_state.get("queued_kp_prompts") or []
-        if isinstance(prompt, dict)
-        and prompt.get("category") == "san_aftermath"
-        and prompt.get("status") in {"pending", "acknowledged"}
-    ]
-    prompt_cards: list[str] = []
-    for prompt in pending_prompts:
-        prompt_id = str(prompt.get("prompt_id") or "")
-        target_name = str(prompt.get("san_actor_name") or "调查员")
-        source_label = str(prompt.get("san_source_label") or "未知来源")
-        previous_sanity = prompt.get("san_previous_sanity")
-        current_sanity = prompt.get("san_current_sanity")
-        loss_applied = prompt.get("san_loss_applied")
-        suggestion_forms: list[str] = []
-        if session_status != SessionStatus.COMPLETED.value:
-            for item in suggestions_by_prompt_id.get(prompt_id) or []:
-                label = str(item.get("label") or "").strip()
-                duration = int(item.get("duration_rounds") or 0)
-                if not label or duration < 1:
-                    continue
-                suggestion_forms.append(
-                    f"""
-                    <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(prompt_id)}/resolve">
-                      <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                      <input type="hidden" name="aftermath_label" value="{escape(label, quote=True)}" />
-                      <input type="hidden" name="duration_rounds" value="{escape(str(duration))}" />
-                      <button class="button-button secondary" type="submit">采用：{escape(label)} · {duration} 回合</button>
-                    </form>
-                    """
-                )
-        custom_form = ""
-        if session_status != SessionStatus.COMPLETED.value:
-            custom_form = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(prompt_id)}/resolve">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <label>
-                  主持人自定义表现
-                  <input name="aftermath_label" maxlength="80" required placeholder="例如：偏执警觉" />
-                </label>
-                <label>
-                  持续回合
-                  <input type="number" name="duration_rounds" min="1" max="100" value="1" required />
-                </label>
-                <button class="button-button" type="submit">确认</button>
-              </form>
-            """
-        prompt_cards.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head">
-                <h3>{escape(target_name)} · 等你决定</h3>
-                <span class="tag warn">理智 {escape(str(previous_sanity if previous_sanity is not None else '—'))} → {escape(str(current_sanity if current_sanity is not None else '—'))}</span>
-              </div>
-              <p><strong>来源：</strong>{escape(source_label)}</p>
-              <p><strong>实际损失：</strong>{escape(str(loss_applied if loss_applied is not None else '—'))}</p>
-              {render_sanity_loss_summary(prompt.get('san_loss_period'))}
-              {render_keeper_san_int(session_id=session_id, prompt=prompt, operator_id=operator_id,
-                  state_version=state_version, session_status=session_status, actions=authoritative_actions,
-                  condition=((character_states or {}).get(str(prompt.get('san_actor_id'))) or {}).get('sanity_condition'))}
-              <p class="helper">只算这次发作的时间。</p>
-              <p class="helper">下面是几个参考表现，选一个或自己写。</p>
-              <div class="toolbar">{''.join(suggestion_forms)}</div>
-              {custom_form}
-            </article>
-            """
-        )
-
-    active_cards: list[str] = []
-    for item in _active_san_aftermath_payloads(authoritative_actions):
-        clear_form = ""
-        if session_status != SessionStatus.COMPLETED.value:
-            clear_form = f"""
-              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(str(item['action_id']))}/clear">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <button class="button-button ghost" type="submit">结束</button>
-              </form>
-            """
-        active_cards.append(
-            f"""
-            <article class="list-card">
-              <div class="list-head">
-                <h3>{escape(str(item['target_actor_name']))} · {escape(str(item['aftermath_label']))}</h3>
-                <span class="tag">{escape(str(item['duration_rounds']))} 回合</span>
-              </div>
-              <p>{escape(str(item['temporary_condition']))}</p>
-              <p class="helper">只有你和主持人知道。</p>
-              {clear_form}
-            </article>
-            """
-        )
-
-    return f"""
-      <section id="keeper-san-aftermath" class="surface">
-        <div class="surface-header">
-          <div>
-            <p class="helper">理智损失太大时，在这里决定这位调查员会怎样。</p>
-          </div>
-
-        </div>
-        <div class="card-list">{''.join(prompt_cards) or '<p class="empty">现在没有要处理的。</p>'}</div>
-        <div class="divider"></div>
-        <h3>正在持续的</h3>
-        <div class="card-list">{''.join(active_cards) or '<p class="empty">没有。</p>'}</div>
-      </section>
     """
 
 
@@ -6014,20 +4802,17 @@ def _render_keeper_workspace_page(
         ))),
         PageTab("keeper-tools-checks", "检定", "".join((
             f'<p class="helper">查规则：<a href="/app/rules">打开规则与资料</a></p>',
-            tool("要求一次检定", render_keeper_check_requests(session_id, snapshot), expanded=True, hint="选玩家行动和技能"),
-            tool("理智检定", _render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=san_prompts),
-                 count=len(san_prompts)),
-            tool("孤注一掷", _render_keeper_push_check_controls(
-                session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_workflow),
+            tool("要求检定", render_keeper_check_requests(session_id, snapshot), expanded=True, hint="选技能和难度，由玩家掷骰"),
+            tool("理智检定", render_keeper_san_requests(session_id, snapshot, san_prompts),
+                 count=len(san_prompts), hint="有人看到了可怕的东西"),
+            tool("孤注一掷", render_keeper_push_requests(session_id, snapshot, push_workflow),
                  count=push_waiting, hint="同意或拒绝玩家重掷"),
-            tool("多人检定", _render_keeper_group_skill_check_controls(
-                session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow)),
-            tool("组合检定", _render_keeper_combined_skill_check_controls(
-                session_id=session_id, snapshot=snapshot, pending_prompts=combined_prompts, competing_prompts=opposed_prompts),
-                 count=len(combined_prompts)),
-            tool("对抗检定", _render_keeper_opposed_check_controls(
-                session_id=session_id, snapshot=snapshot, pending_prompts=opposed_prompts, competing_prompts=combined_prompts),
-                 count=len(opposed_prompts)),
+            tool("多人检定", render_keeper_group_results(session_id, snapshot, push_workflow),
+                 hint="把几个人的结果合成一个"),
+            tool("组合检定", render_keeper_combined_requests(session_id, snapshot, combined_prompts, opposed_prompts),
+                 count=len(combined_prompts), hint="一次骰子比几项技能"),
+            tool("对抗检定", render_keeper_opposed_requests(session_id, snapshot, opposed_prompts, combined_prompts),
+                 count=len(opposed_prompts), hint="和对手比一比"),
         )), len(san_prompts) + len(combined_prompts) + len(opposed_prompts) + push_waiting),
         PageTab("keeper-tools-npcs", "人物", "".join((
             tool("人物说的话与约定", render_keeper_npc_conversations(session_id, snapshot),
@@ -6065,29 +4850,14 @@ def _render_keeper_workspace_page(
             "" if chasing else tool("开始追逐", render_keeper_chase(session_id, snapshot)),
         ))),
         PageTab("keeper-tools-wounds", "伤势与理智", "".join((
-            tool("伤势与治疗", '<div class="card-list">' + _render_wound_cards(
-                character_states=character_states, participant_by_id=participant_by_id, session_id=session_id,
-                operator_id=operator_id, state_version=state_version,
-                recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot), world_time=world_time,
-                session_status=str(snapshot.get("status") or ""),
-                caregiver_blocked_actor_ids=snapshot.get("recovery_caregiver_blocked_actor_ids") or [],
-            ) + "</div>", count=len(urgent), expanded=True),
+            tool("伤势与治疗", render_keeper_wounds(snapshot, world_time), count=len(urgent), expanded=True),
             tool("事故伤害", render_environmental_damage(snapshot, environmental_damage_values),
                  expanded=bool(environmental_damage_values), hint="跌落、火烧、溺水"),
-            tool("理智后果", _render_keeper_san_aftermath_workspace(
-                session_id=session_id, operator_id=operator_id, state_version=state_version,
-                session_status=str(snapshot.get('status') or ''),
-                progress_state=keeper_view.get("progress_state") or {}, authoritative_actions=actions,
-                suggestions_by_prompt_id=san_aftermath_suggestions, character_states=character_states,
-            ), count=sanity_waiting, hint="临时疯狂与发作"),
-            tool("疯狂状态与康复", render_keeper_sanity_conditions(snapshot=snapshot)),
-            tool("一天内的理智损失", render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot)),
-            tool("疗养与恢复理智", render_keeper_sanity_treatments(snapshot=snapshot)),
-            tool("恢复魔法值", '<div id="magic-point-recovery" class="card-list">' + _render_magic_point_recovery_cards(
-                character_states=character_states, participant_by_id=participant_by_id, session_id=session_id,
-                operator_id=operator_id, state_version=state_version,
-                recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot), world_time=world_time,
-            ) + "</div>"),
+            tool("理智冲击与疯狂", render_keeper_sanity(snapshot, san_aftermath_suggestions),
+                 count=sanity_waiting, hint="失态、发作和康复"),
+            tool("新的一天", render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot), hint="重新累计当天的理智损失"),
+            tool("疗养", render_keeper_sanity_treatments(snapshot=snapshot), hint="按月恢复理智"),
+            tool("恢复魔法值", render_keeper_magic_recovery(snapshot, world_time)),
         )), len(urgent) + sanity_waiting),
         PageTab("keeper-tools-time", "时间", "".join((
             _render_keeper_world_time_controls(
@@ -6130,7 +4900,11 @@ def _render_keeper_workspace_page(
             session_id=session_id, snapshot=snapshot, current_scene=current_scene, beat_title=beat_title,
             in_game_time=_world_time_label(world_time) if world_time.get("clock_configured") else "",
         )
-        + render_party(snapshot)
+        + render_party(snapshot, {
+            str(prompt.get("target_actor_id") or ""): label
+            for label, prompts in (("组合检定", combined_prompts), ("对抗检定", opposed_prompts), ("理智", san_prompts))
+            for prompt in prompts
+        })
         + ("" if (action_result or {}).get("kind") == "draft_review" or result_html else _notice_block(notice))
         + _detail_block(detail, heading="没有完成")
         + result_html
@@ -6865,10 +5639,6 @@ def _render_investigator_combined_skill_form(
         == CombinedSkillCheckResolutionMode.ANY_SUCCESS.value
         else "每一项都要成功"
     )
-    modifier_label = _combined_skill_modifier_display(
-        bonus_dice=int(pending_prompt.get("bonus_dice") or 0),
-        penalty_dice=int(pending_prompt.get("penalty_dice") or 0),
-    )
     return f"""
       <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/combined-skill-check">
         <input type="hidden" name="combined_skill_prompt_action_id" value="{prompt_action_id}" />
@@ -6880,9 +5650,9 @@ def _render_investigator_combined_skill_form(
         }
         <p>你的行动：{source_text}</p>
         <p><strong>{escape(skill_summary or '—')}</strong></p>
-        <p>{escape(mode_label)} · {escape(modifier_label)}</p>
+        <p>{escape(mode_label)}{escape(extra_dice(pending_prompt))}</p>
         <p class="helper">只掷一次，用同一个数去比每项技能。</p>
-        <button class="button-button secondary" type="submit">掷骰</button>
+        <button class="button-button" type="submit">掷骰</button>
       </form>
     """
 
@@ -6911,14 +5681,6 @@ def _render_investigator_opposed_check_form(
         str(pending_prompt.get("action_id") or ""),
         quote=True,
     )
-    actor_modifier = _combined_skill_modifier_display(
-        bonus_dice=int(pending_prompt.get("actor_bonus_dice") or 0),
-        penalty_dice=int(pending_prompt.get("actor_penalty_dice") or 0),
-    )
-    opponent_modifier = _combined_skill_modifier_display(
-        bonus_dice=int(pending_prompt.get("opponent_bonus_dice") or 0),
-        penalty_dice=int(pending_prompt.get("opponent_penalty_dice") or 0),
-    )
     return f"""
       <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/opposed-check">
         <input type="hidden" name="opposed_check_prompt_action_id" value="{prompt_action_id}" />
@@ -6928,11 +5690,11 @@ def _render_investigator_opposed_check_form(
             if player_turn_token
             else ''
         }
-        <p><strong>你的目标：</strong>{escape(_excerpt(pending_prompt.get('source_action_text') or pending_prompt.get('actor_goal'), limit=220) or '你的行动')}</p>
-        <p><strong>对手目标：</strong>{escape(_excerpt(pending_prompt.get('opponent_goal'), limit=220) or '—')}</p>
-        <p>{escape(str(pending_prompt.get('actor_check_label') or '—'))} {escape(str(pending_prompt.get('actor_target_value') or '—'))}（{escape(actor_modifier)}） vs {escape(str(pending_prompt.get('opponent_label') or '—'))} {escape(str(pending_prompt.get('opponent_target_value') or '—'))}（{escape(opponent_modifier)}）</p>
+        <p>你想：{escape(_excerpt(pending_prompt.get('source_action_text') or pending_prompt.get('actor_goal'), limit=220) or '你的行动')}</p>
+        <p>对手想：{escape(_excerpt(pending_prompt.get('opponent_goal'), limit=220) or '—')}</p>
+        <p>{escape(str(pending_prompt.get('actor_check_label') or '—'))} {escape(str(pending_prompt.get('actor_target_value') or '—'))}{escape(extra_dice(pending_prompt, "actor_"))} 对 {escape(str(pending_prompt.get('opponent_label') or '—'))} {escape(str(pending_prompt.get('opponent_target_value') or '—'))}{escape(extra_dice(pending_prompt, "opponent_"))}</p>
         <p class="helper">双方各掷一次，先比成功等级，再比数值。都一样就是僵持。不能孤注一掷。</p>
-        <button class="button-button secondary" type="submit">掷骰</button>
+        <button class="button-button" type="submit">掷骰</button>
       </form>
     """
 
@@ -7290,8 +6052,8 @@ def _render_investigator_san_form(
         <input type="hidden" name="san_check_prompt_action_id" value="{prompt_action_id}" />
         <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
         <p>{source_label}</p>
-        <p>成功损失 {success_loss} 点理智，失败损失 {failure_loss} 点。</p>
-        <button class="button-button secondary" type="submit">掷理智检定</button>
+        <p>成功失去 {success_loss} 点理智，失败失去 {failure_loss} 点。</p>
+        <button class="button-button" type="submit">掷理智</button>
       </form>
     """
 
@@ -7480,11 +6242,11 @@ def _render_investigator_turn_status(
     turn = _own_turn(view, viewer_id)
     own_rule_check_copy = ""
     if rule_payload := turn["check"]:
-        effective_total, effective_outcome = _effective_rule_check_display(rule_payload)
+        effective_total, effective_outcome = effective_roll(rule_payload)
         own_rule_check_copy = (
             f'<p><strong>{escape(str(rule_payload.get("check_label") or "检定"))}</strong> '
             f'{escape(str(effective_total))}/{escape(str(rule_payload.get("target_value") or "—"))} · '
-            f'{escape(_roll_outcome_label(effective_outcome))}{escape(required_difficulty_copy(rule_payload))}</p>'
+            f'{escape(roll_outcome_label(effective_outcome))}{escape(required_difficulty_copy(rule_payload))}</p>'
         )
     if (own_current_action := turn["action"]) is not None:
         citation = ""
@@ -8879,7 +7641,7 @@ def web_app_session_access(
     )
     response = render_web_app_shell(
         title="加入码",
-        sidebar_html=_render_sidebar(active_section="keeper"),
+        sidebar_html=_render_sidebar(active_section="access", session_snapshot=snapshot),
         body_html=body,
     )
     response.headers["Cache-Control"] = "no-store"
@@ -9737,7 +8499,7 @@ def web_app_investigation_map(
     sidebar = (
         render_investigator_sidebar(session_id=session_id, viewer_id=viewer_id, view=safe_view,
                                     active_section="investigation-map")
-        if viewer_id is not None else _render_sidebar(active_section="keeper", session_snapshot=safe_view)
+        if viewer_id is not None else _render_sidebar(active_section="investigation-map", session_snapshot=safe_view)
     )
     response = _history_archive_response(
         title=f"{graph.title} - 调查关系图", sidebar=sidebar,
@@ -10592,7 +9354,7 @@ async def web_app_keeper_combined_skill_check_prompt(
                 )
             )
         ]
-        bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
+        bonus_dice, penalty_dice = read_dice(
             normalize_form_text(form.get("dice_modifier")) or "normal"
         )
         service.request_investigator_combined_skill_check(
@@ -10677,12 +9439,12 @@ async def web_app_keeper_opposed_check_prompt(
             normalize_form_text(form.get("actor_check_ref")) or ""
         )
         actor_bonus_dice, actor_penalty_dice = (
-            _parse_investigator_dice_modifier(
+            read_dice(
                 normalize_form_text(form.get("actor_dice_modifier")) or "normal"
             )
         )
         opponent_bonus_dice, opponent_penalty_dice = (
-            _parse_investigator_dice_modifier(
+            read_dice(
                 normalize_form_text(form.get("opponent_dice_modifier"))
                 or "normal"
             )
@@ -10774,21 +9536,24 @@ async def web_app_keeper_san_check_prompt(
 ) -> HTMLResponse:
     form = await read_form_payload(request)
     try:
-        service.request_investigator_san_check(
-            session_id,
-            KeeperSanCheckPromptRequest(
-                operator_id=normalize_form_text(form.get("operator_id")) or "",
-                target_actor_id=(
-                    normalize_form_text(form.get("target_actor_id")) or ""
-                ),
+        targets = read_people_choice(form, SAN_TARGET_FIELD)
+        snapshot = service.snapshot_session(session_id)
+        reasons = san_request_reasons(snapshot, _pending_san_check_prompt_payloads(snapshot.get("authoritative_actions") or []))
+        names = investigator_names(snapshot)
+        # Everyone is looked at before the first request, so a refusal leaves nobody half asked.
+        for target in targets:
+            if target not in reasons:
+                raise ValueError("请从名单里选要掷骰的人。")
+            if reason := reasons[target]:
+                raise ConflictError(f"{names[target]}{reason}，没有发出理智检定。")
+        version = _parse_optional_state_version(form.get("expected_state_version"))
+        for target in targets:
+            version = service.request_investigator_san_check(session_id, KeeperSanCheckPromptRequest(
+                operator_id=normalize_form_text(form.get("operator_id")) or "", target_actor_id=target,
                 source_label=normalize_form_text(form.get("source_label")) or "",
                 success_loss=normalize_form_text(form.get("success_loss")) or "",
-                failure_loss=normalize_form_text(form.get("failure_loss")) or "",
-                expected_state_version=_parse_optional_state_version(
-                    form.get("expected_state_version")
-                ),
-            ),
-        )
+                failure_loss=normalize_form_text(form.get("failure_loss")) or "", expected_state_version=version,
+            )).state_version
         return _redirect_with_result(
             f"/app/sessions/{session_id}/keeper",
             result="san-check-requested",
@@ -10836,26 +9601,22 @@ async def web_app_keeper_san_check_prompt_cancel(
 
 
 @router.post(
-    "/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-period",
+    "/sessions/{session_id}/keeper/sanity-period",
     response_class=HTMLResponse,
 )
 async def web_app_keeper_sanity_period(
     session_id: str,
-    actor_id: str,
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     form = await read_form_payload(request)
     try:
-        service.begin_keeper_sanity_period(
-            session_id, actor_id,
-            KeeperSanityPeriodRequest(
-                operator_id=normalize_form_text(form.get("operator_id")) or "",
-                expected_state_version=_parse_optional_state_version(form.get("expected_state_version")),
-                reason=normalize_form_text(form.get("reason")) or "",
-                period_confirmed=form.get("period_confirmed") == "true",
-            ),
-        )
+        service.begin_keeper_sanity_period(session_id, KeeperSanityPeriodRequest(
+            operator_id=normalize_form_text(form.get("operator_id")) or "",
+            expected_state_version=_parse_optional_state_version(form.get("expected_state_version")),
+            actor_ids=[key.removeprefix(REST_FIELD) for key, value in form.items()
+                       if key.startswith(REST_FIELD) and value == "true"],
+        ))
         return _redirect_with_result(
             f"/app/sessions/{session_id}/keeper",
             result="sanity-period-started", fragment="keeper-sanity-periods",
@@ -10864,11 +9625,13 @@ async def web_app_keeper_sanity_period(
         return _render_app_keeper_from_service(
             service=service, session_id=session_id,
             detail=(
-                "没有保存，请写好原因再试一次。"
-                if isinstance(exc, ValidationError) else explain(exc)
+                "请选谁过了一天。" if isinstance(exc, ValidationError) else explain(exc)
             ),
             status_code=_exception_status_code(exc),
         )
+
+
+_CONDITION_NOTES = {"finish_bout": "这次发作结束了", "recover": "疯狂已经过去"}
 
 
 @router.post("/sessions/{session_id}/keeper/investigators/{actor_id}/sanity-condition", response_class=HTMLResponse)
@@ -10881,7 +9644,8 @@ async def web_app_keeper_sanity_condition(
         service.transition_keeper_sanity_condition(session_id, actor_id, KeeperSanityConditionRequest(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=form.get("expected_state_version"),
-            operation=form.get("operation"), reason=normalize_form_text(form.get("reason")) or "",
+            operation=form.get("operation"),
+            reason=normalize_form_text(form.get("reason")) or _CONDITION_NOTES.get(str(form.get("operation")), ""),
             condition_confirmed=form.get("condition_confirmed") == "true",
             expected_condition_id=normalize_form_text(form.get("expected_condition_id")) or None,
             source_prompt_id=normalize_form_text(form.get("source_prompt_id")) or None,
@@ -10898,7 +9662,7 @@ async def web_app_keeper_sanity_condition(
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service, session_id=session_id,
-            detail="请写好原因和状态，并勾选确认。" if isinstance(exc, ValidationError) else explain(exc),
+            detail="请写清发作的样子和原因。" if isinstance(exc, ValidationError) else explain(exc),
             status_code=_exception_status_code(exc),
         )
 
@@ -10913,7 +9677,8 @@ async def web_app_keeper_sanity_treatment(
         service.record_keeper_sanity_treatment(session_id, actor_id, KeeperSanityTreatmentRequest(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=form.get("expected_state_version"), method=form.get("method"),
-            month=normalize_form_text(form.get("month")) or "", reason=normalize_form_text(form.get("reason")) or "",
+            month=normalize_form_text(form.get("month")) or "",
+            reason=normalize_form_text(form.get("reason")) or f"{form.get('month')} 的疗养",
             month_confirmed=form.get("month_confirmed") == "true", treatment_confirmed=form.get("treatment_confirmed") == "true",
             therapist_id=normalize_form_text(form.get("therapist_id")) or None,
             therapist_skill=normalize_form_text(form.get("therapist_skill")) or None,
@@ -12514,7 +11279,9 @@ async def web_app_keeper_wound_treatment(
         payload = {key: value for key, value in form.items() if value != ""}
         event_id = service.record_keeper_wound_treatment(
             session_id, actor_id, KeeperWoundTreatmentRequest.model_validate({
-                **payload, "pushed": form.get("pushed") == "true",
+                **payload, "reason": form.get("reason", "").strip() or "做了一次" + {
+                    "first_aid": "急救", "medicine": "医学治疗"}.get(form.get("method", ""), "伤势检查"),
+                "pushed": form.get("pushed") == "true",
                 "timing_confirmed": form.get("timing_confirmed") == "true",
                 "treatment_confirmed": form.get("treatment_confirmed") == "true",
             }),
@@ -13533,10 +12300,6 @@ async def web_app_keeper_group_skill_check_resolution(
                 rule_check_receipt_action_ids=(
                     _selected_group_skill_check_receipt_ids(form)
                 ),
-                skill_mode=GroupSkillCheckSkillMode(
-                    normalize_form_text(form.get("skill_mode"))
-                    or GroupSkillCheckSkillMode.SHARED_SKILL.value
-                ),
                 participants_only=form.get("participants_only") == "true",
                 resolution_mode=GroupSkillCheckResolutionMode(
                     normalize_form_text(form.get("resolution_mode")) or ""
@@ -13652,10 +12415,10 @@ async def web_app_simultaneous_narration(
         receipts = {}
         for receipt in turn.rule_check_receipts:
             info = receipt.structured_action
-            total, outcome = _effective_rule_check_display(info)
+            total, outcome = effective_roll(info)
             receipts[str(info.get("source_player_action_id"))] = (
                 f"{info.get('check_label') or '检定'} {total}/{info.get('target_value') or '—'} · "
-                f"{_roll_outcome_label(outcome)}"
+                f"{roll_outcome_label(outcome)}"
             )
         preview = None
         if request.method == "POST":
@@ -15078,7 +13841,7 @@ async def web_app_keeper_check_prompt(
     try:
         form = await read_form_payload(request, reject_duplicates=True)
         kind, name = str(form.get("check_selection") or "").split(":", 1)
-        bonus, penalty = _parse_investigator_dice_modifier(str(form.get("dice_modifier") or "normal"))
+        bonus, penalty = read_dice(str(form.get("dice_modifier") or "normal"))
         service.request_investigator_check(session_id, KeeperCheckPromptRequest(
             operator_id=str(form.get("operator_id") or ""), target_actor_id=str(form.get("target_actor_id") or ""),
             source_player_action_id=str(form.get("source_player_action_id") or ""),
@@ -15089,6 +13852,33 @@ async def web_app_keeper_check_prompt(
             chase_action_point_cost=int(form.get('chase_action_point_cost') or 1),
         ))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/check-calls", response_class=HTMLResponse)
+async def web_app_keeper_check_call(
+    session_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        call_checks(service, session_id, read_check_call(form))
+        return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="check-requested", fragment="keeper-check-requests")
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_keeper_from_service(service=service, session_id=session_id,
+            detail=explain(exc), status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/keeper/check-calls/{call_id}/cancel", response_class=HTMLResponse)
+async def web_app_keeper_check_call_cancel(
+    session_id: str, call_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        cancel_check_call(service, session_id, call_id, KeeperCheckCallCancelRequest(
+            operator_id=str(form.get("operator_id") or ""), expected_state_version=form.get("expected_state_version")))
+        return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="check-cancelled", fragment="keeper-check-requests")
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             detail=explain(exc), status_code=_exception_status_code(exc))
@@ -15117,14 +13907,15 @@ async def web_app_investigator_requested_check(
         form = await read_form_payload(request, reject_duplicates=True)
         if any(key in form for key in COMPANION_FIELDS):
             raise ValueError("check_prompt_parameters_locked")
+        # What the Keeper asked for names its own terms and can be rolled once, so it stays good while others play.
+        prompt_id = form.get("check_prompt_action_id")
+        if call_action_id := form.get("check_call_action_id"):
+            prompt_id = answer_check_call(service, session_id, actor_id=viewer_id, call_action_id=call_action_id)
         session, _, _, _ = service.get_keeper_workspace(session_id)
-        # The Keeper request names an exact source; do not infer one from actor order.
-        expected_version = _parse_optional_state_version(form.get("expected_state_version"))
-        if expected_version != session.state_version or session.status != SessionStatus.ACTIVE:
-            raise ConflictError("player_turn_stale_state")
+        if session.status != SessionStatus.ACTIVE:
+            raise ConflictError("check_prompt_session_not_active")
         prompt = next((p for p in pending_check_prompts(session)
-                       if p.action_id == form.get("check_prompt_action_id")
-                       and p.structured_action["target_actor_id"] == viewer_id), None)
+                       if p.action_id == prompt_id and p.structured_action["target_actor_id"] == viewer_id), None)
         if prompt is None:
             raise ConflictError("check_prompt_missing_or_closed")
         payload = prompt.structured_action
@@ -15135,24 +13926,18 @@ async def web_app_investigator_requested_check(
         if (payload.get('chase_action_context') and session.chase_context is not None
                 and session.chase_context.quarry_id == viewer_id):
             _require_investigator_self_role(request, session_id, viewer_id)
-        params = dict(actor_id=viewer_id, check_prompt_action_id=prompt.action_id,
-                      source_player_action_id=payload["source_player_action_id"],
-                      expected_state_version=expected_version,
-                      bonus_dice=payload["bonus_dice"], penalty_dice=payload["penalty_dice"])
-        if payload["check_kind"] == "skill":
-            response = service.perform_investigator_skill_check(session_id, InvestigatorSkillCheckRequest(
-                skill_name=payload["check_name"], companion_choice=form.get("companion_choice"), **params),
-                authenticated_investigator_id=session_role_from_request(request, request.app.state.session_role_access, session_id))
-        else:
-            response = service.perform_investigator_attribute_check(session_id, InvestigatorAttributeCheckRequest(
-                attribute_name=payload["check_name"], **params))
+        receipt_id = roll_check_prompt(
+            service, session_id, actor_id=viewer_id, prompt_id=prompt.action_id, companion_choice=form.get("companion_choice"),
+            authenticated_investigator_id=session_role_from_request(request, request.app.state.session_role_access, session_id),
+        )
         return _redirect_with_result(
             f"/app/sessions/{session_id}/investigator/{viewer_id}", result="rule-check-recorded",
-            fragment="investigator-turn-status", receipt_action_id=response.authoritative_action.action_id,
+            fragment="investigator-turn-status", receipt_action_id=receipt_id,
         )
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        reason = explain(exc)
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
-            detail={"message": "没有掷骰。情况变了，请刷新再看。"
+            detail={"message": "没有掷骰。" + str(reason["message"] if isinstance(reason, dict) else reason)
                     + (" 同伴走开了或在忙的话，可以自己掷，或请主持人换人。"
                        if "companion_choice" in form else "")},
             status_code=_exception_status_code(exc))
@@ -15176,7 +13961,7 @@ async def web_app_investigator_skill_check(
                 expected_player_turn_token=form.get("expected_player_turn_token"),
             )
         )
-        bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
+        bonus_dice, penalty_dice = read_dice(
             normalize_form_text(form.get("dice_modifier")) or "normal"
         )
         response = service.perform_investigator_skill_check(
@@ -15322,7 +14107,7 @@ async def web_app_investigator_attribute_check(
                 expected_player_turn_token=form.get("expected_player_turn_token"),
             )
         )
-        bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
+        bonus_dice, penalty_dice = read_dice(
             normalize_form_text(form.get("dice_modifier")) or "normal"
         )
         response = service.perform_investigator_attribute_check(

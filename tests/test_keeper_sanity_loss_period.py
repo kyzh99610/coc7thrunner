@@ -21,10 +21,10 @@ from tests.test_supervised_san_check_workflow import (
 
 def _new_period(client: TestClient, sid: str, keeper: str, actor: str, **overrides: Any) -> Any:
     return client.post(
-        f"/app/sessions/{sid}/keeper/investigators/{actor}/sanity-period",
+        f"/app/sessions/{sid}/keeper/sanity-period",
         data={
             "operator_id": keeper, "expected_state_version": _snapshot(client, sid)["state_version"],
-            "reason": "安全住处充分休息后开始新周期", "period_confirmed": "true", **overrides,
+            f"rested__{actor}": "true", **overrides,
         }, follow_redirects=False,
     )
 
@@ -58,10 +58,10 @@ def test_three_small_losses_alert_keeper_without_auto_insanity_and_survive_resta
     keeper_html = client.get(f"/app/sessions/{sid}/keeper").text
     assert "可能陷入不定性疯狂" in keeper_html
     owner_html = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert "已经丢掉 12" in owner_html
+    assert "已经失去 12" in owner_html
     for peer in actors[1:]:
         html = client.get(f"/app/sessions/{sid}/investigator/{peer}").text
-        assert "已经丢掉" not in html
+        assert "已经失去" not in html
         assert "可能陷入不定性疯狂" not in html
     repeated = _perform_prompt(client, sid, actors[0], last_prompt)
     assert repeated.status_code == 409
@@ -91,15 +91,14 @@ def test_explicit_new_period_is_private_does_not_heal_or_cancel_pending_aftermat
     assert state["temporary_conditions"] == before["character_states"][actors[0]]["temporary_conditions"]
     service = client.app.state.session_service
     peer = service.get_session_view(sid, viewer_id=actors[1], viewer_role=ViewerRole.INVESTIGATOR)
-    assert "安全住处充分休息后开始新周期" not in peer.model_dump_json()
+    assert "新的一天" not in peer.model_dump_json()
     reset_record = after["authoritative_actions"][-1]
     assert reset_record["structured_action"]["previous_period"]["loss_total"] == 12
     assert reset_record["visibility_scope"] == "investigator_private"
 
 
 @pytest.mark.parametrize("overrides", [
-    {"period_confirmed": "false"}, {"period_confirmed": ""},
-    {"reason": "   "}, {"expected_state_version": ""}, {"expected_state_version": 1},
+    {"rested__investigator-1": ""}, {"rested__somebody-else": "true"}, {"expected_state_version": ""}, {"expected_state_version": 1},
     {"operator_id": "not-the-keeper"},
 ])
 def test_unconfirmed_stale_or_unauthorized_period_is_no_op(client: TestClient, overrides: dict[str, Any]) -> None:
@@ -108,6 +107,21 @@ def test_unconfirmed_stale_or_unauthorized_period_is_no_op(client: TestClient, o
     result = _new_period(client, sid, keeper, actors[0], **overrides)
     assert result.status_code in {400, 403, 409, 422}
     assert _snapshot(client, sid) == before
+
+
+def test_the_whole_party_can_start_a_new_day_together(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sid, keeper, actors = _create_active_session(client, 3)
+    _use_fixed_san_roll(client, monkeypatch, total=88, loss=4)
+    _lose_four(client, sid, keeper, actors[0])
+    before = _snapshot(client, sid)
+    version = before["state_version"]
+    everyone = {f"rested__{actor}": "true" for actor in actors[1:]}
+    assert _new_period(client, sid, keeper, actors[0], **everyone).status_code == 303
+    after = _snapshot(client, sid)
+    assert after["state_version"] == version + 1
+    assert [after["character_states"][actor]["sanity_loss_period"]["baseline_sanity"] for actor in actors] == [
+        before["character_states"][actor]["current_sanity"] for actor in actors]
+    assert after["character_states"][actors[0]]["sanity_loss_period"]["loss_total"] == 0
 
 
 def test_pending_check_prevents_boundary_change(client: TestClient) -> None:
@@ -169,9 +183,8 @@ def test_save_conflict_does_not_reset_period(client: TestClient, monkeypatch: py
 
     monkeypatch.setattr(service.repository, "save", fail_save)
     with pytest.raises(ConflictError):
-        service.begin_keeper_sanity_period(sid, actors[0], KeeperSanityPeriodRequest(
-            operator_id=keeper, expected_state_version=before["state_version"],
-            reason="充分休息后开始新周期", period_confirmed=True,
+        service.begin_keeper_sanity_period(sid, KeeperSanityPeriodRequest(
+            operator_id=keeper, expected_state_version=before["state_version"], actor_ids=[actors[0]],
         ))
     assert _snapshot(client, sid) == before
 
@@ -184,7 +197,7 @@ def test_period_controls_escape_dynamic_values_and_have_no_execution_script(clie
     assert "&lt;img" in html
     assert "<img" not in html
     assert "<script" not in html
-    assert 'name="period_confirmed"' in html
+    assert 'name="rested__investigator-1"' in html
     assert 'name="expected_state_version"' in html
 
 
@@ -235,9 +248,9 @@ def test_player_cannot_start_new_period_even_with_keeper_id(client: TestClient) 
         sid = created.headers["location"].removeprefix("/app/sessions/")
         before = _snapshot(client, sid)
         stranger.get(f"/app/sessions/{sid}/join")
-        denied = stranger.post(f"/app/sessions/{sid}/keeper/investigators/investigator-1/sanity-period", data={
+        denied = stranger.post(f"/app/sessions/{sid}/keeper/sanity-period", data={
             "operator_id": before["keeper_id"], "expected_state_version": before["state_version"],
-            "reason": "伪造角色请求开始新周期", "period_confirmed": "true",
+            "rested__investigator-1": "true",
         }, headers={"origin": LOCAL_ORIGIN})
         assert denied.status_code == 403
         assert _snapshot(client, sid) == before

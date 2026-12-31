@@ -32,7 +32,7 @@ def record_keeper_wound_treatment(
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     version = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.treatment_confirmed:
-        raise ValueError("只能由主持人在进行中或暂停的团里确认治疗。")
+        raise ValueError("本局进行中或暂停时才能治疗。")
     target = service._get_participant(session, actor_id, language=language)
     if actor_id not in session.character_states or (request.caregiver_actor_id is not None
                                                   and request.caregiver_actor_id not in session.character_states):
@@ -56,7 +56,7 @@ def record_keeper_wound_treatment(
             raise ValueError("治疗者与伤者要在同一地点。")
         skill_value = int(service._current_skill_scores(caregiver, caregiver_state).get(METHOD_LABELS[request.method], 0))
         if skill_value < 1:
-            raise ValueError("治疗者没有可用的急救／医学技能。")
+            raise ValueError(f"{caregiver.display_name}不会{METHOD_LABELS[request.method]}，请换一个人。")
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
         raise ValueError("还有伤害没算，算完再治疗。")
     combat_action_consumed = (first_aid_combat_action(session, caregiver.actor_id)
@@ -65,7 +65,7 @@ def record_keeper_wound_treatment(
         session.combat_context and session.combat_context.status == "active"
         or session.chase_context and session.chase_context.status in {"setup", "active", "awaiting_keeper_resolution"}
     ):
-        raise ValueError("请先结束战斗或追逐，再完整进行至少一小时医学治疗。")
+        raise ValueError("先结束战斗或追逐，再做医学治疗。")
     plan = plan_wound_treatment(
         treatment, method=request.method, hp=state.current_hit_points, maximum=target.character.max_hit_points,
         dying=state.is_dying, dead=state.death_confirmed, game_minute=current_game_minute(session),

@@ -86,6 +86,7 @@ def _build_luck_spend_opportunity(
         or payload.get("companion_choice") == "delegate"
         or bool(payload.get("success"))
         or bool(payload.get("pushed"))
+        or bool(payload.get("luck_check"))
     ):
         return None
     roll = payload.get("roll")

@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from coc_runner.api.local_web_trust import session_role_from_request
 from coc_runner.api.web_app_layout import render_message_page, render_web_app_shell
+from coc_runner.api.web_navigation import render_table_sidebar
 from coc_runner.api.web_session_autosaves import autosaves_href
 from coc_runner.domain.errors import StoredSessionUnreadable
 from coc_runner.error_details import build_structured_error_detail, shape_validation_error_items
@@ -85,18 +86,18 @@ async def stored_session_unreadable_handler(request: Request, exc: StoredSession
     if keeper:
         recover = escape(autosaves_href(exc.session_id), quote=True)
         guidance = (
-            '<p>可以从自动存档恢复成一个新团，原来的团不会动。</p>'
-            f'<p><a class="button-link primary" href="{recover}">查看历史并安全恢复</a></p>'
-            '<p>没有能用的自动存档，就在启动器里找备份。</p>'
+            '<p>可以从自动存档恢复成一个新团，原来的团不会动。没有能用的自动存档，就在启动器里找备份。</p>'
+            f'<div class="toolbar"><a class="button-link" href="{recover}">从自动存档恢复</a>'
+            '<a class="button-link ghost" href="/app/sessions">返回我的团</a></div>'
         )
     else:
-        guidance = '<p>请找主持人。恢复成新团后，要用新的加入码。</p>'
+        guidance = ('<p>请告诉主持人。恢复成新团后，要用新的加入码。</p>'
+                    '<div class="toolbar"><a class="button-link ghost" href="/app/sessions">返回我的团</a></div>')
     body = (
-        '<section id="stored-session-unreadable" class="surface"><h1>存档现在读不出来</h1>'
-        '<p>没有改动本局。</p>' + guidance
-        + '<p><a class="button-link ghost" href="/app/sessions">返回我的团</a></p></section>'
+        '<section id="stored-session-unreadable" class="page-head"><h1>存档现在读不出来</h1>'
+        + guidance + "</section>"
     )
-    response = render_web_app_shell(title="存档现在读不出来", sidebar_html="<h2>本地跑团工作台</h2>",
+    response = render_web_app_shell(title="存档现在读不出来", sidebar_html=render_table_sidebar(active_section="") if keeper else "",
                                     body_html=body, status_code=409)
     response.headers.update(headers)
     return response

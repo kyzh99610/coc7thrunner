@@ -286,7 +286,8 @@ def test_failed_private_clue_form_keeps_copy_but_never_reuses_confirmation(
     )
     assert form is not None
     assert copy not in rejected.text
-    assert not re.search(r'<input[^>]*type="checkbox"[^>]*\bchecked\b', form.group(1))
+    ticked = re.findall(r'name="([^"]+)"[^>]*\bchecked\b', form.group(1))
+    assert ticked in ([], ["discovery_recipient__investigator-1"])
     assert "未应用私语" not in _visible(client, sid, "investigator-1")
     assert "未应用私语" not in _visible(client, sid, "investigator-2")
     assert "未应用私语" not in client.get(f"/app/sessions/{sid}/keeper").text

@@ -63,7 +63,7 @@ def test_world_clock_enforces_age_day_and_new_medicine_interval() -> None:
     plan = _plan(state, game_minute=1490, injury_age_minutes=None, same_day=False)
     assert plan.difficulty == CheckDifficulty.REGULAR and plan.injury_age_minutes == 60
     assert _plan(state, game_minute=1600, injury_age_minutes=None).difficulty == CheckDifficulty.HARD
-    with pytest.raises(ValueError, match="不一致"):
+    with pytest.raises(ValueError, match="对不上"):
         _plan(state, game_minute=1600, injury_age_minutes=60)
     state.medicine_attempted = True
     state.last_medicine_game_minute = 1490

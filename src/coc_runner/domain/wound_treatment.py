@@ -13,7 +13,7 @@ from coc_runner.domain.dice import RollOutcome, evaluate_d100_roll
 
 WOUND_TREATMENT_RECEIPT = "keeper_wound_treatment_receipt"
 TreatmentMethod = Literal["first_aid", "medicine", "stability_check"]
-METHOD_LABELS = {"first_aid": "急救", "medicine": "医学", "stability_check": "临时稳定复查"}
+METHOD_LABELS = {"first_aid": "急救", "medicine": "医学", "stability_check": "看伤势"}
 ACTION_LABELS = {"first_aid": "急救", "medicine": "治疗", "stability_check": "检查伤势"}
 RULE_REFERENCE = "COC7th核心规则书v1.2.1.pdf · p46、p51、p95–96；房规 8.3"
 
@@ -86,7 +86,7 @@ def plan_wound_treatment(
     if dead or hp < 0 or hp > maximum:
         raise ValueError("他现在的状态不能这样治疗。")
     if not timing_confirmed:
-        raise ValueError("请由主持人确认剧情时间和完整治疗过程。")
+        raise ValueError("没有保存，请再确认一次。")
     if cooperative_first_aid and (method != "first_aid" or pushed):
         raise ValueError("两人一起只能用在急救上，也不能和孤注一掷一起用。")
     if state.temporary_hit_point and hp != 1:
@@ -95,11 +95,11 @@ def plan_wound_treatment(
     if state.injured_game_minute is not None and game_minute is not None:
         age = game_minute - state.injured_game_minute
         if age < 0 or (injury_age_minutes is not None and injury_age_minutes != age):
-            raise ValueError("伤势时间与剧情时间不一致，不能改写受伤时间。")
+            raise ValueError("受伤时间和剧情时间对不上。")
         same_day = (game_minute - treatment_minutes) // 1440 == state.injured_game_minute // 1440
     if method == "stability_check":
         if not state.temporary_hit_point or not state.needs_medical_care or pushed:
-            raise ValueError("现在没有需要按小时复查的临时急救稳定状态。")
+            raise ValueError("现在不用看伤势有没有恶化。")
         elapsed = stability_elapsed_minutes
         if game_minute is not None and state.stabilized_game_minute is not None:
             elapsed = game_minute - state.stabilized_game_minute
@@ -132,7 +132,7 @@ def plan_wound_treatment(
         if state.first_aid_attempted and not dying and not pushed and not cooperative_first_aid:
             raise ValueError("再试一次急救算孤注一掷，请先说好失败会怎样。")
         if pushed and dying:
-            raise ValueError("请先确认他撑过了上一轮。")
+            raise ValueError("濒死时可以一直抢救，不用孤注一掷。")
         difficulty = CheckDifficulty.REGULAR
     else:
         if dying:

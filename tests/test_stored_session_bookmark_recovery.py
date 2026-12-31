@@ -68,7 +68,7 @@ def test_bookmarks_reject_damaged_current_save_before_loading_any_role_data(tmp_
         for suffix in ('', '/recap'):
             response = player.get(player_url + suffix)
             assert response.status_code == 409
-            assert '查看历史并安全恢复' not in response.text and autosaves not in response.text
+            assert '从自动存档恢复</a>' not in response.text and autosaves not in response.text
             assert PRIVATE not in response.text
         for suffix in ('/recap/export?format=json',):
             response = player.get(player_url + suffix)

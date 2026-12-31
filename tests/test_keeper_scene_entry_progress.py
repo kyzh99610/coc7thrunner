@@ -25,6 +25,7 @@ def test_keeper_can_distinguish_partial_evidence_from_an_open_scene(client: Test
         return page.text, panel
 
     page, panel = inspect()
+    assert "堤岸灯塔 · 还没开放" in page
     assert "双份挂号凭条：未核实" in panel
     assert "航道图 &lt;旧版&gt;：未核实" in panel
 
@@ -47,7 +48,7 @@ def test_keeper_can_distinguish_partial_evidence_from_an_open_scene(client: Test
                       clue_id=scenario.clues[3].clue_id, outcome="private_to_investigator")
     assert result.status_code == 201
     page, panel = inspect()
-    assert "堤岸灯塔 · 可进入" in page
+    assert "堤岸灯塔" in page and "堤岸灯塔 · 还没开放" not in page
     assert "路线 1 · 未满足" in panel and "路线 2 · 已满足" in panel
     for seat in range(1, 5):
         player = client.get(f"/app/sessions/{sid}/investigator/investigator-{seat}")

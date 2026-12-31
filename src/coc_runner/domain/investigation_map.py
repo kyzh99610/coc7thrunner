@@ -83,12 +83,16 @@ def build_investigation_map(
                                     "只有主持人看得到" if clue.visibility_scope.value == "kp_only" else "部分调查员"),
                  ])
     projection = view.canonical_projection
+    keeper = view.viewer_role == ViewerRole.KEEPER
+    places = {scene.scene_id: scene.title for scene in view.scenario.scenes}
     for npc in projection.npcs if projection is not None else []:
         notes = [npc_attitude_text(npc.stance)]
         if npc.last_seen_scene_title:
             notes.append(f"上次见到是在{npc.last_seen_scene_title}")
         add_node("npc", npc.npc_id, title=npc.name or "不知道名字的人", text=npc.role or "",
-                 status="在场" if npc.present_in_scene else "不在这里", notes=notes)
+                 status="在场" if npc.present_in_scene
+                 else f"在{places[npc.active_scene_id]}" if keeper and npc.active_scene_id in places
+                 else "还没出场" if keeper else "不在这里", notes=notes)
     for record in view.visible_npc_conversations:
         npc_key = map_node_id("npc", record.npc_id)
         if npc_key not in nodes:
@@ -105,7 +109,8 @@ def build_investigation_map(
             connect(map_node_id("scene", scene.scene_id), map_node_id("clue", clue_id),
                     "scene_clue", "有关的线索")
     for npc in projection.npcs if projection is not None else []:
-        if npc.present_in_scene and npc.active_scene_id:
+        # Players only learn where somebody is by being there.
+        if npc.active_scene_id and (npc.present_in_scene or keeper):
             connect(map_node_id("npc", npc.npc_id), map_node_id("scene", npc.active_scene_id),
                     "npc_present", "在这里")
     for record in view.visible_npc_conversations:

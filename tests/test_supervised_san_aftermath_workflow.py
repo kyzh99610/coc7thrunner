@@ -160,10 +160,8 @@ def test_main_keeper_workspace_resolves_san_aftermath_without_auto_manifestation
     assert before["character_states"][actor_id]["temporary_conditions"] == []
 
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
-    assert "理智后续" in keeper_html
     assert "雾中不自然的海钟回声" in keeper_html
-    assert "采用：" in keeper_html
-    assert "旧版处理区" not in keeper_html
+    assert "只是一阵失态" in keeper_html and "这次没有后果" in keeper_html
 
     resolved = _resolve(client, session_id, keeper_id, prompt_id)
     assert resolved.status_code == 303

@@ -545,9 +545,6 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
     page = client.get(f"/app/sessions/{session_id}/keeper")
     assert page.status_code == 200
     assert "有一人成功就行" in page.text and "每个人都要成功" in page.text
-    assert "同技能协作" in page.text
-    assert "互补技能配合" in page.text
-    assert "你在看的地点：" in page.text
     for receipt_id in receipt_ids:
         assert f"group_skill_check_receipt__{receipt_id}" in page.text
 
@@ -560,7 +557,6 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
             "expected_state_version": str(before["state_version"]),
             f"group_skill_check_receipt__{receipt_ids[0]}": "true",
             f"group_skill_check_receipt__{receipt_ids[1]}": "true",
-            "skill_mode": "shared_skill",
             "resolution_mode": "any_success",
             "objective_label": hostile_objective,
             "result_narration": "两名调查员都找到了同一份公开记录。",

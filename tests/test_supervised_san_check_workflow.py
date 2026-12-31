@@ -86,7 +86,7 @@ def _request_san_check(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={
             "operator_id": keeper_id,
-            "target_actor_id": actor_id,
+            f"san_target__{actor_id}": "true",
             "source_label": source_label,
             "success_loss": success_loss,
             "failure_loss": failure_loss,
@@ -180,8 +180,7 @@ def test_main_ui_requires_keeper_prompt_and_locks_player_parameters(
     assert 'name="failure_loss"' not in initial_player_html
 
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
-    assert "发起理智检定" in keeper_html
-    assert 'name="target_actor_id"' in keeper_html
+    assert f'name="san_target__{actor_id}" value="true" checked' in keeper_html
     assert 'name="success_loss"' in keeper_html
 
     prompt = _request_san_check(client, session_id, keeper_id, actor_id)
@@ -258,7 +257,7 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={
             "operator_id": actor_ids[0],
-            "target_actor_id": actor_ids[0],
+            f"san_target__{actor_ids[0]}": "true",
             "source_label": "越权请求",
             "success_loss": "0",
             "failure_loss": "1",
@@ -288,7 +287,7 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={
             "operator_id": keeper_id,
-            "target_actor_id": actor_ids[0],
+            f"san_target__{actor_ids[0]}": "true",
             "source_label": "结束后请求",
             "success_loss": "0",
             "failure_loss": "1",
@@ -427,7 +426,7 @@ def test_keeper_can_cancel_and_replace_without_a_roll(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
         data={
             "operator_id": keeper_id,
-            "target_actor_id": actor_id,
+            f"san_target__{actor_id}": "true",
             "source_label": "不应创建的重复请求",
             "success_loss": "0",
             "failure_loss": "1",
@@ -610,3 +609,55 @@ def test_public_pages_keep_raw_and_private_markers_absent(client: TestClient) ->
     )
     for html in pages:
         assert not any(marker in html for marker in forbidden)
+
+
+def _ask_all(client: TestClient, session_id: str, keeper_id: str, actor_ids: list[str], **changes: str) -> Any:
+    return client.post(f"/app/sessions/{session_id}/keeper/san-check-prompts", follow_redirects=False, data={
+        "operator_id": keeper_id, "source_label": "海里站起来的东西", "success_loss": "1", "failure_loss": "1d6+1",
+        "expected_state_version": _snapshot(client, session_id)["state_version"],
+        **{f"san_target__{actor_id}": "true" for actor_id in actor_ids}, **changes})
+
+
+def test_everyone_who_saw_it_can_be_asked_at_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id, keeper_id, actor_ids = _create_active_session(client, 4)
+    assert _ask_all(client, session_id, keeper_id, actor_ids).status_code == 303
+    prompts = pending_san_check_prompts(_session(client, session_id).authoritative_actions)
+    assert [prompt.structured_action["target_actor_id"] for prompt in prompts] == actor_ids
+    # Four players press at the same moment, each from the page they already had open.
+    _use_fixed_san_roll(client, monkeypatch, total=20, loss=1)
+    opened_at = _snapshot(client, session_id)["state_version"]
+    for actor_id, prompt in zip(actor_ids, prompts, strict=True):
+        assert _perform_prompt(client, session_id, actor_id, prompt.model_dump(), expected_state_version=opened_at).status_code == 303
+    assert not pending_san_check_prompts(_session(client, session_id).authoritative_actions)
+
+
+def test_one_person_who_cannot_roll_stops_the_whole_request(client: TestClient) -> None:
+    session_id, keeper_id, actor_ids = _create_active_session(client, 3)
+    _request_san_check(client, session_id, keeper_id, actor_ids[2])
+    before = _snapshot(client, session_id)
+    refused = _ask_all(client, session_id, keeper_id, actor_ids)
+    assert refused.status_code == 409 and "调查员3还没掷上一次" in refused.text
+    assert _ask_all(client, session_id, keeper_id, []).status_code == 400
+    wrong = _ask_all(client, session_id, keeper_id, actor_ids[:2], failure_loss="很多")
+    assert wrong.status_code == 400 and "“很多”不是有效的理智损失" in wrong.text
+    assert _snapshot(client, session_id) == before
+
+
+@pytest.mark.parametrize("failure_loss,most", [("1d6", 6), ("1d6+1", 7), ("2d10", 20), ("3", 3)])
+def test_a_fumbled_sanity_roll_loses_the_most_it_could(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failure_loss: str, most: int,
+) -> None:
+    session_id, keeper_id, actor_ids = _create_active_session(client)
+    before = _snapshot(client, session_id)["character_states"][actor_ids[0]]["current_sanity"]
+    prompt = _request_san_check(client, session_id, keeper_id, actor_ids[0], failure_loss=failure_loss)
+    _use_fixed_san_roll(client, monkeypatch, total=100, loss=1)
+    assert _perform_prompt(client, session_id, actor_ids[0], prompt).status_code == 303
+    after = _snapshot(client, session_id)
+    assert after["character_states"][actor_ids[0]]["current_sanity"] == before - most
+    assert "大失败，扣最大值" in after["authoritative_actions"][-1]["text"]
+
+
+def test_a_flat_bonus_is_added_to_the_rolled_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_service_module, "randint", lambda low, high: high)
+    assert session_service_module._roll_san_loss_value("2d6+1") == 13
+    assert session_service_module._roll_san_loss_value("4") == 4

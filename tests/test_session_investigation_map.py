@@ -187,7 +187,7 @@ def test_hidden_endpoint_and_new_hidden_facts_cannot_change_graph_or_search_resu
     assert after == before
 
 
-def test_search_focus_and_svg_links_use_stable_visible_nodes_and_escape_text(clients) -> None:
+def test_search_focus_and_links_use_stable_visible_nodes_and_escape_text(clients) -> None:
     keeper, players, _ = clients
     service = keeper.app.state.session_service
     view = service.get_session_view(SID, viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR)
@@ -201,7 +201,7 @@ def test_search_focus_and_svg_links_use_stable_visible_nodes_and_escape_text(cli
     path = investigation_map_href(SID, "investigator-1")
     html = render_investigation_map(graph, base_href=path, query="证据", focus=node.node_id)
     parsed = MapHTML(html)
-    assert "svg" in parsed.tags and not {"script", "img", "iframe"} & parsed.tags
+    assert not {"script", "img", "iframe"} & parsed.tags
     assert "&lt;img" in html and "&lt;/script&gt;" in html
     assert node.node_id in parsed.ids and any(node.node_id in href for href in parsed.hrefs)
     assert all(href[1:] in parsed.ids for href in parsed.hrefs if href.startswith("#"))
@@ -230,27 +230,20 @@ def test_historical_claim_and_remote_npc_do_not_get_invented_scene_relations(cli
     empty = graph.model_copy(update={"nodes": [], "edges": []})
 
 
-def test_map_edges_do_not_pass_through_unrelated_nodes_or_imply_extra_relations(clients) -> None:
+def test_each_thing_has_one_card_that_names_exactly_what_it_is_related_to(clients) -> None:
     keeper, _, _ = clients
     graph = build_investigation_map(keeper.app.state.session_service.get_session_view(
         SID, viewer_id=None, viewer_role=ViewerRole.KEEPER,
     ))
     html = render_investigation_map(graph, base_href=investigation_map_href(SID))
-    rectangles = [(int(x), int(y), int(width), int(height)) for x, y, width, height in re.findall(
-        r'<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"', html)]
-    paths = re.findall(r'<path class="map-relation" d="([^"]+)"', html)
-    assert len(paths) == len(graph.edges) and len(rectangles) == len(graph.nodes)
-    for path in paths:
-        points = [(int(x), int(y)) for x, y in re.findall(r'[ML] (\d+) (\d+)', path)]
-        assert len(points) >= 4
-        for (x1, y1), (x2, y2) in zip(points, points[1:]):
-            assert x1 == x2 or y1 == y2
-            for x, y, width, height in rectangles:
-                if x1 == x2:
-                    assert not (x < x1 < x + width and max(y1, y2) > y and min(y1, y2) < y + height)
-                else:
-                    assert not (y < y1 < y + height and max(x1, x2) > x and min(x1, x2) < x + width)
-    assert 'marker-end="url(#map-edge-arrow)"' in html and 'stroke-dasharray="6 4"' in html
+    cards = dict(re.findall(r'<details class="map-card[^"]*" id="([^"]+)"(.*?)</details>', html, re.S))
+    assert list(cards) and set(cards) == {node.node_id for node in graph.nodes} and html.count("<details") == len(graph.nodes)
+    for node_id, body in cards.items():
+        touching = [edge for edge in graph.edges if node_id in (edge.source, edge.target)]
+        expected = {edge.target if edge.source == node_id else edge.source for edge in touching}
+        assert set(re.findall(r'href="#([^"]+)"', body)) == expected
+        drawn = re.search(r'data-map-links="([^"]*)"', body).group(1).split()
+        assert sorted(drawn) == sorted(edge.target for edge in graph.edges if edge.source == node_id)
 
 
 def test_map_entries_are_reachable_without_entering_debug_or_changing_role(clients) -> None:

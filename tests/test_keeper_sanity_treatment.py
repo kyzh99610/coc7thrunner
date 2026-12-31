@@ -76,7 +76,7 @@ def test_successful_care_requires_separate_source_bound_keeper_recovery(client, 
     assert after["sanity_loss_period"] == before["sanity_loss_period"]
     assert after["sanity_condition"] == before["sanity_condition"]
     record = after["sanity_treatment"]["history"][-1]
-    assert "根据护理记录确认康复" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "护理有效，康复了" in client.get(f"/app/sessions/{sid}/keeper").text
     with pytest.raises(ValueError):
         _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="monthly_care", treatment_record_id="missing")
     _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="monthly_care", treatment_record_id=record["record_id"])

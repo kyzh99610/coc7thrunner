@@ -43,7 +43,7 @@ def damage_request(values: Mapping[str, str]) -> KeeperEnvironmentalDamageReques
         damage_label=values.get("damage_label", ""), damage_expression=values.get("damage_expression", ""),
         armor_mode=values.get("armor_mode", ""), dice_source=values.get("dice_source", ""),
         damage_total=integer("damage_total") if values.get("damage_total", "").strip() else None,
-        reason=values.get("reason", ""), damage_confirmed=values.get("damage_confirmed") == "true",
+        reason=values.get("reason", "").strip() or f"事故伤害：{values.get('damage_label', '')}", damage_confirmed=values.get("damage_confirmed") == "true",
     )
 
 
@@ -66,18 +66,18 @@ def render_environmental_damage(snapshot: Mapping[str, Any], values: Mapping[str
     sources = [(str(a["action_id"]), f'{names.get(a["actor_id"], a["actor_id"])}：{a["text"]}')
                for a in (snapshot.get("player_turn_status") or {}).get("pending_actions") or []]
     return f"""<article class="list-card" id="keeper-environmental-damage">
-      <p class="helper">只扣血，结果给伤者和你看。发生了什么请另外写进叙述。</p>
+      <p class="helper">结果只有伤者和你看得到。</p>
       <form class="form-stack" method="post" action="/app/sessions/{quote(str(snapshot['session_id']), safe='')}/keeper/environmental-damage">
         <input type="hidden" name="operator_id" value="{escape(str(snapshot['keeper_id']), quote=True)}" />
         <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
-        <label>谁受伤<select name="target_actor_id" required>{options(people, 'target_actor_id', '请选择')}</select></label>
-        <label>因为哪个行动（可不选）<select name="source_player_action_id">{options(sources, 'source_player_action_id', '和玩家行动无关')}</select></label>
-        <label>发生了什么（伤者看得到）<input name="damage_label" maxlength="120" value="{escape(values.get('damage_label', ''), quote=True)}" required /></label>
-        <label>伤害（例如 1d3、2d6+1，或直接填 2）<input name="damage_expression" maxlength="40" value="{escape(values.get('damage_expression', ''), quote=True)}" required /></label>
-        <label>护甲有用吗<select name="armor_mode" required>{options([('ignore', '没用'), ('apply', '有用，按人物卡减伤')], 'armor_mode', '请选择')}</select></label>
-        <label>谁来掷骰<select name="dice_source" required>{options([('server', '系统掷'), ('table', '我在桌上掷')], 'dice_source', '请选择', 'server')}</select></label>
-        <label>桌上掷出多少（系统掷就不填）<input type="number" name="damage_total" min="0" max="2000" value="{escape(values.get('damage_total', ''), quote=True)}" /></label>
-        <label>备注（只给主持人）<textarea name="reason" minlength="5" maxlength="300" required>{escape(values.get('reason', ''))}</textarea></label>
+        <div class="field-grid"><label>谁受伤<select name="target_actor_id" required>{options(people, 'target_actor_id', '请选择')}</select></label>
+          <label>发生了什么<input name="damage_label" maxlength="120" value="{escape(values.get('damage_label', ''), quote=True)}" placeholder="例如：从二楼摔下来" required /></label>
+          <label>伤害<input name="damage_expression" maxlength="40" value="{escape(values.get('damage_expression', ''), quote=True)}" placeholder="例如：1d6、2d6+1 或 2" required /></label>
+          <label>护甲有用吗<select name="armor_mode" required>{options([('ignore', '没用'), ('apply', '有用，按人物卡减伤')], 'armor_mode', '请选择', 'ignore')}</select></label>
+          <label>谁来掷骰<select name="dice_source" required>{options([('server', '系统掷'), ('table', '我在桌上掷')], 'dice_source', '请选择', 'server')}</select></label>
+          <label data-when="dice_source=table">桌上掷出多少<input type="number" name="damage_total" min="0" max="2000" value="{escape(values.get('damage_total', ''), quote=True)}" required /></label></div>
+        {f"<label>因为哪个行动（可以不选）<select name='source_player_action_id'>{options(sources, 'source_player_action_id', '和玩家行动无关')}</select></label>" if sources else ""}
+        <label>备注（只给主持人，可以不写）<input name="reason" maxlength="300" value="{escape(values.get('reason', ''), quote=True)}" /></label>
         <input type="hidden" name="damage_confirmed" value="true" />
         <button class="button-button secondary" type="submit">算伤害</button>
       </form></article>"""

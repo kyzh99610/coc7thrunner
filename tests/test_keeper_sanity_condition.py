@@ -222,7 +222,7 @@ def test_npc_conversation_remains_available_with_sanity_condition_support(client
     npc_id = setup_npc(client, 1)
     response = _record(client, npc_id)
     assert response.status_code == 200
-    assert "疯狂状态与康复" in response.text
+    assert "理智冲击与疯狂" in response.text
 
 
 @pytest.mark.parametrize("variant", ["wrong_keeper", "stale", "unconfirmed", "wrong_actor", "missing_source", "failed_int", "wrong_kind", "pending_san", "day_ack", "wrong_condition"])
@@ -298,9 +298,8 @@ def test_recovery_and_new_day_are_separate_do_not_heal_or_reuse_old_shock(client
     _confirm(client, sid, keeper, actors[0], prompt, kind)
     _transition(client, sid, keeper, actors[0], operation="finish_bout")
     service = client.app.state.session_service
-    service.begin_keeper_sanity_period(sid, actors[0], KeeperSanityPeriodRequest(
-        operator_id=keeper, expected_state_version=_snapshot(client, sid)["state_version"],
-        reason="人工确认充分休息与新游戏日边界", period_confirmed=True,
+    service.begin_keeper_sanity_period(sid, KeeperSanityPeriodRequest(
+        operator_id=keeper, expected_state_version=_snapshot(client, sid)["state_version"], actor_ids=[actors[0]],
     ))
     before = _snapshot(client, sid)
     assert before["character_states"][actors[0]]["sanity_condition"]["phase"] == "underlying"
@@ -363,7 +362,7 @@ def test_browser_form_escaping_missing_version_and_real_network_role_gate(client
     assert client.post(path, data=data, follow_redirects=False).status_code == 303
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert "&lt;script&gt;" in page and '<script>alert("secret")</script>' not in page
-    assert "发作结束（还没康复）" in page
+    assert "发作结束（疯狂还没过去）" in page
 
 
 @pytest.mark.parametrize("variant", ["legacy", "wrong_loss", "wrong_scope", "duplicate_source", "wrong_int_target"])
@@ -394,7 +393,7 @@ def test_permanent_requires_manual_handoff_not_ordinary_recovery(client: TestCli
         _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="keeper_ruling")
     assert _snapshot(client, sid) == before
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert "永久性疯狂不适用普通康复或复发流程" in owner
+    assert "这位调查员不会再好起来了" in owner
     assert "潜在疯狂再损失 SAN" not in owner
 
 

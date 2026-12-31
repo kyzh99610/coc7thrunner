@@ -501,10 +501,8 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
     source_action_id = _declare_public_action(client, session_id)
     before_prompt = _snapshot(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "发起组合技能检定" in keeper_page.text
-    assert "第一项技能" in keeper_page.text
-    assert '<option value="" selected disabled>请明确选择技能</option>' in keeper_page.text
-    assert "第四项技能（可选）" in keeper_page.text
+    assert '<option value="" selected disabled>选一项技能</option>' in keeper_page.text
+    assert 'name="skill_name_4"' in keeper_page.text and '<option value="">不用</option>' in keeper_page.text
     prompted = client.post(
         f"/app/sessions/{session_id}/keeper/combined-skill-check-prompts",
         data={

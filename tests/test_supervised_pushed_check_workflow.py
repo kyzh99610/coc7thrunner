@@ -288,7 +288,7 @@ def test_approved_push_is_private_locked_and_executes_once(
     assert push_request["structured_action"]["justification"] not in peer_html
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
     assert push_request["structured_action"]["justification"] in keeper_html
-    assert "批准并锁定后果" in keeper_html
+    assert 'name="failure_consequence"' in keeper_html
 
     approved = _decide_push(client, session_id, keeper_id, push_request)
     assert "done=push-check-authorized" in approved.headers["location"]

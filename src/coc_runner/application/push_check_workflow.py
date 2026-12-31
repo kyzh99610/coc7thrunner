@@ -193,6 +193,7 @@ def push_allowed_for_result(payload: dict[str, Any]) -> bool:
                  and (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE)
         and not bool(payload.get("success"))
         and not bool(payload.get("pushed"))
+        and not bool(payload.get("luck_check"))
         and not bool(payload.get("combat_action_consumed"))
         and not bool(payload.get("chase_action_consumed"))
     )

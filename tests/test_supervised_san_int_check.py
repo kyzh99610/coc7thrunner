@@ -52,7 +52,7 @@ def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed()
             session_status="active", actions=actions)
         for html in (investigator, keeper):
             assert ("主持人已经处理了" in html) is (index == 0)
-            assert ("等你决定" in html) is (index != 0)
+            assert ("等主持人决定" in html) is (index != 0)
             assert "骰点 8 / 智力 70" in html
 
 

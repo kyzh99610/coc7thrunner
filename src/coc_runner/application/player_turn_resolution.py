@@ -10,7 +10,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.environmental_damage import environmental_damage_source_ids
 from coc_runner.domain.player_declaration import is_keeper_declaration_author
 from coc_runner.domain.turn_evidence import (
-    KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE, extract_source_player_action_ids,
+    CHECK_CALL, CHECK_CALL_CANCEL, CHECK_CANCEL, CHECK_PROMPT, KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE, extract_source_player_action_ids,
     resolved_player_action_ids,
 )
 from coc_runner.domain.scenario_beat_outcome import REMOTE_NARRATION_REBASE_KEY
@@ -38,8 +38,9 @@ from coc_runner.application.combined_skill_check_workflow import rebasable_combi
 from coc_runner.application.opposed_check_workflow import rebasable_opposed_check_action_count
 
 
-# Spending Luck on or pushing a roll only ever touches the investigator who rolled.
+# Asking for a roll, spending Luck on it or pushing it only ever touches the investigator who rolls.
 _ROLL_FOLLOW_UP_TYPES = frozenset({
+    CHECK_PROMPT, CHECK_CANCEL,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
@@ -192,6 +193,12 @@ def normalized_player_turn_version(session: SessionState) -> int:
     # Individual timed messages add validated private receipts, but do not
     # change turn eligibility, rules, positions, or any character state.
     normalized_state_version -= sum(len(entry.personal_receipts) for entry in session.timed_plot)
+    # A roll the Keeper has called for waits beside whatever the player is writing.
+    normalized_state_version -= len({
+        action.structured_action["call_id"] if action.structured_action["type"] == CHECK_CALL else action.action_id
+        for action in session.authoritative_actions
+        if action.structured_action.get("type") in {CHECK_CALL, CHECK_CALL_CANCEL}
+    })
     return normalized_state_version
 
 
@@ -208,8 +215,16 @@ def build_player_turn_token(session: SessionState, *, actor_id: str | None = Non
             1 for event in session.timeline
             if event.handout_delivery and actor_id not in event.handout_delivery.readers
         )
+        declared_by_answering = {
+            action.action_id for action in session.authoritative_actions
+            if action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE
+            and action.structured_action.get("check_call_action_id")
+        }
         normalized_state_version -= sum(
             action.structured_action.get("type") in _ROLL_FOLLOW_UP_TYPES
+            # A called roll is saved together with the declaration it came with, which is already counted.
+            and not (action.structured_action["type"] == CHECK_PROMPT
+                     and action.structured_action.get("source_player_action_id") in declared_by_answering)
             and actor_id not in {action.actor_id, action.structured_action.get("target_actor_id")}
             for action in session.authoritative_actions
         )

@@ -96,7 +96,7 @@ def test_keeper_prompt_is_private_persistent_and_has_no_effect(
     ).text
     assert 'name="skill_name_1"' not in initial_player_html
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
-    assert "发起组合技能检定" in keeper_html
+    assert "keeper-combined-skill-prompt-form" in keeper_html
     assert "我同时观察墨迹" in keeper_html
     assert 'name="skill_name_1"' in keeper_html
 

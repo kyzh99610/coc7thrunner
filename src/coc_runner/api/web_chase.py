@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from coc_runner.api.web_check_prompt import ATTRIBUTE_LABELS
+from coc_runner.api.web_roll_form import ATTRIBUTE_LABELS
 from coc_runner.domain.chase import ChaseDirection
 from coc_runner.domain.check_difficulty import difficulty_label
 

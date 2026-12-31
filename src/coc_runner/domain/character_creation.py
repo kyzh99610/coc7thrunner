@@ -168,7 +168,7 @@ _ERA_SPECIFIC_OR_ALIAS_SKILLS = frozenset(
 )
 
 
-def _effective_skill_key(skill_name: str) -> str:
+def effective_skill_key(skill_name: str) -> str:
     key = _skill_key(skill_name)
     if key == "驾驶（汽车）":
         return "汽车驾驶"
@@ -199,9 +199,9 @@ def effective_investigator_skill_scores(
     for source in (listed_skills, current_skills or {}):
         for name, value in source.items():
             # A differently punctuated card label still replaces the same base skill.
-            key = _effective_skill_key(name)
+            key = effective_skill_key(name)
             for previous in tuple(scores):
-                if _effective_skill_key(previous) == key:
+                if effective_skill_key(previous) == key:
                     del scores[previous]
             scores[name] = int(value)
     return scores
@@ -209,9 +209,9 @@ def effective_investigator_skill_scores(
 
 def weapon_skill_value(skill_name: str, *, attributes: CharacterAttributes, skills: Mapping[str, int]) -> int | None:
     """What this card scores with a weapon: its own skill line, or the untrained value."""
-    key = _effective_skill_key(skill_name)
+    key = effective_skill_key(skill_name)
     for name, value in skills.items():
-        if _effective_skill_key(name) == key:
+        if effective_skill_key(name) == key:
             return value
     expected = resolve_expected_skill_base_value(skill_name, attributes=attributes)
     return expected.expected_base_value if expected else None

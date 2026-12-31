@@ -7639,7 +7639,8 @@ class KeeperGroupSkillCheckResolutionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
     rule_check_receipt_action_ids: list[str] = Field(min_length=2, max_length=4)
-    skill_mode: GroupSkillCheckSkillMode = GroupSkillCheckSkillMode.SHARED_SKILL
+    # Told from the skills themselves unless the caller insists on one kind.
+    skill_mode: GroupSkillCheckSkillMode | None = None
     participants_only: bool = False
     resolution_mode: GroupSkillCheckResolutionMode
     objective_label: str = Field(min_length=1, max_length=120)
@@ -8201,13 +8202,13 @@ class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def validate_treatment_dice(self) -> "KeeperWoundTreatmentRequest":
         if (self.dice_source == "table") != (self.roll_total is not None):
-            raise ValueError("桌面骰须输入出目；系统骰不能附带伪造出目。")
+            raise ValueError("在桌上掷骰要填点数；系统掷就不用填。")
         if self.dice_source == "server" and self.healing_roll is not None:
-            raise ValueError("系统骰不能附带预填的治疗骰。")
+            raise ValueError("系统掷骰时不用填恢复了多少。")
         if self.method != "medicine" and self.healing_roll is not None:
-            raise ValueError("只有医学治疗可以附带 1D3 治疗骰。")
+            raise ValueError("只有医学治疗才掷 1D3。")
         if (self.method == "stability_check") != (self.caregiver_actor_id is None):
-            raise ValueError("急救／医学须选择治疗者；稳定复查不替治疗者检定。")
+            raise ValueError("请选谁来治。看伤势有没有恶化时掷伤者的体质，不用选。")
         if self.cooperative_first_aid and (self.method != "first_aid" or self.pushed):
             raise ValueError("两人一起只能用在急救上，也不能和孤注一掷一起用。")
         return self
@@ -8215,16 +8216,7 @@ class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
 
 class KeeperSanityPeriodRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
-    reason: str = Field(min_length=5, max_length=300)
-    period_confirmed: bool
-
-    @field_validator("reason")
-    @classmethod
-    def normalize_period_reason(cls, value: str) -> str:
-        value = value.strip()
-        if len(value) < 5:
-            raise ValueError("sanity period reason must contain at least five characters")
-        return value
+    actor_ids: list[str] = Field(min_length=1, max_length=4)
 
 
 class KeeperSanityConditionRequest(KeeperLiveControlRequest):
@@ -8267,14 +8259,14 @@ class KeeperSanityTreatmentRequest(KeeperLiveControlRequest):
     def validate_treatment_input(self) -> "KeeperSanityTreatmentRequest":
         treatment_month_index(self.month)
         if (self.dice_source == "table") != (self.roll_total is not None):
-            raise ValueError("桌面骰须输入出目；系统骰不能附带伪造结果。")
+            raise ValueError("在桌上掷骰要填点数；系统掷就不用填。")
         if self.dice_source == "server" and (self.effect_roll is not None or self.recovery_roll is not None):
-            raise ValueError("系统骰不能附带疗效骰或康复骰。")
+            raise ValueError("系统掷骰时不用填疗效骰和康复骰。")
         if self.method == "psychoanalysis":
             if not self.therapist_id or self.therapist_skill is None:
-                raise ValueError("精神分析须提供稳定治疗者标识与技能值。")
+                raise ValueError("精神分析要填治疗者和他的技能。")
         elif self.therapist_id is not None or self.therapist_skill is not None or self.difficulty != "regular":
-            raise ValueError("护理表不使用精神分析技能或治疗者标识。")
+            raise ValueError("护理不用填治疗者和技能。")
         return self
 
 
