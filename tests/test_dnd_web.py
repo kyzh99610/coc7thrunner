@@ -14,7 +14,9 @@ import pytest
 from coc_runner.api.dnd.desk_actions import DESK_ACTIONS
 from coc_runner.api.dnd.player_actions import PLAYER_ACTIONS
 from coc_runner.config import Settings
+from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.cards import level_up
+from coc_runner.dnd.models import Chance, Shape
 from coc_runner.dnd.play import Play
 from coc_runner.dnd.rules import CREDITS
 from tests.dnd_party import Evening
@@ -74,17 +76,31 @@ def test_every_button_that_exists_can_be_found_on_some_page(settings: Settings) 
         dm |= _offered(evening.desk())
         player |= _offered(evening.own(one)) | _offered(evening.own(two))
 
+        def market(play: Play) -> None:
+            play.open_shop(True)
+            play.give(one, items=["短剑"], gold=20)
+            play.hand_over(two, play.table.heroes[1].items[0].item_id, "stash")
+            play.share_money(one, 1000)
+
+        _change(evening, market)
+        dm |= _offered(evening.desk())
+        player |= _offered(evening.own(one))
+
         def fight(play: Play) -> None:
             play.table.asks = []
             play.bring("土匪", 3)
             play.start_fight()
+            play.lay_ground()
+            wolf = BESTIARY["狼"]
+            play.table.heroes[1].shape = Shape(name=wolf.name, hp=wolf.hp, max_hp=wolf.hp, scores=wolf.scores, attacks=wolf.attacks)
 
         _change(evening, fight)
         dm |= _offered(evening.desk())
         _change(evening, lambda play: play.roll_for_the_rest())
         for _ in evening.table().fight.order:  # once around the table
+            _change(evening, lambda play: setattr(play.table.fight, "chances", [Chance(foe_id=play.table.foes[0].foe_id, hero_id=one)]))
             dm |= _offered(evening.desk())
-            player |= _offered(evening.own(one))
+            player |= _offered(evening.own(one)) | _offered(evening.own(two))
             evening.dm.press("/do/next")
         _change(evening, lambda play: (play.adjust(one, "hurt", "3"), play.adjust(two, "hurt", "99"),
                                        play.adjust(play.table.foes[1].who, "hurt", "99")))
@@ -93,6 +109,7 @@ def test_every_button_that_exists_can_be_found_on_some_page(settings: Settings) 
         def after(play: Play) -> None:
             play.adjust(play.table.foes[0].who, "hurt", "99")
             play.end_fight()
+            assert play.table.heroes[0].fate == "dying"
 
         _change(evening, after)
         dm |= _offered(evening.desk())
@@ -354,3 +371,35 @@ def test_the_page_that_opens_a_table_credits_the_rules_it_uses(settings: Setting
         assert len(CREDITS) == 2 and all(credit in shown for credit in CREDITS)
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     assert all(credit in readme for credit in CREDITS)
+
+
+def test_a_player_walks_the_map_and_shops_with_their_own_buttons(evening: Evening) -> None:
+    one = evening.table().heroes[0].hero_id
+    seat = evening.seats[one]
+    evening.dm.press("/do/shop", on="1", rate="100")
+    _change(evening, lambda play: play.give(one, gold=50))
+    evening.own(one)
+    seat.press("/do/buy", ware="火把", count="2")
+    assert next(item for item in evening.table().hero(one).items if item.name == "火把").count >= 2
+    evening.desk()
+    evening.dm.press("/do/shop", on="")
+    assert "/do/buy" not in evening.own(one).html
+
+    def fight(play: Play) -> None:
+        play.bring("食人魔")
+        play.start_fight()
+        play.lay_ground()
+        play.roll_for_the_rest()
+        while play.table.fight.current != one:
+            play.next_turn()
+
+    _change(evening, fight)
+    page = evening.own(one)
+    before, open_squares = evening.table().fight.ground.spots[one], re.findall(r'name="spot" value="(\d+,\d+)"', page.html)
+    assert open_squares and before not in open_squares and 'class="battle-map"' in page.html
+    seat.press("/do/step", button=open_squares[0])
+    assert evening.table().fight.ground.spots[one] == open_squares[0]
+    # A square that was not on offer is refused, and nothing moves.
+    answer = seat.browser.post(f"{evening.base}/player/{one}/do/step", data={"spot": "0,99", "request_id": "far-away-0001", "expected_version": str(evening.table().version)},
+                               headers={"origin": "http://127.0.0.1:8765"})
+    assert answer.status_code == 409 and evening.table().fight.ground.spots[one] == open_squares[0]

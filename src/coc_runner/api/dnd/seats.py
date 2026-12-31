@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse, Response
 from coc_runner.api.dnd.lobby_pages import render_table_card
 from coc_runner.api.local_web_trust import session_role_from_request, set_session_role_cookie
 from coc_runner.api.web_join import render_join_page
+from coc_runner.dnd.rules import NoTable
 from coc_runner.dnd.service import DndService
 from coc_runner.table_address import seat_path
 
@@ -18,7 +19,7 @@ def join_dnd_table(table_id: str, request: Request, code: str) -> Response:
     service: DndService = request.app.state.dnd
     try:
         heroes = service.roles(table_id)
-    except LookupError:
+    except NoTable:
         heroes = []
     role = access.match_join_code(table_id, code, heroes)
     if role is None or player_only and role == "keeper":

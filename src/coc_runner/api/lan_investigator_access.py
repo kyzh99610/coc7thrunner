@@ -39,8 +39,9 @@ _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
 _PICTURE = re.compile(r"pictures/[0-9a-f]{64}")
 _DND_PAGE_NAMES = frozenset({"", "changes", "recap"})
 _DND_FORM_NAMES = frozenset(f"do/{name}" for name in (
-    "make", "ready", "remake", "act", "take-back", "roll", "check", "dice", "attack", "quick", "end-turn", "cast", "let-go", "use",
-    "hit-die", "level", "item-use", "item-drop", "item-give", "item-add", "coins", "notes",
+    "make", "ready", "remake", "act", "take-back", "roll", "check", "dice", "attack", "quick", "step", "end-turn", "cast", "let-go", "use",
+    "turn-back", "hit-die", "level", "item-use", "item-drop", "item-give", "item-add", "item-wear", "take-off", "item-sell", "buy", "stash-take",
+    "stash-money", "stash-split", "coins", "notes",
     "card-basic", "card-numbers", "card-attack", "card-attack-add", "card-attack-drop", "card-casting", "card-spell", "card-spell-add",
     "card-spell-drop", "card-slot", "card-feature", "card-feature-drop", "card-resource", "card-resource-drop", "card-proficiencies",
     "card-story",
