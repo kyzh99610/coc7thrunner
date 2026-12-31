@@ -6,12 +6,12 @@ from itertools import groupby
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import case, func, select, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from coc_runner.application.session_role_access import ReentryCredential
 from coc_runner.infrastructure.models import (
-    SessionRecord, SessionRoleAccessRecord, SessionRoleCredentialRecord,
+    DndTableRecord, SessionRecord, SessionRoleAccessRecord, SessionRoleCredentialRecord,
 )
 
 
@@ -44,42 +44,21 @@ class SqlAlchemySessionRoleAccessRepository:
 
     def protected_session_ids(self) -> list[str]:
         with self._session_factory() as db:
-            return list(
-                db.scalars(
-                    select(SessionRoleAccessRecord.session_id).join(
-                        SessionRecord,
-                        SessionRecord.session_id == SessionRoleAccessRecord.session_id,
-                    )
-                )
-            )
+            return [
+                session_id
+                for saved in (SessionRecord, DndTableRecord)
+                for session_id in db.scalars(select(SessionRoleAccessRecord.session_id).join(
+                    saved, _id_of(saved) == SessionRoleAccessRecord.session_id))
+            ]
 
     def list_reentry_credentials(self) -> list[ReentryCredential]:
         with self._session_factory() as db:
             sqlite = db.get_bind().dialect.name == "sqlite"
             roles = _sqlite_reentry_roles() if sqlite else SessionRecord.session_json
-            rows = db.execute(
-                select(
-                    SessionRoleAccessRecord.session_id, SessionRoleAccessRecord.secret_hex,
-                    roles, SessionRoleCredentialRecord.role, SessionRoleCredentialRecord.secret_hex,
-                )
-                .join(SessionRecord, SessionRecord.session_id == SessionRoleAccessRecord.session_id)
-                .outerjoin(SessionRoleCredentialRecord, SessionRoleCredentialRecord.session_id == SessionRoleAccessRecord.session_id)
-                .order_by(SessionRoleAccessRecord.session_id)
-            ).yield_per(32)
-            credentials: list[ReentryCredential] = []
-            for session_id, group in groupby(rows, key=lambda row: row[0]):
-                _, initial, roles_json, first_role, first_secret = next(group)
-                overrides = {first_role: first_secret} if first_role is not None else {}
-                overrides.update((role, secret) for _, _, _, role, secret in group if role is not None)
-                for role in _reentry_roles(roles_json, projected=sqlite):
-                    secret_hex = overrides.get(role, initial)
-                    try:
-                        secret = bytes.fromhex(secret_hex)
-                    except (TypeError, ValueError):
-                        continue
-                    if len(secret) == 32:
-                        credentials.append(ReentryCredential(session_id, role, secret))
-            return credentials
+            return [
+                *_credentials(db, SessionRecord, roles, projected=sqlite),
+                *_credentials(db, DndTableRecord, DndTableRecord.roles_json, projected=True),
+            ]
 
     def credential_secret_for(self, session_id: str, role: str) -> bytes | None:
         with self._session_factory() as db:
@@ -122,6 +101,38 @@ class SqlAlchemySessionRoleAccessRepository:
                 return True
         except IntegrityError:
             return False
+
+
+def _id_of(saved: type[SessionRecord] | type[DndTableRecord]) -> InstrumentedAttribute[str]:
+    return SessionRecord.session_id if saved is SessionRecord else DndTableRecord.table_id
+
+
+def _credentials(
+    db: Session, saved: type[SessionRecord] | type[DndTableRecord], roles: ScalarSelect[str] | InstrumentedAttribute[str], *, projected: bool,
+) -> list[ReentryCredential]:
+    rows = db.execute(
+        select(
+            SessionRoleAccessRecord.session_id, SessionRoleAccessRecord.secret_hex,
+            roles, SessionRoleCredentialRecord.role, SessionRoleCredentialRecord.secret_hex,
+        )
+        .join(saved, _id_of(saved) == SessionRoleAccessRecord.session_id)
+        .outerjoin(SessionRoleCredentialRecord, SessionRoleCredentialRecord.session_id == SessionRoleAccessRecord.session_id)
+        .order_by(SessionRoleAccessRecord.session_id)
+    ).yield_per(32)
+    credentials: list[ReentryCredential] = []
+    for session_id, group in groupby(rows, key=lambda row: row[0]):
+        _, initial, roles_json, first_role, first_secret = next(group)
+        overrides = {first_role: first_secret} if first_role is not None else {}
+        overrides.update((role, secret) for _, _, _, role, secret in group if role is not None)
+        for role in _reentry_roles(roles_json, projected=projected):
+            secret_hex = overrides.get(role, initial)
+            try:
+                secret = bytes.fromhex(secret_hex)
+            except (TypeError, ValueError):
+                continue
+            if len(secret) == 32:
+                credentials.append(ReentryCredential(session_id, role, secret))
+    return credentials
 
 
 def _sqlite_reentry_roles() -> ScalarSelect[str]:

@@ -182,3 +182,27 @@ class SessionPictureRecord(Base):
     media_type: Mapped[str] = mapped_column(String(32), nullable=False)
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class DndTableRecord(Base):
+    __tablename__ = "dnd_tables"
+
+    table_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(80), nullable=False)
+    roles_json: Mapped[str] = mapped_column(Text, nullable=False)  # hero ids that own a join code
+    table_json: Mapped[str] = mapped_column(PackedText, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class DndTableStepRecord(Base):
+    """The table as it was after each step, so that any of them can be taken back."""
+    __tablename__ = "dnd_table_steps"
+
+    table_id: Mapped[str] = mapped_column(String(80), ForeignKey("dnd_tables.table_id", ondelete="CASCADE"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    table_json: Mapped[str] = mapped_column(PackedText, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

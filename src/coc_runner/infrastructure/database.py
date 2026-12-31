@@ -96,6 +96,8 @@ class Database:
             KeeperReviewWorkCopyRecord,
             InvestigatorActionWorkCopyRecord,
             SessionPictureRecord,
+            DndTableRecord,
+            DndTableStepRecord,
         )
 
         Base.metadata.create_all(
@@ -115,6 +117,8 @@ class Database:
                 KeeperReviewWorkCopyRecord.__table__,
                 InvestigatorActionWorkCopyRecord.__table__,
                 SessionPictureRecord.__table__,
+                DndTableRecord.__table__,
+                DndTableStepRecord.__table__,
             ],
         )
 
