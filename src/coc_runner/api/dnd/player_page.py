@@ -6,11 +6,12 @@ from collections.abc import Sequence
 
 from coc_runner.api.dnd.card_page import render_card_tab, render_first_card
 from coc_runner.api.dnd.parts import (
-    MODE_OPTIONS, Forms, card, drawer, e, lines, more, pick, prose, record_line, result_card, seat_forms, tag, tick, ticks, write,
+    MODE_OPTIONS, Forms, card, drawer, e, lines, more, phrases, pick, pips, prose, record_line, result_card, seat_forms, tag, tick, ticks, write,
 )
 from coc_runner.api.dnd.player_bag import render_bag
 from coc_runner.api.dnd.player_fight import able, lent_ticks, powers, render_answers, render_fight, spell_targets
-from coc_runner.api.web_app_layout import LiveTable, PageTab, render_tabs
+from coc_runner.api.web_app_layout import LiveTable, PageTab, render_desk
+from coc_runner.api.web_keeper_page import bar
 from coc_runner.dnd.features import PATHS, STYLE_LEVELS, bonus_levels, path_level
 from coc_runner.dnd.ground import spread
 from coc_runner.dnd.magic import ELEMENTS, FREE, MARKS, QUICK_CASTS, RAISING, RUNNING, facts
@@ -21,6 +22,7 @@ from coc_runner.dnd.view import PlayerView, Said
 from coc_runner.table_address import seat_path, table_path
 
 RECENT = 14
+QUICK_DEEDS = (("说话", "我说：“……”"), ("仔细看", "我仔细看看……"), ("悄悄地", "我悄悄地……"), ("帮忙", "我帮……"), ("戒备", "我守着……，留意动静"))
 
 
 def player_live(view: PlayerView) -> LiveTable:
@@ -38,23 +40,18 @@ def render_player_body(view: PlayerView, *, rolled: Sequence[str] = ()) -> str:
     forms = seat_forms(view.table_id, me.hero_id, view.version)
     if not me.made:
         return render_first_card(view, forms)
-    sheet = f"{me.people} {me.calling} {me.level} 级"
-    head = f"""
-      <section class="page-head"><h1>{e(me.name)}</h1>
-        <p>{e(sheet)} · {e(view.title)}{f" · {e(view.scene_title)}" if view.scene_title else ""}</p></section>"""
-    top = _just_rolled(view, rolled) + _asks(view, forms) + _level(view, forms)
-    side = _vitals(view, forms) + _others(view)
-    now = _status(view) + (render_fight(view, forms) if view.fight else "") + _talk(view, forms)
-    tabs = render_tabs([
-        PageTab("now", "现在", f'<div class="content-grid"><div>{now}</div><aside>{side}</aside></div>', len(view.asks)),
-        PageTab("checks", "检定", _checks(view, forms)),
-        *([PageTab("spells", "法术", _spells(view, forms))] if me.spells else []),
-        PageTab("bag", "背包" if view.shop_rate is None else "背包和商店", render_bag(view, forms)),
-        PageTab("card", "人物卡", render_card_tab(me, forms, lobby=view.status == "lobby", owner=True, edition=view.edition)),
-        PageTab("notes", "笔记", _notes(view, forms)),
-        PageTab("record", "记录", _record(view)),
-    ], group_id="player-tabs", label="我的页面", default="now")
-    return head + top + tabs
+    top = _plate(view) + _just_rolled(view, rolled) + _asks(view, forms) + _level(view, forms)
+    now = _status(view) + (render_fight(view, forms) if view.fight else "") + (
+        f'<div class="content-grid keeper-now"><div>{_talk(view, forms)}</div><div>{_state(view, forms)}{_others(view)}</div></div>')
+    tabs = [
+        PageTab("checks", "检定", _checks(view, forms), icon="dice"),
+        *([PageTab("spells", "法术", _spells(view, forms), icon="spell")] if me.spells else []),
+        PageTab("bag", "背包", render_bag(view, forms), icon="bag", full_title="背包" if view.shop_rate is None else "背包和商店"),
+        PageTab("card", "人物卡", render_card_tab(me, forms, lobby=view.status == "lobby", owner=True, edition=view.edition), icon="card"),
+        PageTab("notes", "笔记", _notes(view, forms), icon="note"),
+        PageTab("record", "记录", _record(view), icon="log"),
+    ]
+    return render_desk(top, PageTab("now", "现在", now, len(view.asks), icon="now"), tabs, group_id="player-tabs", label="我的页面", default="checks")
 
 
 def _just_rolled(view: PlayerView, rolled: Sequence[str]) -> str:
@@ -148,31 +145,38 @@ def _status(view: PlayerView) -> str:
     return ""
 
 
-def _vitals(view: PlayerView, forms: Forms) -> str:
+def _plate(view: PlayerView) -> str:
+    """Who I am and what I have left. It stands above every tab."""
     me = view.me
-    temp = f"<small>+{me.temp_hp}</small>" if me.temp_hp else ""
-    shape = f"<p>你现在是<b>{e(me.shape.name)}</b>{f"，这副身体还有 {me.shape.hp}/{me.shape.max_hp} 点生命" if me.shape.max_hp else ""}。</p>" if me.shape else ""
     top = me.max_hp + sum(one.hp for one in me.conditions)
-    boxes = (f"<div><dt>生命</dt><dd>{me.hp}{temp}<small>/{top}</small></dd></div><div><dt>护甲等级</dt><dd>{me.guard}</dd></div>"
-             f"<div><dt>速度</dt><dd>{view.pace}<small> 尺</small></dd></div><div><dt>先攻</dt><dd>{signed(me.initiative)}</dd></div>")
+    boxes = (f'<div><dt>生命</dt><dd>{me.hp}{f"<small>+{me.temp_hp}</small>" if me.temp_hp else ""}<small>/{top}</small>{bar("life", me.hp, top)}</dd></div>'
+             f"<div><dt>护甲</dt><dd>{me.guard}</dd></div><div><dt>速度</dt><dd>{view.pace}</dd></div><div><dt>先攻</dt><dd>{signed(me.initiative)}</dd></div>")
     tags = "".join(tag(one.name + (f" {one.rounds} 轮" if one.rounds else ""), "warn") for one in me.conditions)
     if me.exhaustion:
         tags += tag(f"{EXHAUSTION} {me.exhaustion} 级", "warn")
     if me.inspiration:
         tags += tag("有激励", "success")
+    left = "".join(pips(f"{ring}环", slot.left, slot.most) for ring, slot in sorted(me.slots.items()))
+    left += "".join(pips(one.name, one.left, one.most) for one in me.resources) + pips(f"生命骰 d{me.hit_die}", me.hit_dice_left, me.level)
+    where = f" · {e(view.scene_title)}" if view.scene_title else ""
+    return (f'<header class="plate" aria-label="我的状态"><div><h1>{e(me.name)}</h1><p>{e(f"{me.people} {me.calling} {me.level} 级")}{where}</p></div><dl class="stats">{boxes}</dl>'
+            f'<div class="plate-more">{f"<p class={chr(34)}pill-row{chr(34)}>{tags}</p>" if tags else ""}<p class="pip-row">{left}</p></div></header>')
+
+
+def _state(view: PlayerView, forms: Forms) -> str:
+    """What is going on with me, and what I can do about it. Nothing is drawn when there is nothing."""
+    me = view.me
+    shape = f"<p>你现在是<b>{e(me.shape.name)}</b>{f"，这副身体还有 {me.shape.hp}/{me.shape.max_hp} 点生命" if me.shape.max_hp else ""}。</p>" if me.shape else ""
+    top = me.max_hp + sum(one.hp for one in me.conditions)
     told = "".join(f"<li><b>{e(name)}</b>：{e(STATES[name])}</li>" for name in dict.fromkeys(me.condition_names) if name in STATES)
     focus = (f"<p>正在专注：<b>{e(me.concentrating)}</b></p>" + forms("let-go", "", "不再专注", look="ghost", css="toolbar")) if me.concentrating else ""
-    slots = "".join(f"<li><span>{ring} 环法术位</span><b>{slot.left}</b><small>/{slot.most}</small></li>" for ring, slot in sorted(me.slots.items()))
-    counters = "".join(f"<li><span>{e(one.name)}</span><b>{one.left}</b><small>/{one.most}</small></li>" for one in me.resources)
     mine = view.fight is not None and view.fight.current == me.hero_id  # then these buttons are in the fight itself
     use = more("用自己的能力", powers(view, forms)) if able(view) and not mine else ""
     dice = ""
     if view.short_rest and me.hit_dice_left and me.hp < top and me.hp:
         dice = forms("hit-die", "", f"花一颗生命骰恢复（剩 {me.hit_dice_left}）", css="toolbar")
-    extra = f'<ul class="score-list">{slots}{counters}<li><span>生命骰 d{me.hit_die}</span><b>{me.hit_dice_left}</b><small>/{me.level}</small></li></ul>'
-    states = f'<p class="pill-row">{tags}</p>' if tags else ""
-    return card("", f'<div class="vitals"><dl>{boxes}</dl>{states}</div>' + shape + (f'<ul class="meta-list">{told}</ul>' if told else "") + focus + extra + dice + use,
-                anchor="my-numbers")
+    body = shape + (f'<ul class="meta-list">{told}</ul>' if told else "") + focus + dice + use
+    return card("我现在", body, anchor="my-state") if body else ""
 
 
 def _others(view: PlayerView) -> str:
@@ -195,7 +199,8 @@ def _talk(view: PlayerView, forms: Forms) -> str:
     if view.status != "playing" or view.me.fate == "dead":
         return told
     ask = "你做什么，说什么" if view.me.hp > 0 else "你昏过去了，不过可以写写心里闪过的东西"
-    act = card(ask, forms("act", prose("text", "写给大家看", rows=3, limit=2000, needed=True, example="我蹲下来看看门缝里有没有光，小声问：“有人吗？”")
+    act = card(ask, forms("act", phrases("act-text", QUICK_DEEDS if view.me.hp > 0 else ())
+                          + prose("text", "写给大家看", rows=3, limit=2000, needed=True, example="我蹲下来看看门缝里有没有光，小声问：“有人吗？”", anchor="act-text")
                           + tick("private", "只让主持人知道"), "说出来", look="large")
                + (f'<h3>主持人还没回应的</h3><ul class="event-list">{waiting}</ul>' if waiting else ""), anchor="act", css="keeper-narration")
     return told + act

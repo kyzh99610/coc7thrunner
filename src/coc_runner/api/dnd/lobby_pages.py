@@ -22,7 +22,7 @@ def game_switch(current: str) -> str:
     """Which game to open a table for. The first choice on both setup pages."""
     games = (("coc", "/app/setup", "克苏鲁的呼唤", "第七版。调查、恐惧和理智。"), ("dnd", "/app/dnd/new", "龙与地下城", "5e。冒险、战斗和升级。"))
     return '<nav class="home-actions" aria-label="玩哪一种">' + "".join(
-        f'<a class="home-action{" primary" if key == current else ""}" href="{href}"{" aria-current=page" if key == current else ""}><strong>{name}</strong><span>{about}</span></a>'
+        f'<a class="home-action{" primary" if key == current else ""}" data-game="{key}" href="{href}"{" aria-current=page" if key == current else ""}><strong>{name}</strong><span>{about}</span></a>'
         for key, href, name, about in games) + "</nav>"
 
 
@@ -125,7 +125,7 @@ def dm_sidebar(table: Table, active: str) -> str:
               nav_link("每一步", table_path(table.table_id, "steps"), active=active == "steps"),
               nav_link("回顾", table_path(table.table_id, "recap"), active=active == "recap")]
     seats = [nav_link(hero.name, seat_path(table.table_id, hero.hero_id), active=active == hero.hero_id) for hero in table.heroes]
-    return here + nav_group("主持", links, label="主持导航") + nav_group("玩家的页面", seats, label="玩家的页面") + render_table_sidebar(active_section="", session_id="")
+    return here + nav_group("主持", links, label="主持导航") + nav_group("玩家的页面", seats, label="玩家的页面") + render_table_sidebar(active_section="", at_table=True)
 
 
 def player_sidebar(view: PlayerView, active: str, *, guest: bool) -> str:
@@ -154,8 +154,8 @@ def render_recap(table: Table, *, for_player: str = "", back: tuple[str, str]) -
 def render_table_card(one: TableSummary, *, role: str) -> str:
     text, tone = STATUS.get(one.status, ("", ""))
     return f"""
-      <article class="list-card case-card">
-        <div class="list-head"><h3>{e(one.title)}</h3><span class="pill-row">{tag("DnD")}<span class="status-pill {tone}">{e(text)}</span></span></div>
+      <article class="list-card case-card" data-game="dnd">
+        <div class="list-head"><h3>{e(one.title)}</h3><span class="pill-row">{tag("龙与地下城")}<span class="status-pill {tone}">{e(text)}</span></span></div>
         <p class="case-facts"><span>{"你主持" if role == "keeper" else "你是玩家"}</span><span>上次更新：{local_time(one.updated_at.isoformat())}</span></p>
         <div class="toolbar"><a class="button-link" href="{e(seat_path(one.table_id, role))}">{"继续" if one.status == "playing" else "打开"}</a></div>
       </article>"""

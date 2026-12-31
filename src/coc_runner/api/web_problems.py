@@ -99,8 +99,8 @@ _COPY = {
     "same_status_operation": "不能同时加上又去掉同一个状态。",
     "san_aftermath_resolution_already_cleared": "这个状态已经结束了。",
     "scenario_resolution_missing": "本局还没有结局。",
-    "wound_workflow_active": "他正处于重伤、昏迷或濒死，请到“伤势与理智”里处理。",
-    "zero_hp_requires_wound_workflow": "生命降到 0 会触发重伤，请用“伤势与理智”里的受伤。",
+    "wound_workflow_active": "他正处于重伤、昏迷或濒死，请到“伤势”里处理。",
+    "zero_hp_requires_wound_workflow": "生命降到 0 会触发重伤，请用“伤势”里的受伤。",
 }
 # A saved table that contradicts itself. The exact clash helps a developer, not the people playing.
 _INCONSISTENT = re.compile(

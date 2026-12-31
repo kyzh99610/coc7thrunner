@@ -11,8 +11,9 @@ from fastapi.responses import Response
 
 ASSET_PREFIX = "/app/assets/"
 _STATIC = Path(__file__).with_name("static")
+STYLE_FILES = ("look.css", "app.css", "desk.css")
 # table.js starts the page once every other script has registered itself, so it comes last.
-SCRIPT_FILES = ("core.js", "player.js", "keeper.js", "lobby.js", "scenario.js", "character.js", "map.js", "pictures.js", "autosave.js", "table.js")
+SCRIPT_FILES = ("core.js", "aids.js", "player.js", "keeper.js", "lobby.js", "scenario.js", "character.js", "map.js", "pictures.js", "autosave.js", "table.js")
 
 
 def static_text(*names: str) -> str:
@@ -20,7 +21,7 @@ def static_text(*names: str) -> str:
 
 
 _ASSETS: dict[str, tuple[bytes, str]] = {
-    "app.css": (static_text("app.css").encode("utf-8"), "text/css; charset=utf-8"),
+    "app.css": (static_text(*STYLE_FILES).encode("utf-8"), "text/css; charset=utf-8"),
     "app.js": (static_text(*SCRIPT_FILES).encode("utf-8"), "text/javascript; charset=utf-8"),
     "icon.ico": ((_STATIC / "icon.ico").read_bytes(), "image/x-icon"),
 }

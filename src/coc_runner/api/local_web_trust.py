@@ -19,8 +19,8 @@ from coc_runner.api.web_navigation import seen_by_keeper
 from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_player_form
 from coc_runner.api.web_app_assets import ASSET_PREFIX
-from coc_runner.api.web_app_layout import render_message_page
-from coc_runner.table_address import table_path
+from coc_runner.api.web_app_layout import game_on_table, render_message_page
+from coc_runner.table_address import game_at, table_path
 
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
@@ -266,6 +266,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         host = _request_host(request)
         guest = self._investigator_guest
+        game_on_table.set(game_at(request.url.path))
         if guest is not None:
             if not guest.accepts_connection(request):
                 return _rejection_response(request, code="investigator_guest_untrusted_connection",

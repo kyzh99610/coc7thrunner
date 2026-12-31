@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from coc_runner.api.dnd.map_page import Token, key, render_map
-from coc_runner.api.dnd.parts import MODE_OPTIONS, Forms, card, count, drawer, e, more, pick, prose, tag, tick, ticks, write
+from coc_runner.api.dnd.parts import MODE_OPTIONS, Forms, card, count, drawer, e, filled, more, pick, prose, tag, tick, ticks, write
 from coc_runner.dnd.bestiary import SHELVES
 from coc_runner.dnd.ground import apart, read_spot
 from coc_runner.dnd.models import Condition, Creature, Fight, Foe, FoeAttack, FoeKind, Hero, Table
@@ -59,7 +59,7 @@ def render_desk_fight(table: Table, forms: Forms) -> str:
         return card("掷先攻", f"<p>敌人已经掷好了，还在等：{e(waiting)}</p>" + forms("fight-rest", "", "替没掷的人掷", look="secondary", css="toolbar")
                     + forms("fight-end", "", "不打了", look="ghost", css="toolbar"), css="fight", anchor="fight")
     current = table.creature(fight.current)
-    body = _order(table, fight) + _chances(table, fight, forms)
+    order, body = _order(table, fight), _chances(table, fight, forms)
     if isinstance(current, Foe):
         body += f"<h3>{e(current.name)}</h3>" + foe_attack(table, current, forms, turn=True) + (f'<p class="helper">{e(current.kind.note)}</p>' if current.kind.note else "")
     elif current:
@@ -72,20 +72,20 @@ def render_desk_fight(table: Table, forms: Forms) -> str:
     end = forms("fight-end", "", "打完了", look="" if not standing else "ghost", css="toolbar", confirm="" if not standing else "再点一次就停手")
     body += f'<div class="toolbar">{forms("next", "", "下一个", css="toolbar", look="" if standing else "secondary")}{end}</div>'
     drawn = _map(table, fight, forms)
-    body = f'<div class="fight-grid"><div>{body}</div><div>{drawn}</div></div>' if fight.ground else body + drawn
+    body = order + (f'<div class="fight-grid"><div>{drawn}</div><div>{body}</div></div>' if fight.ground else body + drawn)
     if fallen := [(foe.foe_id, foe.name) for foe in table.foes if not foe.hp and not foe.friendly]:
         body += more("留个活口", forms("spare", pick("foe_id", "谁只是昏过去了", fallen), "他还有气", look="secondary"))
-    body += more("改生命、加状态", adjust(table, forms))
     return card(f"第 {fight.round} 轮{f' · {current.name}的回合' if current else ''}", body, css="fight fight-now", anchor="fight")
 
 
 def _order(table: Table, fight: Fight) -> str:
     rows = "".join(
-        f'<li{" aria-current=true" if turn.who == fight.current else ""}><b>{e(one.name)}</b><span>先攻 {turn.initiative} · '
+        f'<li data-aim="{e(turn.who)}"{" aria-current=true" if turn.who == fight.current else ""}><b>{e(one.name)}</b><span>先攻 {turn.initiative} · '
         f'{f"{one.hp}/{one.max_hp} · 护甲 {one.guard}" if one.hp else e(health(one))}</span>'
         + (tag(f"变成了{one.shape.name}" + (f" {one.shape.hp}/{one.shape.max_hp}" if one.shape.max_hp else "")) if isinstance(one, Hero) and one.shape else "")
         + (tag(f"专注：{one.concentrating}") if one.concentrating else "") + "".join(tag(_state(state), "warn") for state in one.conditions)
-        + (tag("玩家没看见", "warn") if isinstance(one, Foe) and one.hidden else "") + (tag("反应用过了") if turn.who in fight.reacted else "") + "</li>"
+        + (tag("玩家没看见", "warn") if isinstance(one, Foe) and one.hidden else "") + (tag("反应用过了") if turn.who in fight.reacted else "")
+        + filled("adjust", "±", who=turn.who) + "</li>"
         for turn in fight.order if (one := table.creature(turn.who)))
     return f'<ol class="turn-order">{rows}</ol>'
 
@@ -131,19 +131,21 @@ def foe_attack(table: Table, foe: Foe, forms: Forms, *, turn: bool = False) -> s
     notes = tired + "".join(f'<p class="helper">{e(one.name)}：{e(one.note)}</p>' for one in foe.kind.attacks if one.note)
     far = tick("anywhere", "够得着，不管地图上的距离") if table.fight and table.fight.ground else ""
     then = forms.other("foe-attack-next", "攻击，然后轮到下一个", look="secondary") if turn else ""
-    return notes + forms("foe-attack", pick("place", "用什么", options) + pick("target", "打谁", prey, last) + pick("mode", "怎么掷", MODE_OPTIONS) + also + far, "攻击",
+    return notes + forms("foe-attack", pick("place", "用什么", options) + pick("target", "打谁", prey, last, aims=True) + pick("mode", "怎么掷", MODE_OPTIONS) + also + far, "攻击",
                          hidden={"foe_id": foe.foe_id}, extra=then)
 
 
-def adjust(table: Table, forms: Forms) -> str:
+def adjust(table: Table, forms: Forms) -> tuple[str, str]:
+    """Hurt or heal somebody by hand, and put a condition on them or take it off."""
     everyone = [(hero.hero_id, f"{hero.name}（{hero.hp}/{hero.max_hp}）") for hero in table.heroes if hero.made]
     everyone += [(foe.foe_id, f"{foe.name}（{foe.hp}/{foe.max_hp}）") for foe in table.foes]
-    hp = forms("adjust", '<div class="field-grid">' + pick("who", "谁", everyone) + pick("how", "怎么了", (("hurt", "受伤"), ("heal", "恢复"), ("temp", "临时生命")))
-               + write("amount", "多少", needed=True, example="7 或 2d6+3", limit=30) + pick("kind", "伤害类型", KINDS, blank="不分", when="how=hurt")
-               + pick("factor", "算多少", (("whole", "全部"), ("half", "一半"), ("double", "加倍")), when="how=hurt") + "</div>", "改")
-    state = forms("condition", '<div class="field-grid">' + pick("who", "谁", everyone) + state_pick("状态")
+    hp = forms("adjust", '<div class="field-grid small">' + pick("who", "谁", everyone) + pick("how", "怎么了", (("hurt", "受伤"), ("heal", "恢复"), ("temp", "临时生命")))
+               + write("amount", "多少", needed=True, example="7 或 2d6+3", limit=30) + "</div>"
+               + more("伤害类型，减半、加倍", '<div class="field-grid small">' + pick("kind", "伤害类型", KINDS, blank="不分", when="how=hurt")
+                      + pick("factor", "算多少", (("whole", "全部"), ("half", "一半"), ("double", "加倍")), when="how=hurt") + "</div>"), "改", anchor="adjust")
+    state = forms("condition", '<div class="field-grid small">' + pick("who", "谁", everyone) + state_pick("状态")
                   + pick("on", "怎么样", (("1", "加上"), ("", "去掉")), "1") + count("rounds", "几轮（可以不写）", low=1, high=600, hint="1 分钟是 10 轮") + "</div>", "改")
-    return hp + state
+    return hp, state
 
 
 # ---------------------------------------------------------------- the map
@@ -183,9 +185,9 @@ def render_foes(table: Table, forms: Forms) -> str:
     copy = forms("kind-copy", f'<div class="field-grid">{kind_pick(table, "like", "照着谁")}' + write("name", "新名字", needed=True, limit=40, example="例如 哥布林头领")
                  + count("hp", "生命（空着就一样）", low=1) + count("ac", "护甲（空着就一样）", low=1, high=40) + count("better", "命中、DC 都加", 0, low=-5, high=10)
                  + write("more", "每一下多伤害", limit=20, example="例如 2 或 1d6") + "</div>", "写进怪物册")
+    own = (drawer("照着一种怪物改", copy, hint="换个名字，更壮一点，更狠一点", fuller=True) + drawer("从头写一种怪物", _kind_form(forms), hint="名字、护甲、生命和攻击", fuller=True))
     return (card("场上的", (rows or '<p class="empty">现在没有别人。</p>') + start) + card("放一个上来", add)
-            + card("自己的怪物", drawer("照着一种改", copy, hint="换个名字，更壮一点，更狠一点") + drawer("从头写一种", _kind_form(forms), hint="名字、护甲、生命和攻击"))
-            + drawer("改生命、加状态", adjust(table, forms)))
+            + f"<div>{own}</div>")
 
 
 def kind_pick(table: Table, name: str = "kind", label: str = "什么") -> str:
@@ -218,7 +220,7 @@ def stat_block(kind: FoeKind) -> str:
 def _foe(table: Table, foe: Foe, forms: Forms) -> str:
     stats = "　".join(f"{name} {foe.scores[key]}（{signed(foe.modifier(key))}）" for key, name in ABILITIES.items())
     body = (f"<p>{e(stats)}</p>" + stat_block(foe.kind) + ("" if table.fight and table.fight.current == foe.who else foe_attack(table, foe, forms))
-            + '<div class="toolbar">' + forms("foe-show", "", "让玩家看见" if foe.hidden else "藏起来", hidden={"foe_id": foe.foe_id, "hidden": "" if foe.hidden else "1"}, look="ghost", css="toolbar")
+            + f'<div class="toolbar">{filled("adjust", "±生命", who=foe.foe_id)}' + forms("foe-show", "", "让玩家看见" if foe.hidden else "藏起来", hidden={"foe_id": foe.foe_id, "hidden": "" if foe.hidden else "1"}, look="ghost", css="toolbar")
             + forms("foe-remove", "", "拿走", hidden={"foe_id": foe.foe_id}, look="danger", css="toolbar", confirm="再点一次就拿走") + "</div>"
             + more("改名字和数字", forms("foe-change", '<div class="field-grid small">' + write("name", "名字", foe.name, limit=40, needed=True) + count("ac", "护甲", foe.ac, low=1, high=40)
                                        + count("max_hp", "生命上限", foe.max_hp, low=1) + count("hp", "现在的生命", foe.hp) + "</div>", "存下", hidden={"foe_id": foe.foe_id})))

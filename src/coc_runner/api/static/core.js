@@ -6,17 +6,23 @@
   const chosen = new Map();
   const remember = (key, value) => { try { sessionStorage.setItem(key, value); } catch (_) {} };
   const recall = (key) => { try { return sessionStorage.getItem(key) || ""; } catch (_) { return ""; } };
+  // Beside a wide desk the first panel always shows, and the tabs only turn the pages of the binder.
+  const wide = matchMedia("(min-width: 1160px)");
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const panelsOf = (group) => Array.from(group.querySelectorAll("[data-tab-panel]"))
     .filter((panel) => panel.closest("[data-tabs]") === group);
   function apply() {
     document.querySelectorAll("[data-tabs]").forEach((group) => {
-      const panels = panelsOf(group), names = panels.map((panel) => panel.dataset.tabPanel);
-      if (!panels.length) return;
+      const now = group.dataset.desk, spread = Boolean(now) && wide.matches;
+      const panels = panelsOf(group), names = panels.map((panel) => panel.dataset.tabPanel).filter((name) => !spread || name !== now);
+      if (!names.length) return;
       const key = `coc-tab:${location.pathname}:${group.id}`;
-      const current = [chosen.get(group.id), "tabFresh" in group.dataset ? "" : recall(key), group.dataset.tabDefault, names[0]].find((name) => names.includes(name));
+      const current = [chosen.get(group.id), "tabFresh" in group.dataset ? "" : recall(key), spread ? "" : now, group.dataset.tabDefault, names[0]].find((name) => names.includes(name));
+      group.toggleAttribute("data-wide", spread);
+      group.toggleAttribute("data-at-now", current === now);
       chosen.set(group.id, current);
       remember(key, current);
-      panels.forEach((panel) => { panel.hidden = panel.dataset.tabPanel !== current; });
+      panels.forEach((panel) => { panel.hidden = panel.dataset.tabPanel !== current && !(spread && panel.dataset.tabPanel === now); });
       group.querySelectorAll("[data-tab-link]").forEach((link) => {
         const on = link.dataset.tabLink === current, bar = link.parentElement;
         const moved = on && link.getAttribute("aria-current") !== "true";
@@ -30,12 +36,17 @@
   }
   // Links into a panel must land below the bar, however many lines it takes.
   function clearTheBar() {
-    const bar = document.querySelector(".tab-bar");
-    if (bar) document.documentElement.style.scrollPaddingTop = `${(parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight + 12}px`;
+    const bar = document.querySelector(".tab-bar"), side = document.querySelector(".sidebar");
+    if (!bar) return;
+    const top = bar.closest("[data-desk]") ? (side && side.offsetWidth === innerWidth ? side.offsetHeight : 0)
+      : (parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight;
+    document.documentElement.style.scrollPaddingTop = `${top + 12}px`;
   }
   window.addEventListener("resize", clearTheBar);
+  wide.addEventListener("change", () => { apply(); clearTheBar(); });
   function reveal(target) {
     if (!target) return false;
+    document.dispatchEvent(new CustomEvent("coc:reveal", { detail: target }));
     let found = false;
     for (let panel = target.closest("[data-tab-panel]"); panel; panel = panel.parentElement?.closest("[data-tab-panel]")) {
       const group = panel.closest("[data-tabs]");
@@ -53,11 +64,18 @@
   // The first thing inside a drawer is reached by its title, so the title stays in view.
   const landing = (target) =>
     target.parentElement?.matches(".keeper-tool-body") && !target.previousElementSibling ? target.closest("details") : target;
+  /** Scroll to something that is showing. Inside the binder only the binder moves. */
+  function bring(target, { smooth = true } = {}) {
+    const spot = landing(target), sheet = wide.matches ? spot.closest(".desk-pages") : null;
+    const behavior = smooth && !calm() ? "smooth" : "auto";
+    if (sheet) sheet.scrollTo({ top: sheet.scrollTop + spot.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 12, behavior });
+    else spot.scrollIntoView({ block: "start", behavior });
+  }
   function fromAddress() {
     const target = byHash(location.hash);
     apply();
     clearTheBar();
-    if (target) { reveal(target); landing(target).scrollIntoView({ block: "start" }); }
+    if (target) { reveal(target); bring(target, { smooth: false }); }
   }
   document.addEventListener("click", (event) => {
     const link = event.target.closest?.('a[href*="#"]');
@@ -66,9 +84,16 @@
     if (url.pathname !== location.pathname || (url.search && url.search !== location.search)) return;
     if (link.dataset.tabLink) {
       event.preventDefault();
-      chosen.set(link.closest("[data-tabs]").id, link.dataset.tabLink);
+      const group = link.closest("[data-tabs]");
+      chosen.set(group.id, link.dataset.tabLink);
       apply();
       history.replaceState(null, "", location.search + url.hash);
+      if (group.dataset.desk) {
+        // A new page starts at its top, but nothing jumps when its top is already in sight.
+        const page = document.getElementById(link.dataset.tabLink), sheet = page.closest(".desk-pages");
+        if (wide.matches) sheet.scrollTop = 0;
+        else if (page.getBoundingClientRect().top < 0) page.scrollIntoView({ block: "start" });
+      }
       return;
     }
     const target = byHash(url.hash);
@@ -76,18 +101,19 @@
     event.preventDefault();
     reveal(target);
     history.replaceState(null, "", location.search + url.hash);
-    landing(target).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    bring(target);
+    document.dispatchEvent(new CustomEvent("coc:arrive", { detail: { link, target } }));
     if (target.matches("input, textarea, select")) target.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", (event) => {
-    if (!event.target.dataset?.tabLink || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    const links = Array.from(event.target.parentElement.querySelectorAll("[data-tab-link]"));
-    const next = links[(links.indexOf(event.target) + (event.key === "ArrowRight" ? 1 : links.length - 1)) % links.length];
+    if (!event.target.dataset?.tabLink || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const links = Array.from(event.target.parentElement.querySelectorAll("[data-tab-link]")).filter((link) => link.offsetParent);
+    const next = links[(links.indexOf(event.target) + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : links.length - 1)) % links.length];
     event.preventDefault();
     next.click(); next.focus();
   });
   window.addEventListener("hashchange", fromAddress);
-  window.CocTabs = { apply, reveal };
+  window.CocTabs = { apply, reveal, bring };
 
   // ---- what is still missing: said in Chinese whatever language the browser speaks, and never inside a closed drawer.
   function missing(node) {

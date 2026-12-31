@@ -41,10 +41,11 @@ def status_pill(status: object) -> str:
     return f'<span class="status-pill{_STATUS_TONES.get(str(status or ""), "")}">{status_label(status)}</span>'
 
 
-def nav_link(label: str, href: str, *, active: bool = False, meta: str = "") -> str:
+def nav_link(label: str, href: str, *, active: bool = False, meta: str = "", fuller: bool = False) -> str:
+    """``fuller`` links wait behind "more" at the simple level, except on their own page."""
     current = ' aria-current="page"' if active else ""
     note = f'<span class="nav-meta">{escape(meta)}</span>' if meta else ""
-    return (f'<a class="nav-link{" active" if active else ""}" href="{escape(href, quote=True)}"{current}>'
+    return (f'<a class="nav-link{" active" if active else " fuller" if fuller else ""}" href="{escape(href, quote=True)}"{current}>'
             f'<span class="nav-label">{escape(label)}</span>{note}</a>')
 
 
@@ -53,15 +54,16 @@ def nav_group(heading: str, links: list[str], *, label: str) -> str:
             f'<div class="nav-stack">{"".join(links)}</div></nav>')
 
 
-def render_table_sidebar(*, active_section: str, session_id: str = "") -> str:
-    """Links that make sense whether or not a campaign is open."""
+def render_table_sidebar(*, active_section: str, session_id: str = "", at_table: bool = False) -> str:
+    """Links that make sense whether or not a campaign is open. ``at_table``: one is, so only the way home stays in sight."""
+    at_table = at_table or bool(session_id)
     query = "?" + urlencode({"session_id": session_id}) if session_id else ""
-    return nav_group("跑团桌" if session_id else "开始", [
+    return nav_group("跑团桌" if at_table else "开始", [
         nav_link("我的团", "/app/sessions", active=active_section == "sessions" and not session_id),
-        nav_link("开新团", "/app/setup", active=active_section == "setup"),
-        nav_link("人物卡与资料", f"/app/knowledge{query}", active=active_section == "knowledge"),
-        nav_link("我的剧本", "/app/scenarios/workcopies", active=active_section == "scenarios"),
-        nav_link("本地 AI", "/app/local-ai", active=active_section == "local_ai", meta="可选"),
+        nav_link("开新团", "/app/setup", active=active_section == "setup", fuller=at_table),
+        nav_link("人物卡与资料", f"/app/knowledge{query}", active=active_section == "knowledge", fuller=at_table),
+        nav_link("我的剧本", "/app/scenarios/workcopies", active=active_section == "scenarios", fuller=at_table),
+        nav_link("本地 AI", "/app/local-ai", active=active_section == "local_ai", meta="可选", fuller=at_table),
     ], label="主要导航")
 
 
@@ -96,9 +98,9 @@ def render_keeper_sidebar(
         nav_link("主持台", session_path(session_id, "keeper"), active=active_section == "keeper"),
         nav_link("团概况与邀请", session_path(session_id), active=active_section == "sessions"),
         nav_link("主持手册", session_path(session_id, "keeper", "module"), active=active_section == "module"),
-        nav_link("调查关系图", investigation_map_href(session_id), active=active_section == "investigation-map"),
-        nav_link("公开回顾", session_path(session_id, "recap"), active=active_section == "recap"),
-        nav_link("完整记录", keeper_history_href(session_id), active=active_section == "history"),
+        nav_link("调查关系图", investigation_map_href(session_id), active=active_section == "investigation-map", fuller=True),
+        nav_link("公开回顾", session_path(session_id, "recap"), active=active_section == "recap", fuller=True),
+        nav_link("完整记录", keeper_history_href(session_id), active=active_section == "history", fuller=True),
     ], label="主持导航")
     seats = render_seat_links(session_id, players)
     return case + keeper + seats + render_table_sidebar(active_section=active_section, session_id=session_id)

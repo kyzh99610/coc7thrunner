@@ -11,6 +11,7 @@ from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.player_turn_resolution import build_player_turn_token, inspect_player_turn
 from coc_runner.domain.models import SessionState, VisibilityScope
 from tests.helpers import part, pushable_rule_check_receipts
+from tests.table import Page
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend
 from tests.test_keeper_supervised_clue_discovery_resolution import KEEPER_ID, _start_session
 
@@ -70,6 +71,20 @@ def test_everyone_rolls_a_called_listen_and_one_narration_closes_it(client: Test
         **{f"resolve_player_action__{action.action_id}": "true" for action in batch.source_actions}})
     assert told.status_code == 303
     assert not inspect_player_turn(_state(client, sid)).source_actions
+
+
+def test_a_usual_roll_is_one_tap_for_whoever_is_ticked(client: TestClient) -> None:
+    sid = _start_session(client)
+    page = Page(client.get(f"/app/sessions/{sid}/keeper").text)
+    form = page.form("/keeper/check-calls", having=["check_selection", f"call_actor__{ONE}"])
+    offered = [button.value for button in form.buttons if button.name == "quick_check"]
+    assert "skill:侦查" in offered and "skill:聆听" in offered
+    assert not form.buttons[0].name, "Enter sends the chosen skill, not the first one-tap roll"
+    assert set(offered) <= set(next(one for one in form.controls if one.name == "check_selection").options)
+    # The list below still says "choose one": the button that was pressed decides.
+    assert _call(client, sid, "", TWO, quick_check="skill:侦查").status_code == 303
+    (call,) = pending_check_calls(_state(client, sid))
+    assert (call.structured_action["target_actor_id"], call.structured_action["check_label"]) == (TWO, "侦查")
 
 
 def test_a_call_is_answered_once_by_its_own_player_only(client: TestClient) -> None:

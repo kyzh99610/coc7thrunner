@@ -136,7 +136,7 @@ def test_combat_comes_before_an_older_draft(client: TestClient) -> None:
     before = service.snapshot_session(sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert page.index('id="keeper-next-step"') < page.index('id="keeper-draft-review"')
-    assert page.index('id="keeper-combat-control"') < page.index('data-tab-panel')
+    assert page.index('id="keeper-combat-control"') < page.index('class="desk-dock"')
     assert service.snapshot_session(sid) == before and not calls
 
 

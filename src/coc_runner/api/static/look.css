@@ -1,0 +1,125 @@
+/* The look: every page is a table, and what you read or fill in are sheets of paper lying on it.
+   Call of Cthulhu is played on a green desk blotter with case papers, D&D on oak with parchment.
+
+   --L and --D are switches. The one that is "on" holds nothing usable, so its fallback is taken:
+   var(--L, light value) var(--D, dark value) becomes exactly one of the two. */
+[hidden] { display: none !important; }
+:root {
+  --L: initial; --D: ;
+  --radius: 4px; --control: 5px;
+  --serif: "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", Georgia, serif;
+  --sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "PingFang SC", sans-serif;
+  --story: var(--serif);
+  --die: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M12 1.8 20.8 6.9v10.2L12 22.2 3.2 17.1V6.9zM12 7.2 7 15.6h10zM12 7.2V1.8M12 7.2 3.2 6.9M12 7.2l8.8-.3M7 15.6 3.2 6.9M17 15.6l3.8-8.7M7 15.6l-3.8 1.5M17 15.6l3.8 1.5M12 22.2 7 15.6M12 22.2l5-6.6'/%3E%3C/svg%3E");
+  --glass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.4 15.4 21 21M8 10.5a2.5 2.5 0 0 1 2.5-2.5'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --L: ; --D: initial; } }
+:root[data-theme="dark"] { --L: ; --D: initial; }
+
+/* ---- what the table is made of, and which paper lies on it ---- */
+:root, [data-game] {
+  --table: var(--L, #40382f) var(--D, #171411);
+  --rail: var(--L, #2a241e) var(--D, #0f0d0b);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='300'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .22' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 -.14'/%3E%3C/filter%3E%3Crect width='600' height='300' filter='url(%23g)'/%3E%3C/svg%3E");
+  --glow: rgba(255, 210, 140, .13);
+  --brass: #d9ab57;
+  --p-surface: var(--L, #f5f2ea) var(--D, #24211d); --p-strong: var(--L, #fdfcf8) var(--D, #2d2924); --p-muted: var(--L, #e9e4d8) var(--D, #38332c);
+  --p-ink: var(--L, #1f1c17) var(--D, #ebe4d6); --p-soft-ink: var(--L, #5b5447) var(--D, #b3aa98);
+  --p-line: var(--L, #d6cebd) var(--D, #423c33); --p-line-strong: var(--L, #9e937e) var(--D, #6d6454);
+  --p-accent: var(--L, #7a3b22) var(--D, #e0a07a); --p-act: var(--L, #2f4a45) var(--D, #a8cbc3); --p-act-soft: var(--L, #dfe7e2) var(--D, #2b3834);
+  --p-on: var(--L, #ffffff) var(--D, #12201d); --p-on-soft: var(--L, #dbe6e2) var(--D, #28433d);
+  --folder: var(--L, #cbbf9f) var(--D, #1f1b16);
+}
+[data-game="coc"] {
+  --table: var(--L, #27443c) var(--D, #111a17);
+  --rail: var(--L, #182b26) var(--D, #0b110f);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .5 -.1'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E");
+  --glow: rgba(255, 224, 150, .16);
+  --brass: #d8b566;
+  --p-surface: var(--L, #f3f1e7) var(--D, #1d2421); --p-strong: var(--L, #fcfbf5) var(--D, #252d2a); --p-muted: var(--L, #e6e3d4) var(--D, #2f3834);
+  --p-ink: var(--L, #1b201d) var(--D, #e6e6da); --p-soft-ink: var(--L, #55594f) var(--D, #a8b0a5);
+  --p-line: var(--L, #d2cfbd) var(--D, #37413c); --p-line-strong: var(--L, #969582) var(--D, #5f6b64);
+  --p-accent: var(--L, #9a2a1e) var(--D, #ec9280); --p-act: var(--L, #1d5145) var(--D, #8fd0be); --p-act-soft: var(--L, #dbe8df) var(--D, #243a34);
+  --p-on: var(--L, #ffffff) var(--D, #0c1f1a); --p-on-soft: var(--L, #d3e6df) var(--D, #1f463c);
+  --folder: var(--L, #d3c497) var(--D, #2a281c);
+}
+[data-game="dnd"] {
+  --table: var(--L, #50301f) var(--D, #1b110b);
+  --rail: var(--L, #2f1a10) var(--D, #100905);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='300'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .16' numOctaves='4' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .05 0 0 0 0 .01 0 0 0 0 0 0 0 0 1.1 -.32'/%3E%3C/filter%3E%3Crect width='600' height='300' filter='url(%23g)'/%3E%3C/svg%3E");
+  --glow: rgba(255, 176, 84, .2);
+  --brass: #d6a13f;
+  --p-surface: var(--L, #f4e8cd) var(--D, #271c14); --p-strong: var(--L, #fbf4e2) var(--D, #32251b); --p-muted: var(--L, #ead9b3) var(--D, #3e2f22);
+  --p-ink: var(--L, #2a1a0f) var(--D, #f0e2c6); --p-soft-ink: var(--L, #664c35) var(--D, #c1a987);
+  --p-line: var(--L, #dcc593) var(--D, #4b392a); --p-line-strong: var(--L, #ab8a50) var(--D, #7d6343);
+  --p-accent: var(--L, #7d1b17) var(--D, #ee9a7c); --p-act: var(--L, #7d1b17) var(--D, #e6bd6b); --p-act-soft: var(--L, #ecd6a4) var(--D, #46341a);
+  --p-on: var(--L, #fff6e2) var(--D, #261603); --p-on-soft: var(--L, #f1d7bd) var(--D, #543a12);
+  --folder: var(--L, #6d2a1e) var(--D, #2c1510);
+}
+
+/* ---- on the bare table: light ink, whatever the paper looks like ---- */
+:root, [data-game] {
+  --bg: var(--table); --surface: rgba(255, 255, 255, .07); --surface-strong: rgba(255, 255, 255, .1); --surface-muted: rgba(255, 255, 255, .1);
+  --ink: #f4ecdb; --muted: #cfc5af; --line: rgba(255, 255, 255, .17); --line-strong: rgba(255, 255, 255, .34);
+  --accent: #f0c987; --accent-2: #f2dcae; --accent-2-soft: rgba(242, 220, 174, .17); --on-accent: #2b1c08; --on-accent-muted: #57431f;
+  --danger: #ffb9af; --danger-line: #b3645b; --danger-soft: #57231f;
+  --warn: #f4d183; --warn-line: #a38438; --warn-soft: #4b3a14;
+  --success: #ade2bd; --success-line: #538b67; --success-soft: #1f4531;
+  --rail-ink: #f1e8d6; --rail-muted: #b9ad96; --badge: #c23a2c; --focus: #f0b13f;
+  --hero: var(--L, #24596e) var(--D, #8fc6da); --foe: var(--L, #96271f) var(--D, #ee8d7f); --friend: var(--L, #2c6a45) var(--D, #93d2a8);
+  --fresh: var(--L, #f6dd8c) var(--D, #6b551f); --shadow: 0 10px 30px rgba(0, 0, 0, .5);
+  --lie: 0 1px 1px rgba(0, 0, 0, .28), 0 3px 9px rgba(0, 0, 0, .24);
+}
+/* ---- on paper ---- */
+.surface, .list-card, .party-card, .plate, .keeper-tool, .notice, .notice-panel, .feedback-panel, .detail-error, .home-action, .toast, .map-card,
+.scenario-choice, .choice-card, .context-link, .metric, .picture-paper, dialog.sheet, [data-game="coc"] .desk-dock {
+  --surface: var(--p-surface); --surface-strong: var(--p-strong); --surface-muted: var(--p-muted);
+  --ink: var(--p-ink); --muted: var(--p-soft-ink); --line: var(--p-line); --line-strong: var(--p-line-strong);
+  --accent: var(--p-accent); --accent-2: var(--p-act); --accent-2-soft: var(--p-act-soft); --on-accent: var(--p-on); --on-accent-muted: var(--p-on-soft);
+  --danger: var(--L, #96271f) var(--D, #f5a99f); --danger-line: var(--L, #d69d91) var(--D, #8a4640); --danger-soft: var(--L, #f7dfd8) var(--D, #45231f);
+  --warn: var(--L, #725003) var(--D, #ecc571); --warn-line: var(--L, #cfab55) var(--D, #7d6227); --warn-soft: var(--L, #f8e8bd) var(--D, #3c3017);
+  --success: var(--L, #1a5836) var(--D, #97d2ab); --success-line: var(--L, #93bf9f) var(--D, #3f6e50); --success-soft: var(--L, #dcecd9) var(--D, #1f3628);
+  color: var(--ink); color-scheme: var(--L, light) var(--D, dark);
+}
+
+html { color-scheme: dark; scroll-padding-top: 76px; background: var(--table); }
+body {
+  margin: 0; min-height: 100vh; color: var(--ink); font: 15px/1.6 var(--sans);
+}
+/* Lamp light over the grain. Fixed, so a long page does not carry it away, and behind everything. */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(900px 620px at 46% -8%, var(--glow), transparent 72%), radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, .34)), var(--grain);
+}
+
+/* ---- headings on paper: a case file is ruled twice, a tome has a gilt line that runs out ---- */
+.surface > h2:first-child, .surface > .surface-header:first-child, .surface > form > h2:first-child {
+  margin-bottom: 12px; padding-bottom: 7px; border-bottom: 1px solid var(--line-strong);
+}
+[data-game="coc"] :is(.surface > h2:first-child, .surface > .surface-header:first-child, .surface > form > h2:first-child) { border-bottom: 3px double var(--line-strong); }
+[data-game="dnd"] :is(.surface > h2:first-child, .surface > .surface-header:first-child, .surface > form > h2:first-child) {
+  border-bottom: 0; background: linear-gradient(90deg, var(--brass), var(--brass) 30%, transparent) left bottom / 100% 2px no-repeat;
+}
+[data-game="dnd"] .surface :is(h2, h3), [data-game="dnd"] .party-card h3 a, [data-game="dnd"] .plate h1 { color: var(--accent); }
+
+/* ---- icons: drawn in the ink of whatever they stand on ---- */
+.icon { flex: none; display: inline-block; width: 21px; height: 21px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.i-now { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5h7a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H3zM21 5h-7a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h7z'/%3E%3C/svg%3E"); }
+.i-place { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21zM12 7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'/%3E%3C/svg%3E"); }
+.i-clue { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.4 15.4 21 21M8 10.5a2.5 2.5 0 0 1 2.5-2.5'/%3E%3C/svg%3E"); }
+.i-dice { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2.2 20.5 7v10L12 21.8 3.5 17V7zM12 7.5l-4.7 8h9.4zM12 7.5V2.2M7.3 15.5 3.5 17M16.7 15.5l3.8 1.5'/%3E%3C/svg%3E"); }
+.i-person { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6'/%3E%3C/svg%3E"); }
+.i-party { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5a3.2 3.2 0 1 0 0 6.4A3.2 3.2 0 0 0 9 5zM2.8 19.5c.5-3.4 2.9-5.2 6.2-5.2s5.7 1.8 6.2 5.2M16 5.4a3 3 0 0 1 0 5.8M17.8 14.6c2 .7 3.2 2.4 3.4 4.9'/%3E%3C/svg%3E"); }
+.i-fight { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4l11.5 11.5M20 4 8.5 15.5M4 4l.6 3.2L14 16.6M4 4l3.2.6 9.4 9.4M13 18.5l5.5-5.5M5.5 13l5.5 5.5M16.5 16.5 20 20M7.5 16.5 4 20'/%3E%3C/svg%3E"); }
+.i-wound { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20.5S3.5 15.6 3.5 9.4A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 8.5 1.8c0 6.2-8.5 11.1-8.5 11.1zM12 9.8v5M9.5 12.3h5'/%3E%3C/svg%3E"); }
+.i-time { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3.2 2'/%3E%3C/svg%3E"); }
+.i-ending { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 21V4M5.5 4.6c3-1.6 5.5 1.4 8.5.4 2-.7 3.4-.7 5 0v8.6c-1.6-.7-3-.7-5 0-3 1-5.5-2-8.5-.4'/%3E%3C/svg%3E"); }
+.i-book { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 3.5H19v17H6.5A2.5 2.5 0 0 1 4 18V6a2.5 2.5 0 0 1 2.5-2.5zM4 18a2.5 2.5 0 0 1 2.5-2.5H19M8.5 7.5h6.5'/%3E%3C/svg%3E"); }
+.i-save { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 3.5h11V21L12 16.8 6.5 21z'/%3E%3C/svg%3E"); }
+.i-bag { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 8.5h10a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 18v-7A2.5 2.5 0 0 1 7 8.5zM9 8.5V6a3 3 0 0 1 6 0v2.5M4.5 13.5h15M12 12v3'/%3E%3C/svg%3E"); }
+.i-spell { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11.5 3l1.9 6.1 6.1 1.9-6.1 1.9-1.9 6.1-1.9-6.1L3.5 11l6.1-1.9zM19 16.5v4.5M16.8 18.8h4.4'/%3E%3C/svg%3E"); }
+.i-card { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3.5h14v17H5zM9.5 7a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM13.5 8h3M13.5 10.5h3M8 14h8.5M8 17h8.5'/%3E%3C/svg%3E"); }
+.i-note { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 19.5l1-4.2L15.8 5a2.1 2.1 0 0 1 3 3L8.6 18.4zM13.8 7l3 3'/%3E%3C/svg%3E"); }
+.i-log { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 4H17a2.3 2.3 0 0 1 2.3 2.3v11.4a2.6 2.6 0 0 1-5.2 0V16.5H4.5v1.2A2.8 2.8 0 0 0 7.3 20.5h9.3M8 8h7.5M8 12h7.5M6.5 4v12.5'/%3E%3C/svg%3E"); }
+.i-foe { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a7.5 7.5 0 0 0-7.5 7.5c0 2.6 1.2 4.4 3 5.6V20.5h9v-3.9c1.8-1.2 3-3 3-5.6A7.5 7.5 0 0 0 12 3.5zM9 9.7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6zM15 9.7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6zM10.5 20.5v-2.5M13.5 20.5v-2.5'/%3E%3C/svg%3E"); }
+.i-tool { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19.8 7.6l-3 2.6-2.7-.7-.6-2.7 2.7-2.9a5.2 5.2 0 0 0-6.7 6.7L3.8 16.3a2.4 2.4 0 0 0 3.5 3.5l5.8-5.7a5.2 5.2 0 0 0 6.7-6.5z'/%3E%3C/svg%3E"); }

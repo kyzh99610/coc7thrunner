@@ -6,25 +6,10 @@ from html import escape
 from typing import Any
 
 from coc_runner.api.web_clue_handouts import render_clue_handout
-from coc_runner.api.web_keeper_page import render_keeper_entry
+from coc_runner.api.web_keeper_page import bar, render_keeper_entry
 from coc_runner.api.web_navigation import status_pill
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS
 from coc_runner.domain.dice import d100_success_thresholds
-
-
-def render_investigator_head(
-    *, name: str, occupation: str, scenario_title: str, scene_title: str, time_label: str, session_status: str,
-) -> str:
-    facts = "".join(
-        f'<span>{label} <b>{escape(value)}</b></span>'
-        for label, value in (("职业", occupation), ("地点", scene_title), ("时间", time_label)) if value
-    )
-    return (
-        '<header class="page-head keeper-head"><div>'
-        f'<p class="eyebrow">{escape(scenario_title or "我的团")}</p>'
-        f'<h1>{escape(name)} {status_pill(session_status)}</h1>'
-        f'<p class="case-facts">{facts}</p></div></header>'
-    )
 
 
 _CONDITIONS = (
@@ -34,8 +19,11 @@ _CONDITIONS = (
 )
 
 
-def render_vitals(participant: Mapping[str, Any], state: Mapping[str, Any], *, extra_html: str = "") -> str:
-    """HP, SAN, MP and Luck. Never hidden behind a tab."""
+def render_plate(
+    participant: Mapping[str, Any], state: Mapping[str, Any], *, name: str, occupation: str, scene_title: str,
+    time_label: str, session_status: str, extra_html: str = "",
+) -> str:
+    """Who I am, with HP, SAN, MP and Luck. It stands above every tab."""
     character = participant.get("character") or {}
     attributes = character.get("attributes") or {}
     maximum = character.get("max_hit_points")
@@ -52,19 +40,22 @@ def render_vitals(participant: Mapping[str, Any], state: Mapping[str, Any], *, e
                 for item in list(state.get(key) or [])[:4])
     stats = "".join(
         f'<div><dt>{label}</dt><dd>{escape(str(value if value is not None else "—"))}'
-        + (f'<small>/{escape(str(top))}</small>' if top else "") + "</dd></div>"
-        for label, value, top in (
-            ("生命", state.get("current_hit_points"), maximum),
-            ("理智", state.get("current_sanity"), None),
-            ("魔法", state.get("current_magic_points"), magic_maximum),
-            ("幸运", state.get("current_luck"), None),
+        + (f'<small>/{escape(str(top))}</small>' if top else "") + bar(kind, value, top or 99) + "</dd></div>"
+        for label, value, top, kind in (
+            ("生命", state.get("current_hit_points"), maximum, "life"),
+            ("理智", state.get("current_sanity"), None, "mind"),
+            ("魔法", state.get("current_magic_points"), magic_maximum, "magic"),
+            ("幸运", state.get("current_luck"), None, "luck"),
         )
     )
+    facts = " · ".join(escape(value) for value in (occupation, scene_title, time_label) if value)
+    states = '<p class="pill-row">' + "".join(
+        f'<span class="tag {tone}">{escape(label)}</span>' for label, tone in tags) + "</p>" if tags else ""
+    more = states + extra_html
     return (
-        '<section id="investigator-vitals" class="surface vitals" aria-label="我的状态"><dl>' + stats + "</dl>"
-        + ('<p class="pill-row">' + "".join(
-            f'<span class="tag {tone}">{escape(label)}</span>' for label, tone in tags) + "</p>" if tags else "")
-        + extra_html + "</section>"
+        '<header id="investigator-vitals" class="plate" aria-label="我的状态"><div>'
+        f'<h1>{escape(name)} {status_pill(session_status)}</h1><p>{facts}</p></div><dl class="stats">{stats}</dl>'
+        + (f'<div class="plate-more">{more}</div>' if more.strip() else "") + "</header>"
     )
 
 

@@ -249,6 +249,43 @@ def test_the_story_reaches_the_players_page_and_their_words_reach_the_desk(eveni
     assert not evening.table().deeds and "井沿是湿的。" in evening.own(two.hero_id).text
 
 
+def test_a_roll_is_asked_for_with_one_tap(evening: Evening) -> None:
+    one, two = (hero.hero_id for hero in evening.table().heroes)
+
+    def asked() -> list[tuple[str, str]]:
+        found = [(ask.hero_id, ask.what) for ask in evening.table().asks]
+        _change(evening, lambda play: play.table.asks.clear())
+        evening.desk()
+        return found
+
+    # A prepared check: the name of one person, or everybody.
+    evening.desk()
+    prepared = evening.table().scene.checks[0]
+    evening.dm.press("/do/ask", having=["check_id"], button=f"hero_{two}")
+    assert asked() == [(two, prepared.what)]
+    evening.dm.press("/do/ask", having=["check_id"], button="everyone")
+    assert asked() == [(one, prepared.what), (two, prepared.what)]
+    # A usual roll: whoever is ticked, or everybody if nobody is.
+    evening.dm.press("/do/ask", having=["half"], button="stealth", **{f"hero_{one}": True})
+    assert asked() == [(one, "stealth")]
+    evening.dm.press("/do/ask", having=["half"], button="stealth")
+    assert asked() == [(one, "stealth"), (two, "stealth")]
+    # Enter sends what the fields say, and never the first one-tap roll.
+    evening.dm.press("/do/ask", having=["half"], what="save:wis", **{f"hero_{two}": True})
+    assert asked() == [(two, "wis")]
+    evening.dm.press("/do/ask", having=["half"], expected=(409,))
+    assert not evening.table().asks
+
+
+def test_a_dead_hero_is_not_asked_to_roll_with_everybody_else(evening: Evening) -> None:
+    one, two = (hero.hero_id for hero in evening.table().heroes)
+    _change(evening, lambda play: setattr(play.table.hero(one), "fate", "dead"))
+    page = evening.desk()
+    assert f"hero_{one}" not in {button.name for form in page.forms for button in form.buttons}
+    evening.dm.press("/do/ask", having=["half"], button="insight")
+    assert [ask.hero_id for ask in evening.table().asks] == [two]
+
+
 def test_an_undo_takes_back_one_step_and_a_step_list_goes_further(evening: Evening) -> None:
     for words in ("天黑了。", "下雨了。", "雷响了。"):
         evening.desk()

@@ -58,7 +58,7 @@ def lent_ticks(me: Hero, *kinds: str) -> str:
 # ---------------------------------------------------------------- the fight
 def _order(order: Sequence[Seen], current: str, me: str) -> str:
     rows = "".join(
-        f'<li{" aria-current=true" if one.who == current else ""}><b>{e(one.name)}{"（你）" if one.who == me else ""}</b><span>{e(one.state)}</span>'
+        f'<li data-aim="{e(one.who)}"{" aria-current=true" if one.who == current else ""}><b>{e(one.name)}{"（你）" if one.who == me else ""}</b><span>{e(one.state)}</span>'
         + "".join(tag(name, "warn") for name in one.conditions) + "</li>" for one in order)
     return f'<ol class="turn-order">{rows}</ol>'
 
@@ -72,8 +72,7 @@ def render_fight(view: PlayerView, forms: Forms) -> str:
     mine = fight.current == view.me.hero_id
     whose = next((one.name for one in fight.order if one.who == fight.current), "")
     head = "轮到你了" if mine else f"{whose}的回合" if whose else "有什么在暗处动了动"
-    body, drawn = _order(fight.order, fight.current, view.me.hero_id) + (_left(view, fight) if mine else ""), _map(view, forms, fight, mine)
-    body = f'<div class="fight-grid"><div>{body}</div><div>{drawn}</div></div>' if drawn else body
+    order, drawn, body = _order(fight.order, fight.current, view.me.hero_id) + (_left(view, fight) if mine else ""), _map(view, forms, fight, mine), ""
     if able(view):
         if mine:
             body += _attack(view, forms, fight) + _actions(view, forms) + _own_powers(view, forms)
@@ -82,6 +81,7 @@ def render_fight(view: PlayerView, forms: Forms) -> str:
             body += more("用反应攻击", '<p class="helper">敌人从你身边走开，或者你准备好的时机到了，就可以打一下。一轮一次。</p>' + _attack(view, forms, fight))
     if mine:
         body += forms("end-turn", "", "我这一轮结束了", look="secondary", css="toolbar")
+    body = order + (f'<div class="fight-grid"><div>{drawn}</div><div>{body}</div></div>' if drawn and body else drawn + body)
     return card(f"第 {fight.round} 轮 · {head}", body, css="fight" + (" fight-now" if mine else ""), anchor="fight")
 
 
@@ -126,7 +126,7 @@ def _attack(view: PlayerView, forms: Forms, fight: FightSeen | None) -> str:
         weapons = [(one.attack_id, _weapon(me, one)) for one in me.attacks]
     if not weapons or not targets:
         return '<p class="helper">人物卡里还没有武器。</p>' if not weapons else ""
-    fields = pick("attack_id", "用什么", weapons) + pick("target", "打谁", targets)
+    fields = pick("attack_id", "用什么", weapons) + pick("target", "打谁", targets, aims=True, hint="点出手顺序里的名字，或者地图上的棋子，也能选。" if fight else "")
     if not me.shape:
         fields += _weapon_ticks(view, fight)
     fields += lent_ticks(me, "attack") + (tick("inspired", "用掉激励，这次有优势") if me.inspiration else "")

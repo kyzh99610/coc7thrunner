@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+import json
 import re
 from typing import Any
 from urllib.parse import urlsplit
@@ -95,6 +96,9 @@ class Page(HTMLParser):
         self._link: str | None = None
         self._named: dict[str, Form] = {}
         self._later: list[tuple[str, Control, bool]] = []
+        self._next_form: dict[str, int] = {}  # the form that an id names or stands above
+        self.fills: list[tuple[str, dict[str, str]]] = []
+        self.puts: set[str] = set()
         self.feed(html)
         for owner, control, button in self._later:
             if owner in self._named:
@@ -110,6 +114,11 @@ class Page(HTMLParser):
         given = dict(attrs)
         if given.get("id"):
             self.ids.append(str(given["id"]))
+            self._next_form[str(given["id"])] = len(self.forms)
+        if given.get("data-fill"):
+            self.fills.append((str(given.get("href")), json.loads(str(given["data-fill"]))))
+        if given.get("data-put"):
+            self.puts.add(str(given.get("data-into")))
         if tag in {"script", "style"}:
             self._skip += 1
         elif tag == "a":
@@ -186,10 +195,17 @@ class Page(HTMLParser):
     def has(self, ending: str, *having: str) -> bool:
         return any(form.action.endswith(ending) and set(having) <= form.names for form in self.forms)
 
+    def _can_fill(self, name: str, wanted: dict[str, str]) -> bool:
+        place = self._next_form.get(name, len(self.forms))
+        controls = {one.name: one for one in self.forms[place].controls} if place < len(self.forms) else {}
+        return all((one := controls.get(key)) is not None and (one.kind != "select" or value in one.options) for key, value in wanted.items())
+
     def problems(self) -> list[str]:
         ids = set(self.ids)
         found = [f"id twice: {name}" for name, count in Counter(self.ids).items() if count > 1]
         found += [f"link to nothing: {href} ({text})" for href, text in self.links if href.startswith("#") and href[1:] not in ids]
+        found += [f"words go into nothing: {name}" for name in self.puts - ids]
+        found += [f"{href} cannot be filled in with {wanted}" for href, wanted in self.fills if not self._can_fill(href.removeprefix("#"), wanted)]
         found += [f"internal code: {line[:120]}" for line in self.lines if _CODE.search(_ADDRESS.sub("", line))]
         return found
 
@@ -214,18 +230,18 @@ class Seat:
 
     def press(self, ending: str, *, having: Iterable[str] = (), saying: str = "", button: str = "",
               expected: Iterable[int] = (200,), **answers: Any) -> Page:
-        """Fill in a form of the page and send it. ``button`` picks one of several by its value."""
+        """Fill in a form of the page and send it. ``button`` picks one of several by its value or its name."""
         return self.send(self.page.form(ending, having=[*having, *answers], saying=saying), button=button, expected=expected, **answers)
 
     def send(self, form: Form, *, button: str = "", expected: Iterable[int] = (200,), **answers: Any) -> Page:
         data = form.filled(**answers)
         address = form.action
         if button:
-            chosen = next((b for b in form.buttons if b.value == button), None)
+            chosen = next((b for b in form.buttons if button in (b.value, b.name)), None)
             assert chosen, f"{form.action} has no button {button}: {[b.value for b in form.buttons]}"
             assert not chosen.disabled, f"{form.action}: the button {button} is greyed out"
             if chosen.name:
-                data[chosen.name] = button
+                data[chosen.name] = chosen.value
             address = chosen.kind or address
         else:
             assert form.buttons and not form.buttons[0].disabled, f"{form.action} cannot be sent"

@@ -92,7 +92,7 @@ def _processing_form(session_id: str, snapshot: Mapping[str, Any], prompt: Mappi
                      query: KeeperPromptQueueQuery) -> str:
     san = prompt.get('category') == 'san_aftermath'
     san_fields = ('<p>要定成临时疯狂，<a href="' + escape(f'/app/sessions/{quote(session_id, safe="")}/keeper#keeper-san-aftermath', quote=True)
-        + '">去主持台的「伤势与理智」</a>。只是一阵失态，就写在这里：</p><div class="field-grid">'
+        + '">去主持台的「伤势」</a>。只是一阵失态，就写在这里：</p><div class="field-grid">'
         '<label>他有什么反应<input name="aftermath_label" maxlength="80" placeholder="例如：捂住耳朵，不肯出声" '
         f'value="{escape(str(prompt.get("aftermath_label") or ""), quote=True)}" /></label>'
         '<label>持续几回合<input name="duration_rounds" type="number" min="1" max="100" '

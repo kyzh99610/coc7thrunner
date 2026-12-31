@@ -38,8 +38,11 @@ def _tell(play: Play, form: Form) -> None:
 
 
 def _ask(play: Play, form: Form) -> None:
-    what = form.get("what", "")
-    play.ask(picked(form, "hero_"), what=what.removeprefix("save:"), kind="save" if what.startswith("save:") else "check",
+    what = form.get("quick") or form.get("what", "")
+    chosen = [] if ticked(form, "everyone") else picked(form, "hero_")
+    if not chosen and (ticked(form, "everyone") or form.get("quick")):
+        chosen = [hero.hero_id for hero in play.table.heroes if hero.made and hero.fate != "dead"]
+    play.ask(chosen, what=what.removeprefix("save:"), kind="save" if what.startswith("save:") else "check",
              dc=maybe(form, "dc", "难度 DC", 1, 40), mode=_mode(form), tell=not ticked(form, "quiet"), reason=line(form, "reason", "为了什么"),
              check_id=form.get("check_id", ""), dice=amount(form, "dice", "没过会受多少伤害"),
              kind_of_damage=one_of(form, "kind", "伤害类型", {"", *DAMAGE_TYPES}), half=ticked(form, "half"),

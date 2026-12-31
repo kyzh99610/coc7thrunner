@@ -40,7 +40,7 @@ def render_map(
             piece = ""
             if token:
                 look = " ".join(one for one in ("token", token.side, "down" if token.down else "", "now" if token.now else "", "veiled" if token.veiled else "") if one)
-                piece = f'<span class="{look}" title="{e(token.name)}">{e(short(token.name))}</span>'
+                piece = f'<span class="{look}" data-aim="{e(token.who)}" title="{e(token.name)}">{e(short(token.name))}</span>'
             what = open_squares.get(spot)
             where = f"第 {down + 1} 行第 {across + 1} 列"
             if what is not None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from html import escape
 import json
@@ -12,11 +13,14 @@ from coc_runner.api.web_app_assets import asset_href
 
 
 PRODUCT_NAME = "跑团桌"
-# Runs before the first paint, so a chosen theme never flashes.
+# Runs before the first paint, so nothing flashes. Without scripts there is no level, and everything shows.
 _EARLY_SCRIPT = (
-    'try{const t=localStorage.getItem("coc-theme");'
-    'if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(_){}'
+    'const r=document.documentElement;r.dataset.detail="simple";'
+    'try{const t=localStorage.getItem("coc-theme");if(t==="light"||t==="dark")r.dataset.theme=t;'
+    'if(localStorage.getItem("coc-detail")==="full")r.dataset.detail="full"}catch(_){}'
 )
+# Which game this page belongs to, set for each request from its address: it decides how the table looks.
+game_on_table: ContextVar[str] = ContextVar("game_on_table", default="")
 
 @dataclass(frozen=True, slots=True)
 class LiveTable:
@@ -43,31 +47,57 @@ class PageTab:
     title: str
     body_html: str
     count: int = 0
+    icon: str = ""
+    full_title: str = ""
 
 
 def render_tabs(tabs: list[PageTab], *, group_id: str, label: str, default: str, keep: bool = True) -> str:
     """``keep``: come back to the tab that was open last time."""
-    links = [(tab.key, tab.title, tab.count) for tab in tabs]
-    panels = "".join(
-        f'<section class="tab-panel" id="{escape(tab.key, quote=True)}" data-tab-panel="{escape(tab.key, quote=True)}" '
-        f'aria-label="{escape(tab.title, quote=True)}">{tab.body_html}</section>'
-        for tab in tabs
-    )
     return (
         f'<div id="{escape(group_id, quote=True)}" data-tabs data-tab-default="{escape(default, quote=True)}"{"" if keep else " data-tab-fresh"}>'
-        f"{render_tab_bar(links, label=label)}{panels}</div>"
+        f'{_tab_bar(tabs, label=label)}{"".join(map(_tab_panel, tabs))}</div>'
     )
 
 
-def render_tab_bar(links: list[tuple[str, str, int]], *, label: str) -> str:
-    """links are (panel key, visible label, waiting count)."""
+_FINDER = ('<div class="finder" data-finder><input type="search" autocomplete="off" placeholder="找工具，写一两个字" '
+           'aria-label="找工具" title="Ctrl+K" /></div>')
+
+
+def render_desk(
+    top_html: str, now: PageTab, tabs: list[PageTab], *, group_id: str, label: str, default: str, finder: bool = False,
+) -> str:
+    """A place to play at. What is happening lies on the left, and a binder with everything else stands beside it.
+
+    On a narrow screen ``now`` is simply the first tab, and the tabs move to the bottom edge.
+    """
+    return (
+        f'<div class="desk" id="{escape(group_id, quote=True)}" data-tabs data-desk="{escape(now.key, quote=True)}" data-tab-default="{escape(default, quote=True)}">'
+        f'<div class="desk-story">{top_html}{_tab_panel(now)}</div>'
+        f'<div class="desk-dock">{_tab_bar([now, *tabs], label=label)}'
+        f'<div class="desk-pages">{_FINDER if finder else ""}{"".join(map(_tab_panel, tabs))}</div></div></div>'
+    )
+
+
+def _tab_panel(tab: PageTab) -> str:
+    return (f'<section class="tab-panel" id="{escape(tab.key, quote=True)}" data-tab-panel="{escape(tab.key, quote=True)}" '
+            f'aria-label="{escape(tab.full_title or tab.title, quote=True)}">{tab.body_html}</section>')
+
+
+def _tab_bar(tabs: list[PageTab], *, label: str) -> str:
     items = "".join(
-        f'<a class="tab-link" data-tab-link="{escape(key, quote=True)}" href="#{escape(key, quote=True)}">{escape(text)}'
-        + (f'<span class="tab-count" aria-label="{count} 项待处理">{count}</span>' if count else "")
+        f'<a class="tab-link" data-tab-link="{escape(tab.key, quote=True)}" href="#{escape(tab.key, quote=True)}"'
+        + (f' title="{escape(tab.full_title, quote=True)}"' if tab.full_title else "") + ">"
+        + (f'<i class="icon i-{escape(tab.icon, quote=True)}"></i>' if tab.icon else "") + f"<span>{escape(tab.title)}</span>"
+        + (f'<span class="tab-count" aria-label="{tab.count} 项待处理">{tab.count}</span>' if tab.count else "")
         + "</a>"
-        for key, text, count in links
+        for tab in tabs
     )
     return f'<nav class="tab-bar" aria-label="{escape(label, quote=True)}">{items}</nav>'
+
+
+# The browser presses the first button of a form when somebody types Enter. In a form with one-tap buttons this one
+# stands first, so that Enter still sends what the fields say.
+ENTER_BUTTON = '<button type="submit" hidden></button>'
 
 
 def local_time(value: str) -> str:
@@ -87,8 +117,9 @@ def render_web_app_shell(
     live: LiveTable | None = None,
 ) -> HTMLResponse:
     lamp = '<p id="table-link" class="table-link" data-state="on"><i></i><span>实时更新中</span></p>' if live else ""
+    game = game_on_table.get()
     html = f"""<!doctype html>
-    <html lang="zh-CN">
+    <html lang="zh-CN"{f' data-game="{game}"' if game else ""}>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -107,6 +138,7 @@ def render_web_app_shell(
             <label class="nav-toggle-label" for="nav-toggle">菜单</label>
             <div class="sidebar-body">{sidebar_html}</div>
             <footer class="nav-foot">{lamp}
+              <button type="button" data-toggle-detail title="简洁只留常用的；完整把每一样工具和选项都摊开">界面 <b>简洁</b></button>
               <button type="button" data-toggle-theme>外观 <b>跟随系统</b></button>
               <button type="button" data-toggle-sound>提示音 <b>开</b></button>
             </footer>

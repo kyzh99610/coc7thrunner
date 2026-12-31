@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from html import escape
 from typing import Any
 
+from coc_runner.api.web_app_layout import ENTER_BUTTON
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
 from coc_runner.domain.check_suggestions import suggested_checks
 from coc_runner.domain.models import CharacterAttributes
@@ -17,6 +18,7 @@ ATTRIBUTE_LABELS = {
 # What real tables ask for most, most often first.
 _OFTEN_CALLED = ("skill:侦查", "skill:聆听", "attribute:luck", "attribute:power", "attribute:constitution", "attribute:intelligence",
                  "skill:急救", "skill:潜行")
+QUICK_CHECKS = ("skill:侦查", "skill:聆听", "skill:图书馆使用", "skill:心理学", "attribute:intelligence", "attribute:power", "attribute:dexterity", "skill:潜行")
 _ALSO_KNOWN = {"intelligence": "（灵感）", "education": "（知识）"}
 _DICE = {
     "normal": (0, 0, "没有"), "bonus_1": (1, 0, "1 颗奖励骰"), "bonus_2": (2, 0, "2 颗奖励骰"),
@@ -104,6 +106,15 @@ def check_options(
 
     return f'<option value=""{" selected disabled" if required else ""}>{first}</option>' + "".join(
         f'<optgroup label="{label}">{"".join(map(option, keys))}</optgroup>' for label, keys in groups.items() if keys)
+
+
+def render_quick_checks(people: list[tuple[str, dict[str, int]]]) -> str:
+    """The usual calls: one tap asks whoever is ticked."""
+    buttons = "".join(
+        f'<button type="submit" name="quick_check" value="{escape(key, quote=True)}" formnovalidate>'
+        f'{escape(ATTRIBUTE_LABELS.get(name, name) if kind == "attribute" else name)}</button>'
+        for key in QUICK_CHECKS if any(key in scores for _, scores in people) for kind, _, name in (key.partition(":"),))
+    return f'{ENTER_BUTTON}<div class="quick"><span class="quick-lead">点一下就掷</span>{buttons}</div>' if buttons else ""
 
 
 def render_roll_terms(options: str) -> str:

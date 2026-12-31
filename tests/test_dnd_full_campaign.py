@@ -69,7 +69,7 @@ class Campaign(Evening):
             self.own(hero.hero_id)
             self.seats[hero.hero_id].press("/do/act", text=text)
             assert text in self.desk().text
-            self.dm.send(self._with("/do/ask", check_id=check_id), **{f"hero_{hero.hero_id}": True})
+            self.dm.send(self._with("/do/ask", check_id=check_id), button=f"hero_{hero.hero_id}")
             self.settle()
             if check_id in self.table().done_checks:
                 break

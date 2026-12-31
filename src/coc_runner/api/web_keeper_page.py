@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 from html import escape
+import json
 from typing import Any, Mapping
 from urllib.parse import quote
 
 
-
 def render_keeper_tool(
     title: str, body_html: str, *, hint: str = "", count: int = 0, expanded: bool = False, anchor: str = "",
+    fuller: bool = False,
 ) -> str:
-    """A closed drawer with one job. Nothing is drawn when the tool does not apply."""
+    """A closed drawer with one job. Nothing is drawn when the tool does not apply.
+
+    ``fuller`` tools are rarely needed and stay out of the way at the simple level, unless something in them waits.
+    """
     if not body_html.strip():
         return ""
     badge = f'<span class="tab-count" aria-label="{count} 项待处理">{count}</span>' if count else ""
     return (
-        f'<details{f" id={chr(34)}{escape(anchor, quote=True)}{chr(34)}" if anchor else ""} class="keeper-tool"{" open" if expanded or count else ""}><summary><strong>{escape(title)}</strong>{badge}'
+        f'<details{f" id={chr(34)}{escape(anchor, quote=True)}{chr(34)}" if anchor else ""} class="keeper-tool{" fuller" if fuller and not (expanded or count) else ""}"{" open" if expanded or count else ""}><summary><strong>{escape(title)}</strong>{badge}'
         + (f'<span class="helper">{escape(hint)}</span>' if hint else "")
         + f'</summary><div class="keeper-tool-body">{body_html}</div></details>'
     )
@@ -91,10 +95,20 @@ _CONDITIONS = (
 )
 
 
+def fill_with(**values: str) -> str:
+    """Attribute for a link to a form: these fields are chosen on arrival. It only fills in, it never sends."""
+    return f' data-fill="{escape(json.dumps(values, ensure_ascii=False), quote=True)}"'
+
+
+def bar(kind: str, value: Any, top: Any) -> str:
+    share = max(0.0, min(1.0, int(value or 0) / int(top))) if top else 0.0
+    return f'<span class="bar {kind}" style="--v:{share:.2f}"></span>'
+
+
 def render_party(
-    snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None = None, *, linked: bool = True,
+    snapshot: Mapping[str, Any], prompted: Mapping[str, str] | None = None, *, linked: bool = True, desk: bool = False,
 ) -> str:
-    """Who is where, in what shape, and whether they have spoken this round."""
+    """Who is where, in what shape, and whether they have spoken this round. ``desk``: the forms are on this very page."""
     session_id = quote(str(snapshot.get("session_id") or ""), safe="")
     turn = snapshot.get("player_turn_status") or {}
     active = snapshot.get("status") == "active"
@@ -104,6 +118,8 @@ def render_party(
     asked |= {str(prompt["structured_action"]["target_actor_id"]): str(prompt["structured_action"]["check_label"])
               for prompt in turn.get("ordinary_check_prompts") or []} | dict(prompted or {})
     attendance = snapshot.get("participant_attendance") or {}
+    # Where somebody is only matters once they are not all in the same place.
+    apart = len({str(place.get("title")) for place in (snapshot.get("investigator_scenes") or {}).values()}) > 1
     cards = []
     for person in snapshot.get("participants") or []:
         actor_id = str(person.get("actor_id") or "")
@@ -120,26 +136,31 @@ def render_party(
         elif active and actor_id in asked:
             tags.append((f"等掷{asked[actor_id]}", "warn"))
         elif active and actor_id in submitted:
-            tags.append(("已提交行动", "success"))
+            tags.append(("已行动", "success"))
         elif active and actor_id in waiting:
             tags.append(("还没行动", ""))
         character = person.get("character") or {}
         name = escape(str(person.get("display_name") or actor_id))
         if linked:
             name = f'<a href="/app/sessions/{session_id}/investigator/{quote(actor_id, safe="")}">{name}</a>'
+        life, most = state.get("current_hit_points"), _maximum_hit_points(character)
+        callable_now = active and (turn.get("check_call_candidates") or {}).get(actor_id, "no") in {None, ""}
+        shortcuts = (
+            (f'<a href="#keeper-check-call"{fill_with(**{f"call_actor__{actor_id}": "true"})}>检定</a>' if callable_now else "")
+            + (f'<a href="#keeper-person-{escape(actor_id, quote=True)}">调整</a>')
+        ) if desk and snapshot.get("status") != "completed" else ""
         cards.append(
             '<article class="party-card">'
             f'<div class="list-head"><h3>{name}</h3>'
-            f'<span class="helper">{escape(str(scene.get("title") or ""))}</span></div>'
+            + (f'<span class="helper">{escape(str(scene.get("title") or ""))}</span>' if apart else "") + "</div>"
             '<p class="party-stats">'
-            f'<span>生命 <b>{escape(str(state.get("current_hit_points")))}</b>/{_maximum_hit_points(character)}</span>'
+            f'<span>生命 <b>{escape(str(life))}<small>/{most}</small></b></span>'
             f'<span>理智 <b>{escape(str(state.get("current_sanity")))}</b></span>'
             f'<span>魔法 <b>{escape(str(state.get("current_magic_points")))}</b></span>'
             f'<span>幸运 <b>{escape(str(state.get("current_luck")))}</b></span></p>'
-            + ('<p class="pill-row">' + "".join(
-                f'<span class="tag {tone}">{escape(label)}</span>' for label, tone in tags
-            ) + "</p>" if tags else "")
-            + "</article>"
+            + bar("life", life, most)
+            + '<div class="party-foot">' + "".join(f'<span class="tag {tone}">{escape(label)}</span>' for label, tone in tags)
+            + (f'<span class="party-do">{shortcuts}</span>' if shortcuts else "") + "</div></article>"
         )
     return f'<section class="party" aria-label="调查员状态">{"".join(cards)}</section>' if cards else ""
 
@@ -149,7 +170,7 @@ def render_agenda(items: list[str]) -> str:
     shown = [item for item in items if item.strip()]
     if not shown:
         return ""
-    return f'<section class="surface keeper-agenda" id="keeper-agenda"><h2>别忘了</h2>{"".join(shown)}</section>'
+    return f'<section class="surface keeper-agenda" id="keeper-agenda"><h2>别忘了</h2><div>{"".join(shown)}</div></section>'
 
 
 def render_next_step(heading: str, detail: str, actions_html: str = "", *, eyebrow: str = "下一步") -> str:

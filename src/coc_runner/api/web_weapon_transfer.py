@@ -64,7 +64,7 @@ def render_weapon_transfer_forms(snapshot: Mapping[str, Any], source: Mapping[st
     fighting = (snapshot.get("combat_context") or {}).get("status") == "active"
     chasing = (snapshot.get("chase_context") or {}).get("status") in {"setup", "active", "awaiting_keeper_resolution"}
     if fighting or chasing:
-        return f'<p class="helper">{"战斗中递武器要用掉行动，去「战斗与追逐」里递" if fighting else "追逐结束后才能递武器"}。</p>'
+        return f'<p class="helper">{"战斗中递武器要用掉行动，去「战斗」里递" if fighting else "追逐结束后才能递武器"}。</p>'
     current, places = snapshot.get("current_scene") or {}, snapshot.get("investigator_scenes") or {}
     actor_id, character = str(source["actor_id"]), source.get("character") or {}
     here = (places.get(actor_id) or current).get("scene_id")

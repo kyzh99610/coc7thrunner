@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from html import escape
 
 from coc_runner.api.web_app_layout import local_time
+from coc_runner.api.web_keeper_page import fill_with
 from coc_runner.dnd.rules import MODES
 from coc_runner.table_address import seat_path, table_path
 
@@ -47,10 +48,12 @@ def seat_forms(table_id: str, hero_id: str, version: int) -> Forms:
     return Forms(seat_path(table_id, hero_id), version=version, actor=hero_id)
 
 
-def pick(name: str, label: str, options: Options, value: object = "", *, blank: str = "", needed: bool = False, when: str = "", hint: str = "") -> str:
+def pick(name: str, label: str, options: Options, value: object = "", *, blank: str = "", needed: bool = False, when: str = "", hint: str = "",
+         aims: bool = False) -> str:
+    """``aims``: touching somebody in the turn order or on the map chooses them here."""
     head = f'<option value="">{e(blank)}</option>' if blank else ""
     rows = "".join(f'<option value="{e(key)}"{" selected" if str(key) == str(value) else ""}>{e(text)}</option>' for key, text in options)
-    return (f'<label{f" data-when={chr(34)}{e(when)}{chr(34)}" if when else ""}>{e(label)}<select name="{e(name)}"{" required" if needed else ""}>{head}{rows}</select>'
+    return (f'<label{f" data-when={chr(34)}{e(when)}{chr(34)}" if when else ""}>{e(label)}<select name="{e(name)}"{" required" if needed else ""}{" data-aims" if aims else ""}>{head}{rows}</select>'
             + (f'<span class="helper">{e(hint)}</span>' if hint else "") + "</label>")
 
 
@@ -65,8 +68,10 @@ def count(name: str, label: str, value: object = "", *, low: int = 0, high: int 
             + (f'<span class="helper">{e(hint)}</span>' if hint else "") + "</label>")
 
 
-def prose(name: str, label: str, value: str = "", *, rows: int = 3, limit: int = 6000, needed: bool = False, example: str = "", hint: str = "") -> str:
-    return (f'<label>{e(label)}<textarea name="{e(name)}" rows="{rows}" maxlength="{limit}"{" required" if needed else ""}'
+def prose(name: str, label: str, value: str = "", *, rows: int = 3, limit: int = 6000, needed: bool = False, example: str = "", hint: str = "",
+          anchor: str = "") -> str:
+    """``anchor`` marks the box where one speaks: "/" goes there, and quick phrases land in it."""
+    return (f'<label>{e(label)}<textarea{f" id={chr(34)}{e(anchor)}{chr(34)} data-say" if anchor else ""} name="{e(name)}" rows="{rows}" maxlength="{limit}"{" required" if needed else ""}'
             f'{f" placeholder={chr(34)}{e(example)}{chr(34)}" if example else ""}>{e(value)}</textarea>'
             + (f'<span class="helper">{e(hint)}</span>' if hint else "") + "</label>")
 
@@ -83,12 +88,30 @@ def ticks(prefix: str, legend: str, people: Iterable[tuple[str, str]], *, on: It
     return f'<fieldset class="people-choice"><legend>{e(legend)}</legend>{boxes}</fieldset>' if boxes else ""
 
 
+def phrases(into: str, starts: Iterable[tuple[str, str]], lead: str = "") -> str:
+    """Words that go into a box with one tap, as (what the button says, what it writes). Dots are where one goes on writing."""
+    buttons = "".join(f'<button type="button" data-put="{e(text)}" data-into="{e(into)}">{e(label)}</button>' for label, text in starts)
+    return f'<div class="quick scrolls">{f"<span class={chr(34)}quick-lead{chr(34)}>{e(lead)}</span>" if lead else ""}{buttons}</div>'
+
+
+def filled(anchor: str, text: str, **values: str) -> str:
+    """A link that opens a form with these fields already chosen."""
+    return f'<a href="#{e(anchor)}"{fill_with(**values)}>{e(text)}</a>'
+
+
+def pips(name: str, left: int, most: int) -> str:
+    """What one has left, as marks one can count at a glance."""
+    marks = "●" * left + "○" * (most - left) if most <= 6 else f"{left}/{most}"
+    return f'<span class="pips" aria-label="{e(name)} 剩 {left}，一共 {most}">{e(name)} <b>{marks}</b></span>'
+
+
 def more(title: str, body: str, *, is_open: bool = False) -> str:
     return f'<details class="action-extras"{" open" if is_open else ""}><summary>{e(title)}</summary><div class="form-stack">{body}</div></details>' if body else ""
 
 
-def drawer(title: str, body: str, *, hint: str = "", is_open: bool = False, anchor: str = "") -> str:
-    return (f'<details class="keeper-tool"{f" id={chr(34)}{e(anchor)}{chr(34)}" if anchor else ""}{" open" if is_open else ""}><summary><strong>{e(title)}</strong>'
+def drawer(title: str, body: str, *, hint: str = "", is_open: bool = False, anchor: str = "", fuller: bool = False) -> str:
+    """``fuller``: put away at the simple level of detail."""
+    return (f'<details class="keeper-tool{" fuller" if fuller else ""}"{f" id={chr(34)}{e(anchor)}{chr(34)}" if anchor else ""}{" open" if is_open else ""}><summary><strong>{e(title)}</strong>'
             + (f'<span class="helper">{e(hint)}</span>' if hint else "") + f'</summary><div class="keeper-tool-body">{body}</div></details>')
 
 

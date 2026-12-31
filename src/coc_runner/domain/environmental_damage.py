@@ -81,7 +81,7 @@ def plan_environmental_damage(session: SessionState, request: KeeperEnvironmenta
     state = session.character_states[target.actor_id]
     attendance = session.participant_attendance.get(target.actor_id)
     if state.death_confirmed or state.current_hit_points == 0 or attendance and attendance.status == ParticipantAttendanceStatus.ABSENT:
-        raise ValueError("他不在场，或生命已经是 0，请到“伤势与理智”里处理。")
+        raise ValueError("他不在场，或生命已经是 0，请到“伤势”里处理。")
     combat = session.combat_context
     target_pending_hit = any(s.pending_damage_context and target.actor_id in {
         s.pending_damage_context.source_actor_id, s.pending_damage_context.target_actor_id,

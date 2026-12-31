@@ -306,9 +306,7 @@
     if (!target) return;
     window.CocTabs?.reveal(target);
     const box = target.getBoundingClientRect();
-    if (box.bottom < 90 || box.top > innerHeight - 60) {
-      target.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
-    }
+    if (box.bottom < 90 || box.top > innerHeight - 60) window.CocTabs?.bring(target);
   }
   /** A result nobody can see is no result: go to a die, repeat anything else as a message. True when the page is where it should be. */
   function showResult() {
@@ -540,15 +538,24 @@
     event.preventDefault();
     HTMLFormElement.prototype.requestSubmit.call(form, button);
   });
+  const levels = { simple: "简洁", full: "完整" };
   const themes = { auto: "跟随系统", light: "浅色", dark: "深色" };
   function preferences() {
-    const theme = setting.get("theme", "auto"), sound = setting.get("sound", "on");
+    const theme = setting.get("theme", "auto"), sound = setting.get("sound", "on"), detail = setting.get("detail", "simple");
+    document.documentElement.dataset.detail = detail in levels ? detail : "simple";
+    document.querySelectorAll("[data-toggle-detail] b").forEach((node) => { node.textContent = levels[document.documentElement.dataset.detail]; });
     if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
     document.querySelectorAll("[data-toggle-theme] b").forEach((node) => { node.textContent = themes[theme] || themes.auto; });
     document.querySelectorAll("[data-toggle-sound] b").forEach((node) => { node.textContent = sound === "on" ? "开" : "关"; });
   }
   document.addEventListener("click", (event) => {
     const theme = event.target.closest?.("[data-toggle-theme]"), sound = event.target.closest?.("[data-toggle-sound]");
+    if (event.target.closest?.("[data-toggle-detail]")) {
+      setting.set("detail", document.documentElement.dataset.detail === "full" ? "simple" : "full");
+      preferences();
+      document.dispatchEvent(new CustomEvent("coc:detail"));
+      return;
+    }
     if (theme) {
       const names = Object.keys(themes);
       setting.set("theme", names[(names.indexOf(setting.get("theme", "auto")) + 1) % names.length]);

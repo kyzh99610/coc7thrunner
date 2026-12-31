@@ -57,7 +57,7 @@ def render_keeper_case_card(session: Mapping[str, Any]) -> str:
     rows = "".join(f"<span>{escape(fact)}</span>" for fact in facts)
     todo = f'<span class="tag warn">{waiting} 件事等你处理</span>' if waiting and status != "completed" else ""
     return f"""
-      <article class="list-card case-card">
+      <article class="list-card case-card" data-game="coc">
         <div class="list-head"><h3>{escape(str(scenario.get("title") or "未命名的团"))}</h3>
           <span class="pill-row">{todo}{status_pill(status)}</span></div>
         <p class="case-facts">{rows}<span>上次更新：{local_time(str(session.get("updated_at") or ""))}</span></p>

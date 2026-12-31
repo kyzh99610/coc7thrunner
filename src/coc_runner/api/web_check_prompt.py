@@ -4,7 +4,7 @@ from html import escape
 from typing import Any
 
 from coc_runner.api.web_roll_form import (
-    check_options, investigator_names, investigator_scores, read_dice, read_people_choice, render_people_choice, render_roll_terms,
+    check_options, investigator_names, investigator_scores, read_dice, read_people_choice, render_people_choice, render_quick_checks, render_roll_terms,
 )
 from coc_runner.application.check_call import KeeperCheckCallRequest
 from coc_runner.domain.check_difficulty import difficulty_label, difficulty_target, investigation_roll_note
@@ -87,7 +87,7 @@ def _companion_choice(payload: dict[str, Any]) -> str:
 
 def read_check_call(form: dict[str, str]) -> KeeperCheckCallRequest:
     shared_luck = form.get("shared_luck") == "true"
-    kind, _, name = "attribute:luck".partition(":") if shared_luck else str(form.get("check_selection") or "").partition(":")
+    kind, _, name = "attribute:luck".partition(":") if shared_luck else str(form.get("quick_check") or form.get("check_selection") or "").partition(":")
     if not name:
         raise ValueError("请选要掷哪项技能或属性。")
     bonus, penalty = read_dice(form.get("dice_modifier"))
@@ -109,12 +109,14 @@ def _call_form(session_id: str, snapshot: dict[str, Any], hidden: str) -> str:
         return ""
     luck = """<button class="button-button secondary" type="submit" name="shared_luck" value="true" formnovalidate
           title="一起碰运气：选中的人里，幸运最低的那位掷一次幸运">大家碰运气</button>""" if len(free) > 1 else ""
+    people = [(names[actor_id], investigator_scores(snapshot, actor_id)) for actor_id in free]
     return f'''<form id="keeper-check-call" class="list-card form-stack" method="post"
         action="/app/sessions/{escape(session_id, quote=True)}/keeper/check-calls">
       <h4>让大家掷一次骰</h4>
       <p class="helper">不用等玩家先行动。比如走廊有动静，让大家过一次聆听。</p>{hidden}
       {render_people_choice(snapshot, candidates, CALL_FIELD, "谁来掷")}
-      {render_roll_terms(check_options([(names[actor_id], investigator_scores(snapshot, actor_id)) for actor_id in free]))}
+      {render_quick_checks(people)}
+      {render_roll_terms(check_options(people))}
       <label>告诉玩家为什么掷（可以不写）<input name="reason" maxlength="300" placeholder="例如：楼上传来一声闷响。"></label>
       <label class="checkbox-row"><input type="checkbox" name="private" value="true">结果只让本人和主持人知道</label>
       <div class="toolbar"><button class="button-button" type="submit">让他们掷骰</button>{luck}

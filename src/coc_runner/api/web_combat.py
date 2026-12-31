@@ -87,7 +87,9 @@ def pick(
     choices = list(choices)
     first = f'<option value="">{escape(empty)}</option>' if empty is not None and (len(choices) > 1 or not required) else ""
     options = "".join(f'<option value="{escape(value, quote=True)}">{escape(text)}</option>' for value, text in choices)
-    return f'<label>{escape(label)}<select name="{name}"{" required" if required else ""}>{first}{options}</select></label>'
+    # Touching a name in the turn order chooses that person here.
+    aims = " data-aims" if name in {"target_npc_id", "target_actor_id"} else ""
+    return f'<label>{escape(label)}<select name="{name}"{" required" if required else ""}{aims}>{first}{options}</select></label>'
 
 
 def hidden(**values: Any) -> str:
@@ -119,7 +121,7 @@ def turn_order(combat: Mapping[str, Any], notes: Mapping[str, str]) -> str:
         actor = str(entry.get("actor_id") or "")
         note = notes.get(actor) or ""
         items.append(
-            f'<li{" aria-current=" + chr(34) + "step" + chr(34) if actor == current else ""}>'
+            f'<li data-aim="{escape(actor, quote=True)}"{" aria-current=" + chr(34) + "step" + chr(34) if actor == current else ""}>'
             f'<strong>{escape(str(entry.get("display_name") or "没有名字的人"))}</strong>'
             f'<span>敏捷 {escape(str(entry.get("dexterity") or "—"))}{"，举着枪 +50" if entry.get("gun_ready") else ""}'
             f'{escape(" · " + note if note else "")}</span></li>')

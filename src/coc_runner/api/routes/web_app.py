@@ -328,13 +328,15 @@ from coc_runner.api.web_session_lobby import (
     render_delete_campaign, render_invites, render_lobby, render_public_events,
 )
 from coc_runner.api.web_setup_page import DRAFT_PREFIX, render_sample_start, render_setup_form, resolve_campaign_choices
-from coc_runner.api.web_app_layout import PageTab, local_time, render_message_page, render_tabs, render_web_app_shell
+from coc_runner.api.web_app_layout import PageTab, local_time, render_desk, render_message_page, render_web_app_shell
 from coc_runner.api.web_character_card import render_character_card
+from coc_runner.api.dnd.parts import phrases
+from coc_runner.api.web_scene_brief import NARRATION_BOX, can_narrate, clue_anchor, render_scene_brief
 from coc_runner.api.web_investigator_results import render_investigator_result
 from coc_runner.api.web_keeper_results import render_keeper_result
 from coc_runner.api.web_investigator_page import (
-    render_action_extras, render_inbox, render_investigator_head, render_known_clues, render_player_note, render_requested,
-    render_scene_card, render_skill_table, render_vitals,
+    render_action_extras, render_inbox, render_known_clues, render_player_note, render_requested,
+    render_plate, render_scene_card, render_skill_table,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.item_handover import SPENT, hand_over, handover_block_reason, people_beside
@@ -1683,7 +1685,7 @@ def _render_keeper_page_head(
     facts = [("地点", current_scene), ("时间", in_game_time), ("剧情", beat_title or "")]
     return (
         '<header class="page-head keeper-head"><div>'
-        f'<p class="eyebrow">主持台</p><h1>{escape(title)} {_status_pill(snapshot.get("status"))}</h1>'
+        f'<h1>{escape(title)} {_status_pill(snapshot.get("status"))}</h1>'
         '<p class="case-facts">' + "".join(
             f"<span>{label} <b>{escape(value)}</b></span>" for label, value in facts if value
         ) + "</p></div>"
@@ -2505,7 +2507,7 @@ def _render_keeper_narration_controls(
     local_ai_ready: bool = False,
 ) -> str:
     """The one form a Keeper uses every round: pick declarations, write what happens."""
-    if str(snapshot.get("status") or "") not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+    if not can_narrate(snapshot):
         return ""
     operator_id = _keeper_operator_id(snapshot)
     active = snapshot.get("status") == SessionStatus.ACTIVE.value
@@ -2636,7 +2638,7 @@ def _render_keeper_narration_controls(
           <input type="hidden" name="narration_confirmed" value="true" />
           {declarations}
           <label>{'结果是什么' if choices else '你要说什么'}
-            <textarea name="narration_text" maxlength="2000" rows="5" placeholder="写调查员看到、听到、经历的事。" required></textarea>
+            <textarea id="{NARRATION_BOX}" data-say name="narration_text" maxlength="2000" rows="5" placeholder="写调查员看到、听到、经历的事。" required></textarea>
           </label>
           <label>谁能看到
             <select name="visibility_scope" required>
@@ -2766,7 +2768,8 @@ def _render_keeper_clue_reveal_controls(
               {render_clue_handout(handouts.get(clue_id), keeper_preview=True)}
               {guidance}
               {controls}
-            """, summary=scene_copy, tags="".join(badges), css="keeper-clue-reveal-card", data={"clue-id": clue_id})
+            """, summary=scene_copy, tags="".join(badges), css="keeper-clue-reveal-card", data={"clue-id": clue_id},
+                anchor=clue_anchor(clue_id))
         )
     cards_html = (
         "".join(cards)
@@ -4169,7 +4172,8 @@ def _render_keeper_workspace_page(
     fighting = (snapshot.get("combat_context") or {}).get("status") == CombatStatus.ACTIVE.value
     chasing = (snapshot.get("chase_context") or {}).get("status") in {"setup", "active", "awaiting_keeper_resolution"}
     tabs = [
-        PageTab("keeper-tools-investigation", "场景与线索", "".join((
+        PageTab("keeper-tools-investigation", "场景", icon="place", full_title="场景与线索", body_html="".join((
+            "" if ended else tool("这个地方", render_scene_brief(snapshot), expanded=True, hint=current_scene),
             tool("换场景", _render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot),
                  hint="全队或分队去另一个地点"),
             tool("推一把", section("loose_ends_html"), hint="还有什么没找到，卡住时往哪走",
@@ -4179,11 +4183,11 @@ def _render_keeper_workspace_page(
                  hint="把某个行动和线索连起来"),
             tool("直接公开线索", _render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot),
                  hint="不经检定，告诉全桌"),
-            tool("介绍地点", render_keeper_scene_introductions(session_id, snapshot), hint="发第一眼看到的样子"),
+            tool("介绍地点", render_keeper_scene_introductions(session_id, snapshot), hint="发第一眼看到的样子", fuller=True),
             tool("地点状况", _render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot),
-                 hint="门锁了、灯灭了、东西搬走了"),
+                 hint="门锁了、灯灭了、东西搬走了", fuller=True),
             tool("调查目标", render_keeper_objectives(snapshot, values=objective_form_values),
-                 expanded=bool(objective_form_values), hint="改目标或标记完成"),
+                 expanded=bool(objective_form_values), hint="改目标或标记完成", fuller=True),
             tool("现场变化", section("sightings_html"), expanded=bool(snapshot.get("sightings_notice_html"))),
             tool("现场复查", section("visits_html"), expanded=bool(snapshot.get("visits_notice_html"))),
             tool("玩家互相问", section("consultations_html"), expanded=bool(snapshot.get("consultations_notice_html"))),
@@ -4192,7 +4196,7 @@ def _render_keeper_workspace_page(
                  hint="剧本里写好的信件和文件"),
             tool("给玩家看图", render_keeper_pictures(session_id, snapshot), hint="地图、照片、手写的信"),
         ))),
-        PageTab("keeper-tools-checks", "检定", "".join((
+        PageTab("keeper-tools-checks", "检定", icon="dice", body_html="".join((
             f'<p class="helper">查规则：<a href="/app/rules">打开规则与资料</a></p>',
             tool("要求检定", render_keeper_check_requests(session_id, snapshot), expanded=True, hint="选技能和难度，由玩家掷骰"),
             tool("理智检定", render_keeper_san_requests(session_id, snapshot, san_prompts),
@@ -4200,53 +4204,53 @@ def _render_keeper_workspace_page(
             tool("孤注一掷", render_keeper_push_requests(session_id, snapshot, push_workflow),
                  count=push_waiting, hint="同意或拒绝玩家重掷"),
             tool("多人检定", render_keeper_group_results(session_id, snapshot, push_workflow),
-                 hint="把几个人的结果合成一个"),
+                 hint="把几个人的结果合成一个", fuller=True),
             tool("组合检定", render_keeper_combined_requests(session_id, snapshot, combined_prompts, opposed_prompts),
-                 count=len(combined_prompts), hint="一次骰子比几项技能"),
+                 count=len(combined_prompts), hint="一次骰子比几项技能", fuller=True),
             tool("对抗检定", render_keeper_opposed_requests(session_id, snapshot, opposed_prompts, combined_prompts),
                  count=len(opposed_prompts), hint="和对手比一比"),
-        )), len(san_prompts) + len(combined_prompts) + len(opposed_prompts) + push_waiting),
-        PageTab("keeper-tools-npcs", "人物", "".join((
+        )), count=len(san_prompts) + len(combined_prompts) + len(opposed_prompts) + push_waiting),
+        PageTab("keeper-tools-npcs", "人物", icon="person", full_title="剧本里的人物", body_html="".join((
             tool("登场人物", render_keeper_npcs(snapshot, npc_registration_values), expanded=True, hint="介绍、态度、去向、生命"),
             "" if ended else tool("交涉结果", _render_keeper_npc_social_resolution_controls(
                 session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow), hint="取悦、说服、恐吓之后"),
             tool("说过的话和约定", render_keeper_npc_conversations(session_id, snapshot),
-                 hint="记下来，之后能翻到"),
+                 hint="记下来，之后能翻到", fuller=True),
             tool("人物分头行动", render_keeper_npc_investigations(
                 session_id, snapshot, operator_id=operator_id, values=npc_investigation_values),
-                 count=investigation_count + companion_pending, expanded=bool(npc_investigation_values)),
-        )), investigation_count + companion_pending),
-        PageTab("keeper-tools-party", "队伍", "".join((
+                 count=investigation_count + companion_pending, expanded=bool(npc_investigation_values), fuller=True),
+        )), count=investigation_count + companion_pending),
+        PageTab("keeper-tools-party", "队伍", icon="party", full_title="调查员", body_html="".join((
             tool("调查员", render_keeper_party(snapshot), expanded=True, hint="物品、花钱、改数值、临时离开"),
             tool("想告诉队友的线索", _render_keeper_clue_share_controls(
                 session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=share_workflow),
                  count=share_requests) if share_requests else "",
             tool("想告诉队友的话", render_keeper_notebook_shares(session_id, snapshot)),
-            tool("玩家笔记", render_keeper_notebooks(session_id, snapshot)),
-            tool("剧本计数", render_keeper_investigator_tracks(session_id, snapshot, operator_id=operator_id)),
-        )), share_requests),
-        PageTab("keeper-tools-combat", "战斗与追逐", "".join((
+            tool("玩家笔记", render_keeper_notebooks(session_id, snapshot), fuller=True),
+            tool("剧本计数", render_keeper_investigator_tracks(session_id, snapshot, operator_id=operator_id), fuller=True),
+        )), count=share_requests),
+        PageTab("keeper-tools-combat", "战斗", icon="fight", full_title="战斗与追逐", body_html="".join((
             "" if fighting else tool("开始战斗", render_keeper_combat(session_id, snapshot), expanded=True),
             tool("战斗中递武器", render_keeper_combat_weapon_transfers(session_id, snapshot)) if fighting else "",
             "" if chasing else tool("开始追逐", render_keeper_chase(session_id, snapshot)),
         ))),
-        PageTab("keeper-tools-wounds", "伤势与理智", "".join((
+        PageTab("keeper-tools-wounds", "伤势", icon="wound", full_title="伤势与理智", body_html="".join((
             tool("伤势与治疗", render_keeper_wounds(snapshot, world_time), count=len(urgent), expanded=not sanity_waiting),
             tool("事故伤害", render_environmental_damage(snapshot, environmental_damage_values),
                  expanded=bool(environmental_damage_values), hint="跌落、火烧、溺水"),
             tool("理智冲击与疯狂", render_keeper_sanity(snapshot, san_aftermath_suggestions),
                  count=sanity_waiting, hint="失态、发作和康复"),
-            tool("新的一天", render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot), hint="重新累计当天的理智损失"),
-            tool("疗养", render_keeper_sanity_treatments(snapshot=snapshot), hint="按月恢复理智"),
-            tool("恢复魔法值", render_keeper_magic_recovery(snapshot, world_time)),
-        )), len(urgent) + sanity_waiting),
-        PageTab("keeper-tools-time", "时间", "".join((
+            tool("新的一天", render_keeper_sanity_periods(session_id=session_id, snapshot=snapshot), hint="重新累计当天的理智损失", fuller=True),
+            tool("疗养", render_keeper_sanity_treatments(snapshot=snapshot), hint="按月恢复理智", fuller=True),
+            tool("恢复魔法值", render_keeper_magic_recovery(snapshot, world_time), fuller=True),
+        )), count=len(urgent) + sanity_waiting),
+        PageTab("keeper-tools-time", "时间", icon="time", body_html="".join((
             _render_keeper_world_time_controls(
                 session_id=session_id, snapshot=snapshot, schedule_values=npc_schedule_values,
                 timed_plot_values=timed_plot_values),
             "" if ended else development,
-        )), timed_plot_count + schedule_count),
-        PageTab("keeper-tools-ending", "结局", "".join((
+        )), count=timed_plot_count + schedule_count),
+        PageTab("keeper-tools-ending", "结局", icon="ending", body_html="".join((
             tool("调查目标", render_keeper_objectives(snapshot, values=objective_form_values), expanded=True)
             if ended and objective_form_values else "",
             _render_keeper_scenario_resolution_controls(
@@ -4256,7 +4260,7 @@ def _render_keeper_workspace_page(
             _render_keeper_follow_up_session_controls(
                 session_id=session_id, snapshot=snapshot, form_values=follow_up_form_values),
         ))),
-        PageTab("keeper-tools-module", "剧本", (
+        PageTab("keeper-tools-module", "剧本", icon="book", body_html=(
             '<section class="surface"><h2>主持手册</h2><p>真相、每个地点的线索、人物的打算和提前准备好的旁白。</p>'
             f'<div class="toolbar"><a class="button-link secondary" href="{base}/keeper/module">打开主持手册</a>'
             f'<a class="button-link ghost" href="{base}/keeper/investigation-map">调查关系图</a>'
@@ -4264,7 +4268,7 @@ def _render_keeper_workspace_page(
             + render_campaign_settings(snapshot.get("campaign_settings"))
             + render_keeper_campaign_reference(snapshot, expanded=campaign_reference_feedback)
         )),
-        PageTab("keeper-tools-saves", "存档", _render_keeper_checkpoints(
+        PageTab("keeper-tools-saves", "存档", icon="save", body_html=_render_keeper_checkpoints(
             session_id=session_id, checkpoints=checkpoints, warnings=warnings,
             invalidated=[item for item in keeper_view.get("keeper_rollback_invalidation_history") or [] if isinstance(item, dict)],
         )),
@@ -4282,7 +4286,7 @@ def _render_keeper_workspace_page(
         f'<section class="surface"><h2>战斗</h2>{render_keeper_combat(session_id, snapshot)}</section>' if fighting else "",
         f'<section class="surface"><h2>追逐</h2>{render_keeper_chase(session_id, snapshot)}</section>' if chasing else "",
     ))
-    body = (
+    top = (
         _render_keeper_page_head(
             session_id=session_id, snapshot=snapshot, current_scene=current_scene, beat_title=beat_title,
             in_game_time=_world_time_label(world_time) if world_time.get("clock_configured") else "",
@@ -4291,11 +4295,14 @@ def _render_keeper_workspace_page(
             str(prompt.get("target_actor_id") or ""): label
             for label, prompts in (("组合检定", combined_prompts), ("对抗检定", opposed_prompts), ("理智", san_prompts))
             for prompt in prompts
-        })
+        }, desk=True)
         + ("" if (action_result or {}).get("kind") == "draft_review" or result_html else _notice_block(notice))
         + _detail_block(detail, heading="没有完成")
         + result_html
         + _render_review_decision_feedback_panel(action_result)
+    )
+    now = (
+        agenda
         + '<div class="content-grid keeper-now"><div>'
         + _render_keeper_next_step(session_id, snapshot)
         + conflict
@@ -4305,7 +4312,6 @@ def _render_keeper_workspace_page(
         + _render_keeper_narration_controls(
             session_id=session_id, snapshot=snapshot, local_ai_ready=local_ai_ready)
         + "</div><div>"
-        + agenda
         + _render_prompt_cards(prompts, snapshot=snapshot, session_id=session_id, operator_id=operator_id)
         + '<section id="keeper-recent-table-events" class="surface"><div class="surface-header"><h2>最近发生</h2>'
         f'<a href="{keeper_history_href(session_id)}">完整记录</a></div>'
@@ -4314,7 +4320,10 @@ def _render_keeper_workspace_page(
         + (render_dice_tray(f"/app/sessions/{session_id}/keeper/dice", keeper=True, hidden_html=(
             f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">')) if not ended else "")
         + "</section></div></div>"
-        + render_tabs(tabs, group_id="keeper-tools", label="主持工具", default=default_keeper_tab(
+    )
+    body = render_desk(
+        top, PageTab("keeper-now", "现在", now, icon="now"), tabs, group_id="keeper-tools", label="主持工具", finder=True,
+        default=default_keeper_tab(
             snapshot,
             pending_checks=bool(san_prompts or combined_prompts or opposed_prompts or push_waiting),
             npc_feedback=bool(npc_registration_values or npc_investigation_values),
@@ -4322,7 +4331,6 @@ def _render_keeper_workspace_page(
             wound_feedback=bool(environmental_damage_values),
             reference_feedback=campaign_reference_feedback,
         ))
-    )
     return render_web_app_shell(
         title=f"主持台 · {(snapshot.get('scenario') or {}).get('title') or '跑团'}",
         sidebar_html=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
@@ -5534,6 +5542,12 @@ def _rule_check_block_reason(view: dict[str, Any], *, viewer_id: str) -> str | N
     return None
 
 
+_QUICK_ACTIONS = phrases("investigator-action-text", (
+    ("说话", "我说：“……”"), ("仔细检查", "我仔细检查……"), ("翻找", "我翻找……，看有没有不对劲的地方"),
+    ("打听", "我向……打听……"), ("悄悄地", "我悄悄地……"), ("留意四周", "我留意四周的动静"),
+))
+
+
 def _render_investigator_free_action_form(
     *,
     session_id: str,
@@ -5572,9 +5586,10 @@ def _render_investigator_free_action_form(
             else ''
         }
         {render_private_addresses(npc_conversations or [], present={n["npc_id"] for n in (present_npcs or []) if n.get("present_in_scene")})}
+        {_QUICK_ACTIONS}
         <label>
           <strong>写下你的行动</strong>
-          <textarea id="investigator-action-text" name="action_text" rows="4" maxlength="1200" required placeholder="例如：我蹲下来顺着湿脚印检查石阶，看它在哪里断掉。">{escape(draft_text)}</textarea>
+          <textarea id="investigator-action-text" data-say name="action_text" rows="4" maxlength="1200" required placeholder="例如：我蹲下来顺着湿脚印检查石阶，看它在哪里断掉。">{escape(draft_text)}</textarea>
         </label>
         {render_action_extras([
             render_travel_request_selector(known_travel_scenes or [], current_scene_id=current_scene_id),
@@ -6069,31 +6084,28 @@ def _render_investigator_workspace_page(
     can_rescue = bool(
         active and fallen and first_aid_skill_options and not view.get("active_check_block_reason")
         and not (view.get("first_aid_combat_action") or {}).get("blocked_reason"))
+    top = (
+        render_plate(
+            participant, own_character_state, name=viewer_name, occupation=str(character.get("occupation") or ""),
+            scene_title=str(current_scene.get("title") or ""),
+            time_label=_world_time_label(world_time) if world_time.get("clock_configured") else "",
+            session_status=session_status, extra_html=render_own_investigator_tracks(view),
+        )
+        + ("" if result_html else _notice_block(notice))
+        + _detail_block(detail, heading="没有完成")
+        + result_html
+        + _render_investigator_attendance_status(session_id=session_id, viewer_id=viewer_id, view=view)
+        + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
+        + _render_own_personal_endings(view.get("own_personal_endings") or [])
+    )
     now = (
-        (
-            render_investigator_head(
-                name=viewer_name, occupation=str(character.get("occupation") or ""),
-                scenario_title=str((view.get("scenario") or {}).get("title") or ""),
-                scene_title=str(current_scene.get("title") or ""),
-                time_label=_world_time_label(world_time) if world_time.get("clock_configured") else "",
-                session_status=session_status,
-            )
-            + ("" if result_html else _notice_block(notice))
-            + _detail_block(detail, heading="没有完成")
-            + result_html
-            + _render_investigator_attendance_status(session_id=session_id, viewer_id=viewer_id, view=view)
-            + _render_public_scenario_resolution(view.get("scenario_resolution"), include_own_epilogue=True)
-            + _render_own_personal_endings(view.get("own_personal_endings") or [])
-        )
-        + '<div class="content-grid keeper-now"><div>'
-        + (
-            render_investigator_opening(view)
-            + ("" if ended else render_scene_card(current_scene))
-            + _render_investigator_turn_status(view, viewer_id=viewer_id)
-            + render_active_investigator_next_action(viewer_id=viewer_id, view=view)
-        )
+        '<div class="content-grid keeper-now"><div>'
         + render_requested(requested)
         + conflict
+        + render_investigator_opening(view)
+        + _render_investigator_turn_status(view, viewer_id=viewer_id)
+        + render_active_investigator_next_action(viewer_id=viewer_id, view=view)
+        + ("" if ended else render_scene_card(current_scene))
         + (render_player_note("investigator-first-aid-hint", "队友需要急救", extra_html=(
             f'<p>{escape("、".join(fallen))}倒下了。</p>'
             '<div class="toolbar"><a class="button-link" href="#investigator-first-aid">去急救</a></div>'), tone="warn")
@@ -6115,8 +6127,6 @@ def _render_investigator_workspace_page(
         + ("" if view.get("keeper_viewing") else render_declaration_withdrawal(
             session_id, viewer_id, view, draft_reason=withdrawal_draft_reason))
         + "</section>") + "</div><div>"
-        + render_vitals(
-            participant, own_character_state, extra_html=render_own_investigator_tracks(view))
         + render_inbox([
             (f'<a class="button-link secondary" href="{escape(href)}/recap#investigator-inserts">'
              f'阅读收到的资料（{view["insert_count"]}）</a>' if view.get("insert_count") else ""),
@@ -6141,7 +6151,7 @@ def _render_investigator_workspace_page(
               + render_sanity_loss_summary(own_character_state.get("sanity_loss_period"))
               + render_sanity_treatment(own_character_state.get("sanity_treatment")) + "</section>")
     tabs = [
-        PageTab("investigator-tools-clues", "线索", (
+        PageTab("investigator-tools-clues", "线索", icon="clue", body_html=(
             render_player_pictures(href, view.get("visible_events") or [])
             + render_known_clues(
                 visible_clues, recap_href=href + "/recap", handouts=view.get("own_clue_handouts"))
@@ -6154,7 +6164,7 @@ def _render_investigator_workspace_page(
             + tool("以前的经历", _render_investigator_case_memory(
                 own_character_state, archive_href=href + "/case-history"))
         )),
-        PageTab("investigator-tools-world", "人物与地点", (
+        PageTab("investigator-tools-world", "见闻", icon="place", full_title="见过的人和去过的地方", body_html=(
             (
                 '<section id="investigator-known-npcs" class="surface"><h2>见过的人</h2>'
                 + (f'<div class="card-list">{known_npcs}</div>' if known_npcs.strip() else '<p class="empty">还没有认识谁。</p>') + "</section>")
@@ -6162,7 +6172,7 @@ def _render_investigator_workspace_page(
                 _render_investigator_location_states(view)
                 + render_investigator_places(view, can_plan=active and action_block_reason is None and not view.get("keeper_viewing")))
         )),
-        *([] if ended else [PageTab("investigator-tools-checks", "检定", (
+        *([] if ended else [PageTab("investigator-tools-checks", "检定", icon="dice", body_html=(
             '<section id="investigator-own-checks" class="surface"><h2>自己掷骰</h2>'
             + (f'<p class="empty">{escape(str(check_form["block_reason"]))}</p>' if check_form["block_reason"] else (
                 "<p>先写你要做什么，再按需要掷骰。大多数时候等主持人开口就行。</p>"
@@ -6179,8 +6189,8 @@ def _render_investigator_workspace_page(
                 combat_action=view.get("first_aid_combat_action"), block_reason=view.get("active_check_block_reason"))
             + "</section>"
             + sanity
-        ), 1 if can_rescue else 0)]),
-        PageTab("investigator-tools-sheet", "人物卡", (
+        ), count=1 if can_rescue else 0)]),
+        PageTab("investigator-tools-sheet", "人物卡", icon="card", body_html=(
             '<section class="surface"><div class="surface-header"><h2>技能与属性</h2>'
             f'<a class="button-link ghost" href="{escape(href)}/character-card">打印或保存人物卡</a></div>'
             + render_skill_table(attribute_options, skill_options)
@@ -6196,14 +6206,14 @@ def _render_investigator_workspace_page(
                 session_id=session_id, viewer_id=viewer_id, view=view, own_character_state=own_character_state,
             ), expanded=developing, hint=f"{marks} 项技能打了勾" if marks else "")
             + tool("开团时的约定", render_campaign_settings(view.get("campaign_settings")))
-        ), marks if developing else 0),
-        PageTab("investigator-tools-notes", "笔记", render_investigator_notebook(
+        ), count=marks if developing else 0),
+        PageTab("investigator-tools-notes", "笔记", icon="note", body_html=render_investigator_notebook(
             session_id, viewer_id, view, draft=notebook_draft, edit_note_id=notebook_edit_id)),
     ]
-    body = now + render_tabs(
-        tabs, group_id="investigator-tools", label="我的资料",
+    body = render_desk(
+        top, PageTab("investigator-now", "现在", now, icon="now"), tabs, group_id="investigator-tools", label="我的资料",
         default=("investigator-tools-notes" if notebook_draft is not None or notebook_edit_id else
-                 "investigator-tools-sheet" if developing else "investigator-tools-clues"),
+                 "investigator-tools-clues" if visible_clues and not developing else "investigator-tools-sheet"),
     )
     return render_web_app_shell(
         title=f"{viewer_name} · {(view.get('scenario') or {}).get('title') or '我的团'}",
