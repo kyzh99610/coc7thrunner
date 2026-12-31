@@ -13,21 +13,11 @@
 
 ## 怎么拿到
 
-这里只有源代码，还没有放打包好的程序。在 Windows 上装好 [Python 3.12](https://www.python.org/downloads/windows/)，下载这个仓库，在它的文件夹里依次运行：
+需要 64 位的 Windows 10 或 11。到[下载页](https://github.com/kyzh99610/coc7thrunner/releases/latest)下载 `coc7thrunner-…-windows.zip`，解压，就得到“跑团桌”文件夹。不用安装 Python。
 
-```powershell
-py -3.12 -m venv .venv
-```
+程序没有签名，第一次打开时 Windows 可能会提醒“已保护你的电脑”。确认文件是从上面这个下载页来的，再点“更多信息”和“仍要运行”。
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[launcher-build]"
-```
-
-```powershell
-.\.venv\Scripts\python.exe scripts\build_exe.py
-```
-
-做好的程序在 `build-artifacts\跑团桌`。把这个文件夹拷给朋友，对方不用装 Python。
+想自己从源代码打包，见[开发说明](docs/development.md#打包)。
 
 ## 开始玩
 

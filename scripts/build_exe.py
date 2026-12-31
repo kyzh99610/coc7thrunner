@@ -3,15 +3,19 @@
     .venv\\Scripts\\python scripts\\build_exe.py
 
 The result is build-artifacts/跑团桌/. Copy the whole folder; its saves stay inside it.
+Next to it is a zip of the same program without any saves, ready to be given to other people.
 """
 
 from __future__ import annotations
 
+from importlib import metadata
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +48,36 @@ def check(folder: Path) -> dict[str, object]:
     return json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {"ok": False}
 
 
+def bundled() -> list[str]:
+    """Every package whose code PyInstaller put into the program."""
+    listing = (WORK / "work" / NAME / "PYZ-00.toc").read_text(encoding="utf-8")
+    owners = metadata.packages_distributions()
+    modules = {name.partition(".")[0] for name in re.findall(r"\('([\w.]+)',", listing)}
+    return sorted({owner for module in modules for owner in owners.get(module, [])} - {"coc-runner"})
+
+
+def add_licenses(folder: Path) -> None:
+    """The licences of everything inside have to travel with it."""
+    target = folder / "licenses"
+    target.mkdir()
+    shutil.copy(Path(sys.base_prefix) / "LICENSE.txt", target / "Python.txt")
+    for name in bundled():
+        texts = [one for one in metadata.files(name) or [] if re.match(r"(?i)(licen[sc]e|copying|notice)", one.name)]
+        for text in texts:
+            if text.locate().is_file():
+                shutil.copy(text.locate(), target / (name + "-" + text.name.removesuffix(".txt") + ".txt"))
+
+
+def pack(folder: Path) -> Path:
+    """A zip that unpacks to one folder. Its own name is plain letters: GitHub drops the others."""
+    target = ROOT / "build-artifacts" / f"coc7thrunner-{metadata.version('coc-runner')}-windows.zip"
+    with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                archive.write(path, Path(NAME) / path.relative_to(folder))
+    return target
+
+
 def main() -> int:
     fresh = WORK / "dist"
     shutil.rmtree(fresh, ignore_errors=True)
@@ -54,9 +88,11 @@ def main() -> int:
     if not result.get("ok"):
         print("The new program did not pass its own check; the previous one was kept.", file=sys.stderr)
         return 1
+    add_licenses(built)
+    print(pack(built))
     # Someone may already play from this folder: replace the program, never the saves.
     TARGET.mkdir(parents=True, exist_ok=True)
-    for name in ("_internal", f"{NAME}.exe"):
+    for name in ("_internal", "licenses", f"{NAME}.exe"):
         old = TARGET / name
         shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
         shutil.move(built / name, old)

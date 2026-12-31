@@ -62,6 +62,8 @@ py -3.12 -m venv .venv
 
 结果在 `build-artifacts/跑团桌/`。脚本会先在空文件夹里把新程序完整地开关一遍，通过了才换掉旧的，存档不动。
 
+旁边还有一个 `coc7thrunner-<版本>-windows.zip`，里面没有存档，可以直接发给别人。版本号写在 `pyproject.toml` 和 `src/coc_runner/__init__.py`，发布新版前两处一起改，再重新运行 `pip install -e`。
+
 ## 代码在哪里
 
 | 位置 | 做什么 |
