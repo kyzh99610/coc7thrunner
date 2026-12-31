@@ -36,7 +36,7 @@ def _choices(models: Sequence[InstalledModel], where: Mapping[str, str], in_use:
         f'<button class="choice-card" type="submit" name="model" value="{escape(model.name, quote=True)}" '
         f'aria-pressed="{str(model.name == in_use).lower()}"><strong>{escape(model.name)}</strong>'
         f"<span>{escape(model.note)}</span></button>" for model in models)
-    return (f'<section class="surface"><h2>点一个就开始用</h2><p class="helper">越大写得越好，也越慢。</p>'
+    return (f'<section class="surface"><h2>点一个就开始用</h2><p class="helper">大的通常写得更好，也更慢。</p>'
             f'<form method="post" action="{HERE}">{_hidden({**where, "operation": "enable"})}<div class="choice-grid">{cards}</div></form></section>')
 
 
