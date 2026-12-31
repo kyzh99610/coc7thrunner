@@ -12,7 +12,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from coc_runner.api.campaign_setup import _get_playtest_investigator_profile
-from coc_runner.api.web_problems import explain
+from coc_runner.api.web_problems import explain_in_words
 from coc_runner.application.investigator_creation import (
     ManualInvestigatorDraft, build_manual_investigator_source, format_manual_melee_weapon_lines,
     format_manual_skill_allocation_lines, format_manual_weapon_lines, manual_investigator_creation_fingerprint,
@@ -924,11 +924,6 @@ class CardSoFar:
     excused: list[str] = field(default_factory=list)
 
 
-def _said(exc: BaseException) -> str:
-    answer = explain(exc)
-    return str(answer.get("message") or "") if isinstance(answer, dict) else answer
-
-
 def card_so_far(values: Mapping[str, str]) -> CardSoFar:
     """Read as much as possible, and say what is still missing with a link to where it is written."""
     card = CardSoFar()
@@ -950,7 +945,7 @@ def card_so_far(values: Mapping[str, str]) -> CardSoFar:
         try:
             parse_integer(values, field_name=name, label=label, minimum=low, maximum=high)
         except ValueError as exc:
-            wrong(_said(exc), anchor)
+            wrong(explain_in_words(exc), anchor)
     attributes = read_attributes(values)
     excused = bool(str(values.get("keeper_skill_rule_override_reason") or "").strip())
     if attributes is not None:
@@ -966,7 +961,7 @@ def card_so_far(values: Mapping[str, str]) -> CardSoFar:
         try:
             build_manual_investigator_source(draft_from_form({**values, "keeper_review_confirmed": "confirmed"}))
         except (ValueError, ValidationError) as exc:
-            wrong(_said(exc), "")
+            wrong(explain_in_words(exc), "")
     return card
 
 
@@ -1009,7 +1004,7 @@ def _read_skills(
         credit = review_investigator_credit_rating(allocations=allocations, occupation_minimum=low, occupation_maximum=high)
         bases = review_investigator_skill_base_values(attributes=attributes, allocations=allocations)
     except (ValueError, ValidationError) as exc:
-        wrong(_said(exc), "character-skills")
+        wrong(explain_in_words(exc), "character-skills")
         return
     for spent, total, label in (
         (budget.occupation_spent, budget.occupation_budget, "职业点"),
@@ -1041,4 +1036,4 @@ def _read_skills(
         try:
             parse(complete_weapon_lines(text, attributes=attributes, skills=skills))
         except (ValueError, ValidationError) as exc:
-            wrong(_said(exc), "character-gear")
+            wrong(explain_in_words(exc), "character-gear")

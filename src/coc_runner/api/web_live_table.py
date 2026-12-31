@@ -83,7 +83,7 @@ def player_table(
     )
 
 
-async def _wait_for_change(request: Request, read_version: Callable[[], int | None], since: int, wait: float) -> JSONResponse:
+async def wait_for_change(request: Request, read_version: Callable[[], int | None], since: int, wait: float) -> JSONResponse:
     deadline = monotonic() + wait
     while True:
         version = await run_in_threadpool(read_version)
@@ -103,7 +103,7 @@ async def table_changes(
     service: SessionService = Depends(get_session_service),
 ) -> JSONResponse:
     """Answer as soon as the table has moved past ``since``, or after ``wait`` seconds."""
-    return await _wait_for_change(request, lambda: service.state_version_of(session_id), since, wait)
+    return await wait_for_change(request, lambda: service.state_version_of(session_id), since, wait)
 
 
 class InPlaceRedirectMiddleware:

@@ -22,7 +22,7 @@ from coc_runner.api.web_character_rolls import (
     apply_initial_luck_to_form, apply_point_buy_to_form, apply_standard_roll_to_form, validate_initial_luck_form,
 )
 from coc_runner.api.web_forms import normalize_form_text, read_form_payload
-from coc_runner.api.web_problems import explain
+from coc_runner.api.web_problems import explain, explain_in_words
 from coc_runner.application.investigator_creation import (
     manual_investigator_creation_fingerprint, manual_investigator_draft_from_source, manual_investigator_source_id,
 )
@@ -41,11 +41,6 @@ def editor(values: Mapping[str, str] | None = None, *, problem: str = "", refuse
         values, problem=problem, refused=refused, notice=notice, source_id=source_id,
         expected_fingerprint=expected_fingerprint, status_code=status_code,
         sidebar_html=_render_sidebar(active_section="knowledge"))
-
-
-def _message(exc: BaseException) -> str:
-    said = explain(exc)
-    return str(said.get("message") or "") if isinstance(said, dict) else said
 
 
 def _edit_table(intent: str, values: dict[str, str]) -> bool:
@@ -152,7 +147,7 @@ async def make_character(request: Request, knowledge: KnowledgeService = Depends
             raise ValueError("还没按年龄调整属性。")
         saved = knowledge.create_manual_investigator(draft)
     except _REFUSED as exc:
-        return editor(values, problem=_message(exc), refused=intent == "save" and not isinstance(exc, ConflictError),
+        return editor(values, problem=explain_in_words(exc), refused=intent == "save" and not isinstance(exc, ConflictError),
                       status_code=_exception_status_code(exc))
     try:
         # The finished card takes the draft's place.
@@ -214,7 +209,7 @@ async def change_character(
             raise ValueError("人物卡对不上，没有保存。")
         result = knowledge.update_manual_investigator(source_id, draft, expected_fingerprint=fingerprint)
     except _REFUSED as exc:
-        return again(problem=_message(exc), refused=intent == "save" and not isinstance(exc, ConflictError),
+        return again(problem=explain_in_words(exc), refused=intent == "save" and not isinstance(exc, ConflictError),
                      status_code=_exception_status_code(exc))
     outcome = "updated" if result.updated else "unchanged"
     return RedirectResponse(f"/app/knowledge/{quote(source_id)}?edit_result={outcome}", status_code=303)

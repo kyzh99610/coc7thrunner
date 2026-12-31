@@ -15,7 +15,7 @@ from coc_runner.api.character_form import complete_weapon_lines
 from coc_runner.api.web_app_layout import local_time, render_web_app_shell
 from coc_runner.api.web_character_editor import render_weapon_fields
 from coc_runner.api.web_navigation import render_keeper_sidebar
-from coc_runner.api.web_problems import explain, field_message
+from coc_runner.api.web_problems import explain_in_words, field_message
 from coc_runner.application.imported_character_review import (
     ImportedCharacterReviewDraft,
     ImportedCharacterReviewPreview,
@@ -135,8 +135,7 @@ def _review_error(exc: Exception) -> str:
                 f"技能“{where[-1]}”" if "skills" in where else labels.get(where[0]) if where else "")
             said.append(f"{name or '有一项'}{field_message(item)}")
         return "".join(dict.fromkeys(said))
-    told = explain(exc)
-    return str(told["message"]) if isinstance(told, dict) else told
+    return explain_in_words(exc)
 
 
 def _changes(source: KnowledgeSourceState, preview: ImportedCharacterReviewPreview) -> str:

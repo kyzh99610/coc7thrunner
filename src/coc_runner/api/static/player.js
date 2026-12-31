@@ -8,14 +8,15 @@
     const die = document.querySelector(".roll-result .die");
     if (!die) return;
     let seen = "";
-    const roll = location.pathname + location.search;
+    const roll = die.closest(".roll-result").dataset.rollId || location.pathname + location.search;
+    const sides = Number(die.dataset.sides) || 100;
     try { seen = sessionStorage.getItem("coc-roll") || ""; sessionStorage.setItem("coc-roll", roll); } catch (_) {}
     if (seen === roll || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const face = die.firstChild, result = face.nodeValue, card = die.closest(".roll-result"), end = performance.now() + 900;
     card.classList.add("is-rolling");
     (function spin(now) {
       if (now < end && face.isConnected) {
-        face.nodeValue = String(1 + Math.floor(Math.random() * 100));
+        face.nodeValue = String(1 + Math.floor(Math.random() * sides));
         setTimeout(() => requestAnimationFrame(spin), 40 + 90 * (1 - (end - now) / 900));
       } else { face.nodeValue = result; card.classList.remove("is-rolling"); }
     })(performance.now());

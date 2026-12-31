@@ -17,7 +17,7 @@ _RESUME_LABELS = {
 def render_home_actions(*, can_host: bool, first_visit: bool) -> str:
     host = """
       <a class="home-action primary" href="/app/setup"><strong>开新团</strong>
-        <span>选一个剧本，写上玩家的名字，两分钟就能坐下来玩。</span></a>""" if can_host else ""
+        <span>《克苏鲁的呼唤》第七版，或者《龙与地下城》5e。写上玩家的名字，两分钟就能坐下来玩。</span></a>""" if can_host else ""
     sample = """
       <a class="home-action" href="/app/setup?sample=1"><strong>先试玩看看</strong>
         <span>人物和剧本都替你填好，一个人就能走一遍主持和玩家两边。</span></a>""" if can_host and first_visit else ""

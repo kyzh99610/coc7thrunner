@@ -9,6 +9,7 @@ from fastapi import Request
 from starlette.requests import ClientDisconnect
 
 from coc_runner.api.web_app_assets import ASSET_PREFIX
+from coc_runner.table_address import is_dnd, table_path
 
 
 _PRIVATE_NETWORKS = tuple(ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -36,6 +37,14 @@ _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
     rf"push-check-authorizations/{_SEGMENT}/execute",
 ))
 _PICTURE = re.compile(r"pictures/[0-9a-f]{64}")
+_DND_PAGE_NAMES = frozenset({"", "changes", "recap"})
+_DND_FORM_NAMES = frozenset(f"do/{name}" for name in (
+    "make", "ready", "remake", "act", "take-back", "roll", "check", "dice", "attack", "quick", "end-turn", "cast", "let-go", "use",
+    "hit-die", "level", "item-use", "item-drop", "item-give", "item-add", "coins", "notes",
+    "card-basic", "card-numbers", "card-attack", "card-attack-add", "card-attack-drop", "card-casting", "card-spell", "card-spell-add",
+    "card-spell-drop", "card-slot", "card-feature", "card-feature-drop", "card-resource", "card-resource-drop", "card-proficiencies",
+    "card-story",
+))
 MAX_PLAYER_FORM_BYTES = 32 * 1024
 
 
@@ -73,7 +82,7 @@ class LanInvestigatorAccess:
 
     @property
     def join_path(self) -> str:
-        return f"/app/sessions/{self.session_id}/join"
+        return table_path(self.session_id, "join")
 
     @property
     def invite_url(self) -> str:
@@ -101,12 +110,15 @@ class LanInvestigatorAccess:
             return False
         if path == self.join_path:
             return method in {"GET", "POST"}
-        prefix = f"/app/sessions/{self.session_id}/investigator/"
+        dnd = is_dnd(self.session_id)
+        prefix = table_path(self.session_id, "player" if dnd else "investigator", "")
         if not path.startswith(prefix):
             return False
         actor_id, _, suffix = path.removeprefix(prefix).partition("/")
         if not re.fullmatch(_SEGMENT, actor_id) or path.endswith("/"):
             return False
+        if dnd:
+            return method == "GET" and suffix in _DND_PAGE_NAMES or method == "POST" and suffix in _DND_FORM_NAMES
         if method == "GET":
             return suffix in _PAGE_NAMES or _PICTURE.fullmatch(suffix) is not None
         return method == "POST" and (suffix in _FORM_NAMES or any(p.fullmatch(suffix) for p in _FORM_PATTERNS))

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError, field_validator
 from coc_runner.api.web_app_assets import asset_href
 from coc_runner.api.web_app_layout import render_message_page
 from coc_runner.api.web_keeper_results import _RENDERERS, render_keeper_result
-from coc_runner.api.web_problems import CHECK_FIELDS, DAMAGED, STALE, UNFINISHED, explain, explain_code
+from coc_runner.api.web_problems import DAMAGED, STALE, UNFINISHED, explain, explain_code
 from coc_runner.domain.npc_attitude import npc_attitude_text, same_attitude
 from coc_runner.domain.world_time import format_world_time, shown_stamp, sighting_stamp
 

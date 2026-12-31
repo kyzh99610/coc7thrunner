@@ -17,9 +17,9 @@ from fastapi.testclient import TestClient
 
 _TEXT = {"text", "number", "search", "email", "tel", "url", "password"}
 _CODE = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b|\b(?:npc|scene|clue|investigator|keeper|session|action|objective|beat|event"
-                   r"|prompt|draft|actor|check|conclusion|weapon)[.\-:][A-Za-z0-9_.\-]{2,}|\b(?:None|True|False|null|undefined)\b")
+                   r"|prompt|draft|actor|check|conclusion|weapon|hero|foe|entry|deed|ask|result|item|spell|attack|resource|reward|adventure)[.\-:][A-Za-z0-9_.\-]{2,}|\b(?:None|True|False|null|undefined)\b")
 
-_ADDRESS = re.compile(r"(?:https?://[\w.:\[\]-]+)?/app/sessions/\S+")
+_ADDRESS = re.compile(r"(?:https?://[\w.:\[\]-]+)?/app/(?:sessions|dnd)/\S+")
 
 
 @dataclass

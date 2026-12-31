@@ -7,7 +7,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -20,6 +20,7 @@ from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_player_form
 from coc_runner.api.web_app_assets import ASSET_PREFIX
 from coc_runner.api.web_app_layout import render_message_page
+from coc_runner.table_address import table_path
 
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
@@ -28,12 +29,12 @@ LOCAL_CAPABILITY_MAX_AGE_SECONDS = 8 * 60 * 60
 SESSION_ROLE_COOKIE_MAX_AGE_SECONDS = LONG_COOKIE_SECONDS
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _SESSION_PATH = re.compile(
-    r"^/(?:app/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
+    r"^/(?:(?:app/)?sessions|app/dnd)/(?P<session_id>[^/?#]+)(?:/|$)"
 )
 _INVESTIGATOR_PATH = re.compile(
-    r"^/app/sessions/[^/?#]+/investigator/(?P<actor_id>[^/?#]+)(?:/|$)"
+    r"^/app/(?:sessions/[^/?#]+/investigator|dnd/[^/?#]+/player)/(?P<actor_id>[^/?#]+)(?:/|$)"
 )
-_JOIN_PATH = re.compile(r"^/app/sessions/[^/?#]+/join$")
+_JOIN_PATH = re.compile(r"^/app/(?:sessions|dnd)/[^/?#]+/join$")
 _KEEPER_GLOBAL_PREFIXES = (
     "/app/scenarios/",
     "/app/knowledge",
@@ -45,6 +46,8 @@ _KEEPER_GLOBAL_PREFIXES = (
 _KEEPER_GLOBAL_PATHS = frozenset(
     {
         "/app/setup",
+        "/app/dnd/new",
+        "/app/dnd/new/file",
         "/sessions/start",
         "/sessions/import",
         "/app/local-ai",
@@ -53,6 +56,8 @@ _KEEPER_GLOBAL_PATHS = frozenset(
 _SETUP_PATHS = frozenset(
     {
         "/app/setup",
+        "/app/dnd/new",
+        "/app/dnd/new/file",
         "/sessions/start",
         "/sessions/import",
     }
@@ -434,7 +439,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             request,
             code="session_role_required",
             message="这个浏览器还没有入座。请用你在这个团的加入码进入。",
-            join_href=f"/app/sessions/{quote(session_id, safe='')}/join",
+            join_href=table_path(session_id, "join"),
         )
 
     def _resolve_context_for_safe_request(

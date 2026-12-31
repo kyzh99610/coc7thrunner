@@ -27,6 +27,7 @@ from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.host_access import router as host_access_router
 from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.web_app import router as web_app_router
+from coc_runner.api.dnd.routes import router as dnd_router
 from coc_runner.api.routes.keeper_turn_draft import router as keeper_turn_draft_router
 from coc_runner.api.routes.local_ai_configuration import router as local_ai_configuration_router
 from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
@@ -65,7 +66,9 @@ from coc_runner.config import Settings, get_settings
 from coc_runner.infrastructure.campaign_database_use import (
     CampaignDatabaseUseError, campaign_database_use, managed_campaign_database,
 )
+from coc_runner.dnd.service import DndService
 from coc_runner.infrastructure.database import Database
+from coc_runner.infrastructure.dnd_tables import SqlAlchemyDndTables
 from coc_runner.infrastructure.knowledge_repositories import SqlAlchemyKnowledgeRepository
 from coc_runner.infrastructure.repositories import SqlAlchemySessionRepository
 from coc_runner.infrastructure.session_role_access_repository import (
@@ -111,6 +114,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         )
         if investigator_guest and not app.state.session_role_access.is_protected(investigator_guest.session_id):
             raise ValueError("找不到这个团，或者它没有加入码。")
+        app.state.dnd = DndService(SqlAlchemyDndTables(database.session_factory), app.state.session_role_access)
         app.state.session_service = SessionService(
             session_repository,
             knowledge_repository=knowledge_repository,
@@ -194,12 +198,14 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     if investigator_guest:
         app.include_router(web_app_router)
         app.include_router(session_records_router)
+        app.include_router(dnd_router)
         return app
     app.add_api_route("/", lambda: RedirectResponse("/app/sessions"), include_in_schema=False)
     app.include_router(host_access_router)
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(web_app_router)
+    app.include_router(dnd_router)
     app.include_router(keeper_turn_draft_router)
     app.include_router(local_ai_configuration_router)
     app.include_router(scenario_authoring_router)

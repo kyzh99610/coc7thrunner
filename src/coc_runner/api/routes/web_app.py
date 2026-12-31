@@ -239,7 +239,6 @@ from coc_runner.api.web_investigator_places import render_investigator_places
 
 import json
 import hashlib
-import hmac
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -265,8 +264,6 @@ from coc_runner.api.local_web_trust import (
     session_role_from_request,
     has_local_keeper_access,
     set_session_role_cookie,
-    session_role_cookie_value,
-    clear_session_role_cookie,
 )
 from coc_runner.api.session_role_start import (
     prepare_session_role_start,
@@ -314,7 +311,6 @@ from coc_runner.application.push_check_workflow import push_allowed_for_result
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.routes.setup_seat_card import router as setup_seat_card_router
 from coc_runner.api.scenario_form import parse_draft, problems
-from coc_runner.api.host_access import is_host
 from coc_runner.api.scenario_writer_access import writer_token
 from coc_runner.api.setup_scenarios import SETUP_SCENARIOS, SetupScenario, find_setup_scenario
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -322,8 +318,12 @@ from coc_runner.domain.scenario_workcopy import SavedScenarioWorkCopy
 from coc_runner.api.web_library import render_library, render_note_editor, render_rule_search
 from coc_runner.api.web_navigation import render_keeper_sidebar, status_label, status_pill
 from coc_runner.api.web_session_home import render_home_actions, render_keeper_case_card
+from coc_runner.api.dnd.lobby_pages import game_switch
+from coc_runner.api.dnd.seats import join_dnd_table, render_dnd_shelf
+from coc_runner.api.web_join import leave_seat, render_access_page, render_join_page, rotate_join_code, show_join_page
+from coc_runner.table_address import is_dnd, seat_path
 from coc_runner.api.web_session_lobby import (
-    render_access_codes, render_delete_campaign, render_invites, render_lobby, render_public_events,
+    render_delete_campaign, render_invites, render_lobby, render_public_events,
 )
 from coc_runner.api.web_setup_page import DRAFT_PREFIX, render_sample_start, render_setup_form, resolve_campaign_choices
 from coc_runner.api.web_app_layout import PageTab, local_time, render_message_page, render_tabs, render_web_app_shell
@@ -484,7 +484,7 @@ from coc_runner.domain.models import KeeperNarrationNpcOutcome
 from coc_runner.player_entrance_note import invite_url_for
 from coc_runner.api.web_keeper_scenario_pressure import render_keeper_scenario_pressure
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceKind
-from coc_runner.api.web_problems import explain
+from coc_runner.api.web_problems import explain, explain_in_words
 from coc_runner.error_details import build_structured_error_detail
 
 
@@ -1343,8 +1343,7 @@ def _notice_block(notice: str | None) -> str:
 def _render_cannot_open(
     exc: Exception, *, section: str = "sessions", title: str = "找不到这个团", status_code: int = 404,
 ) -> HTMLResponse:
-    problem = explain(exc)
-    said = str(problem.get("message") or "") if isinstance(problem, dict) else problem
+    said = explain_in_words(exc)
     hint = "它可能已被删除，或者链接不完整。" if status_code == 404 else ""
     return render_web_app_shell(
         title=title, sidebar_html=_render_sidebar(active_section=section), status_code=status_code,
@@ -1533,8 +1532,9 @@ def _render_setup_page(
         _page_head(
             eyebrow="",
             title="开新团",
-            summary="选剧本，写名字，点创建。",
+            summary="先选玩哪一种。",
         )
+        + game_switch("coc")
         + _detail_block(detail)
         + render_setup_form(
             form_values,
@@ -1558,6 +1558,7 @@ def _render_sessions_page(
     keeper_actions: bool = True,
     unreadable_session_ids: list[str] | None = None,
     history_section: str = "", history_group: str = "", history_page: int = 1, notice: str | None = None,
+    dnd_tables: str = "",
 ) -> HTMLResponse:
     keeper_by_id = {session.session_id: session for session in sessions}
     sections = render_campaign_directory(
@@ -1574,7 +1575,7 @@ def _render_sessions_page(
             heading="我参加的团", section_id="my-investigator-sessions",
             history_section=history_section, history_group=history_group, history_page=history_page,
         ) + sections
-    has_cases = bool(sessions or investigator_sessions or unreadable_session_ids)
+    has_cases = bool(sessions or investigator_sessions or unreadable_session_ids or dnd_tables)
     actions = render_home_actions(can_host=keeper_actions, first_visit=not has_cases)
     groups = sorted({session.playtest_group for session in sessions if session.playtest_group})
     group_links = "".join(
@@ -1587,11 +1588,11 @@ def _render_sessions_page(
             title="我的团" if has_cases else "欢迎来到跑团桌",
             summary=(
                 "接着上次的地方继续，或者开一个新团。" if has_cases
-                else "在这台电脑上主持和游玩《克苏鲁的呼唤》第七版。规则和骰子交给它，故事由你来讲。"
+                else "在这台电脑上主持和游玩《克苏鲁的呼唤》第七版和《龙与地下城》5e。规则和骰子交给它，故事由你来讲。"
             ),
         )
         + _notice_block(notice)
-        + (render_unreadable_sessions(unreadable_session_ids or []) + sections + actions if has_cases else actions)
+        + (render_unreadable_sessions(unreadable_session_ids or []) + sections + dnd_tables + actions if has_cases else actions)
         + (f'<div class="toolbar" aria-label="按团查看"><span class="helper">按团查看：</span>{group_links}</div>' if groups else "")
     )
     return render_web_app_shell(
@@ -6687,7 +6688,7 @@ def web_app_sessions(
         sessions=directories.keeper, unreadable_session_ids=directories.unreadable_keeper_ids,
         investigator_sessions=directories.investigator, keeper_actions=directories.keeper_actions,
         history_section=history_section, history_group=history_group, history_page=history_page,
-        notice=RESULT_MESSAGES.get(done),
+        notice=RESULT_MESSAGES.get(done), dnd_tables=render_dnd_shelf(request),
     )
 
 
@@ -6714,7 +6715,7 @@ def web_app_delete_session(
     try:
         service.delete_session(session_id)
     except (LookupError, ConflictError) as exc:
-        return web_app_session_overview(session_id, request, service, problem=str(explain(exc)),
+        return web_app_session_overview(session_id, request, service, problem=explain_in_words(exc),
                                         status_code=_exception_status_code(exc))
     return _redirect_with_result("/app/sessions", result="session-deleted")
 
@@ -6776,96 +6777,11 @@ async def web_app_session_reentry_submit(
     session_id = await run_in_threadpool(access.find_join_session, code)
     if session_id is None:
         return _render_session_reentry_page(invalid_code=True)
-    response = await run_in_threadpool(_join_session_with_code, session_id, request, service, code)
-    return response if response.status_code == 303 else _render_session_reentry_page(invalid_code=True)
-
-
-def _render_session_join_page(
-    session_id: str,
-    *,
-    invalid_code: bool = False,
-    current_role: str | None = None,
-    login_marker: str = "",
-    left: bool = False,
-    player_only: bool = False,
-    can_continue: bool = False,
-    always_keeper: bool = False,
-) -> HTMLResponse:
-    join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
-    current_access = ""
-    if current_role:
-        destination = (
-            f"/app/sessions/{quote(session_id, safe='')}/keeper"
-            if current_role == "keeper"
-            else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(current_role, safe='')}"
-        )
-        # The browser that the launcher opened is always the Keeper's: there is nothing to leave.
-        leave = "" if always_keeper else f"""
-            <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
-              <input type="hidden" name="intent" value="logout" />
-              <input type="hidden" name="expected_role" value="{escape(current_role, quote=True)}" />
-              <input type="hidden" name="login_marker" value="{escape(login_marker, quote=True)}" />
-              <button class="button-button secondary" type="submit">退出</button>
-            </form>
-            <p class="helper">只退出这个浏览器，存档不受影响。</p>"""
-        current_access = f"""
-          <section class="surface" id="current-session-role">
-            <h2>你已经在这一团里{'（主持人）' if current_role == 'keeper' else ''}</h2>
-            <a class="button-link" href="{escape(destination, quote=True)}">回到我的页面</a>
-            {leave}
-          </section>
-        """
-    if player_only:
-        note = "如果浏览器提示证书不受信任，先别填。请主持人把证书发给你，装上再打开。"
-    elif current_role == "keeper":
-        note = "这里是给玩家入座的。你填了玩家的加入码，这个浏览器就换成那位玩家；" + (
-            "想变回主持人，从启动器再打开一次。" if always_keeper else "想变回主持人，再填自己的加入码。")
+    if is_dnd(session_id):
+        response = await run_in_threadpool(join_dnd_table, session_id, request, code)
     else:
-        note = "加入码由主持人发给你，每人一个。"
-    carry_on = f"""
-          <section class="surface keeper-next-step" id="continue-investigator-seat">
-            <h2>继续我原来的调查员</h2>
-            <p>你上一场的调查员可以直接接着玩这一场，不用加入码。</p>
-            <form method="post" action="{escape(join_href, quote=True)}">
-              <button class="button-button" name="intent" value="continue-previous" type="submit">进入我的下一场</button>
-            </form>
-          </section>
-        """ if can_continue else ""
-    body = (
-        _page_head(
-            eyebrow="",
-            title="入座",
-            summary=("" if can_continue else "向主持人要你自己的加入码。") + "每位玩家用自己的设备或浏览器。",
-            actions=[] if player_only else [("← 回到首页", "/app/", "ghost")],
-        )
-        + (
-            '<p class="notice warn">加入码不对，或不是这个团的。请再问主持人。</p>'
-            if invalid_code
-            else ""
-        )
-        + ('<p class="notice">已退出。存档不受影响，用加入码可以再进来。</p>' if left else "")
-        + current_access + carry_on
-        + f"""
-        <section class="surface">
-          <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
-            <label>加入码
-              <input name="code" type="password" autocomplete="off" minlength="64" maxlength="64" required title="加入码不完整，请整段复制。" />
-            </label>
-            <button class="button-button" type="submit">入座</button>
-          </form>
-          <p class="helper">{note}</p>
-        </section>
-        """
-    )
-    response = render_web_app_shell(
-        title="入座",
-        sidebar_html=render_investigator_directory_sidebar() if player_only else _render_sidebar(active_section="sessions"),
-        body_html=body,
-        status_code=status.HTTP_403_FORBIDDEN if invalid_code else status.HTTP_200_OK,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "same-origin"
-    return response
+        response = await run_in_threadpool(_join_session_with_code, session_id, request, service, code)
+    return response if response.status_code == 303 else _render_session_reentry_page(invalid_code=True)
 
 
 def _continuing_investigator_login(
@@ -6901,16 +6817,8 @@ def web_app_session_join(
     left: str | None = None,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    access = request.app.state.session_role_access
-    if not access.is_protected(session_id):
-        return render_message_page("这个加入码用不了，请向主持人要一份新的。", status_code=404)
-    role = session_role_from_request(request, access, session_id)
-    player_only = getattr(request.state, "investigator_guest", False)
-    marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
-    return _render_session_join_page(session_id, current_role=None if player_only and role == "keeper" else role,
-                                     login_marker=marker, left=left == "1", player_only=player_only,
-                                     always_keeper=role == "keeper" and is_host(request),
-                                     can_continue=_continuing_investigator_login(session_id, request, service) is not None)
+    return show_join_page(request, session_id, left=left == "1",
+                          can_continue=_continuing_investigator_login(session_id, request, service) is not None)
 
 
 @router.post("/sessions/{session_id}/join", response_class=HTMLResponse)
@@ -6928,7 +6836,7 @@ async def web_app_session_join_submit(
         login = (await run_in_threadpool(_continuing_investigator_login, session_id, request, service)
                  if set(form) == {"intent"} else None)
         if login is None:
-            return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
+            return render_join_page(session_id, invalid_code=True, player_only=player_only)
         actor, issued_code = login
         return set_session_role_cookie(
             RedirectResponse(investigator_href(session_id, actor), status_code=303),
@@ -6936,16 +6844,7 @@ async def web_app_session_join_submit(
             secure=request.url.scheme == "https", issued_code=issued_code,
         )
     if form.get("intent") == "logout":
-        role = session_role_from_request(request, access, session_id)
-        marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
-        submitted_marker = str(form.get("login_marker") or "")
-        if not role or (player_only and role == "keeper") or form.get("expected_role") != role or not re.fullmatch(r"[0-9a-f]{64}", submitted_marker) or not hmac.compare_digest(marker, submitted_marker):
-            return render_message_page("身份刚刚变了，没有退出。请刷新后再看。", status_code=409)
-        response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/join?left=1", status_code=303)
-        clear_session_role_cookie(response, request=request, access=access, session_id=session_id)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
+        return leave_seat(request, session_id, form)
     code = str(form.get("code") or "")[:129].strip()
     return await run_in_threadpool(_join_session_with_code, session_id, request, service, code)
 
@@ -6960,7 +6859,7 @@ def _join_session_with_code(
         snapshot = service.snapshot_session(session_id)
     except (LookupError, ValueError):
         if player_only or not access.verify_code(session_id, "keeper", code):
-            return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
+            return render_join_page(session_id, invalid_code=True, player_only=player_only)
         role = "keeper"
         recovering_unreadable_session = True
     else:
@@ -6971,14 +6870,8 @@ def _join_session_with_code(
         ]
         role = access.match_join_code(session_id, code, investigator_ids)
     if role is None or (player_only and role == "keeper"):
-        return _render_session_join_page(session_id, invalid_code=True, player_only=player_only)
-    destination = (
-        f"/app/sessions/{quote(session_id, safe='')}/keeper"
-        if role == "keeper"
-        else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(role, safe='')}"
-    )
-    if recovering_unreadable_session:
-        destination = autosaves_href(session_id)
+        return render_join_page(session_id, invalid_code=True, player_only=player_only)
+    destination = autosaves_href(session_id) if recovering_unreadable_session else seat_path(session_id, role)
     return set_session_role_cookie(
         RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER),
         access=access,
@@ -7012,23 +6905,10 @@ def web_app_session_access(
         (str(person.get("actor_id")), str(person.get("display_name") or "调查员"))
         for person in snapshot.get("participants") or [] if person.get("kind") == "human"
     ]
-    body = (
-        _page_head(
-            eyebrow="", title="加入码", summary="每人一个，私下发给本人。换了设备或浏览器，用它就能回来。",
-            actions=[("← 回到主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
-        )
-        + (_notice_block("新的团建好了，以后用这个。原来的团还在。") if protected_copy == "1" else "")
-        + (_notice_block("换好了，旧的加入码已经失效。") if access_updated == "1" else "")
-        + render_access_codes(session_id, [(who, name, access.code_for(session_id, who)) for who, name in people])
-    )
-    response = render_web_app_shell(
-        title="加入码",
+    return render_access_page(
+        session_id, [(who, name, access.code_for(session_id, who)) for who, name in people],
         sidebar_html=_render_sidebar(active_section="access", session_snapshot=snapshot),
-        body_html=body,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "same-origin"
-    return response
+        notice="新的团建好了，以后用这个。原来的团还在。" if protected_copy == "1" else "换好了，旧的加入码已经失效。" if access_updated == "1" else "")
 
 
 @router.get("/sessions/{session_id}/access/entrance")
@@ -7042,30 +6922,12 @@ async def web_app_rotate_session_role(
     session_id: str, request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> Response:
-    access = request.app.state.session_role_access
-    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-    if session_role_from_request(request, access, session_id) != "keeper":
-        return render_message_page("只有主持人能换加入码。", status_code=403)
-    form = await read_form_payload(request)
     try:
         snapshot = service.snapshot_session(session_id)
     except LookupError:
         return render_message_page("找不到这个团，它可能已经删掉了。", status_code=404)
-    roles = {"keeper", *(str(p.get("actor_id")) for p in snapshot.get("participants") or [] if p.get("kind") == "human")}
-    role = form.get("role") or ""
-    expected = form.get("expected_code") or ""
-    if role not in roles or form.get("revoke_confirmed") != "true" or not re.fullmatch(r"[0-9a-f]{64}", expected):
-        return render_message_page("加入码没有换。请回到邀请页，选好是谁的再换。", status_code=400)
-    try:
-        replacement = await run_in_threadpool(access.rotate_code, session_id, role, expected)
-    except ValueError:
-        return render_message_page("加入码刚刚已经换过了，没有再换一次。", status_code=409,
-                                   links=(("看最新的加入码", f"/app/sessions/{quote(session_id, safe='')}/access"),))
-    response = RedirectResponse(f"/app/sessions/{quote(session_id, safe='')}/access?access_updated=1", status_code=303, headers=headers)
-    if role == "keeper":
-        set_session_role_cookie(response, access=access, request=request, session_id=session_id, role=role,
-                                secure=request.url.scheme == "https", issued_code=replacement)
-    return response
+    return await rotate_join_code(request, session_id, [
+        str(person.get("actor_id")) for person in snapshot.get("participants") or [] if person.get("kind") == "human"])
 
 
 def _render_legacy_session_access_page(

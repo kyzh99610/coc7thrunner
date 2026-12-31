@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 
+from coc_runner.table_address import table_path
+
 
 NOTE = "entrance.json"
 
@@ -32,4 +34,4 @@ def invite_url_for(folder: Path | None, session_id: str) -> str:
     if not isinstance(note, dict) or note.get("session_id") != session_id:
         return ""
     url = str(note.get("invite_url") or "")
-    return url if url.startswith("https://") and url.endswith(f"/app/sessions/{session_id}/join") else ""
+    return url if url.startswith("https://") and url.endswith(table_path(session_id, "join")) else ""

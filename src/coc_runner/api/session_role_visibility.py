@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from coc_runner.api.local_web_trust import session_role_from_request
+from coc_runner.api.local_web_trust import has_local_keeper_access, session_role_from_request
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.models import SessionState
@@ -55,7 +55,7 @@ def session_directories(request: Request, service: SessionService) -> VisibleSes
     return VisibleSessionDirectories(
         keeper=keeper, unreadable_keeper_ids=unreadable,
         investigator=_investigator_directory(service, roles),
-        keeper_actions=not protected or "keeper" in roles.values(),
+        keeper_actions=not protected or "keeper" in roles.values() or has_local_keeper_access(request, access),
     )
 
 

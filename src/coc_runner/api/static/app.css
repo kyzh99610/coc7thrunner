@@ -623,3 +623,25 @@ ul.skill-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0
   .prompt-queue-layout { grid-template-columns: 1fr; }
   .prompt-queue-detail { position: static; }
 }
+
+/* D&D tables. */
+.choice-card { align-content: start; justify-items: start; }
+.field-grid + .helper { margin: 6px 0 10px; }
+.scene-mark h3 { margin: 10px 0 2px; color: var(--accent-2); }
+.party-card > .helper { margin-top: 4px; }
+.form-stack > .toolbar, .keeper-tool-body > form + form { margin-top: 8px; }
+.event-list form.toolbar { margin-top: 6px; }
+.event-list li.with-buttons { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; }
+.with-buttons form.toolbar { margin: 0; }
+.check-list .score-list li, .ability-table td { align-items: center; }
+.check-list .bonus { min-width: 58px; min-height: 36px; padding: 4px 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ability-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ability-table :is(th, td) { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); text-align: left; }
+.ability-table thead th { border-top: 0; color: var(--muted); font-size: 13px; font-weight: 400; }
+.ask-line { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+.ask-line .people-choice { flex: 1 1 auto; margin: 0; }
+.ask-line > label { flex: 0 1 140px; }
+.desk-grid { display: grid; gap: 0 18px; align-items: start; }
+.desk-grid > div { min-width: 0; display: grid; gap: 14px; align-content: start; }
+.desk-grid > div > * { margin: 0; }
+@media (min-width: 1500px) { .desk-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

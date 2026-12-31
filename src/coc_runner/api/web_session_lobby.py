@@ -8,6 +8,7 @@ from typing import Any
 
 from coc_runner.api.web_app_layout import local_time
 from coc_runner.api.web_navigation import session_path
+from coc_runner.table_address import is_dnd, seat_path, table_path
 
 
 def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes: Mapping[str, str]) -> str:
@@ -15,7 +16,7 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
 
     The invite link carries the code in the address fragment, so no server ever sees or logs it.
     """
-    join = session_path(session_id, "join")
+    join = table_path(session_id, "join")
     rows = "".join(
         f"""
         <div class="invite-row">
@@ -23,7 +24,7 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
           <div class="toolbar">
             <button class="button-button secondary" type="button" data-invite-code="{escape(codes[actor_id], quote=True)}"
               data-invite-path="{escape(join, quote=True)}" data-invite-name="{escape(name, quote=True)}">复制加入链接</button>
-            <a class="button-link ghost" href="{escape(session_path(session_id, 'investigator', actor_id), quote=True)}">看看玩家页</a>
+            <a class="button-link ghost" href="{escape(seat_path(session_id, actor_id), quote=True)}">看看玩家页</a>
           </div>
           <details><summary>手动加入</summary>
             <p class="helper">打开 <code>{escape(join)}</code>，输入：</p>
@@ -35,7 +36,7 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
       {rows}
       <p id="invite-status" class="helper" role="status" style="margin-top:10px"></p>
       <p class="helper">链接里带着本人的加入码，一人发一条，别发到群里。
-        <a href="{escape(session_path(session_id, 'access'), quote=True)}">所有加入码，也可以换新的</a></p>
+        <a href="{escape(table_path(session_id, 'access'), quote=True)}">所有加入码，也可以换新的</a></p>
       <p class="helper">玩家用手机或别的电脑时，先在启动器窗口点“开放…”，再复制链接。</p>"""
 
 
@@ -75,12 +76,12 @@ def render_public_events(events: Sequence[Mapping[str, Any]], *, limit: int = 5)
 
 def render_access_codes(session_id: str, people: Sequence[tuple[str, str, str]]) -> str:
     """people are (role, name, code), the keeper first."""
-    join = escape(session_path(session_id, "join"), quote=True)
-    rotate = escape(session_path(session_id, "access", "rotate"), quote=True)
+    join = escape(table_path(session_id, "join"), quote=True)
+    rotate = escape(table_path(session_id, "access", "rotate"), quote=True)
     cards = "".join(
         f"""
         <article class="list-card">
-          <div class="list-head"><h3>{escape(name)}</h3><span class="tag">{"主持人" if role == "keeper" else "调查员"}</span></div>
+          <div class="list-head"><h3>{escape(name)}</h3><span class="tag">{"主持人" if role == "keeper" else "玩家" if is_dnd(session_id) else "调查员"}</span></div>
           <code class="role-code" data-actor-id="{escape(role, quote=True)}">{escape(code)}</code>
           <div class="toolbar"><button class="button-button secondary" type="button" data-invite-code="{escape(code, quote=True)}"
             data-invite-path="{join}" data-invite-name="{escape(name, quote=True)}">复制加入链接</button></div>

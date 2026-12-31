@@ -202,3 +202,9 @@ def explain(exc: BaseException) -> str | dict[str, Any]:
     if _INCONSISTENT.search(text):
         return DAMAGED
     return text if re.search(r"[\u4e00-\u9fff]", text) else UNFINISHED
+
+
+def explain_in_words(exc: BaseException) -> str:
+    """The same, always as one sentence."""
+    said = explain(exc)
+    return str(said.get("message") or UNFINISHED) if isinstance(said, dict) else said
