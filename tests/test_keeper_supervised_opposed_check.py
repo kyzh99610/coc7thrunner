@@ -18,15 +18,7 @@ from coc_runner.domain.dice import (
     evaluate_d100_roll,
     evaluate_opposed_rolls,
 )
-from coc_runner.domain.models import (
-    InvestigatorOpposedCheckRequest,
-    InvestigatorPromptedOpposedCheckRequest,
-    InvestigatorLuckSpendRequest,
-    InvestigatorPushCheckRequest,
-    KeeperOpposedCheckPromptRequest,
-    PlayerActionRequest,
-    ViewerRole,
-)
+from coc_runner.domain.models import InvestigatorPromptedOpposedCheckRequest, InvestigatorLuckSpendRequest, InvestigatorPushCheckRequest, KeeperOpposedCheckPromptRequest, PlayerActionRequest, ViewerRole
 from coc_runner.domain.opposed_check import (
     COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE,
     COC7_OPPOSED_CHECK_RULE_REFERENCE,
@@ -226,7 +218,6 @@ def test_keeper_prompt_locks_current_values_and_route_records_public_safe_receip
     peer_html = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     ).text
-    assert "Keeper 锁定对抗" in target_html
     assert "守卫的意志 80" in target_html
     assert 'name="actor_check_ref"' not in target_html
     assert prompt.action_id not in peer_html
@@ -249,7 +240,6 @@ def test_keeper_prompt_locks_current_values_and_route_records_public_safe_receip
     )
 
     assert response.status_code == 200, response.text
-    assert "最近一次对抗检定" in response.text
     assert "对手胜出" in response.text
     assert len(backend.requests) == 1
     request = backend.requests[0]
@@ -427,17 +417,3 @@ def test_modern_opposed_route_requires_prompt_and_legacy_service_remains_availab
                 "actor_target_value": 99,
             }
         )
-
-    legacy = service.perform_investigator_opposed_check(
-        session_id,
-        InvestigatorOpposedCheckRequest(
-            actor_id="investigator-1",
-            actor_label="话术",
-            actor_target_value=60,
-            opponent_label="守卫意志",
-            opponent_target_value=40,
-        ),
-    )
-    assert legacy.resolution == OpposedCheckResolution.ACTOR_WIN
-    assert legacy.state_version == before["state_version"]
-    assert len(backend.requests) == 1

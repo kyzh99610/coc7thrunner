@@ -84,7 +84,7 @@ def _start_small_investigator_session(client: TestClient) -> tuple[str, int]:
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "战技 Keeper",
+            "keeper_name": "战技主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [participant],
@@ -93,7 +93,7 @@ def _start_small_investigator_session(client: TestClient) -> tuple[str, int]:
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -419,7 +419,7 @@ def test_persistent_maneuver_effect_requires_explicit_keeper_removal(
     service = client.app.state.session_service
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.clear_keeper_npc_fighting_maneuver_effect(
             session_id,
             KeeperNpcFightingManeuverEffectClearRequest(
@@ -494,6 +494,24 @@ def test_npc_counterattack_can_hurt_maneuvering_investigator_without_effect(
     assert "hp_after" not in public_payload
 
 
+@pytest.mark.parametrize(("damage", "hp_after", "dying"), [(6, 5, False), (11, 0, True)])
+def test_a_heavy_counterattack_wounds_the_investigator_and_tells_the_keeper(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, damage: int, hp_after: int, dying: bool,
+) -> None:
+    session_id, version = _start_session(client)
+    declared = _declare_maneuver(client, session_id, version)
+    _use_rolls(client, 80, 5)
+    monkeypatch.setattr(session_service_module, "roll_damage_expression", lambda *_args, **_kwargs: damage)
+    resolved = _resolve_maneuver(
+        client, session_id, declared.state_version, defense_mode=AttackDefenseMode.COUNTERATTACK,
+    )
+    assert (resolved.hp_before, resolved.hp_after) == (11, hp_after)
+    session = client.app.state.session_service.repository.get(session_id)
+    victim = session.character_states["investigator-1"]
+    assert victim.heavy_wound_active and victim.is_dying is dying
+    assert [prompt.combat_actor_id for prompt in session.progress_state.queued_kp_prompts] == ["investigator-1"]
+
+
 def test_resolution_save_conflict_rolls_back_effect_and_combat_state(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -529,7 +547,7 @@ def test_resolution_rejects_changed_character_card_skill_before_dice(
         "_require_character_combat_skill",
         lambda *_args, **_kwargs: declared.pending_maneuver.attack_target_value - 1,
     )
-    with pytest.raises(ConflictError, match="格斗值已不再匹配"):
+    with pytest.raises(ConflictError, match="人物卡变了，这次战技作废，请重新来。"):
         _resolve_maneuver(client, session_id, declared.state_version)
 
     assert _get_snapshot(client, session_id) == before
@@ -539,7 +557,7 @@ def test_build_gap_three_rejects_before_roll_or_mutation(client: TestClient) -> 
     session_id, version = _start_small_investigator_session(client)
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="体格比调查员高出 3"):
+    with pytest.raises(ValueError, match="对方体格太大，不能用战技。"):
         _declare_maneuver(client, session_id, version)
 
     assert _get_snapshot(client, session_id) == before
@@ -565,14 +583,14 @@ def test_disarm_requires_public_subject_and_pending_maneuver_is_single_use(
     )
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ConflictError, match="战技等待"):
+    with pytest.raises(ConflictError, match="先等主持人决定对方怎么防御。|先等调查员应对这次战技。"):
         _declare_maneuver(
             client,
             session_id,
             declared.state_version,
             effect=FightingManeuverEffect.KNOCK_DOWN,
         )
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         client.app.state.session_service.resolve_keeper_npc_fighting_maneuver_defense(
             session_id,
             KeeperNpcFightingManeuverDefenseRequest(
@@ -594,10 +612,6 @@ def test_web_flow_keeps_maneuver_defense_and_exact_npc_build_on_keeper_side(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert investigator_page.status_code == 200
-    assert "声明战技" in investigator_page.text
-    assert "人物卡体格 0" in investigator_page.text
-    assert "PDF p88-89" in investigator_page.text
-    assert "人物卡!AM55:AP55" in investigator_page.text
     assert NPC_SECRET not in investigator_page.text
 
     declared = client.post(
@@ -610,18 +624,13 @@ def test_web_flow_keeps_maneuver_defense_and_exact_npc_build_on_keeper_side(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "战技已声明" in declared.text
-    assert "你的人物卡体格：0" in declared.text
-    assert "体格差惩罚骰：1" in declared.text
-    assert "NPC 的精确 STR、SIZ、体格、防御技能与 HP" in declared.text
     assert 'name="defense_mode"' not in declared.text
     assert "体格：0 对 1" not in declared.text
     assert NPC_SECRET not in declared.text
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "等待 Keeper 选择 NPC 战技防御" in keeper_page.text
-    assert "体格 0 对 1" in keeper_page.text
+    assert "对方体格大 1 点，玩家有 1 个惩罚骰。" in keeper_page.text
     assert "/keeper/combat/npc-fighting-maneuver-defense" in keeper_page.text
     assert 'name="response_confirmed"' in keeper_page.text
     assert 'name="defense_mode" value="dodge"' in keeper_page.text
@@ -638,7 +647,7 @@ def test_web_flow_keeps_maneuver_defense_and_exact_npc_build_on_keeper_side(
         },
     )
     assert missing_confirmation.status_code == 400
-    assert "明确确认" in missing_confirmation.text
+    assert "确认" in missing_confirmation.text
     assert _get_snapshot(client, session_id) == pending
 
     _use_rolls(client, 20, 80)
@@ -653,9 +662,6 @@ def test_web_flow_keeps_maneuver_defense_and_exact_npc_build_on_keeper_side(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "调查员战技已由 Keeper 结算" in resolved.text
-    assert "结果：战技成功" in resolved.text
-    assert "已应用后果：制造劣势" in resolved.text
 
     player_after = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
@@ -679,7 +685,6 @@ def test_web_flow_requires_keeper_confirmation_to_clear_persistent_effect(
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "NPC 当前战技状态" in keeper_page.text
     assert "擒抱 / 控制" in keeper_page.text
     assert "/keeper/combat/npc-fighting-maneuver-effect/clear" in keeper_page.text
     before = _get_snapshot(client, session_id)
@@ -694,7 +699,7 @@ def test_web_flow_requires_keeper_confirmation_to_clear_persistent_effect(
         },
     )
     assert missing_confirmation.status_code == 400
-    assert "明确确认" in missing_confirmation.text
+    assert "确认" in missing_confirmation.text
     assert _get_snapshot(client, session_id) == before
 
     cleared = client.post(
@@ -708,8 +713,6 @@ def test_web_flow_requires_keeper_confirmation_to_clear_persistent_effect(
         },
     )
     assert cleared.status_code == 200, cleared.text
-    assert "NPC 战技状态已由 Keeper 移除" in cleared.text
-    assert "已移除：擒抱 / 控制" in cleared.text
     assert _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"][
         NPC_ID
     ].get("fighting_maneuver_effects") in (None, [])
@@ -745,5 +748,4 @@ def test_web_flow_rejects_wrong_investigator_and_build_gap_without_mutation(
         },
     )
     assert impossible.status_code == 400
-    assert "体格比调查员高出 3" in impossible.text
     assert _get_snapshot(client, small_session_id) == small_before

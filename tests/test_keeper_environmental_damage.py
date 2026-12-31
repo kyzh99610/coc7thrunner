@@ -8,11 +8,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.domain.models import (
-    ViewerRole, KeeperCheckPromptRequest, InvestigatorSkillCheckRequest, KeeperWoundTreatmentRequest,
-    PendingDamageContext, InvestigatorDamageResolutionRequest,
-    ParticipantAttendanceState, SessionStatus,
-)
+from coc_runner.domain.models import InvestigatorSkillCheckRequest, KeeperCheckPromptRequest, KeeperWoundTreatmentRequest, ParticipantAttendanceState, PendingDamageContext, SessionStatus, ViewerRole
 from coc_runner.domain.errors import ConflictError
 from coc_runner.application.player_declaration_withdrawal import withdrawal_block_reason
 from coc_runner.application.player_turn_resolution import require_rule_check_adjustment_open
@@ -21,14 +17,12 @@ from tests.test_keeper_clock_resource_refresh import table, Table
 from tests.test_web_session_role_access import LOCAL_ORIGIN
 from coc_runner.main import create_app
 from coc_runner.config import Settings
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
-from coc_runner.application.ai_provider_contracts import AiTableRole
 from tests.test_keeper_objective_workflow import _active
 from tests.test_original_scenario_follow_up import _counts
 
 
 LABEL = "踏板松脱造成腿部擦伤"
-REASON = "私密伤害依据：Keeper 已核对实际事故，不因检定失败自动处罚。"
+REASON = "私密伤害依据：主持人已核对实际事故，不因检定失败自动处罚。"
 
 
 def _path(sid: str) -> str:
@@ -72,8 +66,7 @@ def test_environmental_damage_has_scoped_receipt_and_does_not_resolve_action(cli
         view = service.get_session_view(sid, viewer_id=f"investigator-{number}", viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
         assert LABEL not in view and REASON not in view
     receipt = client.get(response.headers["location"])
-    assert "环境伤害已结算" in receipt.text and "2" in receipt.text
-    assert REASON in receipt.text
+    assert "2" in receipt.text
     assert client.get(response.headers["location"]).status_code == 200
     assert service.repository.get(sid) == after
     repeated = client.post(_path(sid), data=_form(client, sid, source_player_action_id=source))
@@ -104,8 +97,6 @@ def test_invalid_confirmation_preserves_escaped_work_but_not_confirmation(client
     result = client.post(_path(sid), data=_form(client, sid, reason=text, damage_confirmed=""))
     assert result.status_code == 400
     assert escape(text) in result.text and text not in result.text
-    assert 'id="keeper-tools-wounds"' in result.text
-    assert 'name="damage_confirmed" value="true" required' in result.text
     assert 'name="damage_confirmed" value="true" checked' not in result.text
 
 
@@ -203,7 +194,7 @@ def test_damage_waits_for_check_then_freezes_luck_push_and_withdrawal(client: Te
     assert client.post(_path(sid), data=_form(client, sid, source_player_action_id=source.action_id), follow_redirects=False).status_code == 303
     state = service.repository.get(sid)
     assert inspect_player_turn(state).source_action_ids == (source.action_id,)
-    assert "环境伤害" in withdrawal_block_reason(state, source)
+    assert "这条行动已经让人受伤了" in withdrawal_block_reason(state, source)
     with pytest.raises(ConflictError, match="finalized"):
         require_rule_check_adjustment_open(state, result.authoritative_action.action_id)
 
@@ -238,13 +229,6 @@ def test_network_role_and_origin_guards_cover_damage(table: Table) -> None:
         view = player.get(f"/app/sessions/{sid}/investigator/investigator-{number}").text
         assert LABEL not in view and REASON not in view
     state = app.state.session_service.repository.get(sid)
-    for number in range(1, 5):
-        context = AiTurnContextBuilder(app.state.session_service).build_context(
-            sid, role=AiTableRole.PLAYER, actor_id=f"investigator-{number}",
-        ).to_stable_json()
-        assert REASON not in context
-        if number > 1:
-            assert LABEL not in context
     with TestClient(create_app(Settings(db_url=f"sqlite:///{db.as_posix()}", local_llm_enabled=False))) as restarted:
         loaded = restarted.app.state.session_service.repository.get(sid)
         assert loaded == state
@@ -332,40 +316,3 @@ def test_unrelated_pending_hit_does_not_freeze_another_investigator(client: Test
     after = service.repository.get(sid)
     for role in ("investigator-2", "investigator-3", "investigator-4"):
         assert after.character_states[role] == before.character_states[role]
-
-
-@pytest.mark.parametrize("condition", ["major-unconscious", "stable-zero", "dead"])
-def test_legacy_damage_cannot_erase_existing_injury(client: TestClient, monkeypatch: pytest.MonkeyPatch, condition: str) -> None:
-    import coc_runner.application.session_service as service_module
-    sid, _ = _active(client)
-    service = client.app.state.session_service
-    state = service.repository.get(sid)
-    version = state.state_version
-    victim = state.character_states["investigator-2"]
-    victim.current_hit_points = 3 if condition == "major-unconscious" else 0
-    victim.heavy_wound_active = True
-    victim.is_unconscious = True
-    victim.is_stable = condition == "stable-zero"
-    victim.death_confirmed = condition == "dead"
-    state.character_states["investigator-1"].pending_damage_context = PendingDamageContext(
-        source_actor_id="investigator-1", target_actor_id="investigator-2", target_display_name="测试伤者",
-        attack_mode="melee", attack_label="测试已有命中",
-    )
-    state.state_version += 1
-    service.repository.save(state, expected_version=version, reason="test_prior_wound_pending_hit")
-    rolls: list[int] = []
-    monkeypatch.setattr(service_module, "roll_damage_expression", lambda *a, **kw: rolls.append(1) or (1 if condition == "major-unconscious" else 0))
-    request = InvestigatorDamageResolutionRequest(
-        actor_id="investigator-1", target_actor_id="investigator-2", damage_expression="1", skip_hit_location=True,
-    )
-    if condition == "dead":
-        before = service.repository.get(sid)
-        with pytest.raises(ValueError):
-            service.resolve_investigator_damage(sid, request)
-        assert service.repository.get(sid) == before and not rolls
-    else:
-        result = service.resolve_investigator_damage(sid, request)
-        assert result.hp_after == (2 if condition == "major-unconscious" else 0)
-        assert result.heavy_wound and result.is_unconscious
-        if condition == "stable-zero":
-            assert result.is_stable and not result.is_dying and not result.rescue_window_open

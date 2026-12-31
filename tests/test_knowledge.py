@@ -98,8 +98,8 @@ def test_retrieval_visibility_filters_kp_only_public_and_shared_subset() -> None
     )
     kp_only_chunk = _make_rule_chunk(
         "chunk-kp",
-        title_zh="KP 私有规则",
-        content="侦查检定的 KP 说明。",
+        title_zh="主持人私有规则",
+        content="侦查检定的主持人说明。",
         priority=20,
         visibility=VisibilityScope.KP_ONLY,
     )
@@ -183,7 +183,7 @@ def test_conflict_explanation_and_review_reason_are_chinese_first() -> None:
     assert "主题“侦查”" in result.conflict_explanation
     assert result.human_review_recommended is True
     assert result.human_review_reason is not None
-    assert "Keeper人工复核" in result.human_review_reason
+    assert "有几条规则说法不一样" in result.human_review_reason
 
 
 def test_bigram_gate_does_not_match_long_content_without_structured_field_support() -> None:

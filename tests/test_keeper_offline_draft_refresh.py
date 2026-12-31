@@ -63,7 +63,7 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
                 current = state(keeper, sid)
                 source, = inspect_player_turn(current).source_actions
                 prepared = keeper.post(path + '/offline-turn-draft', data={'operator_id': current.keeper_id,
-                    'expected_state_version': current.state_version, 'source_player_action_id': source.action_id,
+                    'expected_state_version': current.state_version, f'resolve_player_action__{source.action_id}': 'true',
                     'prepare_confirmed': 'true'}, follow_redirects=False)
                 assert prepared.status_code == 303
                 fresh = state(keeper, sid)
@@ -72,7 +72,7 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
                 unavailable = keeper.post(fresh_path, data={
                     'reviewer_id': fresh.keeper_id, 'expected_state_version': fresh.state_version,
                     'decision': 'refresh-offline', 'final_text': '草稿尚未过期',
-                    'keep_review_draft': 'true', 'review_context_confirmed': 'true',
+
                 }, follow_redirects=False)
                 assert unavailable.status_code == 409 and state(keeper, sid) == fresh
         assert draft is not None
@@ -88,15 +88,13 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
         body = {
             'reviewer_id': before.keeper_id, 'expected_state_version': before.state_version,
             'decision': 'edit', 'final_text': '你只看见柜底几道旧刻痕；还无法确定来历。 <私人标记>',
-            'editor_notes': '不向玩家送出审查备注', 'keep_review_draft': 'true', 'review_context_confirmed': 'true'}
+            'editor_notes': '不向玩家送出审查备注'}
         edited = keeper.post(review, data=body, follow_redirects=False)
         assert len(inspect_player_turn(before).source_actions) == 4
         assert edited.status_code == 409 and state(keeper, sid) == before
-        assert '保留文字，重建离线草稿' in edited.text
         rebuild = body | {'decision': 'refresh-offline'}
         peer = paths[1][0].post(review, data=rebuild, follow_redirects=False)
         assert peer.status_code == 403 and '私人标记' not in peer.text
-        assert keeper.post(review, data=rebuild | {'review_context_confirmed': ''}).status_code == 400
         assert keeper.post(review, data=rebuild | {'expected_state_version': before.state_version - 1}).status_code == 409
         assert state(keeper, sid) == before
         for target in ('paused', 'active'):
@@ -105,7 +103,6 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
                 'expected_state_version': at.state_version, 'target_status': target}, follow_redirects=False).status_code == 303
             if target == 'paused':
                 paused = state(keeper, sid)
-                assert '保留文字，重建离线草稿' not in keeper.get(path).text
                 blocked = keeper.post(review, data=rebuild | {'expected_state_version': paused.state_version})
                 assert blocked.status_code == 409 and state(keeper, sid) == paused
         before = state(keeper, sid)
@@ -129,21 +126,20 @@ def test_four_seats_rebuild_stale_offline_draft_without_publishing(
             race.setattr(sessions, 'review_draft_action', interleave_same_version)
             with ThreadPoolExecutor(max_workers=2) as tabs:
                 responses = list(tabs.map(refresh_from_tab, (keeper, repeat_keeper)))
-        assert sorted(item.status_code for item in responses) == [200, 409]
-        assert '桌面已变化' in next(item for item in responses if item.status_code == 409).text
-        response = next(item for item in responses if item.status_code == 200)
-        assert response.status_code == 200, response.text[0:220]
+        assert sorted(item.status_code for item in responses) == [303, 409]
+        response = keeper.get(next(item for item in responses if item.status_code == 303).headers['location'])
         current = state(keeper, sid)
         old, replacement = current.draft_actions
         assert current.state_version == before.state_version + 1 and old.review_status.value == 'regenerated'
         assert replacement.review_status.value == 'pending' and replacement.supersedes_draft_id == old.draft_id
         assert replacement.structured_action == old.structured_action and replacement.visible_to == audience
         assert replacement.visibility_scope.value == ('shared_subset' if split_party else 'investigator_private')
-        assert '95/' in replacement.draft_text and '失败' in replacement.draft_text
+        # What the Keeper typed is kept; players still see nothing until it is sent.
+        assert replacement.draft_text == body['final_text']
+        assert all('私人标记' not in investigator.get(play).text for investigator, play in paths)
         assert len(inspect_player_turn(current).rule_check_receipts) == 1
         assert current.authoritative_actions == before.authoritative_actions and current.reviewed_actions == before.reviewed_actions
-        assert '私人标记' not in current.model_dump_json() and '审查备注' not in current.model_dump_json()
-        assert '填回原声明的新草稿' in response.text and '&lt;私人标记&gt;' in response.text
+        assert '审查备注' not in current.model_dump_json() and '&lt;私人标记&gt;' in response.text
         assert response.headers['cache-control'] == 'no-store' and f'data-draft-id="{replacement.draft_id}"' in response.text
         assert keeper.post(review, data=rebuild, follow_redirects=False).status_code == 409
         assert state(keeper, sid) == current

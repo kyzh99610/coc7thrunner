@@ -3,13 +3,11 @@ from __future__ import annotations
 import pytest
 
 from coc_runner.domain.character_creation import (
-    CreditRatingIssueKind,
-    CreditRatingReviewStatus,
-    InvestigatorFinancialEra,
-    InvestigatorLivingStandard,
-    InvestigatorSkillAllocation,
-    calculate_investigator_financial_profile,
+    CreditRatingIssueKind, CreditRatingReviewStatus, InvestigatorSkillAllocation,
     review_investigator_credit_rating,
+)
+from coc_runner.domain.investigator_finances import (
+    InvestigatorFinancialEra, calculate_investigator_financial_profile,
 )
 
 
@@ -75,30 +73,6 @@ def test_modern_credit_rating_table_matches_core_rulebook(
     assert profile.other_assets_cents == assets_cents
     assert profile.spending_level_cents == spending_cents
     assert profile.other_assets_open_ended is (credit_rating == 99)
-
-
-@pytest.mark.parametrize(
-    ("credit_rating", "expected"),
-    [
-        (0, InvestigatorLivingStandard.PENNILESS),
-        (1, InvestigatorLivingStandard.POOR),
-        (10, InvestigatorLivingStandard.AVERAGE),
-        (50, InvestigatorLivingStandard.WEALTHY),
-        (90, InvestigatorLivingStandard.RICH),
-        (99, InvestigatorLivingStandard.SUPER_RICH),
-    ],
-)
-def test_credit_rating_maps_to_living_standard(
-    credit_rating: int,
-    expected: InvestigatorLivingStandard,
-) -> None:
-    profile = calculate_investigator_financial_profile(
-        credit_rating=credit_rating,
-        era=InvestigatorFinancialEra.NINETEEN_TWENTIES,
-    )
-
-    assert profile.living_standard == expected
-    assert profile.living_standard_label
 
 
 @pytest.mark.parametrize("credit_rating", [-1, 100])

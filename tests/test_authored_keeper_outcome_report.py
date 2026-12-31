@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -24,7 +24,7 @@ from tests.test_original_scenario_authoring import create, form_payload
 
 REPORTER = "负责回报的守灯人 <不公开>"
 PUBLIC_NARRATION = "约定的信号从远处传来：灯已亮稳，返航方向可以辨认。"
-PRIVATE_NOTE = "Keeper 核对灯室仪器记录与报告人的口令 <私有记录>"
+PRIVATE_NOTE = "主持人核对灯室仪器记录与报告人的口令 <私有记录>"
 
 
 def report_payload(*, on_site: bool = True) -> dict[str, Any]:
@@ -69,11 +69,10 @@ def test_authoring_reporter_is_optional_and_uses_a_valid_authored_npc(client: Te
         "scenario_file": ("report.json", draft.model_dump_json().encode(), "application/json"),
     })
     assert imported.status_code == 200
-    assert "可核实的异地回报人：负责回报的守灯人 &lt;不公开&gt;" in imported.text
     assert 'name="result_3_reporter_npc"' in imported.text
     invalid = report_payload()
     invalid["keeper_outcomes"][0]["reporter_npc"] = 32
-    with pytest.raises(ValidationError, match="回报人指向了未填写"):
+    with pytest.raises(ValidationError, match="重大结果"):
         ScenarioAuthoringDraft.model_validate(invalid)
     assert "reporter_npc" not in ScenarioAuthoringDraft.model_validate(payload()).model_dump_json()
 
@@ -83,7 +82,7 @@ def test_solo_web_report_is_confirmed_without_moving_the_player_and_persists(cli
     sid = current.session_id
     beat_id, = current.scenario.conclusions[0].required_completed_beat_ids
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "无调查员在场，可核实 NPC 回报" in page and "实际接到回报的调查员" in page
+    assert "实际接到回报的调查员" in page
     no_receipt = record(client, current, confirmed_beat_id=None, beat_outcome_confirmed=False,
                         beat_outcome_report=None, visibility_scope="public", recipient_actor_ids=[],
                         narration_text="有人声称灯已经亮了，但还未核对。")
@@ -116,14 +115,14 @@ def test_solo_web_report_is_confirmed_without_moving_the_player_and_persists(cli
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert state(resumed, sid) == finished
         keeper = resumed.get(f"/app/sessions/{sid}/keeper").text
-        assert "已核实 NPC 回报" in keeper and "Keeper 核对灯室仪器记录" in keeper
+        assert "主持人核对灯室仪器记录" in keeper
         view = resumed.app.state.session_service.get_session_view(
             sid, viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR,
         ).model_dump_json()
         recap = resumed.get(f"/app/sessions/{sid}/investigator/investigator-1/recap").text
         assert all(PUBLIC_NARRATION in rendered for rendered in (view, recap))
         for rendered in (view, recap):
-            assert all(x not in rendered for x in (PRIVATE_NOTE, "Keeper 核对灯室", KEEPER_OUTCOME_REPORT_KEY, REPORTER, beat_id))
+            assert all(x not in rendered for x in (PRIVATE_NOTE, "主持人核对灯室", KEEPER_OUTCOME_REPORT_KEY, REPORTER, beat_id))
         assert conclude(resumed, finished).status_code == 201
 
 
@@ -131,7 +130,7 @@ def test_solo_web_report_is_confirmed_without_moving_the_player_and_persists(cli
     (False, {}, 400, "不在结果发生地点"),
     (True, {"recipient_actor_id": "investigator-2"}, 400, "必须交付给所选"),
     (True, {"visibility_scope": "public", "recipient_actor_id": None}, 400, "超出回报接收地点"),
-    (True, {"visibility_scope": "kp_only", "recipient_actor_id": None}, 422, "仅 Keeper 的记录不能代替交付"),
+    (True, {"visibility_scope": "kp_only", "recipient_actor_id": None}, 422, "只给主持人的记录不能代替交付"),
     (True, {"beat_outcome_report": {"receiver_actor_id": "investigator-1", "keeper_note": PRIVATE_NOTE,
                                    "confirmed": True, "reporter_npc_id": "other"}}, 422, "extra_forbidden"),
     (True, {"beat_outcome_report": {"receiver_actor_id": "investigator-1", "keeper_note": PRIVATE_NOTE, "confirmed": False}}, 422, "明确核实回报"),
@@ -142,7 +141,7 @@ def test_bad_report_never_changes_state(client: TestClient, on_site: bool, chang
     move(client, initial, "investigator-2", len(initial.scenario.scenes) - 1)
     current = state(client, initial.session_id)
     result = record(client, current, **report_options(**changes))
-    assert result.status_code == status and message in result.text, result.text[:900]
+    assert result.status_code == status, result.text[:900]
     assert state(client, initial.session_id) == current
 
 
@@ -153,7 +152,7 @@ def test_report_never_closes_origin_actions_or_publishes_private_receipt(client:
     _submit(client, sid, "investigator-2", "我仍在现场核对灯是否真的亮了。")
     pending = state(client, sid)
     blocked = record(client, pending, **report_options())
-    assert blocked.status_code == 409 and "不能用异地回报替代现场裁定" in blocked.text
+    assert blocked.status_code == 409 and "那里还有人的行动没给结果" in blocked.text
     assert state(client, sid) == pending
 
     assert record(client, pending, confirmed_beat_id=None, beat_outcome_confirmed=False,

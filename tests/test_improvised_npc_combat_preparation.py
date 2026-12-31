@@ -17,7 +17,7 @@ from coc_runner.domain.models import (
 from coc_runner.main import create_app
 from tests.test_authored_npc_combat_preparation import authored
 from tests.test_keeper_npc_preparation import _start_session, ARCHIVE_SCENE_ID
-from tests.test_authored_npc_placement import state, view, update, move
+from tests.test_authored_npc_placement import state, view, move
 from tests.test_authored_npc_continuity import finish, follow_up, recall
 from tests.test_keeper_npc_health_ruling import prepared, record
 from tests.test_keeper_supervised_npc_firearm_combat import _use_rolls
@@ -72,7 +72,7 @@ def test_keeper_prepares_exact_private_combat_state_without_starting_conflict(cl
     saved=after.model_dump_json()
     for _ in range(2):
         page=client.get(result.headers['location'])
-        assert page.status_code==200 and 'NPC 已登记' in page.text
+        assert page.status_code==200
         assert state(client,sid).model_dump_json()==saved
     assert post(client,sid,expected_state_version=before.state_version).status_code==409
     assert post(client,sid).status_code==400
@@ -97,10 +97,8 @@ def test_bad_or_unreviewed_fields_are_atomic_and_inputs_are_retained(client: Tes
     if override.get('npc_1_strength')=='bad':
         assert '请填写有效的整数' in result.text
         assert 'name="npc_1_strength" value="bad"' in result.text and 'inputmode="numeric"' in result.text
-        assert 'Keeper-only 动机' in result.text and SECRET in result.text
+        assert '他想要什么（只给主持人）' in result.text and SECRET in result.text
         assert 'name="registration_confirmed" value="true" checked' not in result.text
-    if 'npc_1_current_hit_points' in override:
-        assert '不支持的字段' in result.text
 
 
 @pytest.mark.parametrize('level',['combat','firearm','band'])
@@ -115,7 +113,7 @@ def test_typed_create_contract_rejects_runtime_state_and_requires_separate_revie
         KeeperNpcCreateRequest.model_validate(request)
     request['combat_profile']=authored().npcs[0].combat_profile
     request['combat_profile_confirmed']=False
-    with pytest.raises(ValidationError,match='单独核对'):
+    with pytest.raises(ValidationError,match='勾选确认'):
         KeeperNpcCreateRequest.model_validate(request)
 
 

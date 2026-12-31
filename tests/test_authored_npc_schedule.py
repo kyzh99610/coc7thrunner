@@ -7,11 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_continuity import finish
 from tests.test_keeper_npc_schedule import _advance, _cancel, _execute
 from tests.test_long_scenario_authoring import EditorForm
@@ -56,7 +57,7 @@ def clock(client: TestClient, sid: str, day: int = 5):
     current = state(client, sid)
     return client.post(f"/sessions/{sid}/keeper/world-time/initialize", json={
         "operator_id": current.keeper_id, "expected_state_version": current.state_version,
-        "game_day": day, "hour": 23, "minute": 30, "reason": "Keeper 核对本案开场时刻",
+        "game_day": day, "hour": 23, "minute": 30, "reason": "主持人核对本局开场时刻",
         "time_position_confirmed": True,
     })
 
@@ -111,7 +112,7 @@ def test_first_confirmed_clock_loads_private_plans_but_does_not_execute(client: 
     sid = setup(client, count)
     before = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "本模组含 2 条私有日程" in page.text
+    assert page.status_code == 200
     assert clock(client, sid).status_code == 201
     loaded = state(client, sid)
     assert [(e.game_day, e.minute_of_day, e.status) for e in loaded.npc_schedule] == [(6, 480, "pending"), (7, 570, "pending")]
@@ -146,7 +147,7 @@ def test_execute_export_copy_and_restore_do_not_copy_resolutions_or_reseed(clien
     assert exported.json() == ScenarioAuthoringDraft.model_validate(payload()).model_dump(mode="json")
     assert not any(e.schedule_id in exported.text for e in final.npc_schedule)
     fields = EditorForm(client.get(f"/app/sessions/{sid}/keeper/module/copy").text).values
-    fields.update(keeper_name="另一位主持", investigator_1_name="新调查员", authoring_confirmed="true",
+    fields.update(keeper_name="另一位主持", investigator_1_name="新调查员",
                   financial_reference="modern", campaign_era_review_confirmed="true", starting_inventory_confirmed="true")
     copied_id = create(client, fields)
     assert not state(client, copied_id).npc_schedule
@@ -168,9 +169,9 @@ def test_workcopy_backup_restart_import_and_form_errors_keep_private_route(clien
     assert imported.status_code == 200
     fields = EditorForm(imported.text).values
     assert parse_draft(fields) == draft
-    assert 'name="schedule_4_npc"' in imported.text and "模组 NPC 日程" in imported.text
+    assert 'name="schedule_4_npc"' in imported.text
     fields["schedule_4_keeper_note"] = PRIVATE + "<script>not executed</script>"
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     fields = EditorForm(saved.text).values
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
@@ -181,11 +182,11 @@ def test_workcopy_backup_restart_import_and_form_errors_keep_private_route(clien
         backup = restarted.get("/app/scenarios/workcopies/" + fields["workcopy_id"] + "/export")
         imported = restarted.post("/app/scenarios/import", files={"scenario_file": ("plans.cocdraft", backup.content, "application/json")})
         bad = EditorForm(imported.text).values | {"schedule_4_hour": "24"}
-        result = restarted.post("/app/scenarios/preview", data=bad)
+        result = restarted.post("/app/scenarios/preview", data=story(bad))
         assert result.status_code == 400 and 'value="24"' in result.text
         assert "&lt;script&gt;not executed&lt;/script&gt;" in result.text
         assert "<script>not executed</script>" not in result.text
-        assert not restarted.app.state.session_service.repository.list_sessions()
+        assert not restarted.app.state.session_service.repository.list_session_ids()
 
 
 def test_follow_up_anchors_new_plans_to_inherited_day_without_carrying_old_schedule(client: TestClient) -> None:

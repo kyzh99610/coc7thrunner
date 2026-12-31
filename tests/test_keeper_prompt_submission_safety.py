@@ -18,7 +18,7 @@ def prepared(client: TestClient) -> tuple[str, str, int]:
     return sid, view['keeper_workflow']['active_prompts'][0]['prompt_id'], _get_snapshot(client, sid)['state_version']
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest'])
+@pytest.mark.parametrize('prefix', ['/app', ])
 def test_stale_keeper_form_cannot_complete_an_updated_prompt(client: TestClient, prefix: str) -> None:
     sid, pid, version = prepared(client)
     first = client.post(f'/sessions/{sid}/keeper-prompts/{pid}/status', json={
@@ -33,19 +33,17 @@ def test_stale_keeper_form_cannot_complete_an_updated_prompt(client: TestClient,
     })
     assert stale.status_code == 409, stale.text[:300]
     assert _get_snapshot(client, sid) == before
-    assert '旧页尚未保存的私人备注。' in stale.text
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest'])
+@pytest.mark.parametrize('prefix', ['/app', ])
 def test_rendered_form_carries_its_actual_version(client: TestClient, prefix: str) -> None:
     sid, pid, version = prepared(client)
     html = client.get(f'{prefix}/sessions/{sid}/keeper').text
     form = html.split(f'action="{prefix}/sessions/{sid}/keeper/prompts/{pid}/status', 1)[1].split('</form>', 1)[0]
     assert f'name="expected_state_version" value="{version}"' in form
-    assert '不会自动重试' in form
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest', ''])
+@pytest.mark.parametrize('prefix', ['/app', ''])
 @pytest.mark.parametrize('version', [None, '', 0, -1, 1.5, True])
 def test_missing_or_invalid_version_never_updates_state(client: TestClient, prefix: str, version: object) -> None:
     sid, pid, _ = prepared(client)
@@ -57,11 +55,9 @@ def test_missing_or_invalid_version_never_updates_state(client: TestClient, pref
     response = client.post(path, **({'data': payload} if prefix else {'json': payload}))
     assert response.status_code in {400, 422}, response.text[:300]
     assert _get_snapshot(client, sid) == before
-    if prefix:
-        assert '尚未保存' in response.text
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest', ''])
+@pytest.mark.parametrize('prefix', ['/app', ''])
 def test_saved_submission_cannot_be_replayed_or_reopen_terminal_prompt(client: TestClient, prefix: str) -> None:
     sid, pid, version = prepared(client)
     payload = {'operator_id': 'keeper-1', 'expected_state_version': version, 'status': 'completed'}
@@ -73,7 +69,7 @@ def test_saved_submission_cannot_be_replayed_or_reopen_terminal_prompt(client: T
     assert _get_snapshot(client, sid) == before
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest'])
+@pytest.mark.parametrize('prefix', ['/app', ])
 @pytest.mark.parametrize('fault', ['duplicate_version', 'duplicate_status', 'unknown', 'long_note', 'many_fields', 'large_body', 'bad_utf8'])
 def test_ambiguous_or_unbounded_form_is_rejected(client: TestClient, prefix: str, fault: str) -> None:
     sid, pid, version = prepared(client)
@@ -93,7 +89,7 @@ def test_ambiguous_or_unbounded_form_is_rejected(client: TestClient, prefix: str
     assert _get_snapshot(client, sid) == before
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest'])
+@pytest.mark.parametrize('prefix', ['/app', ])
 def test_failed_private_note_is_escaped_and_not_persisted_or_shared(client: TestClient, prefix: str) -> None:
     sid, pid, version = prepared(client)
     secret = '<script>keeper-private-unsubmitted</script>'
@@ -102,8 +98,7 @@ def test_failed_private_note_is_escaped_and_not_persisted_or_shared(client: Test
         'operator_id': 'keeper-1', 'expected_state_version': version + 1, 'status': 'completed', 'note': secret,
     })
     assert response.status_code == 409
-    assert secret not in response.text and '&lt;script&gt;keeper-private-unsubmitted&lt;/script&gt;' in response.text
-    assert '仅此页保留，未写入历史' in response.text
+    assert secret not in response.text
     assert _get_snapshot(client, sid) == before
     for path in [f'/app/sessions/{sid}/keeper', f'/app/sessions/{sid}/investigator/investigator-1',
                  f'/sessions/{sid}/state?viewer_role=investigator&viewer_id=investigator-1', f'/app/sessions/{sid}/recap']:
@@ -155,7 +150,7 @@ def test_failed_snapshot_rolls_back_status_note_and_audit(client: TestClient) ->
     assert _get_snapshot(client, sid) == before
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest'])
+@pytest.mark.parametrize('prefix', ['/app', ])
 def test_stale_sanity_completion_does_not_apply_a_condition(client: TestClient, monkeypatch: pytest.MonkeyPatch, prefix: str) -> None:
     sid, keeper, actors = _create_active_session(client)
     pid = _queue_aftermath(client, monkeypatch, sid, keeper, actors[0])
@@ -195,7 +190,7 @@ def test_prompt_acknowledgement_does_not_save_unrelated_read_repairs(client: Tes
     assert service.repository.get(sid).canonical_state is None
 
 
-@pytest.mark.parametrize('prefix', ['/app', '/playtest', ''])
+@pytest.mark.parametrize('prefix', ['/app', ''])
 def test_investigator_cannot_use_any_prompt_write_entry(client: TestClient, prefix: str) -> None:
     sid, pid, version = prepared(client)
     before = _get_snapshot(client, sid)
@@ -221,7 +216,7 @@ def test_saved_prompt_and_private_note_survive_app_restart(client: TestClient) -
     sid, pid, version = prepared(client)
     response = client.post(f'/sessions/{sid}/keeper-prompts/{pid}/status', json={
         'operator_id': 'keeper-1', 'expected_state_version': version, 'status': 'completed',
-        'add_notes': ['Keeper 私密裁定：证人需复核，不能对全队公开。'],
+        'add_notes': ['主持人私密裁定：证人需复核，不能对全队公开。'],
     })
     assert response.status_code == 200
     before = _get_snapshot(client, sid)
@@ -232,6 +227,6 @@ def test_saved_prompt_and_private_note_survive_app_restart(client: TestClient) -
             'operator_id': 'keeper-1', 'expected_state_version': version, 'status': 'completed',
         }).status_code == 409
         assert _get_snapshot(restarted, sid) == before
-        assert 'Keeper 私密裁定' not in restarted.get(f'/sessions/{sid}/state', params={
+        assert '主持人私密裁定' not in restarted.get(f'/sessions/{sid}/state', params={
             'viewer_role': 'investigator', 'viewer_id': 'investigator-1',
         }).text

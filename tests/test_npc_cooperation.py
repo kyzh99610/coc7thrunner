@@ -6,14 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.npc_agenda import next_searches
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import payload, start
 from tests.test_authored_npc_schedule import clock, state
-from tests.test_keeper_npc_investigation import _fields, _fix_roll, _post, _start
+from tests.test_keeper_npc_investigation import _fix_roll, _post, _start
 from tests.test_keeper_npc_schedule import _advance
 from tests.test_long_scenario_authoring import EditorForm
 from tests.test_npc_dispatch import dispatch
@@ -67,7 +68,7 @@ def test_author_can_pair_two_people_and_keep_legacy_solo_format(client: TestClie
     assert "双人查访 · 方舟协作" in uploaded.text
     values = EditorForm(uploaded.text).values
     assert values["search_8_partner"] == "2" and parse_draft(values) == draft
-    saved = client.post("/app/scenarios/workcopies/save", data=values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
     for value in ("1", "8", "1.0"):
         with pytest.raises(ValueError):
@@ -79,7 +80,7 @@ def test_dispatch_never_books_a_partner_twice_or_reveals_their_role(client: Test
     sid = current.session_id
     pair, solo = current.scenario.npc_investigation_plans
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "让老陈和方舟一起出发" in page and "都在场，愿意一起查访" in page
+    assert "让老陈和方舟一起出发" in page
     assert dispatch(client, current, solo.plan_id, pair.plan_id).status_code == 400
     assert start(client, current, confirmed="false").status_code == 400
     assert start(client, current, partner_id=solo.npc_id).status_code == 400
@@ -128,7 +129,6 @@ def test_either_departure_pauses_across_midnight_and_restart(
         assert _post(reopened, busy, "resume").status_code == 400
         assert other(reopened, busy, "cancel", reason="优先对表。").status_code == 303
         ready = state(reopened, sid)
-        assert "两位同伴都回到" in reopened.get(f"/app/sessions/{sid}/keeper").text
         assert _post(reopened, ready, "resume").status_code == 303
         assert _post(reopened, ready, "resume").status_code == 409
         _advance(reopened, sid, 3)

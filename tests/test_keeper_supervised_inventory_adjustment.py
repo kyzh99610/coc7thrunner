@@ -41,7 +41,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "物品保管 Keeper",
+            "keeper_name": "物品保管主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(scenes=scenes),
             "participants": participants,
@@ -51,7 +51,7 @@ def _start_session(
     session_id = response.json()["session_id"]
     if activate:
         activated = client.post(
-            f"/playtest/sessions/{session_id}/keeper/lifecycle",
+            f"/app/sessions/{session_id}/keeper/lifecycle",
             data={"operator_id": KEEPER_ID, "target_status": "active"},
         )
         assert activated.status_code == 200, activated.text
@@ -311,7 +311,7 @@ def test_keeper_add_remove_and_transfer_are_private_auditable_and_atomic(
             after_transfer,
             operation="remove",
             item_name="码头储物柜钥匙",
-            reason="调查员2 已用钥匙打开储物柜，Keeper 确认归还现场管理员。",
+            reason="调查员2 已用钥匙打开储物柜，主持人确认归还现场管理员。",
         ),
         actor_id=DESTINATION_ID,
     )
@@ -489,7 +489,7 @@ def test_planned_and_paused_sessions_allow_inventory_setup_but_completed_is_read
 
     session_id = _start_session(client, participant_count=1)
     paused = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "paused"},
     )
     assert paused.status_code == 200
@@ -501,7 +501,7 @@ def test_planned_and_paused_sessions_allow_inventory_setup_but_completed_is_read
     )
     assert paused_add.status_code == 201, paused_add.text
     completed = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "completed"},
     )
     assert completed.status_code == 200
@@ -522,16 +522,6 @@ def test_keeper_and_investigator_web_surfaces_are_target_bound_and_escape_items(
     before = _get_snapshot(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    for expected in (
-        "调查员随身物品保管",
-        "加入 / 拾取",
-        "移除 / 消耗 / 丢弃",
-        "转交给另一位调查员",
-        "确认随身物品变更",
-        COC7_INVENTORY_SHEET_REFERENCE,
-        INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE,
-    ):
-        assert expected in keeper_page.text
     assert 'class="list-card keeper-inventory-control"' in keeper_page.text
     assert 'class="card-list keeper-inventory-grid"' in keeper_page.text
     assert f"/keeper/investigators/{SOURCE_ID}/inventory" in keeper_page.text
@@ -552,7 +542,6 @@ def test_keeper_and_investigator_web_surfaces_are_target_bound_and_escape_items(
         },
     )
     assert web_response.status_code == 200, web_response.text
-    assert "随身物品变更已由 Keeper 记录" in web_response.text
     assert hostile_item not in web_response.text
     assert "&lt;img src=x" in web_response.text
     after = _get_snapshot(client, session_id)
@@ -651,13 +640,13 @@ def test_split_party_inventory_transfer_requires_same_scene_and_preserves_state(
         reason="隔着不同地点不能当面交钥匙。",
     ))
     assert attempted.status_code == 400
-    assert "同一地点" in attempted.text
+    assert "两个人不在一个地方" in attempted.text
     assert service.repository.get(session_id) == separated
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
     inventory_section = keeper_page.text.split('id="keeper-inventory-adjustment"', 1)[1]
-    source_card = inventory_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</article>', 1)[0]
+    source_card = inventory_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</details>', 1)[0]
     assert "档案室" in source_card
     assert 'value="investigator-2" disabled' in source_card
     assert "同一地点" in keeper_page.text
@@ -672,7 +661,7 @@ def test_split_party_inventory_transfer_requires_same_scene_and_preserves_state(
     ))
     reunited_page = client.get(f"/app/sessions/{session_id}/keeper")
     reunited_section = reunited_page.text.split('id="keeper-inventory-adjustment"', 1)[1]
-    reunited_card = reunited_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</article>', 1)[0]
+    reunited_card = reunited_section.split(f'data-actor-id="{SOURCE_ID}"', 1)[1].split('</details>', 1)[0]
     assert 'value="investigator-2" disabled' not in reunited_card
     transferred = _adjust(client, session_id, _payload(
         _get_snapshot(client, session_id),

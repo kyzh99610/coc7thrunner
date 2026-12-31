@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.config import Settings
 from coc_runner.domain.models import SessionState, VisibilityScope
@@ -88,14 +88,14 @@ def test_personal_event_authoring_keeps_scope_and_cannot_gate_a_party_ending(cli
     imported = client.post("/app/scenarios/import", files={
         "scenario_file": ("twilight.json", draft.model_dump_json(), "application/json"),
     })
-    assert imported.status_code == 200 and "逐人私下发布" in imported.text
+    assert imported.status_code == 200 and "timed_3_individual_narration" in imported.text
     fields = EditorForm(imported.text).values
     assert fields["timed_3_individual_narration"] == "true"
     assert parse_draft(fields) == draft
-    with pytest.raises(ValueError, match="个人发布"):
+    with pytest.raises(ValueError, match="定时事件"):
         parse_draft(fields | {"timed_3_individual_narration": "all"})
     data["endings"][0]["required_timed_events"] = [3]
-    with pytest.raises(ValidationError, match="全队结局不能以个人固定事件"):
+    with pytest.raises(ValidationError, match="结局不能要求只对个人说的定时事件"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -119,24 +119,19 @@ def test_solo_encounter_closes_only_after_keeper_publication(client: TestClient)
     assert publish(client, final, 0).status_code == 400 and state(client, sid) == final
 
 
-def test_only_recipient_gets_a_live_update_and_other_seats_can_continue_typing(client: TestClient) -> None:
+def test_only_the_recipient_sees_it_and_other_seats_can_continue_typing(client: TestClient) -> None:
     sid = setup(client, 2, scene=None)
     _advance(client, sid, minutes=1140)
     due = state(client, sid)
-    paths = [f"/app/sessions/{sid}/investigator/{actor}/live" for actor in ACTORS[:2]]
+    paths = [f"/app/sessions/{sid}/investigator/{actor}" for actor in ACTORS[:2]]
     with _network_client(client.app) as owner, _network_client(client.app) as peer:
         for player, actor in zip((owner, peer), ACTORS[:2], strict=True):
             _join(player, actor, sid)
-        old_owner, old_peer = [player.get(path, params={"since_view": "0" * 64}).json()
-                              for player, path in zip((owner, peer), paths, strict=True)]
         assert publish(client, due, 0).status_code == 201
-        for player, path, old, receives in zip((owner, peer), paths, (old_owner, old_peer), (True, False), strict=True):
-            reply = player.get(path, params={"since": old["state_version"], "since_view": old["visible_revision"]})
+        for player, path, receives in zip((owner, peer), paths, (True, False), strict=True):
+            reply = player.get(path)
             assert reply.status_code == 200
-            data = reply.json()
-            assert data["changed"] is receives
-            assert ("html" in data) is receives
-            assert (ENCOUNTERS[0] in data.get("html", "")) is receives
+            assert (ENCOUNTERS[0] in reply.text) is receives
         latest = state(client, sid)
         assert build_player_turn_token(latest) == build_player_turn_token(due)
         submitted = peer.post(f"/app/sessions/{sid}/investigator/{ACTORS[1]}/action", data={
@@ -202,9 +197,9 @@ def test_four_seat_encounters_remain_private_across_portable_restore(tmp_path: P
         assert_views(restored, sid, received=1, count=4)
         assert publish(keeper, saved, 0).status_code == 400
         page = keeper.get(f"/app/sessions/{sid}/keeper")
-        assert "已私下发布给：调查员 1" in page.text
+        assert "已私下发给：调查员 1" in page.text
         assert '<option value="investigator-2">调查员 2</option>' in page.text
-        assert '<option value="investigator-1">调查员 1</option>' not in page.text.partition('name="recipient_actor_id"')[2].partition("</select>")[0]
+        assert '<option value="investigator-1">调查员 1</option>' not in page.text.partition(f'action="{event_path(saved, 0, web=True)}"')[2].partition("</form>")[0]
         sent = keeper.post(event_path(saved, 0, web=True), data=request_data(
             saved, recipient_actor_id=ACTORS[1], text=ENCOUNTERS[1], confirmed="true",
         ), follow_redirects=False)

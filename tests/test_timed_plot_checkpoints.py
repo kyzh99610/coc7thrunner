@@ -5,11 +5,12 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.conftest import client
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_investigator_navigation_and_recap import _join
@@ -48,14 +49,14 @@ def test_only_flagged_events_must_be_resolved_at_the_clock_boundary(client: Test
     before = state(client, sid)
     assert [entry.clock_checkpoint for entry in before.timed_plot] == [True, False, False]
     too_far = advance(client, sid, 511)
-    assert too_far.status_code == 409 and "第 6 日 08:00" in too_far.text
+    assert too_far.status_code == 409 and "第 6 天 08:00" in too_far.text
     assert state(client, sid) == before
     assert advance(client, sid, 500).status_code == 201
     assert advance(client, sid, 10).status_code == 201
     arrived = state(client, sid)
     assert arrived.canonical_state.world_time_state.elapsed_minutes_total == 510
     assert arrived.timed_plot == before.timed_plot and arrived.character_states == before.character_states
-    assert "已到剧情停点" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "到了要停下来的时间" in client.get(f"/app/sessions/{sid}/keeper").text
     assert advance(client, sid, 1).status_code == 409 and state(client, sid) == arrived
     assert client.post(event_path(arrived, 0), json=request_data(arrived, decision="skip", text="现场未触发。")).status_code == 201
     assert advance(client, sid, 1).status_code == 201
@@ -90,8 +91,8 @@ def test_explicit_shortcut_preserves_private_pending_declaration(client: TestCli
         submitted = player.post(f"/app/sessions/{sid}/investigator/{actor}/action", data={
             "expected_state_version": state(client, sid).state_version,
             "action_text": declaration, "private_action": "true",
-        }, headers={"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
-        assert submitted.status_code == 201, submitted.text
+        }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert submitted.status_code == 303, submitted.text
         before = state(client, sid)
         assert "keep_pending_actions_confirmed" in client.get(f"/app/sessions/{sid}/keeper").text
         assert client.post(url(sid), data=stale, follow_redirects=False).status_code == 409
@@ -123,16 +124,16 @@ def test_checkpoint_authoring_is_strict_and_survives_saved_workcopy(client: Test
     draft = ScenarioAuthoringDraft.model_validate(data)
     assert "clock_checkpoint" not in draft.timed_plot[1].model_dump()
     assert "clock_checkpoint" not in draft.compile("a" * 32).timed_plot[1].model_dump()
-    with pytest.raises(ValueError, match="到点停留"):
+    with pytest.raises(ValueError, match="定时事件"):
         parse_draft(draft_form_values(draft) | {"timed_3_clock_checkpoint": "yes"})
     imported = client.post("/app/scenarios/import", files={
         "scenario_file": ("checkpoints.json", draft.model_dump_json(), "application/json"),
     })
-    assert imported.status_code == 200 and "到点必须停" in imported.text
+    assert imported.status_code == 200
     parsed = EditorForm(imported.text).values
     assert parsed["timed_3_clock_checkpoint"] == "true" and "timed_5_clock_checkpoint" not in parsed
     assert parse_draft(parsed) == draft
-    saved = client.post("/app/scenarios/workcopies/save", data=parsed)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(parsed))
     assert saved.status_code == 200
     with TestClient(create_app(client.app.state.settings)) as reopened:
         reopened.cookies.set(WRITER_COOKIE, client.cookies.get(WRITER_COOKIE), path="/app")

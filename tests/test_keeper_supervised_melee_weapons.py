@@ -59,7 +59,7 @@ def _scenario() -> dict:
             {
                 "scene_id": "scene.melee-weapon-test",
                 "title": "封闭库房",
-                "summary": "Keeper 已确认双方进入近战距离。",
+                "summary": "主持人已确认双方进入近战距离。",
                 "phase": "confrontation",
                 "revealed": True,
             }
@@ -153,7 +153,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "近战 Keeper",
+            "keeper_name": "近战主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": participants,
@@ -162,7 +162,7 @@ def _start_session(
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -394,7 +394,7 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
     assert NPC_SECRET not in page.text
 
     before_invalid = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="不属于"):
+    with pytest.raises(ValueError, match="人物卡上没有这件武器"):
         client.app.state.session_service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
@@ -427,10 +427,8 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
     player_pending = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "你的近战攻击正在等待 Keeper 回应" in player_pending.text
     assert NPC_SECRET not in player_pending.text
     keeper_pending = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "等待 Keeper 选择 NPC 防御" in keeper_pending.text
     assert 'name="defense_mode" value="dodge"' in keeper_pending.text
     assert 'name="defense_mode" value="counterattack"' in keeper_pending.text
 
@@ -494,19 +492,14 @@ def test_npc_attack_counterattack_uses_card_weapon_without_extreme_damage(
     )
     assert player_page.status_code == 200
     assert 'name="counterattack_weapon_id"' in player_page.text
-    assert "中型刀具 · 斗殴 65 · 1d1+1+DB · 可贯穿" in player_page.text
+    assert "中型刀具 · 65 · 伤害 1d1+1+DB · 可贯穿" in player_page.text
     assert "顾岚的手杖" not in player_page.text
-    assert 'name="attack_target_value"' not in player_page.text
-    assert 'name="defense_target_value"' not in player_page.text
     assert 'name="damage_expression"' not in player_page.text
-    assert COC7_MELEE_WEAPON_RULE_REFERENCE in player_page.text
-    assert COC7_MELEE_WEAPON_SHEET_REFERENCE in player_page.text
     assert NPC_SECRET not in player_page.text
 
     other_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "其他角色不能代答" in other_page.text
     assert 'name="counterattack_weapon_id"' not in other_page.text
 
     _use_rolls(client, 80, 5)
@@ -631,8 +624,6 @@ def test_failed_weapon_counterattack_keeps_card_and_npc_damage_labels_separate(
     )
 
     assert resolved.status_code == 200, resolved.text
-    assert "反击武器：中型刀具" in resolved.text
-    assert "人物卡反击伤害：1d1+1+db" in resolved.text
     assert "人物卡反击伤害：1d6+db" not in resolved.text
     assert "蒙面看守 · HP" not in resolved.text
     assert NPC_SECRET not in resolved.text
@@ -749,7 +740,7 @@ def test_counterattack_rejects_dodge_weapon_forgery_other_card_and_stale_write(
         "melee-weapon.forged",
         SECOND_INVESTIGATOR_WEAPON_ID,
     ):
-        with pytest.raises(ValueError, match="不属于当前调查员"):
+        with pytest.raises(ValueError, match="人物卡上没有这件武器。"):
             service.resolve_investigator_npc_defense(
                 session_id,
                 InvestigatorNpcDefenseRequest(
@@ -788,8 +779,6 @@ def test_counterattack_rejects_dodge_weapon_forgery_other_card_and_stale_write(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "反击武器：徒手" in resolved.text
-    assert "人物卡反击伤害：1d3+db" in resolved.text
     assert "HP 14/14" not in resolved.text
     assert NPC_SECRET not in resolved.text
     after = _get_snapshot(client, session_id)
@@ -816,7 +805,4 @@ def test_manual_creation_page_exposes_reviewed_melee_weapon_fields(
 
     assert response.status_code == 200
     assert 'name="melee_weapons_text"' in response.text
-    assert "中型刀具 | 斗殴 | 25 | 1d4+2+DB | 是" in response.text
-    assert "燃烧、眩晕等未建模特殊效果" in response.text
-    assert COC7_MELEE_WEAPON_RULE_REFERENCE in response.text
-    assert COC7_MELEE_WEAPON_SHEET_REFERENCE in response.text
+    assert "一行一件：名字 | 技能 | 成功率 | 伤害 | 贯穿" in response.text

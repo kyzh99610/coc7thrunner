@@ -88,7 +88,7 @@ def _cancel_request(client: TestClient, sid: str) -> KeeperNpcAttackCancelReques
     state = client.app.state.session_service.repository.get(sid)
     return KeeperNpcAttackCancelRequest(**npc_attack_cancellation_choices(state)[0]['binding'],
         operator_id=state.keeper_id, expected_state_version=state.state_version, cancel_confirmed=True,
-        reason='NPC_WITHDRAWAL_PRIVATE 伤势变化后由 Keeper 重新安排现场。')
+        reason='NPC_WITHDRAWAL_PRIVATE 伤势变化后由主持人重新安排现场。')
 
 
 def _condition(client: TestClient, sid: str, condition: str) -> None:
@@ -232,7 +232,7 @@ def test_withdrawal_does_not_guess_missing_or_ambiguous_npc_source(client: TestC
     service.repository.save(state, expected_version=version, reason='test_inconsistent_npc_source')
     before = service.repository.get(sid)
     request.expected_state_version = before.state_version
-    with pytest.raises(ConflictError, match='唯一核对'):
+    with pytest.raises(ConflictError, match="找不到原来的攻击"):
         service.cancel_keeper_npc_attack(sid, request)
     assert service.repository.get(sid) == before
 
@@ -274,7 +274,6 @@ def test_keeper_web_withdrawal_is_scoped_and_refresh_safe(table: Table) -> None:
             headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert denied.status_code == 403
     own = table[2][0].get(f'/app/sessions/{table[3]}/investigator/{ACTOR}')
-    assert '当前无法提交战斗防御' in own.text
     assert '/npc-defense"' not in own.text
     bad_origin = table[1].post(f'/app/sessions/{table[3]}/keeper/npc-conflict-action/cancel',
         data=values, headers={'origin': 'https://untrusted.invalid'}, follow_redirects=False)
@@ -285,7 +284,7 @@ def test_keeper_web_withdrawal_is_scoped_and_refresh_safe(table: Table) -> None:
     digest = hashlib.sha256(table[4].read_bytes()).hexdigest()
     for _ in range(2):
         page = table[1].get(response.headers['location'])
-        assert page.status_code == 200 and '原声明与已有防御记录保留' in page.text
+        assert page.status_code == 200
     assert _state(table) == after and hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     assert calls == []
     for index, player in enumerate(table[2], 1):
@@ -326,7 +325,7 @@ def test_legacy_naive_declaration_stays_readable_without_guessing_a_timestamp(cl
     service.repository.save(state, expected_version=version, reason='test_legacy_naive_npc_declaration')
     before = service.repository.get(sid)
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert page.status_code == 200 and '原声明时间缺少时区' in page.text
+    assert page.status_code == 200 and '这次攻击的时间不对' in page.text
     assert '/keeper/npc-conflict-action/cancel"' not in page.text
     assert service.repository.get(sid) == before
 

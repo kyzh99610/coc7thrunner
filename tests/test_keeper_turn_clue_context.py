@@ -35,7 +35,7 @@ def _start(client: TestClient, *, query: str, partial: bool = False, long_text: 
                    "status": "undiscovered"}]
     scenario["clues"].extend(additions)
     result = client.post("/sessions/start", json={
-        "session_id": "session-clue-context", "keeper_id": "keeper-clue-context", "keeper_name": "线索检索 Keeper",
+        "session_id": "session-clue-context", "keeper_id": "keeper-clue-context", "keeper_name": "线索检索主持人",
         "scenario": scenario, "participants": [make_participant(f"investigator-{i}", f"调查员{i}") for i in (1, 2)],
     })
     assert result.status_code == 201, result.text

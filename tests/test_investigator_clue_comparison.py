@@ -61,7 +61,6 @@ def test_remote_handoff_allows_comparison_but_not_rebroadcast_or_history_rewrite
     assert second not in client.get(path).text
     denied = _submit(client, sid, a, primary, comparison_clue_2=second, action_text=QUESTION)
     assert denied.status_code == 400 and "B27" not in denied.text
-    assert 'data-live-draft-private="true"' in denied.text
     assert _state(client, sid) == pending
     source_id = request.json()["clue_share_request_action_id"]
     delivered = client.post(f"/sessions/{sid}/keeper/clue-share-requests/{source_id}/decision", json={
@@ -71,7 +70,7 @@ def test_remote_handoff_allows_comparison_but_not_rebroadcast_or_history_rewrite
     })
     assert delivered.status_code == 201
     page = client.get(path).text
-    assert "交叉核对" in page and 'name="comparison_clue_2"' in page and "<img src=x" not in page
+    assert 'name="comparison_clue_2"' in page and "<img src=x" not in page
     before = _state(client, sid)
     assert _submit(client, sid, a, primary, comparison_clue_2=second, action_text=QUESTION).status_code == 303
     after = _state(client, sid)
@@ -92,14 +91,14 @@ def test_remote_handoff_allows_comparison_but_not_rebroadcast_or_history_rewrite
     }).status_code == 200
     with TestClient(create_app(client.app.state.settings)) as restarted:
         host = restarted.get(f"/app/sessions/{sid}/keeper").text
-        assert "交叉核对 · 2 份本案材料" in host and escape(SHEET) in host and ORIGINAL in host
+        assert "拿 2 条线索对照" in host and escape(SHEET) in host and ORIGINAL in host
         panel = host.split('id="keeper-manual-narration"', 1)[1].split("</form>", 1)[0]
-        assert "原声明可见：主持人、林越。" in panel
-        assert "提交后有变动：值班表" in panel and "复核后改为 B72。" in panel
-        assert "提交后有变动：待核对的夜班抄录" not in panel
+        assert "原行动能看到的人：主持人、林越。" in panel
+        assert "后来改过：值班表" in panel and "复核后改为 B72。" in panel
+        assert "后来改过：待核对的夜班抄录" not in panel
         history = restarted.get(path + "/recap", params={"q": "B27"}).text
-        assert "1 条匹配记录" in history and escape(SHEET) in history and "B72" in history
-        assert "提交后有变动" not in history and "原声明可见" not in history
+        assert escape(SHEET) in history and "B72" in history
+        assert "提交后有变动" not in history and "原行动能看到的人" not in history
         record = _download(restarted, sid, a).json()
         entry, = [entry for entry in record["entries"] if entry["text"] == QUESTION]
         assert entry["clue_reference"] == quote

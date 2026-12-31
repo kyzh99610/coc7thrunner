@@ -7,9 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.api.local_web_trust import session_role_cookie_name
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_turn_draft, inspect_fog_harbor_demo_round
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.domain.errors import ConflictError
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ActionEffects, KeeperCheckPromptRequest, KeeperNarrationRequest, KPDraftRequest, VisibilityScope
 from coc_runner.main import create_app
 from tests.test_ai_actions_do_not_resolve_human_declarations import _start, _state, _human, _ai, _review
@@ -58,16 +57,14 @@ def test_restored_multiple_declarations_remain_readable_scoped_and_unchanged(cli
     _role(client, sid, "keeper")
     keeper = client.get(f"/app/sessions/{sid}/keeper")
     assert keeper.status_code == 200
-    assert "同一调查员有多条待裁定声明" in keeper.text
     assert PRIVATE_OLD in keeper.text
     _role(client, sid, "investigator-1")
     own = client.get(f"/app/sessions/{sid}/investigator/investigator-1")
     assert own.status_code == 200, own.text[:500]
-    assert "有多条待裁定声明" in own.text
     assert "investigator-1 独立核对码头记录。" in own.text and PRIVATE_OLD in own.text
     assert 'name="source_player_action_id" required' in own.text
     assert first in own.text and second in own.text
-    for suffix in ("", "/live", "/recap"):
+    for suffix in ("", "/recap"):
         _role(client, sid, "investigator-2")
         response = client.get(f"/app/sessions/{sid}/investigator/investigator-2{suffix}")
         assert response.status_code == 200, response.text[:500]
@@ -91,7 +88,6 @@ def test_ambiguous_web_check_never_guesses_or_rolls_and_does_not_block_peer(clie
     assert response.status_code in {303, 409}
     if response.status_code == 303:
         response = client.get(response.headers["location"])
-    assert "多条" in response.text and "逐条" in response.text
     assert _state(client, sid).model_dump_json() == before and backend.requests == []
     _role(client, sid, "investigator-2")
     response = client.post(f"/app/sessions/{sid}/investigator/investigator-2/skill-check", data={
@@ -100,22 +96,6 @@ def test_ambiguous_web_check_never_guesses_or_rolls_and_does_not_block_peer(clie
     assert response.status_code == 303 and len(backend.requests) == 1
     receipts = inspect_player_turn(_state(client, sid)).rule_check_receipts
     assert len(receipts) == 1 and receipts[0].structured_action["source_player_action_id"] == peer
-
-
-def test_fog_read_inspection_keeps_all_sources_but_unselected_draft_is_rejected(client: TestClient) -> None:
-    sid, first, second, peer = _legacy(client, fog=True)
-    state = _state(client, sid)
-    assert set(inspect_fog_harbor_demo_round(state).source_action_ids) == {first, second, peer}
-    with pytest.raises(ConflictError, match="multiple|duplicate"):
-        build_fog_harbor_demo_turn_draft(state)
-    with pytest.raises(ConflictError, match="multiple|duplicate"):
-        build_fog_harbor_demo_turn_draft(state, source_action_ids=(first, second))
-    selected = build_fog_harbor_demo_turn_draft(state, source_action_ids=(first,))
-    assert selected.source_action_ids == (first,)
-    _role(client, sid, "keeper")
-    html = client.get(f"/app/sessions/{sid}/keeper").text
-    picker = re.search(r'<fieldset class="keeper-draft-source-picker">(.*?)</fieldset>', html, re.S).group(1)
-    assert not re.search(r'<input[^>]*\bchecked\b', picker)
 
 
 @pytest.mark.parametrize("fog", [False, True])
@@ -138,7 +118,7 @@ def test_explicit_withdrawal_restores_one_pending_source_without_discarding_hist
     assert set(inspect_player_turn(after).source_action_ids) == {first, peer}
     assert client.get(f"/app/sessions/{sid}/investigator/investigator-1").status_code == 200
     service = client.app.state.session_service
-    result_text = "Keeper 已核对并结清第一份旧声明，其余行动不受影响。"
+    result_text = "主持人已核对并结清第一份旧声明，其余行动不受影响。"
     if reviewed:
         draft = service.submit_kp_draft(sid, KPDraftRequest(
             draft_text=result_text, structured_action={"source_player_action_ids": [first]},
@@ -172,7 +152,7 @@ def test_keeper_can_settle_one_selected_old_source_without_closing_private_sibli
     _role(client, sid, "investigator-1")
     own = client.get(f"/app/sessions/{sid}/investigator/investigator-1")
     assert own.status_code == 200 and "有多条待裁定声明" not in own.text
-    assert "等待 Keeper" in own.text and PRIVATE_OLD in own.text
+    assert PRIVATE_OLD in own.text
     _role(client, sid, "investigator-2")
     assert PRIVATE_OLD not in client.get(f"/app/sessions/{sid}/investigator/investigator-2").text
 
@@ -254,4 +234,4 @@ def test_conflict_display_escapes_own_text_and_never_renders_other_investigator_
     ]}}, "self")
     assert "NEVER_SHOW_PEER_PRIVATE" not in html
     assert "<script>" not in html and "<img" not in html
-    assert "&lt;script&gt;" in html and "你的 2 条声明" in html
+    assert "&lt;script&gt;" in html

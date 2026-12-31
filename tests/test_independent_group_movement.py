@@ -149,7 +149,7 @@ def test_remote_unresolved_declaration_is_not_silently_rebased(client: TestClien
     assert response.status_code == 202
     service = client.app.state.session_service
     before = service.repository.get(session.session_id)
-    with pytest.raises(ConflictError, match="未裁定声明"):
+    with pytest.raises(ConflictError, match="要走的人还有行动没给结果"):
         service.move_keeper_investigators(session.session_id, _request(before))
     assert service.repository.get(session.session_id) == before
     action_id = response.json()["authoritative_action"]["action_id"]
@@ -226,7 +226,7 @@ def test_keeper_browser_controls_disable_conflict_people_and_destination_not_rem
             return matches[0]
 
     controls = Controls()
-    controls.feed(page.text.split('id="keeper-split-movement"', 1)[1].split('</section>', 1)[0])
+    controls.feed(page.text.split('id="keeper-split-movement"', 1)[1].split('</details>', 1)[0])
     assert "disabled" not in controls.control("input", "name", "move_actor__investigator-1")
     assert "disabled" in controls.control("input", "name", "move_actor__investigator-2")
     assert "disabled" in controls.control("option", "value", scenes.PUBLIC_START_ID)
@@ -237,4 +237,3 @@ def test_keeper_browser_controls_disable_conflict_people_and_destination_not_rem
         "reason":PRIVATE_MOVE, "transition_confirmed":"true",
     })
     assert response.status_code == 200, response.text
-    assert "所选调查员的位置已保存" in response.text

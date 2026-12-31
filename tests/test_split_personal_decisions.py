@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, read_last_goodnight
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_beat_outcome import investigator_personal_ending_choices
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion, keeper_afterword_suggestions
@@ -22,7 +23,7 @@ from tests.test_private_scene_decisions import GROUP, answer, ask, form, open_de
 
 
 def test_each_declared_place_must_have_its_own_branch_and_round_trip() -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     fields = draft_form_values(draft)
     key = "timed_1_additional_decision_scenes"
     assert parse_draft(fields | {key: "2、3"}) == draft
@@ -31,12 +32,12 @@ def test_each_declared_place_must_have_its_own_branch_and_round_trip() -> None:
     for bad in ("", "1,2,3", "2,2,3", "2", "2,3,4", "2,,3", "大厅", "0,3"):
         with pytest.raises(ValueError):
             parse_draft(fields | {key: bad})
-    with pytest.raises(ValueError, match="个人抉择"):
+    with pytest.raises(ValueError, match="对应哪一组个人结局"):
         parse_draft(fields | {"timed_1_decision_group": ""})
 
 
 def test_single_room_legacy_receipts_stay_readable_and_local(client: TestClient) -> None:
-    data = read_last_goodnight().model_dump()
+    data = read_bundled_draft("last-goodnight.json").model_dump()
     data["timed_plot"][0].pop("additional_decision_scenes")
     data["keeper_outcomes"] = [o for o in data["keeper_outcomes"] if o["key"] <= 7]
     data["endings"][0]["personal_afterwords"] = data["endings"][0]["personal_afterwords"][:4]
@@ -71,7 +72,7 @@ def test_split_table_reopens_and_rings_together_after_four_private_endings(clien
     assert not investigator_personal_ending_choices(pending)
     for actor, wrong in ((A, 10), (C, 9), (B, 7)):
         result = settle(client, pending, actor, refs[actors.index(actor)], wrong)
-        assert result.status_code == 400 and "个人抉择" in result.text
+        assert result.status_code == 400 and "要等本人私下回应这件事" in result.text
     assert state(client, sid) == pending
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         _join(resumed, "keeper", sid)
@@ -89,7 +90,7 @@ def test_split_table_reopens_and_rings_together_after_four_private_endings(clien
         ending = together.scenario.conclusions[0]
         assert assess_scenario_conclusion(together, ending).eligible
         drafts = keeper_afterword_suggestions(together, ending)
-        lines = {a.outcome: a.text for a in read_last_goodnight().endings[0].personal_afterwords}
+        lines = {a.outcome: a.text for a in read_bundled_draft("last-goodnight.json").endings[0].personal_afterwords}
         for i, actor in enumerate(actors):
             assert {d.text for d in drafts[actor]} == {lines[1 + i // 2], lines[8 + i]}
         assert conclude(resumed, together).status_code == 201
@@ -141,12 +142,12 @@ def test_foreign_receipts_and_shifted_rooms_do_not_restore(client: TestClient) -
     real = data["audit_log"][-1]
     conflict = real | {"details": real["details"] | {"decision_scene_id": entry.delivery_scenes[2]}}
     for pair in ([real, conflict], [conflict, real]):
-        with pytest.raises(ValidationError, match="重复的守秘人交付记录"):
+        with pytest.raises(ValidationError, match="重复的主持人交付记录"):
             SessionState.model_validate(data | {"audit_log": data["audit_log"][:-1] + pair})
 
 
 def test_expired_room_cannot_borrow_another_rooms_open_window(client: TestClient) -> None:
-    data = read_last_goodnight().model_dump()
+    data = read_bundled_draft("last-goodnight.json").model_dump()
     data["timed_plot"].append(dict(key=2, scene=2, title="锁门", keeper_note="锁门。", game_day=1, hour=23, minute=25))
     for branch in data["keeper_outcomes"]:
         if branch["key"] in (8, 9):

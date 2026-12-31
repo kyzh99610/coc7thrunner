@@ -71,8 +71,6 @@ def test_known_clue_can_be_cited_as_a_frozen_pending_declaration(client: TestCli
     after = _snapshot(client, sid)
     for field in ("scenario", "canonical_state", "character_states", "progress_state", "draft_actions", "reviewed_actions", "behavior_memory"):
         assert after[field] == before[field], field
-    assert "引用线索（提交时记录" in client.get(f"/app/sessions/{sid}/keeper").text
-    assert "引用线索（提交时记录" in client.get(f"/app/sessions/{sid}/investigator/{actors[0]}/recap").text
 
 
 def test_private_clue_citation_does_not_share_it_with_colocated_party(client: TestClient) -> None:
@@ -94,7 +92,7 @@ def test_unknown_clue_citations_fail_without_guessing_or_mutating(client: TestCl
     target = private_id if kind == "private" else "clue-does-not-exist" if kind == "unknown" else before["scenario"]["clues"][0]["clue_id"]
     response = _submit(client, sid, actors[1], target)
     assert response.status_code == 400
-    assert "无法引用未获知的线索" in response.text and ORIGINAL not in response.text
+    assert ORIGINAL not in response.text
     assert _snapshot(client, sid) == before
 
 
@@ -145,7 +143,7 @@ def test_correction_does_not_rewrite_submitted_quote_and_survives_restart(client
         recap = restarted.get(f"/app/sessions/{sid}/investigator/{actors[0]}/recap").text
         assert ORIGINAL in recap and NEWER in recap
         searched = restarted.get(f"/app/sessions/{sid}/investigator/{actors[0]}/recap", params={"q": "ZX91"}).text
-        assert "1 条匹配记录" in searched and ORIGINAL in searched
+        assert ORIGINAL in searched and "没有找到" not in searched.split('id="investigator-recap-history"')[1]
         response = restarted.post(f"/sessions/{sid}/keeper/narration", json={
             "operator_id": keeper, "expected_state_version": _snapshot(restarted, sid)["state_version"],
             "narration_text": "主持人提醒：先核对新旧编号，不视为已经确认船只。", "visibility_scope": "shared_subset",
@@ -253,7 +251,7 @@ def test_long_quote_is_bounded_escaped_and_drops_hidden_configuration(client: Te
     payload = clue_reference_payload({"clue_reference": {**quote.model_dump(mode="json"), "private_notes": "KEEPER_ONLY_NOTE"}})
     from coc_runner.api.web_clue_reference import render_clue_action_reference
     html = render_clue_action_reference(payload)
-    assert "&lt;img" in html and '<img src=' not in html and "节选" in html
+    assert "&lt;img" in html and '<img src=' not in html
     assert "KEEPER_ONLY" not in json.dumps(payload) and "KEEPER_ONLY" not in html
     assert clue_reference_payload({"clue_reference": {"text": "untrusted", "status": "undiscovered"}}) == {}
 

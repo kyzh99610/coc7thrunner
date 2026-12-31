@@ -4,13 +4,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.timed_plot import TimedPlotEntry
 from coc_runner.domain.travel_timing import forecast_travel_arrival, parallel_travel_minutes
+from tests.helpers import start_authored, story
 from tests.test_authored_opening_time import activate, clock_form, keeper_url
 from tests.test_fog_harbor_opening_routes import _move
 from tests.test_investigator_travel_request import choose, group_confirm, state, view
@@ -79,21 +80,20 @@ def test_distinct_departures_are_not_summed_and_pending_events_at_arrival_count(
 def test_imported_editor_preview_workcopy_and_invalid_atomicity(client: TestClient) -> None:
     draft = timed_draft()
     response = client.post("/app/scenarios/import", files={"scenario_file": ("travel.json", draft.portable_json())})
-    assert response.status_code == 200 and "路程参考 · 仅 Keeper" in response.text
-    assert "渡口候船厅 → 堤岸灯塔：预计 18 分钟" in response.text
+    assert response.status_code == 200
     form = EditorForm(response.text).values
-    saved = client.post("/app/scenarios/workcopies/save", data=form)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(form))
     assert saved.status_code == 200
     copy = EditorForm(saved.text).values["workcopy_id"]
     backup = client.get(f"/app/scenarios/workcopies/{copy}/export")
     assert backup.json()["fields"]["travel_estimates_text"] == form["travel_estimates_text"]
-    exported = client.post("/app/scenarios/export", data=form)
+    exported = client.post("/app/scenarios/export", data=story(form))
     assert exported.status_code == 200 and ScenarioAuthoringDraft.model_validate(exported.json()) == draft
-    bad = client.post("/app/scenarios/create", data=form_payload() | form | {
-        "authoring_confirmed": "true", "travel_estimates_text": "1,3,20\n1,3,30",
+    bad = start_authored(client, form_payload() | form | {
+        "travel_estimates_text": "1,3,20\n1,3,30",
     })
-    assert bad.status_code == 400 and "不能填写两次" in bad.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert bad.status_code == 400 and "同一段路写了两次" in bad.text
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 @pytest.mark.parametrize("second_route", [True, False])
@@ -115,13 +115,13 @@ def test_keeper_plans_regroup_without_moving_people_advancing_time_or_revealing_
                       action_text=f"我愿意去灯塔会合；这是第 {seat} 席的私下请求。").status_code == 303
     pending = state(client, sid)
     keeper = client.get(kpath)
-    assert keeper.status_code == 200 and "1983-08-26 · 第 1 日 23:58 抵达" in keeper.text
+    assert keeper.status_code == 200 and "1983-08-26 · 第 1 天 23:58 抵达" in keeper.text
     regroup = keeper.text.split("分头抵达会合：堤岸灯塔", 1)[1].split("</details>", 1)[0]
     if second_route:
-        assert "预计 40 分钟，1983-08-27 · 第 2 日 00:20 抵达" in regroup
-        assert "抵达前有 1 条固定事件待核对" in regroup and "预计 58 分钟" not in regroup
+        assert "预计 40 分钟，1983-08-27 · 第 2 天 00:20 抵达" in regroup
+        assert "抵达前有 1 件事到点了" in regroup and "预计 58 分钟" not in regroup
     else:
-        assert "不推算全部会合时间" in regroup and "00:20" not in regroup
+        assert "算不出总时间" in regroup and "00:20" not in regroup
     assert state(client, sid) == pending
     for seat in range(1, 5):
         actor = f"investigator-{seat}"

@@ -9,6 +9,7 @@ from coc_runner.application.player_turn_resolution import build_player_turn_toke
 from coc_runner.domain.document_consultation import consultation_history
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_handouts import investigator_clue_handouts, received_pages
+from coc_runner.domain.world_time import shown_stamp
 from coc_runner.main import create_app
 from tests.test_document_consultation import (
     A, B, C, D, PRIVATE, QUESTION, REPLY, _create_follow_up, _form, _join, act, advance, conclude,
@@ -21,6 +22,7 @@ from tests.test_tide_ticket import opening_tickets
 EARLY = "第 5 日 23:30"
 LATE = "第 6 日 00:00"
 LATEST = "第 6 日 00:10"
+SHOWN_EARLY, SHOWN_LATE = shown_stamp(EARLY), shown_stamp(LATE)
 QUOTE = "铅笔字仍可辨认。"
 OTHER = "只剩一个蓝圈。"
 
@@ -57,8 +59,8 @@ def test_compare_visits_shows_only_selected_observations_after_each_review(clien
     shown = advance(client, pending, "keeper", "show")
     with seat(client, sid, B) as p:
         html = p.get(path(sid, B)).text
-        assert EARLY in html and QUOTE in html and "用我在 " + LATE in html
-        assert "潮位" not in html and "凌晨的水尺" not in html
+        assert SHOWN_EARLY in html and QUOTE in html and "用我在 " + SHOWN_LATE in html
+        assert "凌晨的水尺" not in html
         assert "只说看法" in html
     drafted = reply(client, shown, PRIVATE)
     returned = advance(client, drafted, "keeper", "return")
@@ -67,10 +69,10 @@ def test_compare_visits_shows_only_selected_observations_after_each_review(clien
         assert build_player_turn_token(snapshot, actor_id=A) == build_player_turn_token(shown, actor_id=A)
     with seat(client, sid, A) as p:
         html = p.get(path(sid, A)).text
-        assert all(secret not in html for secret in (PRIVATE, REPLY, OTHER, LATE))
+        assert all(secret not in html for secret in (PRIVATE, REPLY, OTHER, LATE, SHOWN_LATE))
     keeper = client.get(f"/app/sessions/{sid}/keeper").text.split('id="keeper-consultations"', 1)[1].split('</section>', 1)[0]
-    assert all(item in keeper for item in (EARLY, LATE, QUOTE, OTHER, REPLY))
-    assert "潮位" not in keeper and "墨迹" not in keeper and PRIVATE not in keeper
+    assert all(item in keeper for item in (SHOWN_EARLY, SHOWN_LATE, QUOTE, OTHER, REPLY))
+    assert "墨迹" not in keeper and PRIVATE not in keeper
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert state(resumed, sid) == waiting
         _join(resumed, "keeper", sid)
@@ -92,7 +94,7 @@ def test_compare_visits_shows_only_selected_observations_after_each_review(clien
                     if actor == A:
                         assert "墨迹已晕开" not in page.text
                     if actor == B:
-                        assert "潮位" not in page.text and "凌晨的水尺" not in page.text
+                        assert "凌晨的水尺" not in page.text
                 public = p.get(root(sid, actor) + "/recap/export?scope=public&format=json")
                 assert public.status_code == 200 and all(t not in public.text for t in (QUOTE, OTHER, REPLY, QUESTION))
         assert resumed.post(f"/sessions/{sid}/rollback", json={"target_version": shown.state_version}).status_code == 200

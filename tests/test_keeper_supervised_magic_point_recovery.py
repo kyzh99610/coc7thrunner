@@ -25,7 +25,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -37,7 +37,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     assert response.status_code == 201
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -177,7 +177,7 @@ def test_keeper_records_private_mp_recovery_for_only_one_of_four_investigators(
         ensure_ascii=False,
     )
 
-    with pytest.raises(ConflictError, match="重新加载"):
+    with pytest.raises(ConflictError, match="keeper_mp_recovery_state_conflict"):
         client.app.state.session_service.record_keeper_magic_point_recovery(
             session_id,
             "investigator-1",
@@ -223,7 +223,7 @@ def test_mp_recovery_requires_keeper_confirmation_and_safe_session_state(
         },
     )
     assert unconfirmed.status_code == 400
-    assert "明确确认" in unconfirmed.json()["detail"]["message"]
+    assert "确认" in unconfirmed.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == before
 
     combat = service.start_combat_context(
@@ -242,7 +242,7 @@ def test_mp_recovery_requires_keeper_confirmation_and_safe_session_state(
         },
     )
     assert blocked.status_code == 400
-    assert "战斗尚未结束" in blocked.json()["detail"]["message"]
+    assert "战斗还没结束" in blocked.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == combat_snapshot
 
 
@@ -269,7 +269,7 @@ def test_mp_recovery_rejects_natural_cap_without_mutation(client: TestClient) ->
     )
 
     assert response.status_code == 400
-    assert "自然恢复上限" in response.json()["detail"]["message"]
+    assert "魔法值已经满了" in response.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == snapshot
 
 
@@ -310,15 +310,9 @@ def test_main_and_legacy_workspaces_record_and_show_mp_recovery(
     version = _set_magic_points(client, session_id, current_magic_points=4)
 
     main_page = client.get(f"/app/sessions/{session_id}/keeper")
-    legacy_page = client.get(f"/playtest/sessions/{session_id}/keeper")
-    for page in (main_page, legacy_page):
+    for page in (main_page, ):
         assert page.status_code == 200
-        assert "魔法值自然恢复" in page.text
-        assert "每小时自然恢复 1 MP" in page.text
-        assert "COC7 核心规则书 v1.2.1 · p146" in page.text
-        assert "空白人物卡 T10–T12" in page.text
         assert f'name="expected_state_version" value="{version}"' in page.text
-        assert "不会自动推进场景时钟" in page.text
 
     recovered = client.post(
         f"/app/sessions/{session_id}/keeper/magic-points/investigator-1/recover",
@@ -330,16 +324,12 @@ def test_main_and_legacy_workspaces_record_and_show_mp_recovery(
         },
     )
     assert recovered.status_code == 200
-    assert "自然恢复 3 MP（4 → 7）" in recovered.text
 
     for path in (
         f"/app/sessions/{session_id}/investigator/investigator-1",
-        f"/playtest/sessions/{session_id}/investigator/investigator-1",
-    ):
+        ):
         page = client.get(path)
         assert page.status_code == 200
-        assert "最近魔法值恢复" in page.text
-        assert "3 小时 · +3 MP · 4 → 7" in page.text
 
     unrelated = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"

@@ -15,7 +15,6 @@ from tests.test_authored_ending_exclusions import CHOICE_TEXT, submit_choice, ti
 from tests.test_authored_keeper_outcome import record
 from tests.test_authored_npc_schedule import state
 from tests.test_authored_timed_plot_ending import conclude, discover_clue
-from tests.test_keeper_ending_working_copy import _copy
 from tests.test_original_scenario_follow_up import _create_follow_up, _form
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -61,7 +60,7 @@ def test_four_player_branch_keeps_personal_prose_in_its_own_audience(client: Tes
     }
     page = client.get(base + "/keeper")
     assert page.status_code == 200
-    assert "个人尾声（可选，仅对应调查员和 Keeper 可见）" in page.text
+    assert "给每个人单独写几句（可不写）" in page.text
     assert all(f'name="{key(actor)}"' in page.text for actor in PERSONAL)
     assert client.post(base + "/keeper/scenario-resolution", data=fields, follow_redirects=False).status_code == 303
     saved = state(client, sid)
@@ -104,7 +103,7 @@ def test_four_player_branch_keeps_personal_prose_in_its_own_audience(client: Tes
             projected = restarted.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
             assert projected.scenario_resolution.own_personal_epilogue == PERSONAL.get(actor)
     keeper_page = client.get(base + "/keeper")
-    assert "已保存的个人尾声（非公开）" in keeper_page.text and escape(PERSONAL["investigator-2"]) in keeper_page.text
+    assert "个人尾声（私下）" in keeper_page.text and escape(PERSONAL["investigator-2"]) in keeper_page.text
     public = client.get(base + "/recap/export?format=json").json()
     assert public["ending"]["epilogue"] == PUBLIC and "own_personal_epilogue" not in public["ending"]
     child = _create_follow_up(client, sid, _form(client, sid))
@@ -139,10 +138,7 @@ def test_failed_form_retains_only_valid_recipients_and_requires_fresh_confirmati
     url = f"/app/sessions/{sid}/keeper/scenario-resolution"
     response = client.post(url, data=form, follow_redirects=False)
     assert response.status_code == 409 and response.headers["cache-control"] == "no-store"
-    copy = _copy(response.text)
-    assert f'data-ending-copy-field="{key("investigator-1")}">\n' in copy
-    assert escape(form[key("investigator-1")]) in copy and "错误接收人不得回显" not in copy
-    assert 'data-ending-copy-restore' in copy and 'name="' not in copy
+    assert "错误接收人不得回显" not in response.text
     assert not re.search(r'name="resolution_confirmed"[^>]*checked', response.text)
     assert state(client, sid) == newer
     duplicate = urlencode(form) + "&" + urlencode({key("investigator-1"): "重复字段"})
@@ -157,7 +153,7 @@ def test_failed_form_retains_only_valid_recipients_and_requires_fresh_confirmati
     assert saved.scenario_resolution.personal_epilogues == {"investigator-1": "私密尾声 <仅本人>"}
     damaged = saved.model_dump(mode="json")
     damaged["scenario_resolution"]["personal_epilogues"]["outsider"] = "不能接收"
-    with pytest.raises(ValidationError, match="本场的真人调查员"):
+    with pytest.raises(ValidationError, match="个人尾声只能给本局的调查员"):
         SessionState.model_validate(damaged)
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": newer.state_version}).status_code == 200
     assert state(client, sid).scenario_resolution is None
@@ -171,10 +167,9 @@ def test_unprotected_legacy_table_can_only_save_public_ending(client: TestClient
     before = state(client, sid)
     path = f"/app/sessions/{sid}/keeper"
     page = client.get(path)
-    assert "创建启用角色隔离的副本" in page.text
     assert f'name="{key("investigator-1")}"' not in page.text
     result = conclude(client, before, personal_epilogues={"investigator-1": "未受保护的尾声"})
-    assert result.status_code == 400 and "旧团未启用角色隔离" in result.text
+    assert result.status_code == 400 and "这个团没有给玩家发加入码" in result.text
     result = client.post(path + "/scenario-resolution", data={
         "operator_id": before.keeper_id, "expected_state_version": before.state_version,
         "conclusion_id": ending, "public_epilogue": PUBLIC, "resolution_confirmed": "true",
@@ -207,7 +202,7 @@ def test_complete_backup_restores_personal_tail_only_under_new_role_boundary(cli
     assert conclude(client, before, personal_epilogues={actor: PERSONAL[actor]}).status_code == 201
     service = client.app.state.session_service
     backup = service.snapshot_session(sid)
-    with pytest.raises(ValueError, match="只能恢复到已启用角色隔离的副本"):
+    with pytest.raises(ValueError, match="备份里有只给个人看的内容"):
         service.import_session(backup)
     client.get("/app/setup")
     restored = client.post("/sessions/import", json=backup)

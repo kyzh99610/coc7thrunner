@@ -62,6 +62,12 @@ def setup(client: TestClient, count: int = 2, *, private: bool = False) -> tuple
     return sid, keeper, actors, provider, fields
 
 
+def browser_fields(fields: dict) -> dict:
+    """The same request as the desk sends it: a ticked action instead of an id."""
+    rest = {key: value for key, value in fields.items() if key != 'source_player_action_id'}
+    return rest | {f"resolve_player_action__{fields['source_player_action_id']}": True}
+
+
 def prepare(client: TestClient, sid: str, fields: dict[str, Any]):
     return client.app.state.keeper_turn_draft_service.prepare(
         sid, KeeperTurnDraftRequest.model_validate(fields), client.app.state.local_llm_service)
@@ -220,7 +226,7 @@ def test_network_roles_and_origin_guard_new_generation_route(client: TestClient)
     with _network_client(client.app) as peer:
         peer.get(f'/app/sessions/{sid}/join')
         assert peer.post(f'/app/sessions/{sid}/join', data={'code':client.app.state.session_role_access.code_for(sid, actors[0])}, headers={'origin':LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
-        data = {key: 'true' if value is True else str(value) for key,value in fields.items()}
+        data = {key: 'true' if value is True else str(value) for key, value in browser_fields(fields).items()}
         assert peer.post(url, data=data, headers={'origin':LOCAL_ORIGIN}).status_code == 403
         assert peer.post(url, data=data, headers={'origin':'https://outside.invalid'}).status_code == 403
     assert provider.calls == []
@@ -230,8 +236,7 @@ def test_browser_entry_creates_one_pending_draft_and_blocks_replay(client: TestC
     sid, _, _, provider, fields = setup(client)
     url = f'/app/sessions/{sid}/keeper/local-turn-draft'
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '用本地 AI 准备行动叙事草稿' in page.text
-    data = {key: 'true' if value is True else str(value) for key,value in fields.items()}
+    data = {key: 'true' if value is True else str(value) for key, value in browser_fields(fields).items()}
     response = client.post(url, data=data, follow_redirects=False)
     assert response.status_code == 303 and '#keeper-draft-review' in response.headers['location']
     after = _snapshot(client, sid)

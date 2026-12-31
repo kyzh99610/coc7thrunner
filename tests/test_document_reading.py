@@ -8,7 +8,7 @@ from httpx import Response
 from pydantic import ValidationError
 import pytest
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.web_handout_delivery import investigator_reading_hints
 from coc_runner.domain.character_creation import reading_language_score
 from coc_runner.domain.models import SessionState

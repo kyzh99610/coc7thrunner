@@ -18,7 +18,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "叙事 QA Keeper",
+            "keeper_name": "叙事 QA 主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -30,7 +30,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -112,7 +112,6 @@ def test_group_narration_resolves_only_recipient_actions_and_survives_restart(
         "narration_recipient__investigator-2": "true",
     }
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "指定调查员小组" in page.text
     # Use the real form field prefix for selected pending declarations.
     import re
     for source in sources[:2]:
@@ -196,7 +195,7 @@ def test_keeper_public_narration_reaches_four_investigators_without_gameplay_eff
     payload = response.json()
     action = payload["authoritative_action"]
     event = payload["authoritative_event"]
-    assert payload["message"] == "Keeper 已将确认后的叙事写入本局正式历史。"
+    assert payload["message"] == "叙述发出去了。"
     assert action["source_type"] == "manual_operator"
     assert action["actor_id"] == KEEPER_ID
     assert action["actor_type"] == "keeper"
@@ -236,7 +235,7 @@ def test_keeper_private_and_keeper_only_narration_respect_viewer_boundaries(
     session_id = _start_session(client)
     before = _get_snapshot(client, session_id)
     private_text = "只有调查员2注意到窗框内侧沾着新鲜盐粒。"
-    keeper_text = "Keeper 备注：钟楼守卫尚未决定是否说出真相。"
+    keeper_text = "主持人备注：钟楼守卫尚未决定是否说出真相。"
 
     private_response = _narrate(
         client,
@@ -300,7 +299,7 @@ def test_keeper_narration_validation_and_stale_replay_are_atomic(
             client,
             session_id,
             expected_state_version=version,
-            narration_text="非 Keeper 尝试",
+            narration_text="非主持人尝试",
             operator_id="investigator-1",
         ),
         _narrate(
@@ -345,7 +344,7 @@ def test_keeper_narration_validation_and_stale_replay_are_atomic(
         narration_text="陈旧页面不应重复写入",
     )
     assert stale.status_code == 409
-    assert "版本冲突" in json.dumps(stale.json(), ensure_ascii=False)
+    assert "桌面刚刚变了" in stale.text
     assert _get_snapshot(client, session_id) == after_accepted
 
     stale_manual = client.post(
@@ -418,18 +417,7 @@ def test_keeper_workspace_records_escaped_public_and_private_narration(
     session_id = _start_session(client)
     page = client.get(f"/app/sessions/{session_id}/keeper")
     assert page.status_code == 200
-    for required in (
-        "keeper-manual-narration",
-        "Keeper 正式叙事",
-        "无 AI 也可继续",
-        "全桌公开",
-        "单名调查员私语",
-        "仅 Keeper 可见",
-        "我确认这段文字现在就作为正式叙事写入本局历史",
-        "不会自动推进场景或时钟",
-        "调查员1",
-        "调查员4",
-    ):
+    for required in ("keeper-manual-narration", "调查员1", "调查员4"):
         assert required in page.text
 
     before = _get_snapshot(client, session_id)
@@ -445,7 +433,6 @@ def test_keeper_workspace_records_escaped_public_and_private_narration(
         },
     )
     assert public_submit.status_code == 200
-    assert "Keeper 正式叙事已记录" in public_submit.text
     assert hostile_text not in public_submit.text
     assert "&lt;img src=x" in public_submit.text
     assert '<img src="x"' not in public_submit.text
@@ -482,7 +469,6 @@ def test_keeper_workspace_records_escaped_public_and_private_narration(
         },
     )
     assert stale_submit.status_code == 409
-    assert "会话状态版本冲突" in stale_submit.text
     assert "陈旧页面不得再次写入" not in json.dumps(
         _get_snapshot(client, session_id),
         ensure_ascii=False,

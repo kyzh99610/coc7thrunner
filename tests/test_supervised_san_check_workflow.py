@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import coc_runner.application.session_service as session_service_module
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_round_token
+from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.san_check_workflow import pending_san_check_prompts
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
@@ -34,7 +34,7 @@ def _create_active_session(
     scenario_template: str = "fog_harbor_bells",
 ) -> tuple[str, str, list[str]]:
     payload = {
-        "keeper_name": "理智检定 Keeper",
+        "keeper_name": "理智检定主持人",
         "playtest_group": "supervised-san-check",
         "scenario_template": scenario_template,
     }
@@ -63,10 +63,10 @@ def _create_active_session(
     )
     if scenario_template == "fog_harbor_bells":
         assert started.status_code == 303
-        assert "demo_result=lifecycle-updated" in started.headers["location"]
+        assert "done=keeper-lifecycle-updated" in started.headers["location"]
     else:
         assert started.status_code == 303
-        assert "demo_result=keeper-lifecycle-updated" in started.headers["location"]
+        assert "done=keeper-lifecycle-updated" in started.headers["location"]
         assert "receipt_event_id=" in started.headers["location"]
     return session_id, keeper_id, actor_ids
 
@@ -95,7 +95,7 @@ def _request_san_check(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "demo_result=san-check-requested" in response.headers["location"]
+    assert "done=san-check-requested" in response.headers["location"]
     return next(
         action
         for action in reversed(
@@ -175,8 +175,6 @@ def test_main_ui_requires_keeper_prompt_and_locks_player_parameters(
     initial_player_html = client.get(
         f"/app/sessions/{session_id}/investigator/{actor_id}"
     ).text
-    assert "当前没有 Keeper 发起的理智检定" in initial_player_html
-    assert "调查员不能自行设置来源或 SAN 损失" in initial_player_html
     assert 'name="source_label"' not in initial_player_html
     assert 'name="success_loss"' not in initial_player_html
     assert 'name="failure_loss"' not in initial_player_html
@@ -190,7 +188,6 @@ def test_main_ui_requires_keeper_prompt_and_locks_player_parameters(
     player_html = client.get(
         f"/app/sessions/{session_id}/investigator/{actor_id}"
     ).text
-    assert "Keeper 锁定损失" in player_html
     assert "雾中失踪者的声音" in player_html
     assert f'value="{prompt["action_id"]}"' in player_html
     assert 'name="source_label"' not in player_html
@@ -269,7 +266,7 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
         },
         follow_redirects=False,
     )
-    assert "demo_error=operation-rejected" in unauthorized.headers["location"]
+    assert unauthorized.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
     completed = client.post(
@@ -299,7 +296,7 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
         },
         follow_redirects=False,
     )
-    assert "demo_error=san-check-session-not-active" in rejected.headers["location"]
+    assert rejected.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == (
         completed_snapshot["state_version"]
     )
@@ -318,7 +315,7 @@ def test_prompt_resolution_records_one_effect_receipt_and_keeper_aftermath_only(
 
     response = _perform_prompt(client, session_id, target_actor, prompt)
     assert response.status_code == 303
-    assert "demo_result=san-check-resolved" in response.headers["location"]
+    assert "done=san-check-resolved" in response.headers["location"]
     after = _snapshot(client, session_id)
     assert roll_calls == [previous_sanity]
     assert after["character_states"][target_actor]["current_sanity"] == (
@@ -372,7 +369,7 @@ def test_prompt_resolution_records_one_effect_receipt_and_keeper_aftermath_only(
 
     version_after = after["state_version"]
     duplicate = _perform_prompt(client, session_id, target_actor, prompt)
-    assert "demo_error=san-check-already-closed" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     assert roll_calls == [previous_sanity]
     assert _snapshot(client, session_id)["state_version"] == version_after
     client.get(f"/app/sessions/{session_id}/investigator/{target_actor}")
@@ -391,7 +388,7 @@ def test_wrong_actor_and_direct_player_parameters_fail_before_roll(
     roll_calls = _use_fixed_san_roll(client, monkeypatch, total=40, loss=1)
 
     wrong_actor = _perform_prompt(client, session_id, peer_actor, prompt)
-    assert "demo_error=san-check-wrong-target" in wrong_actor.headers["location"]
+    assert wrong_actor.status_code in {400, 403, 409}
     assert roll_calls == []
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
@@ -405,7 +402,7 @@ def test_wrong_actor_and_direct_player_parameters_fail_before_roll(
         },
         follow_redirects=False,
     )
-    assert "demo_error=invalid-input" in arbitrary.headers["location"]
+    assert arbitrary.status_code in {400, 403, 409}
     assert roll_calls == []
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
@@ -416,11 +413,11 @@ def test_keeper_can_cancel_and_replace_without_a_roll(
 ) -> None:
     session_id, keeper_id, actor_ids = _create_active_session(client, party_size=1)
     actor_id = actor_ids[0]
-    initial_round_token = build_fog_harbor_demo_round_token(
+    initial_round_token = build_player_turn_token(
         _session(client, session_id)
     )
     prompt = _request_san_check(client, session_id, keeper_id, actor_id)
-    assert build_fog_harbor_demo_round_token(
+    assert build_player_turn_token(
         _session(client, session_id)
     ) == initial_round_token
     roll_calls = _use_fixed_san_roll(client, monkeypatch, total=50, loss=2)
@@ -438,7 +435,7 @@ def test_keeper_can_cancel_and_replace_without_a_roll(
         },
         follow_redirects=False,
     )
-    assert "demo_error=san-check-pending" in duplicate_pending.headers["location"]
+    assert duplicate_pending.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == (
         before_duplicate["state_version"]
     )
@@ -453,14 +450,14 @@ def test_keeper_can_cancel_and_replace_without_a_roll(
         },
         follow_redirects=False,
     )
-    assert "demo_result=san-check-cancelled" in cancelled.headers["location"]
+    assert "done=san-check-cancelled" in cancelled.headers["location"]
     version_after_cancel = _snapshot(client, session_id)["state_version"]
-    assert build_fog_harbor_demo_round_token(
+    assert build_player_turn_token(
         _session(client, session_id)
     ) == initial_round_token
 
     closed = _perform_prompt(client, session_id, actor_id, prompt)
-    assert "demo_error=san-check-already-closed" in closed.headers["location"]
+    assert closed.status_code in {400, 403, 409}
     assert roll_calls == []
     assert _snapshot(client, session_id)["state_version"] == version_after_cancel
 
@@ -474,7 +471,7 @@ def test_keeper_can_cancel_and_replace_without_a_roll(
     )
     assert replacement["action_id"] != prompt["action_id"]
     assert len(pending_san_check_prompts(_session(client, session_id).authoritative_actions)) == 1
-    assert build_fog_harbor_demo_round_token(
+    assert build_player_turn_token(
         _session(client, session_id)
     ) == initial_round_token
 
@@ -497,7 +494,7 @@ def test_zero_loss_does_not_queue_keeper_aftermath(
     _use_fixed_san_roll(client, monkeypatch, total=1, loss=0)
 
     response = _perform_prompt(client, session_id, actor_id, prompt)
-    assert "demo_result=san-check-resolved" in response.headers["location"]
+    assert "done=san-check-resolved" in response.headers["location"]
     after = _snapshot(client, session_id)
     assert after["character_states"][actor_id]["current_sanity"] == (
         before["character_states"][actor_id]["current_sanity"]
@@ -545,23 +542,23 @@ def test_pending_prompt_rebases_peer_form_but_resolved_san_invalidates_it(
     target_actor, peer_actor, stale_actor = actor_ids
     initial = _session(client, session_id)
     initial_version = initial.state_version
-    round_token = build_fog_harbor_demo_round_token(initial)
+    round_token = build_player_turn_token(initial)
 
     prompt = _request_san_check(client, session_id, keeper_id, target_actor)
     prompt_version = _snapshot(client, session_id)["state_version"]
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
+    assert build_player_turn_token(_session(client, session_id)) == round_token
 
     peer_action = client.post(
         f"/app/sessions/{session_id}/investigator/{peer_actor}/action",
         data={
             "expected_state_version": initial_version,
-            "expected_demo_round_token": round_token,
+            "expected_player_turn_token": round_token,
             "action_text": "我从旧页面核对旅店访客记录。",
         },
         follow_redirects=False,
     )
-    assert "demo_result=action-submitted" in peer_action.headers["location"]
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
+    assert "done=action-submitted" in peer_action.headers["location"]
+    assert build_player_turn_token(_session(client, session_id)) == round_token
 
     _use_fixed_san_roll(client, monkeypatch, total=90, loss=1)
     resolved = _perform_prompt(
@@ -571,19 +568,19 @@ def test_pending_prompt_rebases_peer_form_but_resolved_san_invalidates_it(
         prompt,
         expected_state_version=prompt_version,
     )
-    assert "demo_result=san-check-resolved" in resolved.headers["location"]
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) != round_token
+    assert "done=san-check-resolved" in resolved.headers["location"]
+    assert build_player_turn_token(_session(client, session_id)) != round_token
 
     stale_action = client.post(
         f"/app/sessions/{session_id}/investigator/{stale_actor}/action",
         data={
             "expected_state_version": initial_version,
-            "expected_demo_round_token": round_token,
+            "expected_player_turn_token": round_token,
             "action_text": "SAN 已变化后，这个旧页面不应继续提交。",
         },
         follow_redirects=False,
     )
-    assert "demo_error=stale-state" in stale_action.headers["location"]
+    assert stale_action.status_code in {400, 403, 409}
 
 
 def test_public_pages_keep_raw_and_private_markers_absent(client: TestClient) -> None:

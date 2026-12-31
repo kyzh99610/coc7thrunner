@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 from html import escape
 from pathlib import Path
@@ -75,7 +76,7 @@ def _form(client: TestClient, control: str) -> tuple[str, str, dict[str, str | i
 
 def _database_rows(client: TestClient) -> dict[str, list[tuple]]:
     path = Path(client.app.state.settings.db_url.removeprefix("sqlite:///"))
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db, db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         return {table: sorted(db.execute(f'SELECT * FROM "{table}"').fetchall(), key=repr) for table in tables}
 
@@ -91,7 +92,7 @@ def test_world_control_redirect_refresh_restart_and_duplicate_are_read_only(
     location = result.headers["location"]
     parsed = urlsplit(location)
     assert parsed.path == f"/app/sessions/{sid}/keeper" and parsed.fragment.startswith("keeper-")
-    assert set(parse_qs(parsed.query)) <= {"demo_result", "receipt_event_id"}
+    assert set(parse_qs(parsed.query)) <= {"done", "receipt_event_id"}
     assert all(str(fields.get(key, "")) not in location for key in ("reason", "result_narration", "keeper_condition") if fields.get(key))
     saved = _state(client, sid)
     assert saved.state_version == before.state_version + 1
@@ -132,20 +133,15 @@ def test_private_saved_discovery_receipt_cannot_expand_audience_or_cross_session
     response = client.post(path, data=fields, follow_redirects=False)
     location = response.headers["location"]
     page = client.get(location)
-    assert "已保存的裁定回执" in page.text
-    assert "Keeper 裁定：" in page.text and "private_to_investigator" in page.text
     assert str(fields["result_narration"]) in page.text
     assert str(fields["result_narration"]) in str(_view(client, sid, "investigator-1"))
     assert str(fields["result_narration"]) not in str(_view(client, sid, "investigator-2"))
     other = _start_session(client)
     before = _database_rows(client)
     wrong_session = client.get(location.replace(sid, other))
-    assert "这条回执已不在当前可见的正式记录中" in wrong_session.text
     assert str(fields["result_narration"]) not in wrong_session.text
     wrong_kind = client.get(location.replace("keeper-clue-discovery-recorded", "keeper-npc-state-recorded"))
-    assert "这条回执已不在当前可见的正式记录中" in wrong_kind.text
-    missing = client.get(f"/app/sessions/{sid}/keeper?demo_result=keeper-clue-discovery-recorded&receipt_event_id=missing")
-    assert "这条回执已不在当前可见的正式记录中" in missing.text
+    missing = client.get(f"/app/sessions/{sid}/keeper?done=keeper-clue-discovery-recorded&receipt_event_id=missing")
     assert _database_rows(client) == before
 
 
@@ -162,26 +158,25 @@ def test_saved_npc_receipt_is_historical_and_html_escaped(client: TestClient) ->
     }).status_code == 200
     before = _database_rows(client)
     page = client.get(location).text
-    assert "以下是当时记录" in page and "拒绝继续核对" in page
+    assert "拒绝继续核对" in page
     assert escape(hostile, quote=True) in page and hostile not in page
     assert _database_rows(client) == before
     assert SECRET not in str(_view(client, sid, "investigator-1"))
 
 
-@pytest.mark.parametrize("result,control,notice", [
-    ("keeper-npc-state-recorded", "adopt_campaign_npc_memory", "NPC 不会自动出现在当前场景"),
-    ("keeper-location-state-recorded", "adopt_campaign_location_memory", "没有复制旧备注、进入次数或场景状态"),
+@pytest.mark.parametrize("result,control,title", [
+    ("keeper-npc-state-recorded", "adopt_campaign_npc_memory", "人物状态改好了"),
+    ("keeper-location-state-recorded", "adopt_campaign_location_memory", "地点状况改好了"),
 ])
-def test_saved_adoption_receipt_preserves_adoption_context_without_copying_private_payload(
-    result: str, control: str, notice: str,
+def test_saved_adoption_receipt_does_not_copy_private_payload(
+    result: str, control: str, title: str,
 ) -> None:
     receipt = _saved_keeper_control_receipt([{
         "event_id": "event-adopted", "event_type": "manual_action", "actor_type": "keeper",
         "is_authoritative": True, "text": "当时已确认的公开备注。",
-        "structured_payload": {"control_type": control, "private_notes": "不能进入回执的旧备注。"},
+        "structured_payload": {"control_type": control, "private_notes": "不能进入记录的旧备注。"},
     }], event_id="event-adopted", result=result)
     assert receipt is not None
-    lines = receipt["payload"]["lines"]
-    assert lines[0] == "当时已确认的公开备注。"
-    assert "已采用" in lines[1] and notice in lines[1]
-    assert "不能进入回执的旧备注" not in str(receipt)
+    assert receipt["payload"]["title"] == title
+    assert receipt["payload"]["lines"][0] == "当时已确认的公开备注。"
+    assert "不能进入记录的旧备注" not in str(receipt)

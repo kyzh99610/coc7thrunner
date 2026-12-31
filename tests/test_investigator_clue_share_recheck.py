@@ -41,7 +41,6 @@ def test_stale_share_preserves_only_a_private_no_store_recheck_until_manual_subm
         before = service.repository.get(sid)
         retry = source.post(path + "/clue-share-requests", data=BASE, follow_redirects=False)
         assert retry.status_code == 409
-        assert "不提交就不会创建分享请求" in retry.text
         assert escape(NOTE) in retry.text and NOTE not in retry.text
         assert 'name="expected_state_version" value="2"' in retry.text
         assert 'name="share_target__investigator-2" value="true" checked' in retry.text
@@ -58,7 +57,7 @@ def test_stale_share_preserves_only_a_private_no_store_recheck_until_manual_subm
 
         submitted = source.post(path + "/clue-share-requests", data=BASE | {"expected_state_version": "2"},
                                 follow_redirects=False)
-        assert submitted.status_code == 303 and "demo_result=clue-share-requested" in submitted.headers["location"]
+        assert submitted.status_code == 303 and "done=clue-share-requested" in submitted.headers["location"]
         after = service.repository.get(sid)
         request, = pending_clue_share_requests(after.authoritative_actions)
         assert request.structured_action["share_note"] == NOTE
@@ -74,7 +73,7 @@ def test_stale_share_does_not_restore_options_the_investigator_cannot_use(
         base = f"/app/sessions/{sid}"
         path = base + "/investigator/investigator-1/clue-share-requests"
         submitted = source.post(path, data=BASE | {"expected_state_version": "2"}, follow_redirects=False)
-        assert "demo_result=clue-share-requested" in submitted.headers["location"]
+        assert "done=clue-share-requested" in submitted.headers["location"]
         service = client.app.state.session_service
         pending = service.repository.get(sid)
         request, = pending_clue_share_requests(pending.authoritative_actions)
@@ -83,7 +82,7 @@ def test_stale_share_does_not_restore_options_the_investigator_cannot_use(
             data={"operator_id": pending.keeper_id, "expected_state_version": str(pending.state_version),
                   "decision": "approve"}, follow_redirects=False,
         )
-        assert "demo_result=clue-share-approved" in decision.headers["location"]
+        assert "done=clue-share-approved" in decision.headers["location"]
         before = service.repository.get(sid)
         response = source.post(path, data=BASE | {
             "share_target__investigator-3": "true", "request_scene__not-known": "true",
@@ -130,7 +129,7 @@ def test_lan_recheck_only_links_to_the_current_investigator_and_does_not_relax_o
     assert retry.headers["referrer-policy"] == "same-origin"
     assert SECRET not in retry.text and "只能告知调查员2的证据内容" not in retry.text
     assert own in _links(retry.text)
-    assert all(href in {"/app/sessions", SESSION + "/join"} or href.startswith(own)
+    assert all(href in {"#main-content", "/app/sessions", SESSION + "/join"} or href.startswith(own)
                for href in _links(retry.text))
 
     fresh = attempt | {"expected_state_version": str(before.state_version)}
@@ -139,7 +138,7 @@ def test_lan_recheck_only_links_to_the_current_investigator_and_does_not_relax_o
     assert service.repository.get(SESSION_ID) == before
 
     accepted = guest.post(endpoint, headers={"origin": ORIGIN}, data=fresh, follow_redirects=False)
-    assert accepted.status_code == 303 and "demo_result=clue-share-requested" in accepted.headers["location"]
+    assert accepted.status_code == 303 and "done=clue-share-requested" in accepted.headers["location"]
     after = service.repository.get(SESSION_ID)
     assert len(pending_clue_share_requests(after.authoritative_actions)) == 1
     assert after.scenario.clues == before.scenario.clues

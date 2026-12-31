@@ -4,17 +4,16 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_turn_draft
 from coc_runner.domain.models import (
     ActionEffects, ClueProgressState, ClueStateEffect, KPDraftRequest, PlayerActionRequest,
     ReviewDraftRequest, StatusEffect, ViewerRole, VisibilityScope,
 )
 from coc_runner.main import create_app
 from tests.test_fog_harbor_multi_investigator_round import _create_session, _start, _session, _post
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, prepare_turn_draft
 
 
-PRIVATE_DECLARATION = "仅供本人和 Keeper 核对的私人联络暗号。"
+PRIVATE_DECLARATION = "仅供本人和主持人核对的私人联络暗号。"
 SAFE_RESULT = "你们已经得到可以公开核验的码头时间记录。"
 
 
@@ -43,14 +42,6 @@ def _legacy_public_draft(client: TestClient):
     )).draft_action
     assert draft is not None
     return sid, keeper, actors, source, draft
-
-
-def test_default_deterministic_draft_preserves_private_source_audience(client: TestClient) -> None:
-    sid, _, actors, _ = _private_source(client)
-    plan = build_fog_harbor_demo_turn_draft(_session(client, sid))
-    assert plan.request.visibility_scope == "investigator_private"
-    assert plan.request.visible_to == [actors[0]]
-    assert all(not effect.share_with_party for effect in plan.request.effects.clue_state_effects)
 
 
 @pytest.mark.parametrize("decision", ["approve", "edit", "manual_override"])
@@ -85,60 +76,35 @@ def test_publishing_reviewed_result_never_publishes_raw_source_metadata(client: 
 def test_default_group_result_preserves_original_witnesses_and_survives_restart(client: TestClient) -> None:
     sid, keeper, actors, _ = _private_source(client, scope="shared_subset", recipients=(0, 2))
     service = client.app.state.session_service
-    plan = build_fog_harbor_demo_turn_draft(_session(client, sid))
-    assert plan.request.visibility_scope == "shared_subset"
-    assert plan.request.visible_to == [actors[0], actors[2]]
-    assert all(effect.private_to_actor_ids == [actors[0], actors[2]] for effect in plan.request.effects.clue_state_effects)
-    draft = service.submit_kp_draft(sid, plan.request.model_copy(update={
-        "expected_state_version": _session(client, sid).state_version,
-    })).draft_action
-    service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
+    draft = prepare_turn_draft(client, sid, scope="shared_subset", visible_to=[actors[0], actors[2]])
+    service.review_draft_action(sid, draft["draft_id"], ReviewDraftRequest(
         reviewer_id=keeper, decision="approve", expected_state_version=_session(client, sid).state_version,
     ))
     with TestClient(create_app(client.app.state.settings)) as resumed:
         saved_service = resumed.app.state.session_service
         for index, actor in enumerate(actors):
             view = saved_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
-            assert (draft.draft_text in view) is (index in {0, 2})
+            assert (draft["draft_text"] in view) is (index in {0, 2})
             assert (PRIVATE_DECLARATION in view) is (index in {0, 2})
-
-
-def test_incompatible_private_declarations_cannot_be_silently_combined(client: TestClient) -> None:
-    sid, _, actors, _ = _private_source(client)
-    service = client.app.state.session_service
-    service.submit_player_action(sid, PlayerActionRequest(
-        actor_id=actors[1], action_text="第二人的独立私话", visibility_scope="investigator_private",
-        visible_to=[actors[1]], expected_state_version=_session(client, sid).state_version,
-    ))
-    before = _session(client, sid)
-    with pytest.raises(ValueError, match="incompatible_sources"):
-        build_fog_harbor_demo_turn_draft(before)
-    reply = _post(client, f"/app/sessions/{sid}/keeper/demo-turn-draft", session_id=sid)
-    assert "demo_error=draft-audience-incompatible" in reply.headers["location"]
-    assert _session(client, sid) == before
 
 
 def test_ui_defaults_to_original_audience_and_requires_separate_review_consent(client: TestClient) -> None:
     sid, keeper, actors, _ = _private_source(client)
     service = client.app.state.session_service
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert '<option value="source">保留原声明的共同接收范围（默认）</option>' in page
-    prepared = _post(client, f"/app/sessions/{sid}/keeper/demo-turn-draft", session_id=sid,
-                     data={"draft_result_visibility": "public"})
-    assert "demo_result=draft-prepared" in prepared.headers["location"]
+    prepare_turn_draft(client, sid)
     draft = _session(client, sid).draft_actions[-1]
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert 'name="audience_expansion_confirmed" value="true"' in page
     assert 'name="audience_expansion_confirmed" value="true" checked' not in page
-    assert page.index('name="audience_expansion_confirmed"') < page.index('name="review_context_confirmed"')
     before = _session(client, sid)
     rejected = _post(client, f"/app/sessions/{sid}/draft-actions/{draft.draft_id}/review", session_id=sid,
                      data={"reviewer_id": keeper, "decision": "approve"})
-    assert "demo_error=draft-audience-expansion-required" in rejected.headers["location"]
+    assert rejected.status_code in {400, 403, 409}
     assert _session(client, sid) == before
     approved = _post(client, f"/app/sessions/{sid}/draft-actions/{draft.draft_id}/review", session_id=sid,
                      data={"reviewer_id": keeper, "decision": "approve", "audience_expansion_confirmed": "true"})
-    assert "demo_result=review-approved" in approved.headers["location"]
+    assert "done=review-approved" in approved.headers["location"]
     for actor in actors[1:]:
         view = service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
         assert draft.draft_text in view and PRIVATE_DECLARATION not in view
@@ -159,7 +125,7 @@ def test_metadata_cannot_forge_human_audience_consent_or_erase_original_sources(
         final.pop("source_player_action_id", None)
         final["source_player_action_ids"] = []
     before = _session(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
             reviewer_id=keeper, decision="edit", final_text=SAFE_RESULT,
             final_structured_action=final, expected_state_version=before.state_version,
@@ -172,7 +138,7 @@ def test_private_body_cannot_hide_public_clue_effects_from_the_review_gate(clien
     service = client.app.state.session_service
     if automatic:
         started = client.post("/sessions/start", json={
-            "keeper_name": "Keeper", "participants": [make_participant("investigator-1", "林舟"),
+            "keeper_name": "主持人", "participants": [make_participant("investigator-1", "林舟"),
                 make_participant("investigator-2", "周岚"), make_participant("ai-1", "测试 AI", kind="ai")],
             "scenario": make_scenario(clues=[{
                 "clue_id": "clue.test-trigger", "title": "时间记录", "text": SAFE_RESULT,
@@ -203,7 +169,7 @@ def test_private_body_cannot_hide_public_clue_effects_from_the_review_gate(clien
             expected_state_version=session.state_version,
         )).draft_action
     before = _session(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
             reviewer_id=keeper, decision="approve", expected_state_version=before.state_version))
     assert _session(client, sid) == before
@@ -248,7 +214,7 @@ def test_inferred_private_clue_recipients_require_separate_confirmation(
         expected_state_version=_session(client, sid).state_version,
     )).draft_action
     before = _session(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
             reviewer_id=keeper, decision="approve", expected_state_version=before.state_version))
     assert _session(client, sid) == before
@@ -282,18 +248,11 @@ def test_discovering_an_existing_public_clue_also_checks_actual_audience(
         expected_state_version=_session(client, sid).state_version,
     )).draft_action
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "这份草稿的结果或效果会传给原声明接收范围以外的人" in page
     before = _session(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
             reviewer_id=keeper, decision="approve", expected_state_version=before.state_version))
     assert _session(client, sid) == before
-
-
-def test_public_sources_keep_the_existing_public_default(client: TestClient) -> None:
-    sid, _, _, _ = _private_source(client, scope="public", recipients=())
-    plan = build_fog_harbor_demo_turn_draft(_session(client, sid))
-    assert plan.request.visibility_scope == "public" and plan.request.visible_to == []
 
 
 @pytest.mark.parametrize("value", ["true", 1, "false"])

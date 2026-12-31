@@ -8,11 +8,11 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.web_app import (
-    _default_manual_investigator_form_values,
-    _manual_investigator_form_values_from_source,
+from coc_runner.api.character_form import (
+    default_form_values,
+    form_values_from_source,
 )
-from coc_runner.api.web_character_rolls import apply_standard_roll_to_form, render_standard_roll_section
+from coc_runner.api.web_character_rolls import apply_standard_roll_to_form, render_roll_record
 from coc_runner.application.investigator_creation import manual_investigator_draft_from_source
 from coc_runner.application.investigator_rolls import InvestigatorRollService
 from coc_runner.domain.character_rolls import StandardInvestigatorRoll, roll_standard_investigator
@@ -25,7 +25,7 @@ def _input(html: str, name: str) -> str:
 
 
 def _rolled_values(client: TestClient) -> dict[str, str]:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     receipt = client.app.state.investigator_rolls.for_draft(values["creation_request_id"])
     apply_standard_roll_to_form(values, receipt)
     return values
@@ -101,28 +101,27 @@ def test_get_never_rolls_or_saves(client: TestClient, monkeypatch: pytest.Monkey
     monkeypatch.setattr(client.app.state.investigator_rolls, "for_draft", forbidden)
     response = client.get("/app/investigators/new")
     assert response.status_code == 200
-    assert "标准掷骰建卡" in response.text
     assert _input(response.text, "standard_roll_receipt") == ""
     assert 'value="roll_standard_attributes" formnovalidate' in response.text
 
 
 def test_roll_requires_explicit_replacement_ack_and_no_age_adjustment(client: TestClient) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values["intent"] = "roll_standard_attributes"
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "请先确认替换" in response.text
+    assert "请再确认一次" in response.text
     assert _input(response.text, "standard_roll_receipt") == ""
     values.update(roll_replace_confirmed="confirmed", age_adjustment_applied="confirmed")
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "请先撤销年龄补正" in response.text
+    assert "请先撤销年龄调整" in response.text
 
 
 def test_roll_preserves_identity_and_secrets_clears_points_and_review_without_save(client: TestClient) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values.update(
-        investigator_name="掷骰记者", player_private_notes="私有草稿", keeper_secret="KP秘密",
+        investigator_name="掷骰记者", player_private_notes="私有草稿", keeper_secret="主持人秘密",
         keeper_review_confirmed="confirmed", keeper_skill_rule_override_confirmed="confirmed",
         roll_replace_confirmed="confirmed", intent="roll_standard_attributes",
     )
@@ -132,8 +131,7 @@ def test_roll_preserves_identity_and_secrets_clears_points_and_review_without_sa
     receipt = StandardInvestigatorRoll.model_validate_json(_input(response.text, "standard_roll_receipt"))
     assert _input(response.text, "investigator_name") == "掷骰记者"
     assert original_inventory in response.text
-    assert "私有草稿" in response.text and "KP秘密" in response.text
-    assert "尚未保存" in response.text
+    assert "私有草稿" in response.text and "主持人秘密" in response.text
     assert not re.search(r'name="keeper_review_confirmed"[^>]*checked', response.text)
     assert not re.search(r'name="roll_replace_confirmed"[^>]*checked', response.text)
     assert all(_input(response.text, f"skill_row_{index}_occupation") == "0" for index in range(5))
@@ -145,7 +143,7 @@ def test_roll_preserves_identity_and_secrets_clears_points_and_review_without_sa
 
 
 def test_roll_rebases_attribute_derived_skills_and_clears_points(client: TestClient) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values["skills_text"] = "闪避=32+0+10\n母语（中文）=75+0+0\n信用评级=0+20+0"
     apply_standard_roll_to_form(values, StandardInvestigatorRoll(dice=tuple([1] * 24)))
     assert values["skills_text"] == "闪避=7+0+0\n母语（中文）=40+0+0\n信用评级=0+0+0"
@@ -158,7 +156,6 @@ def test_tampered_receipt_cannot_be_saved_and_manual_fallback_preserves_values(c
     values.update(standard_roll_receipt=json.dumps(receipt), investigator_name="测试记者", intent="save", keeper_review_confirmed="confirmed")
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "原始骰点记录已变更" in response.text
     fallback = client.post("/app/investigators/new", data={**values, "intent": "use_manual_attributes"})
     assert fallback.status_code == 200
     assert _input(fallback.text, "standard_roll_receipt") == ""
@@ -191,13 +188,13 @@ def test_age_adjustment_is_repeatable_reversible_and_keeps_original_rolls(client
 def test_human_final_values_and_original_rolls_roundtrip_separately(client: TestClient) -> None:
     from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
     from tests.test_manual_investigator_creation import _form
-    from coc_runner.api.routes.web_app import (
-        _apply_manual_investigator_age_adjustment, _build_manual_investigator_draft_from_form,
+    from coc_runner.api.character_form import (
+        apply_age_adjustment, draft_from_form,
     )
 
     values = _rolled_values(client)
     values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
-    _apply_manual_investigator_age_adjustment(
+    apply_age_adjustment(
         values, roll=client.app.state.investigator_rolls.age_dice(values["creation_request_id"]),
     )
     values.update(investigator_name="新建记者", attribute_strength="51", keeper_review_confirmed="confirmed")
@@ -213,12 +210,12 @@ def test_human_final_values_and_original_rolls_roundtrip_separately(client: Test
     saved = manual_investigator_draft_from_source(source)
     assert saved.attributes.strength == 51
     assert saved.standard_roll_receipt.model_dump_json() == values["standard_roll_receipt"]
-    form, fingerprint, _ = _manual_investigator_form_values_from_source(source)
+    form, fingerprint, _ = form_values_from_source(source)
     assert form["standard_roll_receipt"] == values["standard_roll_receipt"]
-    assert _build_manual_investigator_draft_from_form(form).standard_roll_receipt == saved.standard_roll_receipt
+    assert draft_from_form(form).standard_roll_receipt == saved.standard_roll_receipt
     edit = client.get(f"/app/knowledge/{source_id}/edit-investigator")
     assert edit.status_code == 200
-    assert "创建时的掷骰记录" in edit.text
+    assert "最初的数值" in edit.text and "掷出来的属性" in edit.text
     assert 'value="roll_standard_attributes"' not in edit.text
     # Saved receipts are durable source data, not unfinished forms tied to a server seed.
     client.app.state.investigator_rolls = InvestigatorRollService(secret=b"restarted-runtime")
@@ -238,20 +235,18 @@ def test_rolled_save_requires_age_handling_and_keeper_confirmation(client: TestC
     values["skills_text"] = "侦查=25+20+0\n图书馆使用=20+10+0\n信用评级=0+9+0"
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "尚未应用年龄补正" in response.text
     values.update(age_adjustment_applied="confirmed", age_adjustment_applied_age=values["age"], keeper_review_confirmed="")
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "保存前必须由 Keeper 确认" in response.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 
 def test_receipt_output_escapes_client_values() -> None:
     receipt = StandardInvestigatorRoll(dice=tuple([1] * 24))
-    html = render_standard_roll_section({
+    html = render_roll_record({
         "standard_roll_receipt": receipt.model_dump_json(),
         "attribute_strength": '<script>alert("bad")</script>',
-    }, is_edit=False)
+    })
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
@@ -275,7 +270,7 @@ def test_roll_endpoint_requires_local_keeper_access_before_generation(
         raise AssertionError("unauthorized request must not generate")
 
     monkeypatch.setattr(client.app.state.investigator_rolls, "for_draft", forbidden)
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     response = network.post("/app/investigators/new", data={
         **values, "intent": "roll_standard_attributes", "roll_replace_confirmed": "confirmed",
     })

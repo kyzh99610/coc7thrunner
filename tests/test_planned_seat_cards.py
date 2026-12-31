@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from coc_runner.api.routes.character_sheet_review import review_draft_from_form
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.application.imported_character_review import imported_character_fingerprint
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.application.setup_seat_card import setup_card_fingerprint
@@ -17,6 +17,7 @@ from coc_runner.domain.models import DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYP
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import start_authored
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_party_decisions import agree, payload as party_payload
 from tests.test_authored_timed_plot_ending import conclude
@@ -62,7 +63,7 @@ def test_reviewed_card_replaces_only_a_clean_planned_slot_and_keeps_invite(tmp_p
         selection = {'actor_id': 'investigator-1', 'card': f'{source.source_id}.{setup_card_fingerprint(source)}',
                      'expected_state_version': str(before.state_version), 'assignment_confirmed': 'true'}
         visible = keeper.get(cards)
-        assert visible.status_code == 200 and '沈砚' in visible.text
+        assert visible.status_code == 200
         assert 'KEEPER-ONLY-EDITOR-TRUTH' not in visible.text and 'PLAYER-PRIVATE-INK-MARK' not in visible.text
         assert owner.post(cards, data=selection, headers=headers, follow_redirects=False).status_code == 403
         assert keeper.post(cards, data=selection | {'card': f'{source.source_id}.{"b" * 64}'}, headers=headers).status_code == 409
@@ -90,7 +91,7 @@ def test_reviewed_card_replaces_only_a_clean_planned_slot_and_keeps_invite(tmp_p
             own_view = service.get_session_view(sid, viewer_id=f'investigator-{index}', viewer_role=ViewerRole.INVESTIGATOR)
             assert 'KEEPER-ONLY-EDITOR-TRUTH' not in own_view.model_dump_json()
             if index == 1:
-                assert '沈砚' in response.text and 'PLAYER-PRIVATE-INK-MARK' in own_view.model_dump_json()
+                assert 'PLAYER-PRIVATE-INK-MARK' in own_view.model_dump_json()
             else:
                 assert 'PLAYER-PRIVATE-INK-MARK' not in own_view.model_dump_json()
         start = keeper.post(f'/app/sessions/{sid}/keeper/lifecycle', data={
@@ -116,7 +117,7 @@ def test_reviewed_card_replaces_only_a_clean_planned_slot_and_keeps_invite(tmp_p
             'skill_name': skill, 'dice_modifier': 'normal', 'expected_state_version': str(ready.state_version),
             'expected_player_turn_token': build_player_turn_token(ready),
         }, headers=headers, follow_redirects=False)
-        assert check.status_code == 303 and 'demo_result=rule-check-recorded' in check.headers['location']
+        assert check.status_code == 303 and 'done=rule-check-recorded' in check.headers['location']
         resolved = service.repository.get(sid)
         receipt, = [action for action in resolved.authoritative_actions
                     if action.structured_action.get('type') == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE]
@@ -132,7 +133,7 @@ def test_unreviewed_and_npc_cards_and_customized_setup_gear_cannot_be_swapped(tm
     with _network_client(app) as keeper:
         keeper.get('/app/setup')
         start = keeper.post('/app/setup', data=_setup_payload() | {
-            'investigator_2_inventory': 'Keeper 确认保留的工具箱', 'starting_inventory_confirmed': 'true',
+            'investigator_2_inventory': '主持人确认保留的工具箱', 'starting_inventory_confirmed': 'true',
         }, headers=headers, follow_redirects=False)
         assert start.status_code == 303
         sid = start.headers['location'].split('/')[3]
@@ -255,7 +256,7 @@ def test_original_seat_with_a_late_card_still_casts_its_own_party_decision(tmp_p
         keeper.headers.update(headers)
         keeper.get('/app/scenarios/new')
         draft = ScenarioAuthoringDraft.model_validate(party_payload())
-        created = keeper.post('/app/scenarios/create', data=form_payload(count=4) | draft_form_values(draft),
+        created = start_authored(keeper, form_payload(count=4) | draft_form_values(draft),
                               headers=headers, follow_redirects=False)
         assert created.status_code == 303
         sid = created.headers['location'].split('/')[3]

@@ -9,8 +9,6 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from coc_runner.api.web_character_background import background_href, background_request
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.investigator_card_export import build_investigator_card_export
 from coc_runner.application.investigator_creation import build_manual_investigator_source
 from coc_runner.domain.character_background import (
@@ -44,7 +42,7 @@ def _form(client: TestClient, *, actor: str = "investigator-1", sid: str = SOURC
         "operator_id": KEEPER_ID, "expected_state_version": str(session.state_version),
         **{f"background_{field}": getattr(current, field) for field in BACKGROUND_LABELS},
         "background_significant_people": PRIVATE, "background_ideology_and_beliefs": FINAL,
-        "reason": "玩家在本案结束前明确要求保留这段经历的变化。",
+        "reason": "玩家在本局结束前明确要求保留这段经历的变化。",
         "player_agreement_confirmed": "true", "amendment_confirmed": "true", **values,
     }
 
@@ -89,7 +87,6 @@ def test_history_preserves_corrections_explicit_clear_and_legacy_notes(client: T
     page = client.get(background_href(SOURCE_ID, "investigator-1"))
     assert "原：" in page.text and "改为：" in page.text and PRIVATE in page.text
     assert 'name="background_fears_and_weaknesses"' in page.text
-    assert "不是诊断" in page.text
 
 
 @pytest.mark.parametrize("change", ["no_player_agreement", "no_keeper_confirmation", "short_reason", "long_text", "missing_field", "wrong_operator", "unknown_actor", "stale", "same"])
@@ -121,7 +118,7 @@ def test_invalid_or_stale_edit_has_no_writes_and_retains_text(client: TestClient
     assert response.status_code in {400, 403, 409, 422}, response.text
     assert _raw(client).model_dump(mode="json") == before
     if change != "unknown_actor":
-        assert PRIVATE in response.text and "你的输入仍在下方" in response.text
+        assert PRIVATE in response.text and "你写的内容还在下面" in response.text
         assert 'value="true" required checked' not in response.text
     if change == "stale":
         assert response.status_code == 409
@@ -142,13 +139,10 @@ def test_private_dossier_does_not_publish_or_enter_ai_and_prints_only_own_curren
                  f"/app/sessions/{SOURCE_ID}/investigator/investigator-2"]:
         assert PRIVATE not in client.get(path).text
     own = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1")
-    assert "我的人物背景" in own.text and PRIVATE in own.text
+    assert PRIVATE in own.text
     card_page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1/character-card")
     assert PRIVATE in card_page.text and "&lt;img" in card_page.text
     assert '<img src="https://invalid.example">' not in card_page.text
-    builder = AiTurnContextBuilder(service)
-    for role, actor in [(AiTableRole.KEEPER, None), (AiTableRole.PLAYER, "investigator-1")]:
-        assert PRIVATE not in builder.build_context(SOURCE_ID, role=role, actor_id=actor).to_stable_json()
 
 
 def test_real_network_role_and_csrf_boundary_cannot_be_bypassed_with_keeper_id(client: TestClient) -> None:
@@ -267,7 +261,7 @@ def test_limits_and_extra_fields_fail_closed_without_reclassifying_private_notes
     request = BackgroundAmendmentRequest(operator_id="kp", expected_state_version=1,
         final=CharacterBackground(traits="新特质"), reason="不覆盖旧版本的变化", player_agreement_confirmed=True,
         amendment_confirmed=True)
-    with pytest.raises(ValueError, match="128"):
+    with pytest.raises(ValueError, match="背景改过太多次了"):
         amend_background(dossier, request, session_id="case", scenario_title="旧案", now=now, language="zh-CN")
     with pytest.raises(ValidationError, match="时区"):
         BackgroundDossier(revisions=[history[0].model_copy(update={"created_at":now.replace(tzinfo=None)})])

@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.config import Settings
 from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft

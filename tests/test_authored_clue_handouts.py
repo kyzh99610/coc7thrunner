@@ -7,13 +7,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import MAX_CLUE_HANDOUT_LENGTH
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_opening_time import activate
 from tests.test_fog_harbor_multi_investigator_round import _submit
 from tests.test_fog_harbor_opening_routes import _resolve, _source
@@ -24,7 +25,7 @@ from tests.test_original_scenario_authoring import create, draft_payload, form_p
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
-HANDOUT = '封存单第八联：渡口回执原样记录。\n<image onerror="no()">是纸上的印章符号，不是标记。'
+HANDOUT = '封存单第八联：渡口记录原样记录。\n<image onerror="no()">是纸上的印章符号，不是标记。'
 QUERY = "封存单第八联"
 
 
@@ -44,11 +45,11 @@ def test_import_edit_workcopy_and_export_handout_without_materializing_a_game(cl
     })
     assert imported.status_code == 200 and escape(HANDOUT) in imported.text and HANDOUT not in imported.text
     values = EditorForm(imported.text).values
-    saved = client.post("/app/scenarios/workcopies/save", data=values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
-    exported = client.post("/app/scenarios/export", data=values)
+    exported = client.post("/app/scenarios/export", data=story(values))
     assert exported.status_code == 200 and exported.json() == draft.model_dump(mode="json")
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
     exact = "甲\n" * (MAX_CLUE_HANDOUT_LENGTH // 2 - 1) + "乙丙"
     assert len(exact) == MAX_CLUE_HANDOUT_LENGTH
     assert ScenarioWorkCopy(fields={"clue_1_player_handout": exact.replace("\n", "\r\n")}).fields == {
@@ -90,7 +91,7 @@ def test_partial_discovery_share_reopen_and_rollback_keep_the_same_handout_scope
     recap(client, 1, visible=False)
     _submit(client, sid, actor[1], "我请值班员辨认还没核对的压印。")
     review = client.get(keeper_url)
-    assert escape(HANDOUT) in review.text and "玩家资料预览" in review.text
+    assert escape(HANDOUT) in review.text
     assert _resolve(client, sid, active.keeper_id, _source(client, sid, actor[1]), clue_id,
                     outcome="partial_fail_forward").status_code == 303
     partial = state(client, sid)
@@ -121,7 +122,7 @@ def test_partial_discovery_share_reopen_and_rollback_keep_the_same_handout_scope
     allowed = client.post(f"{keeper_url}/clue-share-requests/{request.action_id}/decision?{query}&return_to_queue=true",
                           data={"expected_state_version": pending.state_version, "operator_id": active.keeper_id,
                                 "decision": "approve", "decision_confirmed": "true"}, follow_redirects=False)
-    assert allowed.status_code == 303 and "demo_error" not in allowed.headers["location"]
+    assert allowed.status_code == 303
     handed_over = state(client, sid)
     assert handed_over.scenario.clues[0].visible_to == [actor[1], actor[2]]
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as reopened:

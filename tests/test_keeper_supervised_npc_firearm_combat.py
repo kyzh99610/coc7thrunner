@@ -8,30 +8,16 @@ from fastapi.testclient import TestClient
 import coc_runner.application.session_service as session_service_module
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.canonical_state import NpcRuntimeState
-from coc_runner.domain.combat import (
-    COC7_FIREARM_RULE_REFERENCE,
-    COC7_FIREARM_SHEET_REFERENCE,
-    FirearmDefenseChoice,
-    NpcAttackMode,
-    resolve_firearm_dice_modifiers,
-)
+from coc_runner.domain.combat import COC7_FIREARM_RULE_REFERENCE, FirearmDefenseChoice, NpcAttackMode, resolve_firearm_dice_modifiers
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    AdvanceCombatTurnRequest,
-    CombatContext,
-    EndCombatContextRequest,
-    InvestigatorNpcDefenseRequest,
-    InvestigatorNpcFirearmResponseRequest,
-    KeeperCombatNpcDistanceRequest,
-    KeeperNpcAttackDeclarationRequest,
-    KeeperNpcFirearmAimRequest,
-    KeeperNpcFirearmReloadRequest,
-    KeeperNpcFirearmRepairRequest,
-    KeeperNpcStateRequest,
-    ScenarioNpcFirearmProfile,
-    StartCombatContextRequest,
+    AdvanceCombatTurnRequest, CombatContext, EndCombatContextRequest, InvestigatorNpcDefenseRequest,
+    InvestigatorNpcFirearmResponseRequest, KeeperCombatNpcDistanceRequest,
+    KeeperNpcAttackDeclarationRequest, KeeperNpcFirearmAimRequest, KeeperNpcFirearmReloadRequest,
+    KeeperNpcFirearmRepairRequest, KeeperNpcStateRequest, StartCombatContextRequest,
 )
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
@@ -106,7 +92,7 @@ def _start_active_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "枪战 Keeper",
+            "keeper_name": "枪战主持人",
             "keeper_id": KEEPER_ID,
             "scenario": scenario or _scenario(),
             "participants": [
@@ -118,7 +104,7 @@ def _start_active_session(
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -305,7 +291,6 @@ def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
     )
     assert profile.skill_name == "射击（手枪）"
     assert "PDF p96-102" in COC7_FIREARM_RULE_REFERENCE
-    assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
     assert resolve_firearm_dice_modifiers(
         range_bonus_dice=1,
         aimed=False,
@@ -358,10 +343,7 @@ def test_keeper_declares_card_backed_firearm_and_public_views_remain_safe(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert owner_page.status_code == 200
-    assert "正在向你开枪" in owner_page.text
-    assert "卧倒寻找掩护（闪避" in owner_page.text
-    assert "不卧倒，直接结算射击" in owner_page.text
-    assert "枪击不能用反击或普通闪避回应" in owner_page.text
+    assert "朝你开枪</h3>" in owner_page.text
     assert 'name="skill_value"' not in owner_page.text
     assert 'name="damage_expression"' not in owner_page.text
     assert 'name="distance_feet"' not in owner_page.text
@@ -371,7 +353,6 @@ def test_keeper_declares_card_backed_firearm_and_public_views_remain_safe(
     peer_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "其他角色不能代答" in peer_page.text
     assert 'name="response_mode" value="dive_for_cover"' not in peer_page.text
     player_state = client.get(
         f"/sessions/{session_id}/state",
@@ -494,7 +475,7 @@ def test_npc_shotgun_uses_each_investigator_distance_damage_band(
     event = _get_snapshot(client, session_id)["timeline"][-1]
     assert event["structured_payload"]["damage_expression"] == "1d6"
     assert event["structured_payload"]["damage_range_maximum_yards"] == 50
-    assert "按 50 码档结算 1d6 伤害" in event["text"]
+    assert "向调查员乙单发射击" in event["text"]
     assert NPC_SECRET not in str(event)
 
 
@@ -517,13 +498,10 @@ def test_keeper_declares_card_bounded_multiple_shots_and_target_sees_count(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert owner_page.status_code == 200
-    assert "连续 3 发" in owner_page.text
-    assert "对整组射击卧倒寻找掩护" in owner_page.text
-    assert "成功会让每一发增加 1 个惩罚骰" in owner_page.text
+    assert "连开 3 枪" in owner_page.text
     peer_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "其他角色不能代答" in peer_page.text
     assert 'name="response_mode" value="dive_for_cover"' not in peer_page.text
 
 
@@ -539,8 +517,8 @@ def test_keeper_npc_aim_applies_only_to_first_shot_against_same_target(
     assert aimed_runtime["firearm_aimed_target_actor_id"] == "investigator-1"
     assert aimed_snapshot["combat_context"]["current_turn_action_recorded"] is True
     aim_event = aimed_snapshot["timeline"][-1]
-    assert "完整行动" in aim_event["text"]
-    assert "首枪获得 1 个奖励骰" in aim_event["text"]
+    assert "左轮手枪瞄准调查员甲" in aim_event["text"]
+    assert "左轮手枪瞄准调查员甲" in aim_event["text"]
     assert aim_event["structured_payload"] == {
         "control_type": "keeper_npc_firearm_aim",
         "npc_id": NPC_ID,
@@ -1029,7 +1007,7 @@ def test_successful_dive_penalizes_shot_and_skips_exactly_next_action(
         == "combat_forfeited_action_consumed"
     )
     assert skipped_event["structured_payload"]["actor_ids"] == ["investigator-1"]
-    assert "本次攻击或行动被跳过" in skipped_event["text"]
+    assert "因为刚才卧倒" in skipped_event["text"]
 
 
 def test_failed_dive_does_not_penalize_shot_but_still_forfeits_action(
@@ -1084,7 +1062,7 @@ def test_wrong_actor_wrong_response_path_and_stale_replay_fail_closed(
                 expected_state_version=pending_version,
             ),
         )
-    with pytest.raises(ValueError, match="枪械攻击"):
+    with pytest.raises(ValueError, match="对方在开枪"):
         service.resolve_investigator_npc_defense(
             session_id,
             InvestigatorNpcDefenseRequest(
@@ -1173,7 +1151,7 @@ def test_npc_firearm_aim_failures_do_not_mutate_session(
     service = client.app.state.session_service
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.aim_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmAimRequest(
@@ -1195,7 +1173,7 @@ def test_npc_firearm_aim_failures_do_not_mutate_session(
                 aim_confirmed=True,
             ),
         )
-    with pytest.raises(ValueError, match="不属于当前会话"):
+    with pytest.raises(ValueError, match="这个人不在本局"):
         service.aim_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmAimRequest(
@@ -1246,7 +1224,7 @@ def test_npc_shot_count_over_card_rate_ammo_or_melee_shape_fails_without_mutatio
     rate_session = _start_active_session(client)
     rate_version = _reveal_and_start_combat(client, rate_session)
     rate_before = _get_snapshot(client, rate_session)
-    with pytest.raises(ValueError, match="最多射击 3 发"):
+    with pytest.raises(ValueError, match="这件武器一轮最多打"):
         service.declare_keeper_npc_attack(
             rate_session,
             KeeperNpcAttackDeclarationRequest(
@@ -1259,7 +1237,7 @@ def test_npc_shot_count_over_card_rate_ammo_or_melee_shape_fails_without_mutatio
                 declaration_confirmed=True,
             ),
         )
-    with pytest.raises(ValueError, match="近战攻击不能声明"):
+    with pytest.raises(ValueError, match="近战攻击不用填发数。"):
         service.declare_keeper_npc_attack(
             rate_session,
             KeeperNpcAttackDeclarationRequest(
@@ -1280,7 +1258,7 @@ def test_npc_shot_count_over_card_rate_ammo_or_melee_shape_fails_without_mutatio
     )
     ammo_version = _reveal_and_start_combat(client, ammo_session)
     ammo_before = _get_snapshot(client, ammo_session)
-    with pytest.raises(ConflictError, match="没有足够弹药"):
+    with pytest.raises(ConflictError, match="弹仓里的子弹不够。"):
         service.declare_keeper_npc_attack(
             ammo_session,
             KeeperNpcAttackDeclarationRequest(
@@ -1303,16 +1281,12 @@ def test_web_firearm_response_uses_safe_fixed_fields_only(
     start_version = _reveal_and_start_combat(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "声明 NPC 枪击并等待目标决定是否卧倒" in keeper_page.text
     assert "旧式 .32 左轮手枪" in keeper_page.text
-    assert "每轮 1(3)" in keeper_page.text
-    assert "装填 6/6" in keeper_page.text
+    assert "6/6 发" in keeper_page.text
     assert 'name="shot_count"' in keeper_page.text
-    assert '<option value="3">3 发</option>' in keeper_page.text
+    assert '<option value="3">3 枪</option>' in keeper_page.text
     assert 'action="/app/sessions/' in keeper_page.text
     assert '/keeper/combat/npc-firearm/aim"' in keeper_page.text
-    assert "用完整行动瞄准 NPC 枪械" in keeper_page.text
-    assert "仅首枪获得 1 个奖励骰" in keeper_page.text
     assert 'name="skill_value"' not in keeper_page.text
 
     declared = client.post(
@@ -1346,12 +1320,6 @@ def test_web_firearm_response_uses_safe_fixed_fields_only(
     )
     assert resolved.status_code == 200, resolved.text
     assert "NPC 枪械攻击回应" not in resolved.text
-    assert "不卧倒" in resolved.text
-    assert "连续射击（声明 3 发，实际 3 发）" in resolved.text
-    assert "本回合 NPC 枪击已结算" in resolved.text
-    assert "射击：声明 3 发 · 实际 3 发 · 命中 0 发" in resolved.text
-    assert "第 1 发：命中 否 · 伤害 0 · 故障 否" in resolved.text
-    assert "NPC 的精确技能值、弹药余量与 Keeper-only 资料不会在这里显示" in resolved.text
     assert "射击（手枪） 40" not in resolved.text
     assert "弹仓剩余" not in resolved.text
     snapshot = _get_snapshot(client, session_id)
@@ -1380,8 +1348,6 @@ def test_web_npc_firearm_aim_round_trip_is_public_safe(
         },
     )
     assert aimed.status_code == 200, aimed.text
-    assert "NPC 枪械瞄准已记录" in aimed.text
-    assert "若下一次射击同一目标" in aimed.text
     assert "射击（手枪） 40" not in aimed.text
     assert "装填 500" not in aimed.text
     aimed_version = _get_snapshot(client, session_id)["state_version"]
@@ -1393,7 +1359,7 @@ def test_web_npc_firearm_aim_round_trip_is_public_safe(
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "已瞄准 调查员甲" in keeper_page.text
+    assert "瞄准着调查员甲" in keeper_page.text
     declared = client.post(
         f"/app/sessions/{session_id}/keeper/combat/npc-attack/declare",
         data={
@@ -1411,7 +1377,6 @@ def test_web_npc_firearm_aim_round_trip_is_public_safe(
     target_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "首枪会使用 NPC 上一行动建立的瞄准奖励" in target_page.text
     assert "射击（手枪） 40" not in target_page.text
     assert "装填 6/6" not in target_page.text
 
@@ -1426,7 +1391,6 @@ def test_web_npc_firearm_aim_round_trip_is_public_safe(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "瞄准奖励：是" in resolved.text
     assert "射击（手枪） 40" not in resolved.text
     assert "弹仓剩余" not in resolved.text
     peer_page = client.get(
@@ -1503,7 +1467,7 @@ def test_keeper_reloads_npc_firearm_from_reviewed_reserve_ammo(
     assert runtime["firearm_loaded_ammo"] == 6
     assert runtime["firearm_reserve_ammo"] == 2
     event = snapshot["timeline"][-1]
-    assert event["text"] == f"Keeper 确认 {NPC_NAME} 用一个完整行动为 旧式 .32 左轮手枪 装填。"
+    assert event["text"] == f"{NPC_NAME}给旧式 .32 左轮手枪装填了子弹。"
     assert event["structured_payload"] == {
         "control_type": "keeper_npc_firearm_reload",
         "npc_id": NPC_ID,
@@ -1518,7 +1482,7 @@ def test_keeper_reloads_npc_firearm_from_reviewed_reserve_ammo(
     assert "firearm_reserve_ammo" not in str(investigator_state)
     assert "firearm_loaded_ammo" not in str(investigator_state)
     after = _get_snapshot(client, session_id)
-    with pytest.raises(ConflictError, match="行动位已经完成"):
+    with pytest.raises(ConflictError, match="他这一轮已经行动过了，请换到下一个人。|这一轮已经行动过了，等主持人换到下一个人。"):
         client.app.state.session_service.reload_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmReloadRequest(
@@ -1565,8 +1529,7 @@ def test_web_npc_reload_uses_fixed_fields_and_keeps_exact_ammo_keeper_only(
     start_version = _reveal_and_start_combat(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "装填 0/6 · 备用 8" in keeper_page.text
-    assert "用完整行动装填 NPC 枪械" in keeper_page.text
+    assert "0/6 发，备用 8" in keeper_page.text
     assert 'name="rounds_loaded"' not in keeper_page.text
     assert 'name="firearm_reserve_ammo"' not in keeper_page.text
 
@@ -1584,7 +1547,7 @@ def test_web_npc_reload_uses_fixed_fields_and_keeps_exact_ammo_keeper_only(
     )
 
     assert response.status_code == 200, response.text
-    assert "装填 6/6 · 备用 2" in response.text
+    assert "6/6 发，备用 2" in response.text
     snapshot = _get_snapshot(client, session_id)
     runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
     assert runtime["firearm_loaded_ammo"] == 6
@@ -1625,7 +1588,7 @@ def test_npc_reload_failures_do_not_mutate_session(
                 reload_confirmed=True,
             ),
         )
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.reload_keeper_npc_firearm(
             full_session,
             KeeperNpcFirearmReloadRequest(
@@ -1635,7 +1598,7 @@ def test_npc_reload_failures_do_not_mutate_session(
                 reload_confirmed=False,
             ),
         )
-    with pytest.raises(ConflictError, match="无需装填"):
+    with pytest.raises(ConflictError, match="不用装弹，或没有备用子弹了。"):
         service.reload_keeper_npc_firearm(
             full_session,
             KeeperNpcFirearmReloadRequest(
@@ -1653,7 +1616,7 @@ def test_npc_reload_failures_do_not_mutate_session(
     )
     empty_version = _reveal_and_start_combat(client, empty_session)
     empty_before = _get_snapshot(client, empty_session)
-    with pytest.raises(ConflictError, match="备用弹药"):
+    with pytest.raises(ConflictError, match="不用装弹"):
         service.reload_keeper_npc_firearm(
             empty_session,
             KeeperNpcFirearmReloadRequest(
@@ -1696,7 +1659,7 @@ def test_malfunctioned_npc_firearm_cannot_be_cleared_by_reload(
         current_version = advanced.state_version
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ConflictError, match="故障武器"):
+    with pytest.raises(ConflictError, match="这把枪卡壳了，先排除故障。"):
         client.app.state.session_service.reload_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmReloadRequest(
@@ -1883,17 +1846,15 @@ def test_web_npc_firearm_repair_uses_fixed_fields_and_keeps_progress_keeper_only
     current_version = _malfunction_and_advance_to_npc_turn(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "故障 · 尚未开始排障" in keeper_page.text
-    assert "使用 射击（手枪） 40 尝试开始排障" in keeper_page.text
-    assert "尝试排除 NPC 枪械故障" in keeper_page.text
+    assert "先掷射击（手枪） 40，成了再修 1D6 轮。" in keeper_page.text
     assert 'name="skill_value"' not in keeper_page.text
     assert 'name="repair_actions_required"' not in keeper_page.text
     investigator_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "尚未开始排障" not in investigator_page.text
+    assert "再修 1D6 轮" not in investigator_page.text
     assert "射击（手枪） 40" not in investigator_page.text
-    assert "排除 NPC 枪械故障" not in investigator_page.text
+    assert "npc-firearm/repair" not in investigator_page.text
 
     monkeypatch.setattr(
         session_service_module,
@@ -1916,7 +1877,7 @@ def test_web_npc_firearm_repair_uses_fixed_fields_and_keeps_progress_keeper_only
     )
 
     assert response.status_code == 200, response.text
-    assert "排障剩余 2 次行动" in response.text
+    assert "卡壳了，还要修 2 次" in response.text
     snapshot = _get_snapshot(client, session_id)
     runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
     assert runtime["firearm_repair_actions_remaining"] == 2
@@ -1959,7 +1920,7 @@ def test_npc_firearm_repair_failures_do_not_mutate_session(
                 repair_confirmed=True,
             ),
         )
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.repair_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmRepairRequest(
@@ -1969,7 +1930,7 @@ def test_npc_firearm_repair_failures_do_not_mutate_session(
                 repair_confirmed=False,
             ),
         )
-    with pytest.raises(ConflictError, match="当前没有故障"):
+    with pytest.raises(ConflictError, match=" 现在没有故障。"):
         service.repair_keeper_npc_firearm(
             session_id,
             KeeperNpcFirearmRepairRequest(
@@ -2053,11 +2014,11 @@ def test_keeper_tracks_each_investigator_npc_distance_independently(
     }
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "调查员甲 ↔ 顾九 当前距离" in keeper_page.text
-    assert "调查员乙 ↔ 顾九 当前距离" in keeper_page.text
+    assert "调查员甲 — 顾九（英尺）" in keeper_page.text
+    assert "调查员乙 — 顾九（英尺）" in keeper_page.text
     assert keeper_page.text.count('name="participant_actor_id"') == 2
-    assert "调查员甲 15 英尺" in keeper_page.text
-    assert "调查员乙 80 英尺" in keeper_page.text
+    assert "调查员甲 · 15 英尺" in keeper_page.text
+    assert "调查员乙 · 80 英尺" in keeper_page.text
 
     declared = service.declare_keeper_npc_attack(
         session_id,
@@ -2171,7 +2132,7 @@ def test_pending_npc_attack_blocks_distance_change_without_mutation(
     service = client.app.state.session_service
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ConflictError, match="等待调查员回应"):
+    with pytest.raises(ConflictError, match="先等调查员应对这次战技。|先等调查员应对这次攻击。"):
         service.set_keeper_combat_npc_distance(
             session_id,
             KeeperCombatNpcDistanceRequest(

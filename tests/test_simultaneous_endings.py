@@ -6,9 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import (
-    draft_form_values, parse_draft, read_last_goodnight, read_three_minute_tide,
-)
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.domain.joint_resolution import confirmed_together
 from coc_runner.domain.models import AuditActionType, ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -30,14 +29,13 @@ from tests.test_web_session_role_access import _network_client
 
 def gates(client: TestClient, count: int) -> str:
     url = "/app/scenarios/examples/last-goodnight"
-    assert url in client.get("/app/scenarios/new").text
     page = client.get(url)
-    assert page.status_code == 200 and "分队须同次揭晓" in page.text
+    assert page.status_code == 200
     fields = EditorForm(page.text).values
-    assert parse_draft(fields) == read_last_goodnight()
+    assert parse_draft(fields) == read_bundled_draft("last-goodnight.json")
     sid = create(client, fields | {
-        "keeper_name": "守秘人", "financial_reference": "modern",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "keeper_name": "主持人", "financial_reference": "modern",
+        "campaign_era_review_confirmed": "true",
         **{f"investigator_{i}_name": f"工友{i}" for i in range(1, count + 1)},
     })
     activate(client, sid)
@@ -55,20 +53,19 @@ def test_only_a_published_batch_unlocks_the_ending_and_preserves_each_audience(c
     sid = gates(client, 4)
     split_gates(client, sid, 4)
     before = state(client, sid)
-    assert "缺少同次揭晓记录" in ending_card(client, before)
     assert "单独确认后" in client.get(f"/app/sessions/{sid}/keeper").text
     lines = ("只听到「妈，今天」。", "只听到「我自己走」。")
     form = editor(client, sid) | {"text_0": lines[0], "text_1": lines[1]}
     partial = client.post(path(sid), data=form | {"beat_1": ""})
     assert "现在发送将错过这个结局" in partial.text and "还缺西门磅房" in partial.text
-    assert "本次已配齐" in client.post(path(sid), data=form).text
+    assert "都写好了，发送之后才算" in client.post(path(sid), data=form).text
     assert state(client, sid) == before
     confirm = preview(client, sid, form)
     assert client.post(path(sid), data=confirm, follow_redirects=False).status_code == 303
     after = state(client, sid)
     assert after.state_version == before.state_version + 1
     assert assess_scenario_conclusion(after, after.scenario.conclusions[0]).eligible
-    assert "已同次揭晓" in ending_card(client, after)
+    assert "已同时揭晓" in ending_card(client, after)
     assert client.post(path(sid), data=confirm).status_code == 409
     assert state(client, sid) == after
     for i, actor in enumerate(SEATS):
@@ -115,9 +112,9 @@ def test_branches_cannot_reuse_sync_or_join_results_in_the_same_game_minute(clie
     assert set(keys) <= set(current.progress_state.completed_beats)
     assert assess_scenario_conclusion(current, current.scenario.conclusions[0]).missing_simultaneous_outcomes
     card = ending_card(client, current)
-    assert "不能补记同步" in card and 'name="override_confirmed"' not in card
+    assert "不能再算成同时揭晓" in card and 'name="override_confirmed"' not in card
     refused = conclude(client, current, override_confirmed=True, override_reason="游戏时间相同。")
-    assert refused.status_code == 400 and "分队同时揭晓" in refused.text
+    assert refused.status_code == 400 and "几处同时揭晓" in refused.text
     assert state(client, sid) == current
     assert conclude(client, current, 2).status_code == 201
 
@@ -125,7 +122,7 @@ def test_branches_cannot_reuse_sync_or_join_results_in_the_same_game_minute(clie
 def test_single_investigator_can_return_the_pen(client: TestClient) -> None:
     sid = gates(client, 1)
     card = ending_card(client, state(client, sid))
-    assert "本桌人数不足" in card and path(sid) not in card and "去记录实际剧情结果" not in card
+    assert path(sid) not in card
     source = submit_choice(client, sid, SEATS[0], "请母亲放下代签，从窗缝递进笔。")
     current = state(client, sid)
     result = record(
@@ -162,7 +159,7 @@ def test_one_ruling_can_link_two_to_four_locations(client: TestClient, count: in
     page = client.get(path(sid))
     draft = HiddenFields(page.text).values | {"intent": "preview"}
     for i, key in enumerate(state(client, sid).scenario.conclusions[0].simultaneous_beat_ids):
-        draft.update({f"beat_{i}": key, f"text_{i}": f"现场回执{i}"})
+        draft.update({f"beat_{i}": key, f"text_{i}": f"现场记录{i}"})
     result = client.post(path(sid), data=preview(client, sid, draft), follow_redirects=False)
     assert result.status_code == 303
     assert conclude(client, state(client, sid)).status_code == 201
@@ -177,24 +174,24 @@ def test_reject_unusable_group_references(refs: list[object]) -> None:
 
 
 def test_editor_and_compiled_import_require_compatible_sites_and_an_alternative() -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     values = draft_form_values(draft)
     key = "ending_1_simultaneous_outcomes"
     assert parse_draft(values | {key: "1，2"}) == draft
-    with pytest.raises(ValueError, match="同次揭晓"):
+    with pytest.raises(ValueError, match="同时揭晓的结果”读不出来"):
         parse_draft(values | {key: "1,,2"})
     for field, value in (("result_1_scene", "3"), ("result_1_requires_scene_player_declarations", ""),
                          ("ending_1_excluded_outcomes", "1")):
         with pytest.raises(ValueError):
             parse_draft(values | {field: value})
-    with pytest.raises(ValidationError, match="保留至少一个"):
+    with pytest.raises(ValidationError, match="至少要有一个不用分头行动也能达成的结局"):
         ScenarioAuthoringDraft.model_validate(draft.model_dump() | {"endings": draft.endings[:1]})
     compiled = draft.compile("b" * 32).model_dump()
-    with pytest.raises(ValidationError, match="保留至少一个"):
+    with pytest.raises(ValidationError, match="至少留一个"):
         ScenarioScaffold.model_validate(compiled | {"conclusions": compiled["conclusions"][:1]})
     compiled["conclusions"][0]["required_completed_beat_ids"] = []
-    with pytest.raises(ValidationError, match="必要结果"):
+    with pytest.raises(ValidationError, match="也得是这个结局需要的结果"):
         ScenarioScaffold.model_validate(compiled)
-    old = read_three_minute_tide()
+    old = read_bundled_draft("three-minute-tide.json")
     assert "simultaneous_outcomes" not in old.model_dump_json()
     assert "simultaneous_beat_ids" not in old.compile("c" * 32).model_dump_json()

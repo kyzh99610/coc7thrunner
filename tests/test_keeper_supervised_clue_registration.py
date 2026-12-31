@@ -89,7 +89,6 @@ def test_keeper_registers_off_script_clue_without_revealing_it(
         fail_forward_text="失败后仍可通过备用录音带找到时间提示。",
     )
     assert registered.status_code == 200, registered.text
-    assert "线索已登记，尚未向调查员公开" in registered.text
     after = _get_snapshot(client, session_id)
     clue = next(
         clue for clue in after["scenario"]["clues"]

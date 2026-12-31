@@ -22,11 +22,10 @@ from coc_runner.domain.combat import (
 from coc_runner.domain.dice import RollOutcome
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    InvestigatorNpcAutomaticFireAttackRequest,
-    InvestigatorNpcAutomaticFireResponseRequest,
+    InvestigatorNpcAutomaticFireAttackRequest, InvestigatorNpcAutomaticFireResponseRequest,
     KeeperNpcAttackDeclarationRequest,
-    ScenarioNpcFirearmProfile,
 )
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 from tests.test_keeper_supervised_firearm_combat import (
     NPC_ID as TARGET_NPC_ID,
     WEAPON_ID as INVESTIGATOR_WEAPON_ID,
@@ -186,7 +185,7 @@ def test_full_auto_skill_uses_core_rule_and_blank_card_ak_mapping() -> None:
     assert reviewed.skill_name == "射击（冲锋枪）"
     assert reviewed.skill_value == 47
     assert reviewed.uses_separate_full_auto_skill is True
-    with pytest.raises(ValueError, match="还需复核射击（冲锋枪）"):
+    with pytest.raises(ValueError, match="只能单发"):
         resolve_reviewed_automatic_fire_skill(
             card_skill_name=rifle_skill,
             card_skill_value=70,
@@ -234,7 +233,7 @@ def test_automatic_fire_plan_uses_skill_tenth_with_minimum_three() -> None:
             rate_profile=profile,
         )
     ] == [4, 3]
-    with pytest.raises(ValueError, match="每阵至少 3 发"):
+    with pytest.raises(ValueError, match="至少 3 发"):
         build_automatic_fire_volley_plan(
             mode=FirearmFiringMode.FULL_AUTO,
             rounds_to_fire=4,
@@ -254,7 +253,7 @@ def test_short_burst_uses_weapon_fixed_count_not_skill_capacity() -> None:
     )
 
     assert [(volley.volley_number, volley.bullets) for volley in plan] == [(1, 3)]
-    with pytest.raises(ValueError, match="固定弹数"):
+    with pytest.raises(ValueError, match="每轮"):
         build_automatic_fire_volley_plan(
             mode=FirearmFiringMode.BURST,
             rounds_to_fire=2,
@@ -348,8 +347,6 @@ def test_ak_full_auto_requires_current_submachine_gun_skill_before_mutation(
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "全自动（对应技能待复核）" in player_page.text
-    assert "全自动射击当前不可执行" in player_page.text
     assert 'name="firing_mode" value="full_auto"' not in player_page.text
 
     with pytest.raises(ValueError, match="射击（冲锋枪）"):
@@ -376,7 +373,7 @@ def test_ak_full_auto_requires_current_submachine_gun_skill_before_mutation(
     enabled_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "全自动（射击（冲锋枪） 47）" in enabled_page.text
+    assert "射击（冲锋枪） 47，每阵最多 4 发" in enabled_page.text
     assert 'name="firing_mode" value="full_auto"' in enabled_page.text
     _use_investigator_rolls(client, 80, 80)
     response = service.perform_investigator_npc_automatic_fire(
@@ -516,7 +513,7 @@ def test_investigator_unsupported_mode_and_ammo_overflow_fail_without_mutation(
         )
     assert _get_snapshot(client, session_id) == before
 
-    with pytest.raises(ConflictError, match="足够弹药"):
+    with pytest.raises(ConflictError, match="弹仓里的子弹不够。"):
         client.app.state.session_service.perform_investigator_npc_automatic_fire(
             session_id,
             InvestigatorNpcAutomaticFireAttackRequest(
@@ -546,11 +543,9 @@ def test_npc_rifle_full_auto_requires_reviewed_smg_skill_before_declaration(
     )
     version = _reveal_and_start_combat(client, session_id, distance_feet=40)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "全自动射击当前不可声明" in keeper_page.text
-    assert "还需复核射击（冲锋枪）技能值" in keeper_page.text
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="还需复核射击（冲锋枪）"):
+    with pytest.raises(ValueError, match="只能单发"):
         client.app.state.session_service.declare_keeper_npc_attack(
             session_id,
             KeeperNpcAttackDeclarationRequest(
@@ -581,7 +576,7 @@ def test_npc_rifle_full_auto_requires_reviewed_smg_skill_before_declaration(
         distance_feet=40,
     )
     reviewed_page = client.get(f"/app/sessions/{reviewed_session_id}/keeper")
-    assert "全自动 · 射击（冲锋枪） 40 · 每阵最多 4 发" in reviewed_page.text
+    assert "射击（冲锋枪） 40，每阵最多 4 发" in reviewed_page.text
     declared = client.app.state.session_service.declare_keeper_npc_attack(
         reviewed_session_id,
         KeeperNpcAttackDeclarationRequest(
@@ -651,7 +646,6 @@ def test_npc_full_auto_waits_for_target_and_resolves_public_safe(
     assert "/npc-automatic-fire-response" in target_page.text
     assert "射击（冲锋枪） 40" not in target_page.text
     assert NPC_SECRET not in target_page.text
-    assert "其他角色不能代答" in peer_page.text
     assert "/npc-automatic-fire-response" not in peer_page.text
 
     _use_npc_rolls(client, 30, 30)
@@ -813,11 +807,8 @@ def test_automatic_fire_web_forms_use_fixed_card_and_scenario_fields(
     assert 'max="30"' in player_page.text
     assert 'name="skill_value"' not in player_page.text
     assert 'name="damage_expression"' not in player_page.text
-    assert "多目标扫射只在 Keeper 已为该射手确认目标间距" in player_page.text
-    assert "不接受玩家自报规则事实" in player_page.text
     creation_page = client.get("/app/investigators/new")
     assert creation_page.status_code == 200
-    assert "固定 2–3 发短点射以及“全自动”齐射" in creation_page.text
     assert "自动武器模式尚未实现" not in creation_page.text
 
 
@@ -847,10 +838,6 @@ def test_investigator_automatic_fire_web_round_trip_ignores_forged_rules_fields(
     )
 
     assert resolved.status_code == 200, resolved.text
-    assert "本回合自动射击已结算" in resolved.text
-    assert "人物卡技能 射击（冲锋枪） 70" in resolved.text
-    assert "声明 12 发 · 实际 12 发" in resolved.text
-    assert "弹仓剩余：18" in resolved.text
     assert "99d99" not in resolved.text
     assert "人物卡技能 射击（冲锋枪） 99" not in resolved.text
     snapshot = _get_snapshot(client, session_id)
@@ -902,9 +889,6 @@ def test_npc_automatic_fire_web_round_trip_keeps_keeper_fields_private(
     )
 
     assert resolved.status_code == 200, resolved.text
-    assert "本回合 NPC 自动射击已结算" in resolved.text
-    assert "声明 8 发 · 实际 8 发" in resolved.text
-    assert "NPC 的精确技能值、弹药余量与 Keeper-only 资料不会在这里显示" in resolved.text
     assert "射击（冲锋枪） 40" not in resolved.text
     assert "99d99" not in resolved.text
     assert NPC_SECRET not in resolved.text

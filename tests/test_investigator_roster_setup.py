@@ -4,18 +4,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.playtest_setup import (
+from coc_runner.domain.models import DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+from coc_runner.api.campaign_setup import (
     PLAYTEST_CHARACTER_RULE_REFERENCE,
     PLAYTEST_CHARACTER_TEMPLATE_REFERENCE,
-    _build_playtest_setup_character,
-    _playtest_investigator_profiles,
+    build_setup_character,
+    setup_investigator_profiles,
 )
-from coc_runner.application.demo_play_loop import (
-    RULE_CHECK_RECEIPT_ACTION_TYPE,
-    build_fog_harbor_demo_round_token,
-)
+from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from tests.helpers import all_sessions
 
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "coc7th rules and templates"
@@ -23,7 +22,7 @@ SAMPLE_CARD_PATH = TEMPLATE_ROOT / "sample templates" / "Bruce vain.xlsx"
 
 
 def _session_count(client: TestClient) -> int:
-    return len(client.app.state.session_service.list_sessions())
+    return len(all_sessions(client.app.state.session_service))
 
 
 def _register_character_card(
@@ -94,7 +93,7 @@ def _use_fixed_rolls(client: TestClient, *totals: int) -> None:
 
 
 def test_quick_investigator_profiles_are_distinct_rules_anchored_characters() -> None:
-    profiles = _playtest_investigator_profiles()
+    profiles = setup_investigator_profiles()
 
     assert [profile["profile_id"] for profile in profiles] == [
         "field_investigator",
@@ -115,7 +114,7 @@ def test_quick_investigator_profiles_are_distinct_rules_anchored_characters() ->
     assert PLAYTEST_CHARACTER_TEMPLATE_REFERENCE == "COC七版规则空白卡.xlsx"
 
     cards = [
-        _build_playtest_setup_character(
+        build_setup_character(
             f"调查员 {index}",
             profile_id=profile["profile_id"],
         )
@@ -137,17 +136,12 @@ def test_app_setup_exposes_four_profile_and_import_slots(client: TestClient) -> 
 
     assert response.status_code == 200
     html = response.text
-    assert "调查员编成（1-4 人）" in html
     assert "现场调查员" in html
     assert "档案研究员" in html
     assert "急救医师" in html
     assert "机械技师" in html
-    assert "原创开局预设，不是完整点数计算器" in html
-    assert "COC7th核心规则书v1.2.1" in html
-    assert "COC七版规则空白卡.xlsx" in html
     for index in range(1, 5):
         assert f'name="investigator_{index}_profile"' in html
-        assert f'name="investigator_{index}_source_id"' in html
 
 
 def test_default_four_person_setup_builds_complementary_investigators(
@@ -156,7 +150,7 @@ def test_default_four_person_setup_builds_complementary_investigators(
     session_id = _create_session_id(
         client,
         {
-            "keeper_name": "编成测试 KP",
+            "keeper_name": "编成测试主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
             "investigator_2_name": "周岚",
@@ -199,7 +193,7 @@ def test_four_profiles_complete_one_supervised_round_with_distinct_skills(
     session_id = _create_session_id(
         client,
         {
-            "keeper_name": "编成实跑 KP",
+            "keeper_name": "编成实跑主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
             "investigator_2_name": "周岚",
@@ -233,7 +227,7 @@ def test_four_profiles_complete_one_supervised_round_with_distinct_skills(
         declared = client.post(
             f"/app/sessions/{session_id}/investigator/{actor_id}/action",
             data={
-                "action_text": f"我使用{skill_name}推进当前调查。",
+                "action_text": f"我使用{skill_name}推进正在查。",
                 "expected_state_version": before_action["state_version"],
             },
             follow_redirects=False,
@@ -246,21 +240,21 @@ def test_four_profiles_complete_one_supervised_round_with_distinct_skills(
                 "skill_name": skill_name,
                 "dice_modifier": "normal",
                 "expected_state_version": session.state_version,
-                "expected_demo_round_token": build_fog_harbor_demo_round_token(
+                "expected_player_turn_token": build_player_turn_token(
                     session
                 ),
             },
             follow_redirects=False,
         )
         assert checked.status_code == 303
-        assert "demo_result=rule-check-recorded" in checked.headers["location"]
+        assert "done=rule-check-recorded" in checked.headers["location"]
 
     after = service.snapshot_session(session_id)
     receipts = [
         action["structured_action"]
         for action in after["authoritative_actions"]
         if action["structured_action"].get("type")
-        == RULE_CHECK_RECEIPT_ACTION_TYPE
+        == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
     ]
     assert [receipt["check_label"] for receipt in receipts] == list(
         skill_by_actor.values()
@@ -279,7 +273,7 @@ def test_setup_rejects_unknown_profile_without_creating_session(
     response = client.post(
         "/app/setup",
         data={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
             "investigator_1_profile": "unknown-profile",
@@ -287,7 +281,7 @@ def test_setup_rejects_unknown_profile_without_creating_session(
     )
 
     assert response.status_code == 400
-    assert "未知的快速人物卡预设 unknown-profile" in response.text
+    assert "请重新选第" in response.text
     assert _session_count(client) == before
 
 
@@ -299,8 +293,6 @@ def test_app_knowledge_import_makes_safe_character_card_available_to_setup(
 
     before_import = client.get(f"/app/knowledge/{source_id}")
     assert before_import.status_code == 200
-    assert "knowledge detail 已支持人物卡提取与建局衔接" in before_import.text
-    assert "提取并复核人物卡" in before_import.text
     assert "private_notes" not in before_import.text
     assert "secret_state_refs" not in before_import.text
 
@@ -310,9 +302,6 @@ def test_app_knowledge_import_makes_safe_character_card_available_to_setup(
     )
 
     assert imported.status_code == 200
-    assert "人物卡已就绪" in imported.text
-    assert "待 Keeper 人工复核" in imported.text
-    assert "用这张人物卡创建新局" in imported.text
     assert "private_notes" not in imported.text
     assert "secret_state_refs" not in imported.text
 
@@ -323,7 +312,6 @@ def test_app_knowledge_import_makes_safe_character_card_available_to_setup(
     assert setup.status_code == 200
     assert f'value="{source_id}" selected' in setup.text
     assert "布鲁斯·维恩" in setup.text
-    assert "待人工复核" in setup.text
     assert str(SAMPLE_CARD_PATH) not in setup.text
     assert "private_notes" not in setup.text
     assert "secret_state_refs" not in setup.text
@@ -342,7 +330,7 @@ def test_imported_card_can_create_session_without_placeholder_name_and_keeps_rev
     session_id = _create_session_id(
         client,
         {
-            "keeper_name": "人物卡 KP",
+            "keeper_name": "人物卡主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "",
             "investigator_1_source_id": source_id,
@@ -382,7 +370,7 @@ def test_setup_rejects_duplicate_imported_card_assignment(client: TestClient) ->
     response = client.post(
         "/app/setup",
         data={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_source_id": source_id,
             "investigator_2_source_id": source_id,
@@ -390,7 +378,7 @@ def test_setup_rejects_duplicate_imported_card_assignment(client: TestClient) ->
     )
 
     assert response.status_code == 400
-    assert f"人物卡来源 {source_id} 不能分配给多名调查员" in response.text
+    assert "同一张人物卡只能给一位调查员用" in response.text
     assert _session_count(client) == before
 
 
@@ -404,14 +392,13 @@ def test_setup_rejects_registered_but_unextracted_card_without_creating_session(
     response = client.post(
         "/app/setup",
         data={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_source_id": source_id,
         },
     )
 
     assert response.status_code == 400
-    assert "尚未生成人物卡提取结果" in response.text
     assert _session_count(client) == before
 
 

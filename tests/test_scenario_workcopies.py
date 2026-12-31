@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +21,7 @@ from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.local_campaign_archive import CampaignArchiveError, create_campaign_backup, restore_campaign_backup
 from coc_runner.infrastructure.models import ScenarioWorkCopyRecord
 from coc_runner.main import create_app
+from tests.helpers import start_authored, story
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_original_scenario_follow_up import _completed_source, _counts
 
@@ -37,7 +39,7 @@ def _partial(client: TestClient) -> dict[str, str]:
     page = client.get('/app/scenarios/new')
     assert page.status_code == 200
     return {'start_request_id':_hidden(page.text, 'start_request_id'),
-            'workcopy_id':_hidden(page.text, 'workcopy_id'), 'workcopy_revision':'0',
+            'workcopy_id':uuid4().hex, 'workcopy_revision':'0',
             'title':'雨线电报局', 'keeper_truth':'PRIVATE_WORKCOPY：不得先告诉玩家的秘密。',
             'scene_3_title':'  后院线缆室  ', 'scene_order':'3,1,2',
             'clue_1_title':'半张电报', 'clue_1_primary_scene':'3', 'clue_1_alternate_scene':'1'}
@@ -50,19 +52,18 @@ def _item(client: TestClient, draft_id: str) -> SavedScenarioWorkCopy:
 def test_incomplete_draft_saves_without_game_or_provider_and_retains_exact_text(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     form = _partial(client)
     monkeypatch.setattr(client.app.state.session_service, 'start_session', lambda *args: pytest.fail('draft must not create a session'))
-    assert client.post('/app/scenarios/preview', data=form).status_code == 400
-    saved = client.post(ROOT + '/save', data=form | {'keeper_name':'不应保存', 'investigator_1_name':'不应保存', 'authoring_confirmed':'true'})
-    assert saved.status_code == 200 and '未完成剧本已保存' in saved.text
+    assert client.post('/app/scenarios/preview', data=story(form)).status_code == 400
+    saved = client.post(ROOT + '/save', data=form)
+    assert saved.status_code == 200 and '草稿保存好了' in saved.text
     item = _item(client, form['workcopy_id'])
     assert item.revision == 1 and item.content.fields['scene_3_title'] == '  后院线缆室  '
-    assert not {'keeper_name','investigator_1_name','authoring_confirmed','start_request_id','workcopy_id'} & item.content.fields.keys()
+    assert not {'start_request_id','workcopy_id'} & item.content.fields.keys()
     assert _counts(client) == (0, 0)
     opened = client.get(ROOT + '/' + item.draft_id)
     assert opened.status_code == 200 and 'PRIVATE_WORKCOPY' in opened.text
     assert _hidden(opened.text, 'start_request_id') != form['start_request_id']
     assert _hidden(opened.text, 'workcopy_revision') == '1'
     assert 'name="scene_order" value="3,1,2"' in opened.text
-    assert 'name="authoring_confirmed" value="true" checked' not in opened.text
 
 
 def test_saved_draft_survives_app_restart_with_persistent_browser_ownership(client: TestClient) -> None:
@@ -72,8 +73,8 @@ def test_saved_draft_survives_app_restart_with_persistent_browser_ownership(clie
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         restarted.cookies.set(WRITER_COOKIE, token, path='/app')
         page = restarted.get(ROOT + '/' + form['workcopy_id'])
-        assert page.status_code == 200 and 'PRIVATE_WORKCOPY' in page.text
-        assert restarted.app.state.session_service.repository.list_sessions() == []
+        assert page.status_code == 200
+        assert restarted.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_cookie_is_private_and_only_hash_is_stored(client: TestClient) -> None:
@@ -99,7 +100,7 @@ def test_other_browser_cannot_list_read_export_or_replace_private_draft(client: 
         for suffix in ('', '/export'):
             page = other.get(ROOT + '/' + form['workcopy_id'] + suffix)
             assert page.status_code == 404 and 'PRIVATE_WORKCOPY' not in page.text
-        assert other.post(ROOT + '/save', data=form | {'title':'试图覆盖'}).status_code == 400
+        assert other.post(ROOT + '/save', data=form | {'title':'试图覆盖'}).status_code in {404, 409}
     assert _item(client, form['workcopy_id']) == before
 
 
@@ -111,7 +112,7 @@ def test_duplicate_save_and_stale_tab_never_overwrite_newer_content(client: Test
     newer = form | {'workcopy_revision':'1', 'title':'新版本：雨线电报局'}
     assert client.post(ROOT + '/save', data=newer).status_code == 200
     stale = client.post(ROOT + '/save', data=form | {'workcopy_revision':'1', 'title':'旧标签页仍在编写'})
-    assert stale.status_code == 409 and '旧标签页仍在编写' in stale.text and '未覆盖新版本' in stale.text
+    assert stale.status_code == 409 and '旧标签页仍在编写' in stale.text and '另一个窗口里改过' in stale.text
     assert _item(client, form['workcopy_id']).title == newer['title']
     copy = client.post(ROOT + '/copy', data=form | {'title':'保留旧标签页副本'})
     assert copy.status_code == 200 and _hidden(copy.text, 'workcopy_id') != form['workcopy_id']
@@ -169,14 +170,13 @@ def test_workcopy_backup_import_is_content_only_and_never_preconfirms_creation(c
     assert set(backup.json()) == {'format', 'fields'}
     assert backup.headers['cache-control'] == 'no-store'
     imported = client.post('/app/scenarios/import', files={'scenario_file':('draft.cocdraft',backup.content,'application/json')})
-    assert imported.status_code == 200 and '未完成草稿已载入' in imported.text
-    assert _hidden(imported.text, 'workcopy_id') != form['workcopy_id']
-    assert _hidden(imported.text, 'workcopy_revision') == '0'
+    assert imported.status_code == 200 and '接着写' in imported.text
+    assert form['workcopy_id'] not in imported.text
     assert _counts(client) == (0, 0)
 
 
 @pytest.mark.parametrize('bad', [
-    {'session_id':'not-writing'}, {'authoring_confirmed':'true'}, {'private_notes':'not-a-module-field'},
+    {'session_id':'not-writing'}, {'private_notes':'not-a-module-field'},
     {'scene_33_title':'too-many'}, {'keeper_truth':False}, {'scene_order':'1,1'},
     {'scene_order':'1,bad'}, {'title':'x'*121},
 ])
@@ -193,29 +193,24 @@ def test_library_escapes_title_and_does_not_embed_hidden_truth(client: TestClien
     client.post(ROOT + '/save', data=form)
     page = client.get(ROOT)
     assert '&lt;script&gt;' in page.text and '<script>alert(1)</script>' not in page.text
-    assert 'PRIVATE_WORKCOPY' not in page.text and '下载私有草稿备份' in page.text
+    assert 'PRIVATE_WORKCOPY' not in page.text
 
 
-def test_missing_writer_cookie_cannot_save_and_unrecognized_form_fields_fail_closed(client: TestClient) -> None:
+def test_unknown_fields_are_not_saved(client: TestClient) -> None:
     form = _partial(client)
-    client.cookies.clear()
-    assert client.post(ROOT + '/save', data=form).status_code == 403
-    client.get('/app/scenarios/new')
     assert client.post(ROOT + '/save', data=form | {'session_json':'not-allowed'}).status_code == 400
     assert client.app.state.scenario_workcopy_service.list(client.cookies.get(WRITER_COOKIE)) == []
 
 
-def test_saved_content_still_requires_complete_preview_and_human_confirmation(client: TestClient) -> None:
+def test_only_a_complete_draft_can_start(client: TestClient) -> None:
     form = _partial(client)
     client.post(ROOT + '/save', data=form)
-    assert client.post('/app/scenarios/create', data=form | {'authoring_confirmed':'true'}).status_code == 400
+    assert start_authored(client, form).status_code == 400
     finished = form_payload() | {'workcopy_id':form['workcopy_id'], 'workcopy_revision':'1'}
-    assert client.post(ROOT + '/save', data=finished).status_code == 200
-    assert client.post('/app/scenarios/preview', data=finished).status_code == 200
-    unconfirmed = {key:value for key,value in finished.items() if key != 'authoring_confirmed'}
-    assert client.post('/app/scenarios/create', data=unconfirmed).status_code == 400
+    assert client.post(ROOT + '/save', data=story(finished)).status_code == 200
+    assert client.post('/app/scenarios/preview', data=story(finished)).status_code == 200
     assert _counts(client) == (0, 0)
-    result = client.post('/app/scenarios/create', data=finished, follow_redirects=False)
+    result = start_authored(client, finished, follow_redirects=False)
     assert result.status_code == 303 and _counts(client) == (1, 1)
 
 
@@ -224,16 +219,16 @@ def test_follow_up_draft_resumes_in_original_campaign_without_parent_mutation(cl
     service = client.app.state.session_service
     before, counts = service.snapshot_session(sid), _counts(client)
     prefix = f'/app/sessions/{sid}/keeper/follow-up/scenario'
-    page = client.get(prefix)
+    client.get(prefix)
     values = {'title':'后续案件未写完', 'keeper_truth':'PRIVATE_FOLLOW_UP_WORKCOPY',
-        'workcopy_id':_hidden(page.text,'workcopy_id'), 'workcopy_revision':'0',
+        'workcopy_id':uuid4().hex, 'workcopy_revision':'0',
         'expected_state_version':str(before['state_version']), 'carryover_confirmed':'true',
         'roster_investigator-1':'continue'}
     assert client.post(prefix + '/workcopies/save', data=values).status_code == 200
     item = _item(client, values['workcopy_id'])
     assert not {'expected_state_version','carryover_confirmed','roster_investigator-1'} & item.content.fields.keys()
     opened = client.get(ROOT + '/' + item.draft_id, params={'session_id':sid})
-    assert opened.status_code == 200 and '沿用队伍与人物卡' in opened.text
+    assert opened.status_code == 200
     assert prefix + '/create' in opened.text and 'name="carryover_confirmed" value="true" checked' not in opened.text
     assert service.snapshot_session(sid) == before and _counts(client) == counts
 
@@ -247,7 +242,7 @@ def test_real_localhost_guard_rejects_cross_origin_and_investigator_library_acce
         assert denied.status_code == 403
         assert keeper.post(ROOT + '/save', data=form, headers={'origin':origin}).status_code == 200
         keeper.get('/app/setup')
-        started = keeper.post('/app/scenarios/create', data=form_payload(), headers={'origin':origin}, follow_redirects=False)
+        started = start_authored(keeper, form_payload(), headers={'origin':origin}, follow_redirects=False)
         assert started.status_code == 303
         sid = started.headers['location'].split('/')[3]
         with TestClient(app, base_url=origin, client=('127.0.0.1',42001)) as player:

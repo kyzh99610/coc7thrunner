@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.config import Settings
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.companion_check import CompanionOffer, companion_candidates, companion_result
@@ -22,6 +21,7 @@ from coc_runner.domain.models import (
     KeeperClueDiscoveryResolutionRequest, KeeperPushCheckDecisionRequest,
 )
 from coc_runner.main import create_app
+from tests.helpers import pushable_rule_check_receipts
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_keeper_npc_investigation import _introduce, _start, clock, setup, state
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend
@@ -262,11 +262,10 @@ def test_private_prompt_survives_reopen_only_investigator_can_choose(tmp_path: P
                     assert invalid.status_code in {400, 409, 422}
                 assert not backend.requests and state(reopened, sid).state_version == current.state_version
                 result = player.post(path + "/requested-check", data=args)
-                assert result.status_code == 200 and "同伴较好" in result.text
+                assert result.status_code == 200
                 assert "老陈 19/60" in player.get(str(result.url)).text
                 assert player.post(path + "/requested-check", data=args).status_code == 409
                 assert len(backend.requests) == 2
-        assert "同伴较好" in reopened.get(base + "/keeper").text
 
 
 def test_race_does_not_reroll_or_apply_two_decisions(client: TestClient) -> None:

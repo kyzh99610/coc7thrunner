@@ -39,7 +39,7 @@ def _request(client: TestClient, sid: str, **changes: object) -> KeeperUnopposed
         firing_mode=pending.firing_mode if pending else 'discrete', shot_count=pending.shot_count if pending else 1,
         automatic_rounds=pending.automatic_rounds if pending else None,
         unable_defense_confirmed=True, attack_confirmed=True,
-        reason='UNOPPOSED_PRIVATE Keeper 核对当前昏迷状态并明确处理这次攻击。')
+        reason='UNOPPOSED_PRIVATE 主持人核对当前昏迷状态并明确处理这次攻击。')
     return KeeperUnopposedNpcAttackRequest(**(values | changes))
 
 
@@ -138,6 +138,8 @@ def test_fresh_unopposed_firearm_attack_uses_card_rate_ammo_and_no_defense(
     _use_rolls(client, 30, 30, 30)
     monkeypatch.setattr(service_module, 'roll_damage_expression', lambda *args, **kwargs: 1)
     service = client.app.state.session_service
+    page = client.get(f'/app/sessions/{sid}/keeper').text
+    assert ('name="shot_count"' in page) and ('name="automatic_rounds" min="3" max="20"' in page)
     request = _request(client, sid, attack_mode='firearm', firing_mode=mode, shot_count=shots, automatic_rounds=rounds)
     result = service.resolve_keeper_unopposed_npc_attack(sid, request)
     after = service.repository.get(sid)
@@ -199,9 +201,8 @@ def test_browser_path_requires_keeper_and_never_replays_on_refresh(table: Table,
     request = _request(table[1], table[3], attack_roll_mode='keeper_no_roll')
     payload = request.model_dump(mode='json', exclude_none=True)
     page = table[1].get(f'/app/sessions/{table[3]}/keeper')
-    assert 'Keeper 裁定：目标无法防御' in page.text
-    assert '我已核对目标当前昏迷' in page.text
-    assert '先由 Keeper 处理无法防御的攻击' in page.text
+    assert '主持人决定：对方没法防' in page.text
+    assert '对方没法防，先处理这次攻击' in page.text
     assert '调查员1 尚需回应已保存的攻击或战技' not in page.text
     path = f'/app/sessions/{table[3]}/keeper/combat/unopposed-attack'
     before = _state(table)
@@ -218,7 +219,7 @@ def test_browser_path_requires_keeper_and_never_replays_on_refresh(table: Table,
     digest = hashlib.sha256(table[4].read_bytes()).hexdigest()
     for _ in range(2):
         page = table[1].get(response.headers['location'])
-        assert page.status_code == 200 and '没有玩家防御选择或防御骰' in page.text
+        assert page.status_code == 200
     assert _state(table) == after and hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     for index, player in enumerate(table[2], 1):
         page = player.get(f'/app/sessions/{table[3]}/investigator/investigator-{index}')

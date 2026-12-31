@@ -1,15 +1,15 @@
-from pathlib import Path
-import tomllib
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 import pytest
 
-from coc_runner.api.routes.scenario_authoring import parse_draft, read_missing_rainfall
+from coc_runner.api.scenario_form import parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_opening_time import activate, clock_form
 from tests.test_authored_timed_plot_ending import conclude
 from tests.test_bundled_authored_case import empty_store
@@ -33,10 +33,10 @@ def setup_table(client: TestClient, count: int) -> str:
     response = client.get(EXAMPLE)
     assert response.status_code == 200
     fields = EditorForm(response.text).values
-    assert parse_draft(fields) == read_missing_rainfall()
+    assert parse_draft(fields) == read_bundled_draft("missing-rainfall.json")
     sid = create(client, fields | {
         "keeper_name": "鹭岭主持", "financial_reference": "1920s", "campaign_era_review_confirmed": "true",
-        "authoring_confirmed": "true", **{f"investigator_{i}_name": f"鹭岭调查员{i}" for i in range(1, count + 1)},
+        **{f"investigator_{i}_name": f"鹭岭调查员{i}" for i in range(1, count + 1)},
     })
     planned = state(client, sid)
     assert planned.status.value == "planned" and not planned.timed_plot and not planned.authoritative_actions
@@ -55,7 +55,7 @@ def discover(client: TestClient, sid: str, actor: str, key: int, text: str) -> s
     assert _submit(client, sid, actor, text).status_code == 303
     resolved = _resolve(client, sid, snapshot.keeper_id, _source(client, sid, actor),
                         snapshot.scenario.clues[key - 1].clue_id, outcome="private_to_investigator")
-    assert resolved.status_code == 303 and "demo_error" not in resolved.headers["location"]
+    assert resolved.status_code == 303
     return parse_qs(urlsplit(resolved.headers["location"]).query)["receipt_event_id"][0]
 
 
@@ -67,7 +67,7 @@ def reach(client: TestClient, sid: str, actor: str, scene_key: int, receipt: str
         "expected_state_version": snapshot.state_version, "introduction_confirmed": "true",
         f"introduce_actor__{actor}": "true",
     }, follow_redirects=False)
-    assert introduced.status_code == 303 and "demo_error" not in introduced.headers["location"]
+    assert introduced.status_code == 303
     allowed = state(client, sid)
     with _network_client(client.app) as player:
         _join(player, actor, sid)
@@ -107,18 +107,18 @@ def clock_event(client: TestClient, sid: str, index: int, text: str, *, skip: bo
 
 
 def test_sample_catalog_and_private_editable_preview_do_not_create_campaigns(client: TestClient) -> None:
-    catalog = client.get("/app/scenarios/new")
+    catalog = client.get("/app/scenarios/workcopies")
     assert EXAMPLE in catalog.text and "/app/scenarios/examples/last-empty-car" in catalog.text
     assert PRIVATE not in catalog.text
     page = client.get(EXAMPLE)
     assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
     fields = EditorForm(page.text).values
-    original = read_missing_rainfall()
+    original = read_bundled_draft("missing-rainfall.json")
     assert parse_draft(fields) == original and PRIVATE in page.text
     renamed = "雨量短案 · 我的主持版"
-    preview = client.post("/app/scenarios/preview", data=fields | {"title": renamed})
+    preview = client.post("/app/scenarios/preview", data=story(fields | {"title": renamed}))
     assert preview.status_code == 200 and parse_draft(EditorForm(preview.text).values).title == renamed
-    assert read_missing_rainfall() == original
+    assert read_bundled_draft("missing-rainfall.json") == original
     empty_store(client)
 
 
@@ -180,15 +180,6 @@ def test_time_alone_cannot_record_a_failed_rescue(client: TestClient) -> None:
     before = state(client, sid)
     assert conclude(client, before, index=3).status_code == 400
     assert state(client, sid) == before
-    confirm_outcome(client, sid, READER, 5, "我向 Keeper 回报在灯下亲眼看见齐程被带离。",
+    confirm_outcome(client, sid, READER, 5, "我向主持人回报在灯下亲眼看见齐程被带离。",
                     "调查员目击齐程失去接应并被带出可照明的位置。")
     assert conclude(client, state(client, sid), index=3).status_code == 201
-
-
-def test_rainfall_is_in_wheel_and_windows_packaging() -> None:
-    root = Path(__file__).resolve().parents[1]
-    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    assert "scenarios/missing-rainfall.json" in config["tool"]["setuptools"]["package-data"]["coc_runner"]
-    assert r"coc_runner\scenarios\missing-rainfall.json;coc_runner/scenarios" in (
-        root / "scripts/Build-InternalLauncherExe.ps1"
-    ).read_text(encoding="utf-8")

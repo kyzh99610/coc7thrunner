@@ -50,7 +50,7 @@ def test_rescue_moves_only_two_and_preserves_health_pending_peers_and_restart(cl
     assert event.visible_to == ['investigator-1', 'investigator-2']
     assert event.visibility_scope.value == 'shared_subset'
     assert event.structured_payload['control_type'] == 'combat_rescue_arrival'
-    assert '伤势与昏迷、濒死状态仍需另行处理' in event.text
+    assert "带着调查员" in event.text
     for actor_id in ('investigator-1', 'investigator-2'):
         assert investigator_scene(after, actor_id).scene_id == EXIT
         assert actor_id not in after.combat_context.participant_actor_ids
@@ -62,7 +62,6 @@ def test_rescue_moves_only_two_and_preserves_health_pending_peers_and_restart(cl
         assert investigator_scene(after, actor_id).scene_id == SCENE_ID
         view = _view(client, sid, actor_id)
         assert PRIVATE_EXIT not in str(view) and NPC_SECRET not in str(view)
-        assert '协助调查员2撤离战斗' in str(view)
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert resumed.app.state.session_service.repository.get(sid) == after
         assert _view(resumed, sid, 'investigator-2')['current_scene']['scene_id'] == EXIT
@@ -130,7 +129,7 @@ def test_ineligible_companion_is_rejected_atomically(client: TestClient, case: s
         )]
     before = state.model_dump_json()
     assert combat_rescue_candidates(state, 'investigator-1') == ()
-    with pytest.raises(ValueError, match='只能救援'):
+    with pytest.raises(ValueError, match="只能带走身边受伤、动不了、又没被抓住的队友。"):
         plan_combat_withdrawal(state, actor_id='investigator-1', assisted_actor_id='investigator-2',
                                operator_id=KEEPER_ID, current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before
@@ -146,7 +145,7 @@ def test_incapacitated_rescuer_cannot_consume_a_rescue(client: TestClient, chang
     for key, value in changes.items():
         setattr(state.character_states['investigator-1'], key, value)
     before = state.model_dump_json()
-    with pytest.raises(ValueError, match='失去行动能力'):
+    with pytest.raises(ValueError, match="他动不了"):
         plan_combat_withdrawal(state, actor_id='investigator-1', assisted_actor_id='investigator-2',
                                operator_id=KEEPER_ID, current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before
@@ -167,10 +166,10 @@ def test_two_moving_declarations_need_binding_and_peer_declaration_stays_pending
     service = client.app.state.session_service
     before = service.repository.get(sid)
     for sources in ([], ids[:1]):
-        with pytest.raises(ConflictError, match='未裁定声明'):
+        with pytest.raises(ConflictError, match="要走的人还有行动没给结果"):
             service.withdraw_keeper_combat_investigator(sid, _rescue_request(client, sid, source_player_action_ids=sources))
         assert service.repository.get(sid) == before
-    with pytest.raises(ValueError, match='所选调查员'):
+    with pytest.raises(ValueError, match="这条行动已经处理过了"):
         service.withdraw_keeper_combat_investigator(sid, _rescue_request(client, sid, source_player_action_ids=ids))
     event = service.withdraw_keeper_combat_investigator(sid, _rescue_request(client, sid, source_player_action_ids=ids[:2]))
     assert event.structured_payload['source_actor_ids'] == ['investigator-1', 'investigator-2']
@@ -187,8 +186,7 @@ def test_hidden_destination_remains_private_and_html_is_escaped(client: TestClie
             service.withdraw_keeper_combat_investigator(sid, _rescue_request(client, sid, **changes))
         assert service.repository.get(sid) == before
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '协助受伤或失能同伴撤离' in page.text
-    assert '不会自动检定、治疗、唤醒或稳定濒死状态' in page.text
+    assert '，或者带走同伴</summary>' in page.text
     assert '<option value="investigator-2">调查员2</option>' in page.text
     assert '<option value="investigator-3">调查员3</option>' not in page.text.split('name="assisted_actor_id"')[1].split('</select>')[0]
     request = _rescue_request(client, sid, keeper_override_confirmed=True, public_title='陌生走廊',
@@ -220,7 +218,6 @@ def test_missing_confirmation_route_does_not_move_either_investigator(client: Te
         'target_scene_id': EXIT, 'reason': '带走同伴', 'transition_confirmed': 'true',
     })
     assert response.status_code == 400
-    assert '请确认同伴救援意愿' in response.text
     assert service.repository.get(sid) == before
 
 
@@ -310,7 +307,7 @@ def test_pending_companion_damage_must_be_settled_before_rescue(client: TestClie
     ))
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='待处理伤害'):
+    with pytest.raises(ValueError, match="还有一次命中没有算伤害"):
         service.withdraw_keeper_combat_investigator(sid, _rescue_request(client, sid))
     assert service.repository.get(sid) == before
 
@@ -319,7 +316,7 @@ def test_unknown_companion_cannot_be_moved(client: TestClient) -> None:
     sid = _start(client, count=1)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='只能救援'):
+    with pytest.raises(ValueError, match="只能带走身边受伤、动不了、又没被抓住的队友。"):
         service.withdraw_keeper_combat_investigator(sid, _request(
             client, sid, assisted_actor_id='unknown', rescue_confirmed=True,
         ))
@@ -344,7 +341,7 @@ def test_only_keeper_consequence_draft_blocks_companion_rescue(client: TestClien
         actor_id=state.keeper_id if draft_actor_type == 'keeper' else 'investigator-2',
         actor_type=ActorType(draft_actor_type),
         visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=['investigator-2'],
-        draft_text='仍待 Keeper 复核的结果',
+        draft_text='仍待主持人复核的结果',
         structured_action={'source_player_action_id': source_id},
     ))
     version = state.state_version
@@ -352,7 +349,7 @@ def test_only_keeper_consequence_draft_blocks_companion_rescue(client: TestClien
     service.repository.save(state, reason='synthetic_pending_draft', expected_version=version)
     before = service.repository.get(sid)
     if draft_actor_type == 'keeper':
-        with pytest.raises(ConflictError, match='待审草稿'):
+        with pytest.raises(ConflictError, match="他还有草稿没处理"):
             service.withdraw_keeper_combat_investigator(sid, _rescue_request(
                 client, sid, source_player_action_ids=[source_id],
             ))
@@ -378,7 +375,7 @@ def test_absent_rescuer_cannot_move_present_companion(client: TestClient) -> Non
         updated_by_operator_id=KEEPER_ID,
     )
     before = state.model_dump_json()
-    with pytest.raises(ValueError, match='缺席'):
+    with pytest.raises(ValueError, match='不在场'):
         plan_combat_withdrawal(state, actor_id='investigator-1', assisted_actor_id='investigator-2',
                                operator_id=KEEPER_ID, current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before

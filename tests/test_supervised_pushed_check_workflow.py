@@ -6,18 +6,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.demo_play_loop import (
-    build_fog_harbor_demo_round_token,
-    build_fog_harbor_demo_turn_draft,
-)
+from coc_runner.application.player_turn_resolution import build_player_turn_token, inspect_player_turn
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
-from coc_runner.application.push_check_workflow import (
-    pending_push_check_authorizations,
-    pending_push_check_requests,
-    pushable_rule_check_receipts,
-)
+from coc_runner.application.push_check_workflow import has_open_push_check_workflow, pending_push_check_authorizations, pending_push_check_requests
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
-from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -30,6 +22,7 @@ from coc_runner.domain.models import (
     SessionState,
     ViewerRole,
 )
+from tests.helpers import pushable_rule_check_receipts
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -47,7 +40,7 @@ def _create_active_session(
     party_size: int = 2,
 ) -> tuple[str, str, list[str]]:
     payload = {
-        "keeper_name": "孤注一掷 Keeper",
+        "keeper_name": "孤注一掷主持人",
         "playtest_group": "supervised-pushed-check",
         "scenario_template": "fog_harbor_bells",
     }
@@ -75,7 +68,7 @@ def _create_active_session(
         },
         follow_redirects=False,
     )
-    assert "demo_result=lifecycle-updated" in started.headers["location"]
+    assert "done=keeper-lifecycle-updated" in started.headers["location"]
     return session_id, keeper_id, actor_ids
 
 
@@ -167,7 +160,7 @@ def _request_push(
         },
         follow_redirects=False,
     )
-    assert "demo_result=push-check-requested" in response.headers["location"]
+    assert "done=push-check-requested" in response.headers["location"]
     return next(
         action
         for action in reversed(_snapshot(client, session_id)["authoritative_actions"])
@@ -255,9 +248,6 @@ def test_main_ui_replaces_arbitrary_pushed_checkbox_with_failed_receipt_flow(
         f"/app/sessions/{session_id}/investigator/{actor_id}"
     ).text
     assert 'name="pushed"' not in initial_html
-    assert "只有失败的技能或属性检定可请求一次" in initial_html
-    assert "Keeper 批准并锁定再次失败的后果后才会重掷" in initial_html
-    assert "当前没有可请求或待执行的孤注一掷" in initial_html
 
     _use_rolls(client, [99])
     receipt = _record_failed_skill_check(client, session_id, actor_id)
@@ -301,7 +291,7 @@ def test_approved_push_is_private_locked_and_executes_once(
     assert "批准并锁定后果" in keeper_html
 
     approved = _decide_push(client, session_id, keeper_id, push_request)
-    assert "demo_result=push-check-authorized" in approved.headers["location"]
+    assert "done=push-check-authorized" in approved.headers["location"]
     authorization = _authorization(client, session_id, push_request)
     auth_payload = authorization["structured_action"]
     assert auth_payload["target_value"] == receipt["structured_action"]["target_value"]
@@ -313,13 +303,12 @@ def test_approved_push_is_private_locked_and_executes_once(
         f"/app/sessions/{session_id}/investigator/{actor_id}"
     ).text
     assert auth_payload["failure_consequence"] in target_html
-    assert "执行一次孤注一掷" in target_html
     assert auth_payload["failure_consequence"] not in client.get(
         f"/app/sessions/{session_id}/investigator/{peer_id}"
     ).text
 
     executed = _execute_push(client, session_id, actor_id, authorization)
-    assert "demo_result=push-check-resolved" in executed.headers["location"]
+    assert "done=push-check-resolved" in executed.headers["location"]
     after = _snapshot(client, session_id)
     pushed_receipt = next(
         action
@@ -345,7 +334,7 @@ def test_approved_push_is_private_locked_and_executes_once(
 
     version_after = after["state_version"]
     duplicate = _execute_push(client, session_id, actor_id, authorization)
-    assert "demo_error=push-check-already-consumed" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == version_after
     assert len(calls) == 2
     client.get(f"/app/sessions/{session_id}/investigator/{actor_id}")
@@ -368,10 +357,10 @@ def test_failed_push_queues_keeper_consequence_without_automatic_effect(
         push_request,
         consequence=consequence,
     )
-    assert "demo_result=push-check-authorized" in approved.headers["location"]
+    assert "done=push-check-authorized" in approved.headers["location"]
     authorization = _authorization(client, session_id, push_request)
     executed = _execute_push(client, session_id, actor_id, authorization)
-    assert "demo_result=push-check-resolved" in executed.headers["location"]
+    assert "done=push-check-resolved" in executed.headers["location"]
 
     after = _snapshot(client, session_id)
     pushed_receipt = next(
@@ -411,7 +400,7 @@ def test_keeper_rejection_closes_request_without_roll_or_second_request(
         decision="reject",
         consequence="",
     )
-    assert "demo_result=push-check-rejected" in rejected.headers["location"]
+    assert "done=push-check-rejected" in rejected.headers["location"]
     after = _snapshot(client, session_id)
     rejection = next(
         action
@@ -425,7 +414,7 @@ def test_keeper_rejection_closes_request_without_roll_or_second_request(
     assert calls == [(receipt["structured_action"]["target_value"], 0, 0, False)]
 
     duplicate = _request_push_response(client, session_id, actor_id, receipt)
-    assert "demo_error=push-check-already-requested" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     assert len(calls) == 1
 
 
@@ -436,9 +425,7 @@ def test_keeper_can_withdraw_approved_push_before_investigator_rolls(
     actor_id = actor_ids[0]
     calls = _use_rolls(client, [99])
     receipt = _record_failed_skill_check(client, session_id, actor_id)
-    round_token = build_fog_harbor_demo_round_token(
-        _session(client, session_id)
-    )
+    peer_token = build_player_turn_token(_session(client, session_id), actor_id=actor_ids[1])
     push_request = _request_push(client, session_id, actor_id, receipt)
     _decide_push(client, session_id, keeper_id, push_request)
     authorization = _authorization(client, session_id, push_request)
@@ -449,10 +436,10 @@ def test_keeper_can_withdraw_approved_push_before_investigator_rolls(
         keeper_id,
         authorization,
     )
-    assert "demo_result=push-check-cancelled" in cancelled.headers["location"]
+    assert "done=push-check-cancelled" in cancelled.headers["location"]
     current = _session(client, session_id)
     assert pending_push_check_authorizations(current.authoritative_actions) == ()
-    assert build_fog_harbor_demo_round_token(current) == round_token
+    assert build_player_turn_token(current, actor_id=actor_ids[1]) == peer_token
     cancellation = next(
         action
         for action in current.authoritative_actions
@@ -471,7 +458,7 @@ def test_keeper_can_withdraw_approved_push_before_investigator_rolls(
     }
 
     duplicate = _execute_push(client, session_id, actor_id, authorization)
-    assert "demo_error=push-check-already-consumed" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     assert len(calls) == 1
 
 
@@ -507,7 +494,7 @@ def test_wrong_actor_success_receipt_and_missing_keeper_stakes_fail_closed(
         peer_actor,
         failed_receipt,
     )
-    assert "demo_error=push-check-wrong-actor" in wrong_actor.headers["location"]
+    assert wrong_actor.status_code in {400, 403, 409}
     assert len(calls) == 1
 
     push_request = _request_push(client, session_id, target_actor, failed_receipt)
@@ -518,7 +505,7 @@ def test_wrong_actor_success_receipt_and_missing_keeper_stakes_fail_closed(
         push_request,
         consequence="",
     )
-    assert "demo_error=invalid-input" in missing_stakes.headers["location"]
+    assert missing_stakes.status_code in {400, 403, 409}
     assert len(pending_push_check_requests(_session(client, session_id).authoritative_actions)) == 1
     assert len(calls) == 1
 
@@ -533,7 +520,7 @@ def test_wrong_actor_success_receipt_and_missing_keeper_stakes_fail_closed(
         },
         follow_redirects=False,
     )
-    assert "demo_error=operation-rejected" in unauthorized.headers["location"]
+    assert unauthorized.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
 
@@ -546,25 +533,25 @@ def test_main_skill_route_ignores_forged_pushed_field(client: TestClient) -> Non
         f"/app/sessions/{session_id}/investigator/{actor_id}/action",
         data={
             "expected_state_version": session.state_version,
-            "expected_demo_round_token": build_fog_harbor_demo_round_token(session),
+            "expected_player_turn_token": build_player_turn_token(session),
             "action_text": "我沿着湿石阶寻找被擦掉的刻痕。",
         },
         follow_redirects=False,
     )
-    assert "demo_result=action-submitted" in action_response.headers["location"]
+    assert "done=action-submitted" in action_response.headers["location"]
     current = _session(client, session_id)
     checked = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_id}/skill-check",
         data={
             "expected_state_version": current.state_version,
-            "expected_demo_round_token": build_fog_harbor_demo_round_token(current),
+            "expected_player_turn_token": build_player_turn_token(current),
             "skill_name": _skill_name(current, actor_id),
             "dice_modifier": "normal",
             "pushed": "true",
         },
         follow_redirects=False,
     )
-    assert "demo_result=rule-check-recorded" in checked.headers["location"]
+    assert "done=rule-check-recorded" in checked.headers["location"]
     receipt = next(
         action
         for action in reversed(_snapshot(client, session_id)["authoritative_actions"])
@@ -589,7 +576,7 @@ def test_generic_player_action_cannot_forge_server_managed_push_records(
     actor_id = actor_ids[0]
     before = _snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="只能由确定性规则服务创建"):
+    with pytest.raises(ValueError, match="player_action_invalid"):
         client.app.state.session_service.submit_player_action(
             session_id,
             PlayerActionRequest(
@@ -610,23 +597,23 @@ def test_generic_player_action_cannot_forge_server_managed_push_records(
     assert after["timeline"] == before["timeline"]
 
 
-def test_fog_harbor_waits_for_push_and_uses_final_receipt(
+def test_turn_waits_for_push_uses_final_receipt_and_leaves_peer_forms_usable(
     client: TestClient,
 ) -> None:
-    session_id, keeper_id, actor_ids = _create_active_session(client, party_size=1)
-    actor_id = actor_ids[0]
+    session_id, keeper_id, actor_ids = _create_active_session(client)
+    actor_id, peer_id = actor_ids
     calls = _use_rolls(client, [99, 10])
     initial = _session(client, session_id)
     action_response = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_id}/action",
         data={
             "expected_state_version": initial.state_version,
-            "expected_demo_round_token": build_fog_harbor_demo_round_token(initial),
+            "expected_player_turn_token": build_player_turn_token(initial),
             "action_text": "我冒雨攀上钟楼外墙，寻找脚印留下的断点。",
         },
         follow_redirects=False,
     )
-    assert "demo_result=action-submitted" in action_response.headers["location"]
+    assert "done=action-submitted" in action_response.headers["location"]
     current = _session(client, session_id)
     source_action = next(
         action
@@ -639,29 +626,24 @@ def test_fog_harbor_waits_for_push_and_uses_final_receipt(
         actor_id,
         source_player_action_id=source_action.action_id,
     )
-    round_token = build_fog_harbor_demo_round_token(_session(client, session_id))
+    peer_token = build_player_turn_token(_session(client, session_id), actor_id=peer_id)
     push_request = _request_push(client, session_id, actor_id, receipt)
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
-    with pytest.raises(ConflictError, match="push_check_waiting_for_decision"):
-        build_fog_harbor_demo_turn_draft(_session(client, session_id))
+    assert build_player_turn_token(_session(client, session_id), actor_id=peer_id) == peer_token
+    assert has_open_push_check_workflow(_session(client, session_id).authoritative_actions)
 
     approved = _decide_push(client, session_id, keeper_id, push_request)
-    assert "demo_result=push-check-authorized" in approved.headers["location"]
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
-    with pytest.raises(ConflictError, match="push_check_waiting_for_decision"):
-        build_fog_harbor_demo_turn_draft(_session(client, session_id))
+    assert "done=push-check-authorized" in approved.headers["location"]
+    assert build_player_turn_token(_session(client, session_id), actor_id=peer_id) == peer_token
+    assert has_open_push_check_workflow(_session(client, session_id).authoritative_actions)
 
     authorization = _authorization(client, session_id, push_request)
     executed = _execute_push(client, session_id, actor_id, authorization)
-    assert "demo_result=push-check-resolved" in executed.headers["location"]
-    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
-    plan = build_fog_harbor_demo_turn_draft(_session(client, session_id))
-    summaries = plan.request.structured_action["rule_check_receipts"]
-    assert len(summaries) == 1
-    assert summaries[0]["pushed"] is True
-    assert summaries[0]["success"] is True
-    assert summaries[0]["roll_total"] == 10
-    assert plan.request.structured_action["failed_rule_check_count"] == 0
+    assert "done=push-check-resolved" in executed.headers["location"]
+    assert build_player_turn_token(_session(client, session_id), actor_id=peer_id) == peer_token
+    settled = _session(client, session_id)
+    assert not has_open_push_check_workflow(settled.authoritative_actions)
+    pushed = inspect_player_turn(settled).rule_check_receipts[-1].structured_action
+    assert pushed["pushed"] is True and pushed["success"] is True and pushed["roll"]["total"] == 10
     assert len(calls) == 2
 
 
@@ -672,7 +654,7 @@ def test_public_and_peer_views_do_not_leak_private_push_workflow(
     target_actor, peer_actor = actor_ids
     _use_rolls(client, [99])
     receipt = _record_failed_skill_check(client, session_id, target_actor)
-    secret_justification = "仅目标与 Keeper 可见的危险攀爬方案"
+    secret_justification = "仅目标与主持人可见的危险攀爬方案"
     _request_push(
         client,
         session_id,

@@ -5,9 +5,10 @@ from html import escape
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import payload, start
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_fog_harbor_npc_assist import MESSAGE
@@ -94,14 +95,14 @@ def test_authored_private_note_round_trip_and_window(client: TestClient) -> None
     assert imported.status_code == 200 and PRIVATE not in imported.text
     rendered = EditorForm(imported.text).values
     assert parse_draft(rendered) == authored
-    assert client.post("/app/scenarios/workcopies/save", data=rendered).status_code == 200
-    page = client.post("/app/scenarios/preview", data=rendered)
+    assert client.post("/app/scenarios/workcopies/save", data=story(rendered)).status_code == 200
+    page = client.post("/app/scenarios/preview", data=story(rendered))
     assert page.status_code == 200 and escape(PRIVATE) in page.text and PRIVATE not in page.text
     assert "出发 5 分钟后可报信" in page.text
     fields = draft_form_values(authored)
     assert parse_draft(fields | {"search_8_midway_message": ""}) == old
     for bad in ({"search_8_duration_minutes": "1"}, {"search_8_midway_message": "问" * 401}):
-        assert client.post("/app/scenarios/preview", data=fields | bad).status_code == 400
+        assert client.post("/app/scenarios/preview", data=story(fields | bad)).status_code == 400
 
 
 @pytest.mark.parametrize("duration", ["1020", "1022"])

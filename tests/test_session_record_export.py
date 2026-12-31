@@ -40,7 +40,7 @@ def record_session(client: TestClient):
         (SECRET + " internal", "system_internal", [], True, EventType.MANUAL_ACTION),
         (PENDING, "public", [], False, EventType.REVIEWED_ACTION),
         ("我打算核对台账，但还没有取得结果。", "public", [], True, EventType.PLAYER_ACTION),
-        ("Keeper 已编辑的最终文本。", "public", [], True, EventType.REVIEWED_ACTION),
+        ("主持人已编辑的最终文本。", "public", [], True, EventType.REVIEWED_ACTION),
     ]:
         session.timeline.append(SessionEvent(
             event_type=kind, actor_id=keeper, text=text, visibility_scope=scope,
@@ -78,7 +78,7 @@ def test_public_and_personal_projection_is_explicit_read_only_and_structured(cli
         assert (GROUP in text) == (actor_id in actors[:2])
         assert (PRIVATE in text) == (actor_id == actors[0])
         assert ("我明天带来副本。" in text) == (actor_id == actors[0])
-        assert {entry.category for entry in record.entries} >= {"玩家声明", "正式结果"}
+        assert {entry.category for entry in record.entries} >= {"玩家的行动", "正式结果"}
         assert "structured_payload" not in text and "keeper_notes" not in text and "source_scene_id" not in text
         assert len(record.clues) == (1 if actor_id not in actors[:2] else 3 if actor_id == actors[0] else 2)
     assert service.repository.get(sid) == before
@@ -133,8 +133,7 @@ def test_recap_pages_expose_public_and_personal_downloads_with_warning(client: T
     mine = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}/recap")
     assert '保存跑团记录' in keeper.text and f'/app/sessions/{sid}/recap/export?format=html' in keeper.text
     assert '我的可见记录' not in keeper.text
-    assert '我的可见记录' in mine.text and '不要未经核对转发给全桌' in mine.text
-    assert 'scope=public&amp;format=html' in mine.text and '离线阅读 / 打印' in mine.text
+    assert 'scope=public&amp;format=html' in mine.text
 
 
 def test_edited_review_exports_final_text_only(client: TestClient) -> None:
@@ -233,7 +232,7 @@ def test_relayed_npc_memory_cannot_leak_newer_private_follow_up(client: TestClie
 
 
 @pytest.mark.parametrize('type,expected', [
-    ('free_text_action','玩家声明'), ('deterministic_rule_check_receipt','规则结果'),
+    ('free_text_action','玩家的行动'), ('deterministic_rule_check_receipt','规则结果'),
     ('deterministic_pushed_rule_check_receipt','规则结果'), ('deterministic_san_check_receipt','规则结果'),
     ('deterministic_luck_spend_receipt','规则结果'), ('deterministic_chase_check_receipt','规则结果'),
     ('deterministic_chase_speed_check_receipt','规则结果'), ('deterministic_chase_movement_receipt','规则结果'),
@@ -244,7 +243,7 @@ def test_relayed_npc_memory_cannot_leak_newer_private_follow_up(client: TestClie
 def test_dice_receipts_are_not_mislabeled_as_player_intentions(client: TestClient, record_session, type: object, expected: str) -> None:
     sid, _, actors=record_session
     session=client.app.state.session_service.repository.get(sid)
-    session.timeline.append(SessionEvent(event_type='player_action',actor_id=actors[0],text='已保存的回执正文。',structured_payload={'type':type}))
+    session.timeline.append(SessionEvent(event_type='player_action',actor_id=actors[0],text='已保存的记录正文。',structured_payload={'type':type}))
     record=build_session_record(session,actor_id=actors[0])
     assert record.entries[-1].category==expected
     assert 'structured_payload' not in record.model_dump_json()

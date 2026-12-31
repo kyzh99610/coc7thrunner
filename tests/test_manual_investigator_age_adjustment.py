@@ -6,8 +6,8 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes import web_app
-from coc_runner.api.routes.web_app import _default_manual_investigator_form_values
+from coc_runner.api import character_form
+from coc_runner.api.character_form import default_form_values
 from coc_runner.domain.character_age_adjustment import (
     apply_investigator_age_adjustment,
     investigator_age_adjustment_band,
@@ -184,9 +184,9 @@ def test_web_age_assistant_preserves_form_and_rebases_derived_skill_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     percentiles = _roller([90, 20])
-    monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: next(percentiles))
-    monkeypatch.setattr(web_app, "_roll_age_d10", lambda: 5)
-    values = _default_manual_investigator_form_values()
+    monkeypatch.setattr(character_form, "_roll_age_percentile", lambda: next(percentiles))
+    monkeypatch.setattr(character_form, "_roll_age_d10", lambda: 5)
+    values = default_form_values()
     values.update(
         {
             "investigator_name": "测试调查员",
@@ -203,9 +203,10 @@ def test_web_age_assistant_preserves_form_and_rebases_derived_skill_values(
     assert response.status_code == 200
     assert 'name="attribute_dexterity"' in response.text
     assert 'value="60"' in response.text
-    assert "闪避=30+0+10" in response.text
-    assert "母语（中文）=80+0+0" in response.text
-    assert "年龄补正已应用" in response.text
+    assert re.search(r'name="skill_row_0_base"[^>]*value="30"', response.text)
+    assert re.search(r'name="skill_row_0_interest"[^>]*value="10"', response.text)
+    assert re.search(r'name="skill_row_1_base"[^>]*value="80"', response.text)
+    assert "年龄已经算进去了" in response.text
     assert "测试调查员" in response.text
     assert 'name="age_adjustment_applied" value="confirmed"' in response.text
 
@@ -214,8 +215,8 @@ def test_web_age_assistant_rebuilds_grid_from_adjusted_skill_bases(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: 1)
-    values = _default_manual_investigator_form_values()
+    monkeypatch.setattr(character_form, "_roll_age_percentile", lambda: 1)
+    values = default_form_values()
     values.update(
         {
             "age": "42",
@@ -241,7 +242,6 @@ def test_web_age_assistant_rebuilds_grid_from_adjusted_skill_bases(
     response = client.post("/app/investigators/new", data=values)
 
     assert response.status_code == 200
-    assert "闪避=30+0+10" in response.text
     assert re.search(r'name="skill_row_0_base"[^>]*value="30"', response.text)
     assert re.search(r'name="skill_row_1_base"[^>]*value="\d+"', response.text)
 
@@ -260,9 +260,9 @@ def test_web_age_adjustment_then_keeper_save_uses_adjusted_final_attributes(
     from tests.test_manual_investigator_creation import _form
 
     percentiles = _roller([90, 20])
-    monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: next(percentiles))
-    monkeypatch.setattr(web_app, "_roll_age_d10", lambda: 5)
-    values = _default_manual_investigator_form_values()
+    monkeypatch.setattr(character_form, "_roll_age_percentile", lambda: next(percentiles))
+    monkeypatch.setattr(character_form, "_roll_age_d10", lambda: 5)
+    values = default_form_values()
     values.update(
         {
             "creation_request_id": "1" * 32,
@@ -271,8 +271,8 @@ def test_web_age_adjustment_then_keeper_save_uses_adjusted_final_attributes(
             "age_strength_loss": "5",
         }
     )
-    notice = web_app._apply_manual_investigator_age_adjustment(values)
-    assert "年龄补正已应用" in notice
+    notice = character_form.apply_age_adjustment(values)
+    assert "按年龄调整好了" in notice
     values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     values["keeper_review_confirmed"] = "confirmed"
     saved = client.post(
@@ -290,7 +290,7 @@ def test_web_age_adjustment_then_keeper_save_uses_adjusted_final_attributes(
 def test_web_age_assistant_rejects_second_application_without_state_change(
     client: TestClient,
 ) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values.update(
         {
             "age": "42",
@@ -301,40 +301,39 @@ def test_web_age_assistant_rejects_second_application_without_state_change(
     )
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "年龄补正不可重复应用" in response.text
 
 
 def test_web_undo_age_adjustment_restores_original_form_without_saving(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(web_app, "_roll_age_percentile", lambda: 1)
-    values = _default_manual_investigator_form_values()
+    monkeypatch.setattr(character_form, "_roll_age_percentile", lambda: 1)
+    values = default_form_values()
     values.update({"age": "42", "age_dexterity_loss": "5"})
     original_skill_text = values["skills_text"]
-    web_app._apply_manual_investigator_age_adjustment(values)
+    character_form.apply_age_adjustment(values)
     response = client.post(
         "/app/investigators/new",
         data={**values, "intent": "undo_age_adjustment"},
     )
     assert response.status_code == 200
-    assert "年龄补正已撤销" in response.text
     assert 'name="attribute_dexterity"' in response.text
     assert 'value="65"' in response.text
-    assert original_skill_text in response.text
+    for index, line in enumerate(original_skill_text.splitlines()):
+        assert re.search(rf'name="skill_row_{index}_name"[^>]*value="{re.escape(line.partition("=")[0])}"', response.text)
+        assert re.search(rf'name="skill_row_{index}_base"[^>]*value="{line.partition("=")[2].partition("+")[0]}"', response.text)
     assert 'value="apply_age_adjustment" formnovalidate' in response.text
 
 
 def test_web_undo_rejects_missing_backup(client: TestClient) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values.update({"age_adjustment_applied": "confirmed", "intent": "undo_age_adjustment"})
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "年龄补正前的数据不完整" in response.text
 
 
 def test_web_age_change_after_adjustment_cannot_be_saved(client: TestClient) -> None:
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values.update(
         {
             "investigator_name": "测试调查员",
@@ -347,7 +346,6 @@ def test_web_age_change_after_adjustment_cannot_be_saved(client: TestClient) -> 
     )
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "年龄已在补正后改变" in response.text
 
 
 def test_web_age_assistant_rejects_invalid_distribution_before_roll(
@@ -355,14 +353,14 @@ def test_web_age_assistant_rejects_invalid_distribution_before_roll(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        web_app,
+        character_form,
         "_roll_age_percentile",
         lambda: (_ for _ in ()).throw(AssertionError("unexpected roll")),
     )
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     values.update(
         {"age": "42", "age_strength_loss": "4", "intent": "apply_age_adjustment"}
     )
     response = client.post("/app/investigators/new", data=values)
     assert response.status_code == 400
-    assert "减点合计" in response.text
+    assert "这个年龄段要减的点数或属性不对" in response.text

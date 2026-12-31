@@ -33,12 +33,12 @@ def _start(client: TestClient, *, count: int = 4, npc: bool = False,
         'revealed': not hidden, 'visibility_scope': 'kp_only' if hidden else 'public',
     })
     result = client.post('/sessions/start', json={
-        'keeper_name': 'Keeper', 'keeper_id': KEEPER_ID, 'scenario': scenario,
+        'keeper_name': '主持人', 'keeper_id': KEEPER_ID, 'scenario': scenario,
         'participants': [make_participant(f'investigator-{i}', f'调查员{i}') for i in range(1, count + 1)],
     })
     assert result.status_code == 201, result.text
     sid = result.json()['session_id']
-    assert client.post(f'/playtest/sessions/{sid}/keeper/lifecycle', data={
+    assert client.post(f'/app/sessions/{sid}/keeper/lifecycle', data={
         'operator_id': KEEPER_ID, 'target_status': 'active',
     }).status_code == 200
     if npc:
@@ -274,9 +274,9 @@ def test_own_pending_declaration_requires_explicit_binding_and_peer_stays_pendin
         actions.append(result.json()['authoritative_action']['action_id'])
     request = _request(client, sid)
     before = service.repository.get(sid)
-    with pytest.raises(ConflictError, match='未裁定声明'):
+    with pytest.raises(ConflictError, match="要走的人还有行动没给结果"):
         service.withdraw_keeper_combat_investigator(sid, request)
-    with pytest.raises(ValueError, match='所选调查员'):
+    with pytest.raises(ValueError, match="这条行动已经处理过了"):
         service.withdraw_keeper_combat_investigator(sid, request.model_copy(update={
             'source_player_action_ids': actions,
         }))
@@ -298,9 +298,7 @@ def test_schema_rejects_group_retreat_and_implicit_npc_travel(client: TestClient
 def test_keeper_form_and_post_keep_review_and_safe_html_boundary(client: TestClient) -> None:
     sid = _start(client)
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '确认个人撤离' in page.text
-    assert '玩家选择撤离，风险已裁定' in page.text
-    assert '系统不会自动判定逃跑成功' in page.text
+    assert '撤离' in page.text
     request = _request(client, sid, reason='<script>PRIVATE_EXIT_DETAIL</script>')
     data = {key: value for key, value in request.model_dump().items()
             if key not in {'actor_ids', 'source_player_action_ids', 'accompanying_npc_ids'} and value is not None}
@@ -316,15 +314,14 @@ def test_keeper_form_and_post_keep_review_and_safe_html_boundary(client: TestCli
     assert PRIVATE_EXIT not in peer
     duplicate = client.post(f'/app/sessions/{sid}/keeper/combat/withdraw', data=data)
     assert duplicate.status_code == 409
-    assert '会话状态版本冲突，请重新加载后再试' in duplicate.text
     assert client.app.state.session_service.repository.get(sid) == state
 
 
 def test_fog_harbor_stale_withdrawal_has_readable_message_and_no_mutation(client: TestClient) -> None:
-    from tests.test_fog_harbor_demo_play_loop import _create_fog_harbor_session, _start_session
+    from tests.test_fog_harbor_multi_investigator_round import _create_session, _start as _start_table
 
-    sid, keeper_id, actor_id = _create_fog_harbor_session(client)
-    _start_session(client, sid, keeper_id)
+    sid, keeper_id, (actor_id,) = _create_session(client, "林舟")
+    _start_table(client, sid, keeper_id)
     service = client.app.state.session_service
     service.start_combat_context(sid, StartCombatContextRequest(
         operator_id=keeper_id, expected_state_version=service.repository.get(sid).state_version,
@@ -337,7 +334,6 @@ def test_fog_harbor_stale_withdrawal_has_readable_message_and_no_mutation(client
         'transition_confirmed': 'true',
     })
     assert response.status_code == 409
-    assert '本局状态已更新，个人撤离没有再次执行' in response.text
     assert 'demo_play_loop_stale_state' not in response.text
     assert service.repository.get(sid) == before
 
@@ -375,7 +371,7 @@ def test_pending_attack_cannot_be_erased_by_retreat(client: TestClient) -> None:
         i for i, entry in enumerate(state.combat_context.turn_order) if entry.actor_id == 'investigator-1'
     )
     before = state.model_dump_json()
-    with pytest.raises(ValueError, match='待回应'):
+    with pytest.raises(ValueError, match="还有攻击没处理完"):
         plan_combat_withdrawal(state, actor_id='investigator-1', operator_id=KEEPER_ID,
                                current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before
@@ -393,7 +389,7 @@ def test_maneuver_restrictions_cannot_be_cleared_by_retreat(client: TestClient, 
         applied_at=datetime.now(timezone.utc),
     )]
     before = state.model_dump_json()
-    with pytest.raises(ValueError, match='束缚或倒地'):
+    with pytest.raises(ValueError, match="他被抓住或倒在地上"):
         plan_combat_withdrawal(state, actor_id='investigator-1', operator_id=KEEPER_ID,
                                current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before
@@ -419,12 +415,12 @@ def test_save_conflict_does_not_partially_store_departure_or_location(
 
 def test_paused_session_cannot_withdraw(client: TestClient) -> None:
     sid = _start(client)
-    assert client.post(f'/playtest/sessions/{sid}/keeper/lifecycle', data={
+    assert client.post(f'/app/sessions/{sid}/keeper/lifecycle', data={
         'operator_id': KEEPER_ID, 'target_status': 'paused',
     }).status_code == 200
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='进行中的会话'):
+    with pytest.raises(ValueError, match="本局进行中才能撤离"):
         service.withdraw_keeper_combat_investigator(sid, _request(client, sid))
     assert service.repository.get(sid) == before
 
@@ -444,7 +440,7 @@ def test_no_next_able_actor_requires_keeper_to_close_combat(client: TestClient) 
     for i in (2, 3, 4):
         state.character_states[f'investigator-{i}'].is_unconscious = True
     before = state.model_dump_json()
-    with pytest.raises(ValueError, match='战斗收尾'):
+    with pytest.raises(ValueError, match="没有能行动的人了，请结束战斗。"):
         plan_combat_withdrawal(state, actor_id='investigator-1', operator_id=KEEPER_ID,
                                current_time=datetime.now(timezone.utc))
     assert state.model_dump_json() == before

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.investigator_location import investigator_scene

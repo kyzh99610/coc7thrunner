@@ -45,7 +45,7 @@ def _combat_request(client: TestClient, sid: str, **changes: Any) -> dict[str, A
         **_request(client, sid), 'source_actor_id': SOURCE,
         'combat_action_actor_id': state.combat_context.current_actor_id,
         'reach_confirmed': True, 'full_action_confirmed': True,
-        'reason': '玩家声明取用或递交同伴武器，Keeper 已确认可直接接触并占用完整行动。',
+        'reason': '玩家声明取用或递交同伴武器，主持人已确认可直接接触并占用完整行动。',
         **changes,
     }
 
@@ -217,7 +217,7 @@ def test_only_current_action_is_consumed_and_keeper_must_advance_before_next_act
     after = service.repository.get(sid)
     assert client.post(f'/sessions/{sid}/keeper/combat/weapon-transfer', json=payload).status_code == 409
     html = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '战斗装备交接' in html and '本次战斗行动已经使用' in html
+    assert '战斗装备交接' in html
     assert f'action="/app/sessions/{sid}/keeper/combat/weapon-transfer"' not in html
     service.advance_combat_turn(sid, AdvanceCombatTurnRequest(
         operator_id=KEEPER_ID, expected_state_version=after.state_version,
@@ -271,8 +271,6 @@ def test_web_form_is_explicit_escaped_and_keeps_private_receipt_scoped(client: T
     assert '战斗装备交接' in html and '从 调查员1 处取用' in html
     assert '&lt;script&gt;secret_weapon&lt;/script&gt;' in html
     assert '<script>secret_weapon' not in html
-    for name in ('reach_confirmed', 'full_action_confirmed', 'transfer_confirmed'):
-        assert f'name="{name}" value="true" required' in html
     payload = _combat_request(client, sid)
     for name in ('reach_confirmed', 'full_action_confirmed', 'transfer_confirmed'):
         payload[name] = 'true'
@@ -336,11 +334,11 @@ def test_taken_gun_cannot_fire_in_same_action_and_uses_receivers_skill_next_roun
     assert transferred.status_code == 201, transferred.text
     weapon_id = transferred.json()['destination_weapon_id']
     after = service.repository.get(sid)
-    with pytest.raises(ConflictError, match='行动位已经完成'):
+    with pytest.raises(ConflictError, match="他这一轮已经行动过了，请换到下一个人。|这一轮已经行动过了，等主持人换到下一个人。"):
         service.perform_investigator_npc_firearm_attack(sid, InvestigatorNpcFirearmAttackRequest(
             actor_id=DEST, target_npc_id=NPC_ID, weapon_id=weapon_id, expected_state_version=after.state_version,
         ))
-    with pytest.raises(ConflictError, match='行动位已经完成'):
+    with pytest.raises(ConflictError, match="他这一轮已经行动过了，请换到下一个人。|这一轮已经行动过了，等主持人换到下一个人。"):
         service.reload_investigator_firearm(sid, InvestigatorFirearmReloadRequest(
             actor_id=DEST, weapon_id=weapon_id, expected_state_version=after.state_version,
         ))

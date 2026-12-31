@@ -87,7 +87,7 @@ def test_player_action_auto_grounding_uses_action_text_when_query_missing(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -119,7 +119,7 @@ def test_empty_grounding_without_missing_external_sources_is_not_flagged_degrade
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -262,7 +262,7 @@ def _minimal_high_risk_review_sanity_scenario() -> dict:
                         ],
                         "queue_kp_prompts": [
                             {
-                                "prompt_text": "KP：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
+                                "prompt_text": "主持人：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
                                 "category": "sanity_review",
                                 "scene_id": "scene.cellar",
                                 "reason": "明显的精神冲击需要人工裁定",
@@ -354,7 +354,7 @@ def test_gameplay_smoke_flow_uses_grounded_rules_and_review_gate(client: TestCli
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -456,7 +456,7 @@ def test_high_risk_review_gate_approval_produces_authoritative_result_and_sanity
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _minimal_high_risk_review_sanity_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -622,7 +622,7 @@ def test_high_risk_review_gate_reject_keeps_draft_non_authoritative_and_preserve
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _minimal_high_risk_review_sanity_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -694,13 +694,13 @@ def test_high_risk_review_gate_reject_keeps_draft_non_authoritative_and_preserve
         json={
             "reviewer_id": "keeper-1",
             "decision": "reject",
-            "editor_notes": "先不要把这次高风险建议写入权威历史。",
+            "editor_notes": "先不要把这次高风险建议写入正式记录。",
         },
     )
     assert review_response.status_code == 200
     review_payload = review_response.json()
 
-    assert review_payload["message"] == "已拒绝草稿行动，未写入权威历史"
+    assert review_payload["message"] == "草稿退回了，没有发出去"
     assert review_payload["reviewed_action"] is None
     assert review_payload["authoritative_action"] is None
     assert review_payload["state_version"] == draft_response_payload["state_version"] + 1
@@ -805,7 +805,7 @@ def test_high_risk_review_gate_edit_uses_revised_result_as_canonical_outcome(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _minimal_high_risk_review_sanity_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -1040,7 +1040,7 @@ def test_review_metadata_is_filtered_from_investigator_view_after_high_risk_edit
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _minimal_high_risk_review_sanity_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -1195,7 +1195,7 @@ def test_core_clue_contract_requires_fail_forward_support(client: TestClient) ->
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1218,7 +1218,7 @@ def test_scenario_clue_visibility_is_filtered_per_viewer(client: TestClient) -> 
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1235,7 +1235,7 @@ def test_scenario_clue_visibility_is_filtered_per_viewer(client: TestClient) -> 
                         "visible_to": ["investigator-1"],
                     },
                     {
-                        "title": "KP真相",
+                        "title": "主持人真相",
                         "text": "祭坛下方有一条通往密室的暗道。",
                         "visibility_scope": "kp_only",
                     },
@@ -1269,7 +1269,7 @@ def test_scenario_clue_visibility_is_filtered_per_viewer(client: TestClient) -> 
 
     assert actor_one_clues == {"公开线索", "共享线索"}
     assert actor_two_clues == {"公开线索"}
-    assert keeper_clues == {"公开线索", "共享线索", "KP真相"}
+    assert keeper_clues == {"公开线索", "共享线索", "主持人真相"}
 
 
 def test_grounded_ai_draft_does_not_bypass_review_gate(client: TestClient) -> None:
@@ -1292,7 +1292,7 @@ def test_grounded_ai_draft_does_not_bypass_review_gate(client: TestClient) -> No
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -1401,7 +1401,7 @@ def test_approved_action_execution_updates_scene_clue_and_character_state(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1572,7 +1572,7 @@ def test_execution_layer_rejects_mismatched_deterministic_handoff_topic(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1628,7 +1628,7 @@ def test_execution_layer_rejects_mismatched_deterministic_handoff_topic(
     assert review_response.status_code == 400
     assert review_response.json()["detail"] == {
         "code": "draft_review_invalid",
-        "message": "执行要求的确定性交接主题 term:spot_hidden 与当前规则主题 term:library_use 不一致",
+        "message": "规则依据对不上，请重新选择。",
         "session_id": session_id,
         "actor_id": "ai-1",
         "draft_id": draft_id,

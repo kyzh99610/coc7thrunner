@@ -110,7 +110,7 @@ def test_html_offline_print_and_links_are_safe(client: TestClient) -> None:
     sid = _seed(client)
     page = client.get(_card_path(sid))
     assert "技能与成长" in page.text and "Ctrl+P" in page.text
-    assert "下载离线人物卡" in page.text and "下载 JSON 数据" in page.text
+    assert "下载离线人物卡" in page.text and "下载数据文件" in page.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.text
     for forbidden in ("<script", "<img", "src=", "https://", "http://", "<form", "onclick"):
         assert forbidden not in page.text
@@ -122,9 +122,7 @@ def test_html_offline_print_and_links_are_safe(client: TestClient) -> None:
     assert downloaded.headers["content-disposition"].endswith('.json"')
     assert "测试角色1" in downloaded.text
     workspace = client.get(_card_path(sid).removesuffix("/character-card"))
-    assert "下载 / 打印人物卡" in workspace.text
     keeper = client.get(f"/app/sessions/{sid}/keeper")
-    assert "下载 / 打印此调查员人物卡" in keeper.text
 
 
 def test_projection_rejects_keeper_or_wrong_actor_state(client: TestClient) -> None:
@@ -227,4 +225,4 @@ def test_card_escapes_identity_skills_and_weapon_text_and_keeps_missing_ammo_unk
     page = render_investigator_card(card, offline=True)
     assert '<script>' not in page and '<img ' not in page and '<svg ' not in page
     assert '&lt;/title&gt;&lt;script&gt;identity()&lt;/script&gt;' in page
-    assert '已装 未记录' in page and '故障状态未记录' in page
+    assert '已装 未记录' in page and '没写有没有卡壳' in page

@@ -17,8 +17,9 @@ from coc_runner.domain.models import (
     InvestigatorFirstAidRequest, ParticipantAttendanceState, ParticipantKind, ScenarioScene, SceneState,
     SessionStatus, ViewerRole,
 )
+from tests.helpers import shown_result
 from tests.test_gameplay_submission_navigation import _snapshot
-from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _result, _result_html
+from tests.test_high_risk_gameplay_receipts import _assert_reads_only
 from tests.test_keeper_supervised_player_turn import _start_session
 
 
@@ -81,21 +82,21 @@ def test_first_aid_saves_exact_scoped_result_once_and_survives_refresh_live_rest
     assert saved["character_states"]["investigator-1"]["is_stable"] == (total == 20)
     assert saved["character_states"]["investigator-1"]["current_hit_points"] == (1 if total == 20 else 0)
     assert saved["draft_actions"] == before["draft_actions"]
-    _assert_reads_only(client, sid, location, "已保存的紧急急救回执")
-    receipt = _result(client.get(location))
-    assert f"掷骰：{total}" in receipt and "不代表当前伤势" in receipt
+    _assert_reads_only(client, sid, location, "已保存的紧急急救记录")
+    receipt = shown_result(client.get(location))
+    assert f"{total}" in receipt and "急救" in receipt
     assert '<img src="https://invalid.test/patient">' not in client.get(location).text
     assert client.post(url, data=data, follow_redirects=False).status_code == 409
     assert _snapshot(client, sid) == saved and calls == [total]
     for actor in ("investigator-1", *[f"investigator-{i}" for i in range(3, count + 1)]):
         peer_url = location.replace("/investigator/investigator-2?", f"/investigator/{actor}?")
-        assert not _result(client.get(peer_url))
+        assert not shown_result(client.get(peer_url))
         selected = urlsplit(peer_url)
-        assert not _result_html(client.get(selected.path + "/live", params=parse_qs(selected.query)).json()["html"])
+        assert not shown_result(client.get(selected.path, params=parse_qs(selected.query)).text)
     for actor in [f"investigator-{i}" for i in range(3, count + 1)]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
         assert event["event_id"] not in {item.event_id for item in view.visible_events}
-        assert "伤势后续仍需 Keeper 裁定" not in _result(client.get(
+        assert "伤势后来怎样，由主持人决定" not in shown_result(client.get(
             location.replace("/investigator/investigator-2?", f"/investigator/{actor}?"),
         ))
     target_view = client.app.state.session_service.get_session_view(
@@ -103,21 +104,20 @@ def test_first_aid_saves_exact_scoped_result_once_and_survives_refresh_live_rest
     )
     assert event["event_id"] in {item.event_id for item in target_view.visible_events}
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before["state_version"]}).status_code == 200
-    assert not _result(client.get(location)) and calls == [total]
+    assert not shown_result(client.get(location)) and calls == [total]
 
 
 def test_first_aid_form_versions_and_missing_version_fail_before_rolling(client: TestClient) -> None:
     sid, calls = _setup(client)
-    for prefix in ("app", "playtest"):
-        url = f"/{prefix}/sessions/{sid}/investigator/investigator-2"
-        html = client.get(url).text
-        first_aid_form = html.split(f'action="{url}/first-aid"', 1)[1].split("</form>", 1)[0]
-        assert f'name="expected_state_version" value="{_snapshot(client, sid)["state_version"]}"' in first_aid_form
-        before = _snapshot(client, sid)
-        data = _form(client, sid)
-        data.pop("expected_state_version")
-        assert client.post(url + "/first-aid", data=data).status_code == (400 if prefix == "app" else 422)
-        assert _snapshot(client, sid) == before and calls == []
+    url = f"/app/sessions/{sid}/investigator/investigator-2"
+    html = client.get(url).text
+    first_aid_form = html.split(f'action="{url}/first-aid"', 1)[1].split("</form>", 1)[0]
+    assert f'name="expected_state_version" value="{_snapshot(client, sid)["state_version"]}"' in first_aid_form
+    before = _snapshot(client, sid)
+    data = _form(client, sid)
+    data.pop("expected_state_version")
+    assert client.post(url + "/first-aid", data=data).status_code == 400
+    assert _snapshot(client, sid) == before and calls == []
 
 
 @pytest.mark.parametrize("case", [
@@ -178,7 +178,7 @@ def test_invalid_rescue_is_rejected_before_dice_or_state_change(client: TestClie
         data["first_aid_target_actor_id"] = "investigator-2"
     response = client.post(f"/app/sessions/{sid}/investigator/investigator-2/first-aid", data=data, follow_redirects=False)
     assert response.status_code == 400, response.text
-    assert "location" not in response.headers and not _result(response)
+    assert "location" not in response.headers and not shown_result(response)
     assert _snapshot(client, sid) == before and calls == []
 
 
@@ -204,7 +204,7 @@ def test_failed_save_persists_neither_wound_change_receipt_nor_growth_mark(
 
     monkeypatch.setattr(client.app.state.session_service.repository, "save", fail)
     response = client.post(f"/app/sessions/{sid}/investigator/investigator-2/first-aid", data=_form(client, sid), follow_redirects=False)
-    assert response.status_code == 409 and "location" not in response.headers and not _result(response)
+    assert response.status_code == 409 and "location" not in response.headers and not shown_result(response)
     assert _snapshot(client, sid) == before and calls == [total]
 
 
@@ -262,7 +262,7 @@ def test_historical_rescue_does_not_change_with_later_health_name_skill_or_sessi
     )
     assert response.status_code == 303
     location = response.headers["location"]
-    original = _result(client.get(location))
+    original = shown_result(client.get(location))
     service = client.app.state.session_service
     session = service.repository.get(sid)
     before = session.state_version
@@ -274,8 +274,8 @@ def test_historical_rescue_does_not_change_with_later_health_name_skill_or_sessi
     session.status = SessionStatus.COMPLETED
     session.state_version += 1
     service.repository.save(session, expected_version=before, reason="synthetic_later_recovery_and_completion")
-    _assert_reads_only(client, sid, location, "已保存的紧急急救回执")
-    assert _result(client.get(location)) == original and calls == [20]
+    _assert_reads_only(client, sid, location, "已保存的紧急急救记录")
+    assert shown_result(client.get(location)) == original and calls == [20]
     assert "后续角色名" not in original and "60" in original and "昏迷但稳定" in original
 
 

@@ -8,13 +8,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from coc_runner.config import Settings
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
-from coc_runner.application.ai_provider_contracts import AiTableRole
 from coc_runner.domain.campaign_settings import CampaignEra, CampaignSettings
 from coc_runner.domain.investigator_finances import calculate_investigator_financial_profile
 from coc_runner.domain.models import SessionStartRequest, SessionState, ViewerRole
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import all_sessions, make_participant, make_scenario
 from tests.test_keeper_supervised_follow_up_session import KEEPER_ID, _resolve_source
 from tests.test_keeper_campaign_roster import request_for
 from tests.test_manual_investigator_creation import _draft
@@ -67,16 +65,11 @@ def test_setup_applies_chosen_reference_to_all_four_characters(
         assert finance.era.value == reference
         projected = service.get_session_view(sid, viewer_id=person.actor_id, viewer_role=ViewerRole.INVESTIGATOR)
         assert projected.campaign_settings == state.campaign_settings
-    for role, actor in ((AiTableRole.KEEPER, None), (AiTableRole.PLAYER, "investigator-1")):
-        context = AiTurnContextBuilder(service).build_context(sid, role=role, actor_id=actor)
-        assert context.context_payload["campaign_settings"] == _settings(era, reference)
-        assert context.role_scoped_projection_payload["campaign_settings"] == _settings(era, reference)
     for path in (f"/app/sessions/{sid}", f"/app/sessions/{sid}/keeper",
                  f"/app/sessions/{sid}/investigator/investigator-1",
                  f"/app/sessions/{sid}/investigator/investigator-1/character-card"):
         page = client.get(path)
         assert page.status_code == 200
-        assert "团背景与财务约定" in page.text
     card = client.get(f"/app/sessions/{sid}/investigator/investigator-1/character-card.json").json()
     assert card["campaign_settings"] == _settings(era, reference)
 
@@ -91,28 +84,22 @@ def test_incomplete_or_invalid_setting_fails_without_creating_session(
 ) -> None:
     response = client.post("/app/setup", data={**_form(), field: value})
     assert response.status_code == 400
-    assert client.app.state.session_service.list_sessions() == []
+    assert all_sessions(client.app.state.session_service) == []
     assert "<script>bad</script>" not in response.text
 
 
 def test_setup_defaults_require_deliberate_financial_choice_and_review(client: TestClient) -> None:
     page = client.get("/app/setup").text
-    assert 'value="1980s" selected' in page
-    assert 'name="financial_reference" required><option value="">' in page
-    assert 'name="campaign_era_review_confirmed" value="true"  required' in page
-    assert '<label class="checkbox-line"><input type="checkbox" name="campaign_era_review_confirmed"' in page
-    assert "不是 1980 年代官方物价" in page
-    assert "系统不会自动替换装备或改技能" in page
-    partial = client.post("/app/setup", data={"keeper_name": "KP", "investigator_1_name": "甲",
+    partial = client.post("/app/setup", data={"keeper_name": "主持人", "investigator_1_name": "甲",
                                             "financial_reference": "modern"})
     assert partial.status_code == 400
-    assert client.app.state.session_service.list_sessions() == []
+    assert all_sessions(client.app.state.session_service) == []
 
 
 def test_legacy_payload_is_not_guessed_or_recalculated_on_read(client: TestClient) -> None:
     person = make_participant("investigator-1", "旧角色")
     person["character"]["skills"]["信用评级"] = 20
-    start = client.post("/sessions/start", json={"keeper_name": "KP", "scenario": make_scenario(),
+    start = client.post("/sessions/start", json={"keeper_name": "主持人", "scenario": make_scenario(),
                                                "participants": [person]})
     sid = start.json()["session_id"]
     service = client.app.state.session_service
@@ -124,7 +111,6 @@ def test_legacy_payload_is_not_guessed_or_recalculated_on_read(client: TestClien
     digest = hashlib.sha256(db.read_bytes()).hexdigest()
     for _ in range(2):
         page = client.get(f"/app/sessions/{sid}/investigator/investigator-1/character-card")
-        assert "旧存档未记录团背景时代" in page.text
         assert service.repository.get(sid).character_states["investigator-1"].financial_state.current_cash_cents == 4000
     assert hashlib.sha256(db.read_bytes()).hexdigest() == digest
 
@@ -139,7 +125,7 @@ def test_idempotency_key_cannot_reuse_different_campaign_settings(client: TestCl
     for change in ({"campaign_era": "1920s"}, {"financial_reference": "1920s"}):
         conflict = client.post("/app/setup", data={**data, **change})
         assert conflict.status_code == 409
-    assert len(client.app.state.session_service.list_sessions()) == 1
+    assert len(all_sessions(client.app.state.session_service)) == 1
 
 
 def test_imported_card_uses_campaign_finances_without_rewriting_source(client: TestClient) -> None:

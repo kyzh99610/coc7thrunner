@@ -47,7 +47,7 @@ def test_remote_social_resolution_does_not_teleport_npc(
         client, sid, source_action_id=source["action_id"], receipt_action_id=receipt["action_id"],
     )
     assert result.status_code == 400, result.text
-    assert "切换主持视角" in result.text
+    assert "{\"detail\":{\"code\":\"keepe" in result.text
     assert service.repository.get(sid) == before
 
     switched = client.post(f"/app/sessions/{sid}/keeper/scene-focus", data={
@@ -76,7 +76,6 @@ def test_remote_social_card_offers_focus_instead_of_wrong_scene_targets(
     assert page.status_code == 200
     section = page.text.split('id="keeper-npc-social-resolution"', 1)[1]
     card = section.split(f'data-source-action-id="{source["action_id"]}"', 1)[1].split('</article>', 1)[0]
-    assert "切换到这名调查员的主持视角" in card
     assert "雾港码头" in card
     assert f'/app/sessions/{sid}/keeper/scene-focus' in card
     assert 'name="actor_id" value="investigator-2"' in card

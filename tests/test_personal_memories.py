@@ -33,8 +33,8 @@ SCENE = "抽屉打开，盒盖和钥匙碰了一下。"
 def start(host: TestClient, count: int = 2) -> str:
     fields = EditorForm(host.get("/app/scenarios/examples/last-goodnight").text).values
     return create(host, fields | {
-        "keeper_name": "守秘人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
-        "authoring_confirmed": "true", **{f"investigator_{i}_name": f"学徒{i}" for i in range(1, count + 1)},
+        "keeper_name": "主持人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
+        **{f"investigator_{i}_name": f"学徒{i}" for i in range(1, count + 1)},
     })
 
 
@@ -175,7 +175,7 @@ def test_membership_tampering_duplicate_fields_and_cross_origin_fail_closed(clie
         assert player.post(card(sid), content=urlencode(data) + "&confirmed=true",
                            headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 400
     assert state(client, sid) == now
-    with pytest.raises(ValueError, match="角色隔离"):
+    with pytest.raises(ValueError, match="只给个人看的内容"):
         client.app.state.session_service.import_session(now.model_dump(mode="json"))
 
 

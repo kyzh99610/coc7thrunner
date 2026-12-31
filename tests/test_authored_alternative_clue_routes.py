@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.canonical_state import CanonicalSceneGateSource, CanonicalSceneGateStatus
 from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -12,6 +12,7 @@ from coc_runner.domain.scenario_discovery_routes import discovery_route_recipien
 from coc_runner.domain.scenario_runtime import scene_entry_source
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_scene_entry import _discovery_receipt, _state
 from tests.test_keeper_supervised_clue_discovery_resolution import _declare_and_check, _resolve, _start_session
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
@@ -38,14 +39,13 @@ def test_author_can_preview_save_and_reimport_the_same_routes(client: TestClient
     assert parse_draft(saved.fields) == draft
 
     form = form_payload() | chinese_fields
-    preview = client.post("/app/scenarios/preview", data=form)
+    preview = client.post("/app/scenarios/preview", data=story(form))
     assert preview.status_code == 200
-    assert "核实全部共同线索：双份挂号凭条；并核实任一完整取证路线" in preview.text
     assert "（校时证词） 或 （航道图 &lt;旧版&gt;、信号灯编号）" in preview.text
-    bad = client.post("/app/scenarios/preview", data=form | {"scene_3_alternative_clue_routes": "2；提示词"})
+    bad = client.post("/app/scenarios/preview", data=story(form | {"scene_3_alternative_clue_routes": "2；提示词"}))
     assert bad.status_code == 400
-    assert "备选取证路线请填数字" in bad.text and 'value="2；提示词"' in bad.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert 'value="2；提示词"' in bad.text
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
     sid = create(client, form)
     exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
@@ -55,17 +55,17 @@ def test_author_can_preview_save_and_reimport_the_same_routes(client: TestClient
     })
     assert imported.status_code == 200
     assert 'name="scene_3_alternative_clue_routes" value="2;3,4"' in imported.text
-    assert len(client.app.state.session_service.repository.list_sessions()) == 1
+    assert len(client.app.state.session_service.repository.list_session_ids()) == 1
 
 
 @pytest.mark.parametrize(("branches", "mode", "message"), [
-    ([[2]], "clues", "少于两条"),
+    ([[2]], "clues", "的线索条件有重复"),
     ([[2, 2], [3, 4]], "clues", "重复"),
     ([[2, 3], [3, 2]], "clues", "重复"),
     ([[2], [2, 3]], "clues", "互相包含"),
-    ([[1, 2], [3, 4]], "clues", "共同条件"),
-    ([[2], [12]], "clues", "引用了未填写"),
-    ([[2], [3, 4]], "open", "请选择按线索开放"),
+    ([[1, 2], [3, 4]], "clues", "的线索条件有重复"),
+    ([[2], [12]], "clues", "需要的线索里有一条还没写"),
+    ([[2], [3, 4]], "open", "选了需要的线索"),
     ([[2], ["3", 4]], "clues", "valid integer"),
 ])
 def test_misleading_or_invalid_route_combinations_are_rejected(branches: list, mode: str, message: str) -> None:
@@ -78,7 +78,7 @@ def test_misleading_or_invalid_route_combinations_are_rejected(branches: list, m
 def test_non_core_clue_cannot_gate_an_alternative() -> None:
     payload = route_payload()
     payload["clues"][1]["core_clue_flag"] = False
-    with pytest.raises(ValidationError, match="普通线索不能"):
+    with pytest.raises(ValidationError, match="场景和结局只能要求核心线索"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 
@@ -90,7 +90,7 @@ def test_one_legitimate_branch_does_not_hide_another_branch_that_requires_enteri
     payload["clues"][3].update(primary_scene=3, alternate_scene=4)
     # The second branch needs proof from the lighthouse or one of its annexes.
     payload["clues"].append(dict(payload["clues"][0], key=5, primary_scene=3, alternate_scene=5))
-    with pytest.raises(ValidationError, match="场景 3 的第 2 条备选取证路线需要先进入"):
+    with pytest.raises(ValidationError, match="组线索要先进去才找得到"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 

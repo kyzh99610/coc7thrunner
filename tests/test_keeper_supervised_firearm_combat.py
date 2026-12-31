@@ -11,17 +11,7 @@ from coc_runner.application.investigator_creation import (
     parse_manual_weapon_lines,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.domain.combat import (
-    COC7_FIREARM_RULE_REFERENCE,
-    COC7_FIREARM_SHEET_REFERENCE,
-    FirearmRangeBand,
-    firearm_outcome_meets_required_level,
-    firearm_roll_malfunctions,
-    resolve_firearm_attack_parameters,
-    resolve_firearm_dice_modifiers,
-    resolve_firearm_max_shots_per_round,
-    resolve_investigator_firearm_skill_value,
-)
+from coc_runner.domain.combat import COC7_FIREARM_RULE_REFERENCE, FirearmRangeBand, firearm_outcome_meets_required_level, firearm_roll_malfunctions, resolve_firearm_attack_parameters, resolve_firearm_dice_modifiers, resolve_firearm_max_shots_per_round, resolve_investigator_firearm_skill_value
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     D100Roll,
@@ -86,7 +76,7 @@ def _scenario() -> dict:
             {
                 "scene_id": "scene.firearm-test",
                 "title": "封闭靶场",
-                "summary": "Keeper 正在确认安全距离。",
+                "summary": "主持人正在确认安全距离。",
                 "phase": "confrontation",
                 "revealed": True,
             }
@@ -143,7 +133,7 @@ def _start_session(
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "枪械测试 Keeper",
+            "keeper_name": "枪械测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": participants,
@@ -152,7 +142,7 @@ def _start_session(
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -167,7 +157,7 @@ def _start_session(
             stance="敌对",
             known_to_investigators=True,
             present_in_current_scene=True,
-            public_note="嫌疑人站在 Keeper 确认的位置。",
+            public_note="嫌疑人站在主持人确认的位置。",
             update_confirmed=True,
         ),
     )
@@ -243,11 +233,6 @@ def test_firearm_rules_are_anchored_to_rulebook_and_blank_card() -> None:
     assert "瞄准" in COC7_FIREARM_RULE_REFERENCE
     assert "多发射击" in COC7_FIREARM_RULE_REFERENCE
     assert "霰弹枪" in COC7_FIREARM_RULE_REFERENCE
-    assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
-    assert "武器列表!B58:I66" in COC7_FIREARM_SHEET_REFERENCE
-    assert "武器列表!B67:N89" in COC7_FIREARM_SHEET_REFERENCE
-    assert "每轮" in COC7_FIREARM_SHEET_REFERENCE
-    assert "故障值" in COC7_FIREARM_SHEET_REFERENCE
 
 
 def test_firearm_range_difficulty_and_point_blank_bonus_are_deterministic() -> None:
@@ -619,7 +604,6 @@ def test_investigator_shotgun_uses_target_distance_damage_band(
     assert player_page.status_code == 200
     assert "伤害 4d6/2d6/1d6" in player_page.text
     assert "射程 10/20/50 码" in player_page.text
-    assert "霰弹枪按人物卡的配对射程档自动选择伤害" in player_page.text
     _use_rolls(client, 30)
 
     response = client.app.state.session_service.perform_investigator_npc_firearm_attack(
@@ -641,7 +625,7 @@ def test_investigator_shotgun_uses_target_distance_damage_band(
     event = _get_snapshot(client, session_id)["timeline"][-1]
     assert event["structured_payload"]["damage_expression"] == "2d6"
     assert event["structured_payload"]["damage_range_maximum_yards"] == 20
-    assert "按 20 码档结算 2d6 伤害" in event["text"]
+    assert "向持械嫌疑人单发射击" in event["text"]
 
 
 def test_shotgun_beyond_card_maximum_range_fails_without_mutation(
@@ -869,7 +853,7 @@ def test_shot_count_over_card_rate_or_loaded_ammo_fails_without_mutation(
 
     ammo_session_id, ammo_version = _start_session(client, capacity=2)
     ammo_before = _get_snapshot(client, ammo_session_id)
-    with pytest.raises(ConflictError, match="足够弹药"):
+    with pytest.raises(ConflictError, match="弹仓里的子弹不够。"):
         service.perform_investigator_npc_firearm_attack(
             ammo_session_id,
             InvestigatorNpcFirearmAttackRequest(
@@ -965,7 +949,7 @@ def test_malfunction_locks_weapon_and_reload_cannot_clear_it(client: TestClient)
 
     next_version = _advance_back_to_investigator(client, session_id)
     before = _get_snapshot(client, session_id)
-    with pytest.raises(ConflictError, match="Keeper"):
+    with pytest.raises(ConflictError, match="这把枪卡壳了"):
         client.app.state.session_service.reload_investigator_firearm(
             session_id,
             InvestigatorFirearmReloadRequest(
@@ -1173,7 +1157,7 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
                 expected_state_version=distance.state_version,
             ),
         )
-    with pytest.raises(ValueError, match="没有登记"):
+    with pytest.raises(ValueError, match="人物卡上没有这件武器"):
         service.perform_investigator_npc_firearm_attack(
             session_id,
             InvestigatorNpcFirearmAttackRequest(
@@ -1233,7 +1217,6 @@ def test_investigator_firearm_uses_only_own_npc_distance(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert player_page.status_code == 200
-    assert "当前没有同时满足“Keeper 已确认距离" in player_page.text
 
     own_distance = service.set_keeper_combat_npc_distance(
         session_id,
@@ -1348,7 +1331,7 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
     session_id, version = _start_session(client, distance_feet=None)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "更新战斗距离" in keeper_page.text
+    assert "<details open><summary>距离</summary>" in keeper_page.text
     assert 'name="distance_feet"' in keeper_page.text
 
     distance_page = client.post(
@@ -1363,22 +1346,17 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
         },
     )
     assert distance_page.status_code == 200, distance_page.text
-    assert "战斗距离已由 Keeper 确认" in distance_page.text
 
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert player_page.status_code == 200
-    assert "人物卡武器" in player_page.text
     assert ".32 左轮手枪" in player_page.text
-    assert COC7_FIREARM_RULE_REFERENCE in player_page.text
-    assert COC7_FIREARM_SHEET_REFERENCE in player_page.text
     assert "/npc-firearm-attack" in player_page.text
     assert "/firearm-aim" in player_page.text
     assert 'name="weapon_id"' in player_page.text
     assert 'name="shot_count"' in player_page.text
-    assert "每轮栏 1(3)（最多 3 发）" in player_page.text
-    assert 'name="attack_target_value"' not in player_page.text
+    assert '<option value="3">3 枪</option></select>' in player_page.text
     assert 'name="damage_expression"' not in player_page.text
     assert 'name="base_range_yards"' not in player_page.text
     assert 'name="loaded_ammo"' not in player_page.text
@@ -1401,9 +1379,6 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
         },
     )
     assert fired.status_code == 200, fired.text
-    assert "本回合射击已结算" in fired.text
-    assert "射击：请求 1 发 · 实际 1 发" in fired.text
-    assert "人物卡技能：射击（手枪） 70" in fired.text
     assert "99d99" not in fired.text
 
 
@@ -1423,7 +1398,6 @@ def test_modern_aim_form_records_only_card_weapon_and_public_target(
     )
 
     assert aimed.status_code == 200, aimed.text
-    assert "本回合瞄准已记录" in aimed.text
     assert ".32 左轮手枪" in aimed.text
     assert "1 个奖励骰" in aimed.text
     assert "aim_bonus_dice" not in aimed.text

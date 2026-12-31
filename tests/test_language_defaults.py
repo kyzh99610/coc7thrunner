@@ -9,7 +9,7 @@ def test_default_language_is_zh_cn_when_not_overridden(client: TestClient) -> No
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(include_language=False),
             "participants": [make_participant("investigator-1", "林舟", include_language=False)],
         },
@@ -37,7 +37,7 @@ def test_explicit_language_override_is_respected(client: TestClient) -> None:
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "language_preference": "en-US",
             "scenario": make_scenario(include_language=False),
             "participants": [make_participant("investigator-1", "Lin Zhou")],

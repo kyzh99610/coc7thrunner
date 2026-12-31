@@ -45,7 +45,7 @@ def test_keeper_brings_companion_to_one_group_without_moving_players(
     target = before.scenario.scenes[1]
     npc = before.npc_investigations[0].npc_id
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert f'value="rendezvous:{target.scene_id}"' in page and "确认移动同伴" in page
+    assert f'value="rendezvous:{target.scene_id}"' in page
     assert meet(client, before, share_linked_clue="true").status_code == 303
     after = state(client, sid)
     assert after.state_version == before.state_version + 1
@@ -111,7 +111,7 @@ def test_other_pending_job_blocks_departure_but_not_remote_contact(
     assert _start(client, before, assignment="核对装货记录", clue_id="").status_code == 303
     busy = state(client, before.session_id)
     page = client.get(f"/app/sessions/{before.session_id}/keeper").text
-    assert 'value="rendezvous:' not in page and "另有查访未结算" in page
+    assert 'value="rendezvous:' not in page and "还有别的查访没办完" in page
     assert meet(client, busy).status_code == 400 and state(client, before.session_id) == busy
     assert meet(client, busy, delivery="remote", arrival_confirmed="").status_code == 303
 

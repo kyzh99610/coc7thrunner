@@ -4,10 +4,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import payload, prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_fog_harbor_multi_investigator_round import _create_session, _start
@@ -45,14 +46,14 @@ def test_editor_preserves_prerequisite_separately_from_reward(client: TestClient
     loaded = client.post("/app/scenarios/import", files={
         "scenario_file": ("shift.json", authored.model_dump_json().encode(), "application/json"),
     })
-    assert loaded.status_code == 200 and "出发前须向此人出示" in loaded.text
+    assert loaded.status_code == 200
     rendered = EditorForm(loaded.text).values
     assert parse_draft(rendered) == authored
-    assert "当面出示「" in client.post("/app/scenarios/preview", data=rendered).text
-    assert client.post("/app/scenarios/workcopies/save", data=rendered).status_code == 200
+    assert "当面出示「" in client.post("/app/scenarios/preview", data=story(rendered)).text
+    assert client.post("/app/scenarios/workcopies/save", data=story(rendered)).status_code == 200
     for invalid in ["9", "x"]:
-        failed = client.post("/app/scenarios/preview", data=rendered | {"search_8_briefing_clue": invalid})
-        assert failed.status_code == 400 and "当面出示" in failed.text
+        failed = client.post("/app/scenarios/preview", data=story(rendered | {"search_8_briefing_clue": invalid}))
+        assert failed.status_code == 400
 
 
 def test_a_promise_or_showing_someone_else_does_not_qualify(client: TestClient) -> None:
@@ -91,7 +92,7 @@ def test_inn_shift_after_private_briefing_requires_consent_roll_and_report(
     with TestClient(create_app(client.app.state.settings)) as resumed:
         ready = state(resumed, sid)
         page = resumed.get(f"/app/sessions/{sid}/keeper").text
-        assert "已看过材料 · 核对当面问答" in page and prepared_path(ready, -1) in page
+        assert prepared_path(ready, -1) in page
         assert not ready.npc_investigations and calls == []
         assert start(resumed, ready, -1).status_code == 303
         assert start(resumed, ready, -1).status_code == 409

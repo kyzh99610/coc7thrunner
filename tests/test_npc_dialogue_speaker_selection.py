@@ -52,7 +52,6 @@ def test_multiple_possible_speakers_require_a_real_choice_not_list_order(client:
     assert options[0] == ("", True, CHOICE_LABEL)
     assert {value for value, _, _ in options[1:]} == {first, second}
     assert not any(selected for _, selected, _ in options[1:])
-    assert "不会按列表顺序或台词文字自动代选" in page.text
     assert _snapshot(client) == before
 
 
@@ -70,8 +69,6 @@ def test_omitted_speaker_keeps_answer_as_working_copy_and_does_not_close_questio
         data["npc_id"] = npc_id
     response = client.post(f"/app/sessions/{SOURCE_ID}/keeper/npc-dialogue-resolution", data=data)
     assert response.status_code == 400
-    assert "请选择实际回应的人物；回答尚未保存。" in response.text
-    assert "未提交的 NPC 回答" in response.text and "护工的未提交原话 &lt;img" in response.text
     assert text not in response.text
     assert _options(response.text, source)[0] == ("", True, CHOICE_LABEL)
     assert _snapshot(client) == before

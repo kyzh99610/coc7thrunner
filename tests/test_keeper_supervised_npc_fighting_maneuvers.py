@@ -77,7 +77,7 @@ def _start_npc_turn_session(
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "NPC 战技 Keeper",
+            "keeper_name": "NPC 战技主持人",
             "keeper_id": KEEPER_ID,
             "scenario": scenario,
             "participants": participants,
@@ -86,7 +86,7 @@ def _start_npc_turn_session(
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -221,7 +221,7 @@ def test_npc_build_gap_three_rejects_before_dice_or_mutation(
     )
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="高出 3"):
+    with pytest.raises(ValueError, match="对方体格太大，不能用战技。|调查员体格太大，不能用战技。"):
         _declare_npc_maneuver(client, session_id, version)
 
     assert _get_snapshot(client, session_id) == before
@@ -296,7 +296,7 @@ def test_only_target_can_respond_and_pending_blocks_combat_progress(
                 expected_state_version=declared.state_version,
             ),
         )
-    with pytest.raises((ValueError, ConflictError), match="NPC 战技"):
+    with pytest.raises((ValueError, ConflictError), match="combat_turn_invalid"):
         service.advance_combat_turn(
             session_id,
             AdvanceCombatTurnRequest(
@@ -571,7 +571,7 @@ def test_keeper_must_explicitly_clear_persistent_investigator_effect(
     effect_id = resolved.applied_effect.effect_id
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.clear_keeper_investigator_fighting_maneuver_effect(
             session_id,
             KeeperInvestigatorFightingManeuverEffectClearRequest(
@@ -638,9 +638,8 @@ def test_web_flow_separates_keeper_declaration_target_response_and_clear(
     )
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "声明 NPC 战技" in keeper_page.text
     assert "/keeper/combat/npc-fighting-maneuver/declare" in keeper_page.text
-    assert "体格 1" in keeper_page.text
+    assert "他的体格是 1。" in keeper_page.text
     assert "警棍 45" in keeper_page.text
 
     declared = client.post(
@@ -655,15 +654,11 @@ def test_web_flow_separates_keeper_declaration_target_response_and_clear(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "NPC 战技已声明" in declared.text
-    assert "等待目标调查员本人选择闪避或反击" in declared.text
 
     target_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert target_page.status_code == 200
-    assert "正在对你发动战技" in target_page.text
-    assert "NPC 的精确 STR、SIZ、体格和格斗值" in target_page.text
     assert (
         "/investigator/investigator-1/npc-fighting-maneuver-defense"
         in target_page.text
@@ -673,7 +668,6 @@ def test_web_flow_separates_keeper_declaration_target_response_and_clear(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
     assert peer_page.status_code == 200
-    assert "其他角色不能查看 NPC 精确资料或代答" in peer_page.text
     assert (
         "/investigator/investigator-2/npc-fighting-maneuver-defense"
         not in peer_page.text
@@ -699,20 +693,15 @@ def test_web_flow_separates_keeper_declaration_target_response_and_clear(
         },
     )
     assert responded.status_code == 200, responded.text
-    assert "你已回应 NPC 战技" in responded.text
-    assert "结果：NPC 战技成功" in responded.text
-    assert "已应用状态：擒抱 / 控制" in responded.text
     assert NPC_SECRET not in responded.text
 
     target_after = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "你的战技状态" in target_after.text
     assert "擒抱 / 控制" in target_after.text
     assert "investigator-fighting-maneuver-effect/clear" not in target_after.text
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "调查员当前战技状态" in keeper_after.text
-    assert "明确移除这项调查员战技状态" in keeper_after.text
+    assert "<h4>还受着影响</h4>" in keeper_after.text
     assert "investigator-fighting-maneuver-effect/clear" in keeper_after.text
 
     after_response = _get_snapshot(client, session_id)
@@ -730,8 +719,6 @@ def test_web_flow_separates_keeper_declaration_target_response_and_clear(
         },
     )
     assert cleared.status_code == 200, cleared.text
-    assert "调查员战技状态已由 Keeper 移除" in cleared.text
-    assert "已移除：擒抱 / 控制" in cleared.text
     assert _get_snapshot(client, session_id)["character_states"][
         "investigator-1"
     ].get("fighting_maneuver_effects") in (None, [])

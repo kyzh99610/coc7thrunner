@@ -7,15 +7,14 @@ from httpx import Response
 from pydantic import ValidationError
 import pytest
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import PlayerActionRequest, SessionState, VisibilityScope
 from coc_runner.domain.scenario_handouts import received_pages
 from coc_runner.main import create_app
+from tests.helpers import submitted_action_id
 from tests.test_document_consultation import A, B, C, D, QUESTION, REPLY, _join, advance, path, root, seat, state
 from tests.test_handout_delivery import _advance, _resolve, endpoint, form, give
-from tests.test_observation_comparison import EARLY, LATE, OTHER, QUOTE, ask, reply, snapshots
+from tests.test_observation_comparison import OTHER, QUOTE, SHOWN_EARLY, SHOWN_LATE, ask, reply, snapshots
 from tests.test_tide_ticket import EditorForm, activate, clock_form, create
 
 
@@ -36,7 +35,7 @@ def fields(now: SessionState) -> dict[str, str]:
 
 def cite(player: TestClient, now: SessionState, actor: str, **edits: str) -> Response:
     return player.post(root(now.session_id, actor) + "/action", data=fields(now) | edits,
-                       follow_redirects=False, headers={"X-CoC-Action-Receipt": "1"})
+                       follow_redirects=False, )
 
 
 @pytest.mark.parametrize("actor", [A, B])
@@ -48,8 +47,8 @@ def test_only_keeper_sees_comparison_beside_new_private_intent(client: TestClien
         page = player.get(path(sid, actor)).text
         assert "依据这组对照发起行动" in page and 'name="confirm_comparison"' in page
         saved = cite(player, now, actor)
-        assert saved.status_code == 201, saved.text[:160]
-        action_id = saved.json()["receipt_action_id"]
+        assert saved.status_code == 303, saved.text[:160]
+        action_id = submitted_action_id(saved)
         assert thread not in saved.text
         pending = state(client, sid)
         assert pending.observation_citations == {action_id: thread}
@@ -63,16 +62,13 @@ def test_only_keeper_sees_comparison_beside_new_private_intent(client: TestClien
             assert all(value not in record.model_dump_json() for value in (thread, QUOTE, OTHER, QUESTION, REPLY))
         own = player.get(root(sid, actor)).text
         assert path(sid, actor) + "#" + thread in own and INTENT in own
-        assert "已将这组对照交给守秘人" in player.get(path(sid, actor)).text
+        assert "已经交给主持人了。" in player.get(path(sid, actor)).text
         assert cite(player, pending, actor).status_code == 409
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert INTENT in keeper and "本次依据 · 私下现场对照" in keeper
-    evidence = keeper.split("本次依据 · 私下现场对照", 1)[1].split("</aside>", 1)[0]
-    assert all(item in evidence for item in (EARLY, LATE, QUOTE, OTHER, QUESTION, REPLY))
-    assert not any(text in evidence for text in ("墨迹已晕开", "潮位", "凌晨的水尺"))
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(
-        sid, role=AiTableRole.KEEPER).to_stable_json()
-    assert all(item not in context for item in (thread, QUOTE, OTHER, QUESTION, REPLY))
+    assert INTENT in keeper and "拿什么问的 · 私下现场对照" in keeper
+    evidence = keeper.split("拿什么问的 · 私下现场对照", 1)[1].split("</aside>", 1)[0]
+    assert all(item in evidence for item in (SHOWN_EARLY, SHOWN_LATE, QUOTE, OTHER, QUESTION, REPLY))
+    assert not any(text in evidence for text in ("墨迹已晕开", "凌晨的水尺",))
     for viewer in (A, B, C, D):
         with seat(client, sid, viewer) as other:
             public = other.get(root(sid, viewer) + "/recap/export?scope=public&format=json")
@@ -132,8 +128,8 @@ def test_words_alone_are_not_a_pair_of_observations(client: TestClient) -> None:
 def test_follow_a_difference_to_a_private_discovery_only_after_adjudication(client: TestClient) -> None:
     example = EditorForm(client.get("/app/scenarios/examples/three-minute-tide").text).values
     sid = create(client, example | {
-        "keeper_name": "守秘人", "financial_reference": "modern",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "keeper_name": "主持人", "financial_reference": "modern",
+        "campaign_era_review_confirmed": "true",
         "investigator_1_name": "林青", "investigator_2_name": "阿海",
     })
     activate(client, sid)
@@ -159,15 +155,15 @@ def test_follow_a_difference_to_a_private_discovery_only_after_adjudication(clie
     now = advance(client, waiting, "keeper", "relay")
     with seat(client, sid, A) as player:
         receipt = cite(player, now, A, action_text="盯住不动的号码，核对窗外的灯和两枚电平指针。")
-        assert receipt.status_code == 201
-    source = receipt.json()["receipt_action_id"]
+        assert receipt.status_code == 303
+    source = submitted_action_id(receipt)
     assert state(client, sid).scenario == now.scenario
     result = _resolve(client, sid, now.keeper_id, source, sound.clue_id, outcome="private_to_investigator")
-    assert result.status_code == 303 and "demo_error" not in result.headers["location"]
+    assert result.status_code == 303
     done = state(client, sid)
     assert not inspect_player_turn(done).source_actions
     assert done.scenario.clues[0].visible_to == [A]
-    assert "本次依据 · 私下现场对照" not in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "拿什么问的 · 私下现场对照" not in client.get(f"/app/sessions/{sid}/keeper").text
     with seat(client, sid, B) as other:
         assert sound.title not in other.get(root(sid, B)).text
 
@@ -201,14 +197,14 @@ def test_racing_tabs_restart_withdraw_and_rollback_preserve_only_valid_links(cli
     with seat(client, sid, A) as first, seat(client, sid, A) as second:
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda p: cite(p, now, A).status_code, (first, second)))
-        assert sorted(results) == [201, 409]
+        assert sorted(results) == [303, 409]
     pending = state(client, sid)
     assert pending.state_version == now.state_version + 1 and len(pending.observation_citations) == 1
     action_id, = pending.observation_citations
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restored:
         _join(restored, "keeper", sid)
         assert state(restored, sid) == pending
-        assert "本次依据 · 私下现场对照" in restored.get(f"/app/sessions/{sid}/keeper").text
+        assert "拿什么问的 · 私下现场对照" in restored.get(f"/app/sessions/{sid}/keeper").text
         with seat(restored, sid, A) as player:
             response = player.post(root(sid, A) + "/action/withdraw", data={
                 "source_player_action_id": action_id, "expected_state_version": str(pending.state_version),
@@ -216,19 +212,19 @@ def test_racing_tabs_restart_withdraw_and_rollback_preserve_only_valid_links(cli
             }, follow_redirects=False)
             assert response.status_code == 303
             assert "依据这组对照发起行动" in player.get(path(sid, A)).text
-        assert "本次依据 · 私下现场对照" not in restored.get(f"/app/sessions/{sid}/keeper").text
+        assert "拿什么问的 · 私下现场对照" not in restored.get(f"/app/sessions/{sid}/keeper").text
         assert restored.post(f"/sessions/{sid}/rollback", json={"target_version": now.state_version}).status_code == 200
         back = state(restored, sid)
         assert not back.observation_citations and not inspect_player_turn(back).source_actions
         with seat(restored, sid, B) as player:
-            assert cite(player, back, B).status_code == 201
+            assert cite(player, back, B).status_code == 303
         assert action_id not in state(restored, sid).observation_citations
 
 
 def test_restored_citations_require_consistent_delivery_and_private_event(client: TestClient) -> None:
     now = answered(client)
     with seat(client, now.session_id, A) as player:
-        assert cite(player, now, A).status_code == 201
+        assert cite(player, now, A).status_code == 303
     saved = state(client, now.session_id)
     for corrupt in ("missing", "wrong", "actor", "order", "event", "proof"):
         data = saved.model_dump(mode="json")

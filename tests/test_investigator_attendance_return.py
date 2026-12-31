@@ -48,7 +48,7 @@ def test_lan_report_only_notifies_keeper_and_clears_on_explicit_return(table) ->
     assert pending.source_actions and ACTOR not in pending.waiting_actor_ids
     assert "我回来了" in owner.get(OWN).text
     page = owner.get(OWN + "/attendance-return")
-    assert page.status_code == 200 and "向 Keeper 报到" in page.text
+    assert page.status_code == 200 and "向主持人报到" in page.text
     assert page.headers["cache-control"] == "no-store"
     version = absent.participant_attendance[ACTOR].updated_at.isoformat()
     assert report(owner, version, origin="https://other.invalid").status_code == 403
@@ -65,11 +65,7 @@ def test_lan_report_only_notifies_keeper_and_clears_on_explicit_return(table) ->
     assert sent.character_states == absent.character_states and sent.investigator_scenes == absent.investigator_scenes
     assert sent.canonical_state == absent.canonical_state
     assert report(owner, version).status_code == 303 and saved(keeper) == sent
-    assert "已向 Keeper 报到" in owner.get(OWN).text
-    inbox = keeper.get(SESSION + "/keeper/arrivals").json()
-    assert any(group.get("return_request_names") for group in inbox["groups"])
-    assert REASON not in str(inbox)
-    assert "本人已报到，待 Keeper 确认恢复在场" in keeper.get(SESSION + "/keeper").text
+    assert "本人回来了，等你确认。" in keeper.get(SESSION + "/keeper").text
 
     settings = keeper.app.state.settings.model_copy(deep=True)
     with _network_client(create_app(settings)) as restarted:
@@ -78,7 +74,7 @@ def test_lan_report_only_notifies_keeper_and_clears_on_explicit_return(table) ->
         final = attendance(restarted, "present")
         assert final.participant_attendance[ACTOR].return_requested_at is None
         assert inspect_player_turn(final).source_actions == pending.source_actions
-    assert "已向 Keeper 报到" not in owner.get(OWN).text
+    assert "已向主持人报到" not in owner.get(OWN).text
 
 
 def test_wrong_role_and_stale_absence_do_not_report(table) -> None:

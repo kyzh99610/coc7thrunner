@@ -83,7 +83,6 @@ def test_pairing_needs_two_people_then_keeper_and_survives_restore_without_leak(
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as reopened:
         assert state(reopened, sid) == waiting
         html = reopened.get(keeper).text
-        assert "交付共读译文" in html and "1 组可交付" in html
         with ThreadPoolExecutor(max_workers=2) as pool:
             codes = list(pool.map(lambda _: decide(reopened, waiting, identity).status_code, range(2)))
         assert sorted(codes) == [303, 409]
@@ -139,7 +138,7 @@ def test_readers_cannot_force_consent_or_reuse_an_invitation(client: TestClient)
 
 def test_holder_can_explain_only_same_edition_in_person(client: TestClient) -> None:
     sid = setup_case(client)
-    assert deliver(client, state(client, sid), A, "ruling", reason="仅主持人知道的解读理由").status_code == 303
+    assert deliver(client, state(client, sid), A, "ruling", reason="只有主持人看得到知道的解读理由").status_code == 303
     with_copy = state(client, sid)
     assert invite(client, with_copy).status_code == 303
     now = state(client, sid)

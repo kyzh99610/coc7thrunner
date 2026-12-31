@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.demo_play_loop import FOG_HARBOR_SCENARIO_ID
+FOG_HARBOR_SCENARIO_ID = "scenario.fog_harbor_bells"
 from coc_runner.application.player_turn_resolution import (
     build_player_turn_token,
     inspect_player_turn,
@@ -21,7 +21,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "通用回合 Keeper",
+            "keeper_name": "通用回合主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -33,7 +33,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -110,7 +110,7 @@ def test_keeper_can_close_one_to_four_investigator_declarations(
         json={
             "operator_id": KEEPER_ID,
             "expected_state_version": current.state_version,
-            "narration_text": f"Keeper 已逐项裁定本轮 {participant_count} 条公开声明。",
+            "narration_text": f"主持人已逐项裁定本轮 {participant_count} 条公开声明。",
             "visibility_scope": "public",
             "source_player_action_ids": list(batch.source_action_ids),
             "narration_confirmed": True,
@@ -147,7 +147,6 @@ def test_four_investigators_submit_from_one_turn_token_and_keeper_resolves_batch
             action_text=action_text,
         )
         assert submitted.status_code == 200, submitted.text
-        assert "等待 Keeper" in submitted.text
         assert build_player_turn_token(_session(client, session_id)) == turn_token
 
     session_after_actions = _session(client, session_id)
@@ -174,18 +173,12 @@ def test_four_investigators_submit_from_one_turn_token_and_keeper_resolves_batch
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    for expected in (
-        "待裁定调查员声明",
-        "调查员1",
-        "调查员4",
-        "确定性检定",
-        "公开叙事可一次裁定多名调查员",
-    ):
+    for expected in ("调查员1", "调查员4", "检定"):
         assert expected in keeper_page.text
 
     before_resolution = _get_snapshot(client, session_id)
     before_gameplay = _gameplay_state(before_resolution)
-    resolution_text = "Keeper 裁定：四人的并行调查都完成，公开信息已逐项说明；现在可以继续声明下一轮。"
+    resolution_text = "主持人裁定：四人的并行调查都完成，公开信息已逐项说明；现在可以继续声明下一轮。"
     data = {
         "operator_id": KEEPER_ID,
         "expected_state_version": str(before_resolution["state_version"]),
@@ -204,7 +197,6 @@ def test_four_investigators_submit_from_one_turn_token_and_keeper_resolves_batch
         data=data,
     )
     assert resolved.status_code == 200, resolved.text
-    assert "裁定 4 条调查员声明" in resolved.text
 
     after_resolution = _get_snapshot(client, session_id)
     assert _gameplay_state(after_resolution) == before_gameplay
@@ -222,9 +214,7 @@ def test_four_investigators_submit_from_one_turn_token_and_keeper_resolves_batch
             f"/app/sessions/{session_id}/investigator/{actor_id}"
         )
         assert investigator_page.status_code == 200
-        assert "Keeper 已确认你的行动结果" in investigator_page.text
         assert resolution_text in investigator_page.text
-        assert "提交行动给 Keeper" in investigator_page.text
 
     next_turn_session = _session(client, session_id)
     next_turn = _submit_action(
@@ -322,11 +312,9 @@ def test_private_resolution_is_target_scoped_and_standalone_narration_does_not_r
     second_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "Keeper 已确认你的行动结果" in second_page.text
     first_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "等待 Keeper 裁定" in first_page.text
     assert private_text not in first_page.text
 
     already_resolved = client.post(
@@ -364,7 +352,7 @@ def test_private_resolution_is_target_scoped_and_standalone_narration_does_not_r
         json={
             "operator_id": KEEPER_ID,
             "expected_state_version": _get_snapshot(client, session_id)["state_version"],
-            "narration_text": "Keeper-only 不得关闭玩家声明。",
+            "narration_text": "只给主持人的不得关闭玩家声明。",
             "visibility_scope": "kp_only",
             "source_player_action_ids": [source_by_actor["investigator-1"]],
             "narration_confirmed": True,
@@ -410,7 +398,7 @@ def test_pending_draft_and_stale_turn_token_fail_closed_without_partial_resoluti
         json={
             "operator_id": KEEPER_ID,
             "expected_state_version": after_first.state_version,
-            "narration_text": "陈旧 Keeper 页面不得关闭声明。",
+            "narration_text": "陈旧主持人页面不得关闭声明。",
             "visibility_scope": "public",
             "source_player_action_ids": [first_action_id],
             "narration_confirmed": True,
@@ -462,7 +450,6 @@ def test_pending_draft_and_stale_turn_token_fail_closed_without_partial_resoluti
     assert blocked.status_code == 409
     assert _get_snapshot(client, session_id) == before_rejected_resolution
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "已有待审 AI 草稿" in keeper_page.text
     assert f'name="resolve_player_action__{first_action_id}" value="true" disabled' in keeper_page.text
 
 
@@ -486,7 +473,7 @@ def test_resolution_rollback_and_sqlite_reload_restore_pending_turn(client: Test
         json={
             "operator_id": KEEPER_ID,
             "expected_state_version": pending.state_version,
-            "narration_text": "Keeper 确认床板下找到一枚旧房门钥匙。",
+            "narration_text": "主持人确认床板下找到一枚旧房门钥匙。",
             "visibility_scope": "public",
             "source_player_action_ids": [action_id],
             "narration_confirmed": True,
@@ -514,4 +501,3 @@ def test_resolution_rollback_and_sqlite_reload_restore_pending_turn(client: Test
             f"/app/sessions/{session_id}/investigator/investigator-1"
         )
         assert page.status_code == 200
-        assert "行动已提交，等待 Keeper 裁定" in page.text

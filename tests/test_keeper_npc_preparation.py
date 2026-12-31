@@ -107,7 +107,7 @@ def test_prepare_hidden_npc_at_unvisited_place_without_moving_or_revealing(
         actor = f"investigator-{index}"
         state = json.dumps(_investigator_state(client, sid, actor), ensure_ascii=False)
         for path in (f"/app/sessions/{sid}/investigator/{actor}",
-                     f"/app/sessions/{sid}/investigator/{actor}/live",
+                     f"/app/sessions/{sid}/investigator/{actor}",
                      f"/app/sessions/{sid}/investigator/{actor}/recap", f"/app/sessions/{sid}"):
             page = client.get(path).text
             for secret in (NAME, MOTIVE, FEAR, target["scene_id"], target["title"]):
@@ -259,7 +259,6 @@ def test_selector_escapes_target_and_omitted_target_preserves_current_place(clie
     assert 'name="target_scene_id"' in form
     assert f'value="{OPENING_SCENE_ID}" selected' in form
     assert escape(title) in form and title not in form
-    assert "不会切换主持视角" in form
     assert _prepare(client, sid).status_code == 200
     after = _get_snapshot(client, sid)
     assert after["canonical_state"]["npc_runtime"][_created(after)["npc_id"]]["active_scene_id"] == OPENING_SCENE_ID
@@ -290,7 +289,7 @@ def test_scene_audience_can_target_off_focus_and_keeps_legacy_default(client: Te
 def test_off_focus_private_place_and_later_arrival_do_not_broaden_introduction(client: TestClient) -> None:
     scenario = _scenario()
     target = scenario["scenes"][1]
-    target.update(title="私密电台真名", summary="Keeper 隐藏真相", visibility_scope="kp_only", revealed=False)
+    target.update(title="私密电台真名", summary="主持人隐藏真相", visibility_scope="kp_only", revealed=False)
     sid = _start_session(client, participant_count=4, scenario=scenario)
     service = client.app.state.session_service
     service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
@@ -319,7 +318,7 @@ def test_off_focus_private_place_and_later_arrival_do_not_broaden_introduction(c
         state = json.dumps(_investigator_state(client, sid, f"investigator-{index}"), ensure_ascii=False)
         assert (NAME in state) == (index == 1)
         assert (NOTE in state) == (index == 1)
-        for secret in (MOTIVE, FEAR, "私密电台真名", "Keeper 隐藏真相", ARCHIVE_SCENE_ID):
+        for secret in (MOTIVE, FEAR, "私密电台真名", "主持人隐藏真相", ARCHIVE_SCENE_ID):
             assert secret not in state
     public_recap = client.get(f"/app/sessions/{sid}/recap").text.split(
         'id="session-public-recap"', 1

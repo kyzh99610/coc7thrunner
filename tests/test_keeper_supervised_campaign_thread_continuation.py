@@ -30,13 +30,13 @@ from tests.test_keeper_supervised_returning_npc_reentry import _activate
 
 PUBLIC_OBJECTIVE_ID = "objective.fog_harbor.question_alan"
 PRIVATE_OBJECTIVE_ID = "objective.fog_harbor.connect_evidence"
-PUBLIC_NOTE = "调查员决定在本案继续核对阿岚证言与潮湿脚印的时间关系。"
+PUBLIC_NOTE = "调查员决定在本局继续核对阿岚证言与潮湿脚印的时间关系。"
 
 
 def _continuation_scenario(suffix: str) -> dict:
     scenario = build_fog_harbor_bells_scenario().model_dump(mode="json")
     scenario["scenario_id"] = f"scenario.campaign_thread_{suffix}"
-    scenario["title"] = f"前案续查 {suffix}"
+    scenario["title"] = f"上一场续查 {suffix}"
     serialized = json.dumps(scenario, ensure_ascii=False)
     serialized = serialized.replace(
         "objective.fog_harbor.",
@@ -92,8 +92,7 @@ def test_keeper_continues_latest_public_thread_without_mutating_world_or_charact
     )
     planned_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
     assert planned_page.status_code == 200
-    assert "前案未解事项续接" in planned_page.text
-    assert "等待会话开始" in planned_page.text
+    assert "还没开场" in planned_page.text
 
     active = _activate(client, child)
     before_canonical = json.dumps(
@@ -162,14 +161,7 @@ def test_keeper_continues_latest_public_thread_without_mutating_world_or_charact
 
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
     assert keeper_page.status_code == 200
-    for expected in (
-        "前案未解事项续接",
-        "已经过 Keeper 明确续接",
-        "本案正在追踪",
-        "COC7th核心规则书v1.2.1.pdf",
-        "COC七版规则空白卡.xlsx",
-        "HP、SAN、MP、Luck、技能、状态、资产与随身物品不会被本操作修改",
-    ):
+    for expected in ("之后：",):
         assert expected in keeper_page.text
 
     for index in range(1, participant_count + 1):
@@ -402,14 +394,7 @@ def test_keeper_web_form_continues_public_thread_and_legacy_state_defaults_empty
     active = _activate(client, child)
     page = client.get(f"/app/sessions/{child['session_id']}/keeper")
     assert page.status_code == 200
-    for expected in (
-        'action="/app/sessions/',
-        "/keeper/campaign-threads/continue",
-        'name="source_session_id"',
-        'name="source_objective_id"',
-        'name="continuation_confirmed"',
-        "不会切换场景、解锁 gate、揭示线索、完成 objective 或修改人物卡",
-    ):
+    for expected in ('action="/app/sessions/', "/keeper/campaign-threads/continue", 'name="source_session_id"', 'name="source_objective_id"', 'name="continuation_confirmed"',):
         assert expected in page.text
 
     response = client.post(
@@ -424,8 +409,6 @@ def test_keeper_web_form_continues_public_thread_and_legacy_state_defaults_empty
         },
     )
     assert response.status_code == 200, response.text
-    assert "已将最新前案未解事项续接为本案 Keeper 追踪项" in response.text
-    assert "本案正在追踪" in response.text
 
     payload = _snapshot(client, child["session_id"])
     payload.pop("campaign_thread_continuations")

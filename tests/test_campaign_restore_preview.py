@@ -11,7 +11,7 @@ from coc_runner.infrastructure.campaign_database_use import CAMPAIGN_USE_FILE
 from coc_runner.infrastructure.local_campaign_archive import (
     CampaignArchiveError, create_campaign_backup, export_campaign_bundle, prepare_campaign_restore,
 )
-from coc_runner.internal_local_launcher import _campaign_restore_confirmation_text
+from coc_runner.launcher_saves import restore_question
 from tests.test_local_campaign_archive import _campaign_db, _change_secret, _secret
 
 
@@ -37,8 +37,8 @@ def test_preview_knows_the_backup_and_cancel_leaves_no_extracted_save(tmp_path: 
         assert preview.source_name == selected.name
         assert preview.session_count == preview.current_session_count == 1 and preview.current_exists
         assert preview.recent_scenario_titles == ("潮归：旧灯塔",)
-        message = _campaign_restore_confirmation_text(preview)
-        assert "已校验：" in message and "恢复后将有 1 个会话" in message and "潮归：旧灯塔" in message
+        message = restore_question(preview)
+        assert "里面有 1 个团：《潮归：旧灯塔》" in message and "会先备份一份" in message
         assert "keeper-secret-not-in-preview" not in message
         assert db.read_bytes() == before["local-data/campaigns.sqlite"]
     assert _contents(root) == before
@@ -97,8 +97,8 @@ def test_first_restore_on_new_install_can_preview_without_creating_campaign(tmp_
     with prepare_campaign_restore(target, bundle) as preview:
         assert not preview.current_exists and preview.current_session_count is None
         assert not (target / "local-data" / "campaigns.sqlite").exists()
-        message = _campaign_restore_confirmation_text(preview)
-        assert "当前本地团目录还没有本地团存档" in message and "不会修改备份文件" in message
+        message = restore_question(preview)
+        assert "这里现在没有存档。" in message
         restored = preview.restore()
     assert restored.previous_path is None and restored.session_count == 1
     assert restored.restored_path.is_file()
@@ -124,7 +124,7 @@ def test_corrupt_current_is_reported_and_preserved_for_recovery(tmp_path: Path) 
     db.write_bytes(corrupt_bytes)
     with prepare_campaign_restore(tmp_path, selected) as preview:
         assert preview.current_exists and preview.current_session_count is None
-        assert "无法完整读取" in _campaign_restore_confirmation_text(preview)
+        assert "《迷雾中的旅店》" in restore_question(preview)
         restored = preview.restore()
     assert restored.previous_path is not None
     assert restored.previous_path.read_bytes() == corrupt_bytes

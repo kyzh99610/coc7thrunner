@@ -22,19 +22,18 @@ def test_priority_window_is_inclusive_and_only_holds_remaining_time(client: Test
     title = "问邮局 <对岸>&时间"
     sid = mail_case(client, count=1, title=title)
     url = f"/app/sessions/{sid}/keeper"
-    assert "仅提醒，不会自动停表" in client.get(url).text
     assert choose(client, state(client, sid), 1).status_code == 303
     ready = state(client, sid)
     key = ready.scenario.npc_investigation_plans[1].plan_id
     html = client.get(url).text
     assert "优先待办：" + escape(title) in html and title not in html
-    assert "下一个查访停点在 1 分钟后" in html and "核对优先待办" in html
+    assert "下一个查访停点在 1 分钟后" in html
     assert f'name="assign__{key}"' not in html
     assert dispatch(client, ready, key).status_code == 400
     assert plan(client, sid, "start", hours=0, minutes=15, label="等对岸来电").status_code == 303
     opened = state(client, sid)
     assert opened.pending_clock_plan.remaining_minutes == 14 and not opened.npc_investigations
-    assert "1 项优先待办可以出发" in client.get(url).text
+    assert "1 件急事可以出发了" in client.get(url).text
     assert next_priority_stop(opened).minutes == 4
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert plan(resumed, sid, "resume").status_code == 303

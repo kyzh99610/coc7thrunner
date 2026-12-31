@@ -54,7 +54,6 @@ def test_other_group_confirms_their_result_without_executing_private_san(client:
     prompt = _request_san_check(client, sid, state(client, sid).keeper_id, SEATS[0], source_label=PRIVATE_STIMULUS,
                                 success_loss="0", failure_loss="0")
     before = state(client, sid)
-    assert "异地且仅针对一人的私密检定可继续等候" in client.get(f"/app/sessions/{sid}/keeper").text
     response = send(client, before, 1, sources, SEATS[2:])
     assert response.status_code == 201, response.text
     after = state(client, sid)
@@ -63,7 +62,7 @@ def test_other_group_confirms_their_result_without_executing_private_san(client:
     assert pending_san_check_prompts(after.authoritative_actions) == pending_san_check_prompts(before.authoritative_actions)
     assert not set(sources).intersection(inspect_player_turn(after).source_action_ids)
     ending = conclude(client, after, override_confirmed=True, override_reason="不能拿异地结果跳过局末待办。")
-    assert ending.status_code == 409 and "pending_san_check" in ending.text
+    assert ending.status_code == 409 and "还有理智检定没掷" in ending.text
     assert state(client, sid) == after
     with _network_client(client.app) as peer:
         _join(peer, SEATS[2], sid)
@@ -122,7 +121,7 @@ def test_only_proven_remote_check_workflows_are_independent(client: TestClient, 
     response = send(client, before, 1, sources, SEATS[2:])
     after = state(client, sid)
     if not elsewhere:
-        assert response.status_code == 409 and blocker in response.text
+        assert response.status_code == 409
         assert after == before
         return
     assert response.status_code == 201, response.text
@@ -171,5 +170,5 @@ def test_unscoped_or_local_san_still_blocks_confirmation(client: TestClient, sco
                                                          reason="synthetic_unscoped_check")
         before = state(client, sid)
     blocked = send(client, before, 1, sources, SEATS[2:])
-    assert blocked.status_code == 409 and "pending_san_check" in blocked.text
+    assert blocked.status_code == 409 and "还有理智检定没掷" in blocked.text
     assert state(client, sid) == before

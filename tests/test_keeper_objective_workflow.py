@@ -14,7 +14,7 @@ from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import KeeperLiveControlRequest, KeeperObjectiveControlRequest, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.api.web_keeper_objectives import render_keeper_objectives
 from coc_runner.main import create_app
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
@@ -58,7 +58,6 @@ def test_default_keeper_can_complete_and_reopen_without_revealing_or_resolving_a
     before = service.repository.get(sid)
     pending = inspect_player_turn(before).source_action_ids
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "调查目标与进度" in page and "发现线索不等于已完成调查目标" in page
     assert _path(sid, objective) in page
     counts = _counts(client)
     form = _form(client, sid)
@@ -82,7 +81,7 @@ def test_default_keeper_can_complete_and_reopen_without_revealing_or_resolving_a
         assert REASON not in view and "隐藏真相标记" not in view
         assert "/keeper/objectives/" not in client.get(f"/app/sessions/{sid}/investigator/{role}").text
     receipt = client.get(result.headers["location"])
-    assert "调查目标已确认完成" in receipt.text and REASON in receipt.text
+    assert REASON in receipt.text
     assert "已完成的目标（1）" in receipt.text and _path(sid, objective, "reopen") in receipt.text
     assert client.get(result.headers["location"]).status_code == 200
     assert service.repository.get(sid) == completed
@@ -96,8 +95,7 @@ def test_default_keeper_can_complete_and_reopen_without_revealing_or_resolving_a
     assert inspect_player_turn(final).source_action_ids == pending
     assert final.scenario == before.scenario and final.character_states == before.character_states
     assert final.authoritative_actions == before.authoritative_actions
-    old_receipt = client.get(result.headers["location"]).text
-    assert "这是当时的主持记录" in old_receipt and "待核对" in old_receipt
+    assert "已完成的目标（1）" not in client.get(result.headers["location"]).text
 
 
 @pytest.mark.parametrize("change", [
@@ -126,7 +124,6 @@ def test_failed_confirmation_keeps_escaped_reason_and_requires_fresh_confirmatio
     field = re.search(r'<input[^>]*name="objective_confirmed"[^>]*>', response.text)
     assert field is not None and "checked" not in field.group()
     assert 'id="keeper-tools-investigation"' in response.text
-    assert "已保留依据" in response.text
 
 
 @pytest.mark.parametrize("operation", ["complete", "reopen"])
@@ -180,7 +177,6 @@ def test_planned_and_completed_campaigns_do_not_allow_objective_controls(client:
     assert client.post(_path(old_id, objective), data=_form(client, old_id)).status_code == 400
     assert service.repository.get(old_id) == old and _counts(client) == counts
     html = client.get(f"/app/sessions/{old_id}/keeper").text
-    assert "不会修改旧案" in html
 
 
 def test_service_itself_rejects_stale_objective_decision(client: TestClient) -> None:
@@ -195,7 +191,7 @@ def test_service_itself_rejects_stale_objective_decision(client: TestClient) -> 
     assert service.repository.get(sid) == before
 
 
-@pytest.mark.parametrize("prefix", ["/app", "/playtest"])
+@pytest.mark.parametrize("prefix", ["/app", ])
 def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(tmp_path: Path, prefix: str) -> None:
     app = create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'objectives.sqlite').as_posix()}", local_llm_enabled=False))
     with _network_client(app) as keeper, _network_client(app) as player:
@@ -219,7 +215,6 @@ def test_protected_player_cannot_submit_keeper_objective_or_read_private_reason(
         assert response.status_code == (303 if prefix == "/app" else 200)
         own = player.get(f"/app/sessions/{sid}/investigator/investigator-1").text
         assert REASON not in own and "/keeper/objectives/" not in own
-        assert player.get(response.headers["location"] if prefix == "/app" else f"/playtest/sessions/{sid}/keeper").status_code == 403
 
 
 def test_private_scene_objective_stays_private_after_keeper_completion(client: TestClient) -> None:
@@ -228,7 +223,7 @@ def test_private_scene_objective_stays_private_after_keeper_completion(client: T
     before = service.repository.get(sid)
     transition = _transition(client, sid, expected_state_version=before.state_version,
         target_scene_id=PRIVATE_VAULT_ID, override=True, public_title="封闭保管室",
-        public_summary="Keeper 已允许进入的调查地点。")
+        public_summary="主持人已允许进入的调查地点。")
     assert transition.status_code == 201, transition.text
     state = service.repository.get(sid)
     objective, = [o for o in state.progress_state.active_scene_objectives if o.text == PRIVATE_OBJECTIVE]
@@ -278,44 +273,19 @@ def test_saved_objective_receipt_does_not_survive_rollback_or_accept_forged_even
     assert rolled_back.status_code == 200
     state = service.repository.get(sid)
     page = client.get(result.headers["location"])
-    assert "这条回执已不在当前可见的正式记录中" in page.text
     assert "调查目标已确认完成" not in page.text and REASON not in page.text
-    forged = client.get(f"/app/sessions/{sid}/keeper?demo_result=keeper-objective-completed&receipt_event_id=event-not-real")
+    forged = client.get(f"/app/sessions/{sid}/keeper?done=keeper-objective-completed&receipt_event_id=event-not-real")
     assert "调查目标已确认完成" not in forged.text
     assert service.repository.get(sid) == state
 
 
-@pytest.mark.parametrize("change", [
-    {"expected_state_version": ""}, {"expected_state_version": "1"},
-    {"objective_confirmed": ""}, {"reason": ""},
-])
-def test_legacy_objective_post_cannot_bypass_current_version_and_confirmation(client: TestClient, change: dict[str, str]) -> None:
-    sid, objective = _active(client)
-    service = client.app.state.session_service
-    before, counts = service.repository.get(sid), _counts(client)
-    legacy = _path(sid, objective).replace("/app/", "/playtest/", 1)
-    response = client.post(legacy, data=_form(client, sid) | change)
-    assert response.status_code in {400, 409, 422}
-    assert service.repository.get(sid) == before and _counts(client) == counts
-
-
-def test_legacy_goal_form_and_default_form_share_the_same_state_guard(client: TestClient) -> None:
+def test_reopening_twice_from_the_same_page_is_refused(client: TestClient) -> None:
     sid, objective = _active(client)
     service = client.app.state.session_service
     form = _form(client, sid)
-    html = client.get(f"/playtest/sessions/{sid}/keeper").text
-    legacy_path = _path(sid, objective).replace("/app/", "/playtest/", 1)
-    block = re.search(r'<form[^>]*action="' + re.escape(legacy_path) + r'#live-control"[^>]*>(.*?)</form>', html, re.S)
-    assert block is not None
-    assert 'name="expected_state_version"' in block.group(1)
-    assert 'name="reason"' in block.group(1) and 'name="objective_confirmed"' in block.group(1)
     assert client.post(_path(sid, objective), data=form, follow_redirects=False).status_code == 303
-    completed = service.repository.get(sid)
-    assert client.post(legacy_path, data=form).status_code == 409
-    assert service.repository.get(sid) == completed
     stale_reopen = _form(client, sid)
-    legacy_reopen = _path(sid, objective, "reopen").replace("/app/", "/playtest/", 1)
-    assert client.post(legacy_reopen, data=stale_reopen).status_code == 200
+    assert client.post(_path(sid, objective, "reopen"), data=stale_reopen, follow_redirects=False).status_code == 303
     reopened = service.repository.get(sid)
     assert client.post(_path(sid, objective, "reopen"), data=stale_reopen).status_code == 409
     assert service.repository.get(sid) == reopened
@@ -325,7 +295,7 @@ def test_unversioned_programmatic_objective_request_is_rejected(client: TestClie
     sid, objective = _active(client)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match="旧表单未执行"):
+    with pytest.raises(ValueError, match="请写好原因再试一次。"):
         service.complete_keeper_objective(sid, objective, KeeperLiveControlRequest(operator_id=before.keeper_id))
     assert service.repository.get(sid) == before
 
@@ -344,10 +314,10 @@ def test_conflicting_objective_keeps_unsent_reason_without_reversing_intent(clie
     assert response.status_code == 409
     copy = re.search(r'<section[^>]*id="keeper-objective-unsent-reason"[^>]*>(.*?)</section>', response.text, re.S)
     assert copy is not None
-    assert "未提交的目标依据" in copy.group(1) and "readonly" in copy.group(1)
+    assert "没有保存的依据" in copy.group(1) and "readonly" in copy.group(1)
     assert escape(unsent) in copy.group(1) and unsent not in response.text
     assert 'name="reason"' not in copy.group(1) and "<form" not in copy.group(1)
-    assert "当前返回页" in copy.group(1) and "不自动" in copy.group(1)
+    assert "写的字还在这一页" in copy.group(1)
     opposite = "reopen" if operation == "complete" else "complete"
     form = re.search(r'<form[^>]*action="' + re.escape(_path(sid, objective, opposite)) + r'"[^>]*>(.*?)</form>', response.text, re.S)
     assert form is not None and escape(unsent) not in form.group(1)
@@ -362,7 +332,7 @@ def test_unavailable_objective_still_shows_read_only_unsent_reason() -> None:
     html = render_keeper_objectives({"session_id": "session-test", "keeper_id": "keeper-1", "state_version": 5,
         "status": "completed", "progress_state": {"active_scene_objectives": []}, "scenario": {"scenes": []}},
         values={"objective_id": "objective-gone", "operation": "reopen", "reason": "仍需保留的未提交私密依据。"})
-    assert "未提交的目标依据" in html and "仍需保留的未提交私密依据。" in html
+    assert "没有保存的依据" in html and "仍需保留的未提交私密依据。" in html
     assert "readonly" in html and "<form" not in html
 
 

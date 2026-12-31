@@ -6,8 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_conversation import npc_conversation_reference_payload
@@ -51,10 +49,6 @@ def test_reply_thread_is_saved_without_rewriting_quote_status_or_world(client: T
     if count > 1:
         outsider = json.dumps(_known(client), ensure_ascii=False)
         assert original not in outsider and ANSWER not in outsider
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(
-        SOURCE_ID, role=AiTableRole.PLAYER, actor_id=actor,
-    ).to_stable_json()
-    assert "接续已知证言" in context and STATEMENT in context
 
 
 def test_reply_only_share_never_exposes_parent_until_separately_approved(client: TestClient) -> None:
@@ -72,10 +66,6 @@ def test_reply_only_share_never_exposes_parent_until_separately_approved(client:
     page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1")
     assert original not in page.text and STATEMENT not in page.text
     assert "回应的旧证言" not in page.text
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(
-        SOURCE_ID, role=AiTableRole.PLAYER, actor_id="investigator-1",
-    ).to_stable_json()
-    assert original not in context and STATEMENT not in context
     assert _share(client, original).status_code == 200
     assert _decide(client, original).status_code == 200
     assert _visible(client, "investigator-1")[-1]["reply_to_record_id"] == original
@@ -229,7 +219,7 @@ def test_conversation_submit_returns_to_read_only_page_for_refresh(client: TestC
     assert response.status_code == 303
     location = response.headers["location"]
     target = "investigator/investigator-2" if operation == "share" else "keeper"
-    assert location.startswith(f"/app/sessions/{SOURCE_ID}/{target}?demo_result=")
+    assert location.startswith(f"/app/sessions/{SOURCE_ID}/{target}?done=")
     assert STATEMENT not in location and ANSWER not in location
     after = _snapshot(client)
     assert after["state_version"] == before["state_version"] + 1

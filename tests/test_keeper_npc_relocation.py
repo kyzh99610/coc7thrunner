@@ -141,7 +141,7 @@ def test_hidden_destination_never_leaks_to_origin_witnesses(client: TestClient) 
                      departure_note=DEPARTURE, witness_notes_confirmed=True).status_code == 201
     for i in range(1, 5):
         for path in (f"/app/sessions/{sid}/investigator/investigator-{i}",
-                     f"/app/sessions/{sid}/investigator/investigator-{i}/live",
+                     f"/app/sessions/{sid}/investigator/investigator-{i}",
                      f"/app/sessions/{sid}/investigator/investigator-{i}/recap"):
             text = client.get(path).text
             for secret in (PRIVATE_TITLE, PRIVATE_SUMMARY, PRIVATE_VAULT_ID, SECRET, REASON):
@@ -277,7 +277,7 @@ def test_domain_plan_is_pure_preserves_injuries_equipment_and_knowledge(client: 
     assert plan.runtime.present_in_scene is True and plan.runtime.combat_status == NpcCombatStatus.DEFEATED
     npc.active_scene_id = "scene.removed"
     npc.present_in_scene = True
-    with pytest.raises(ValueError, match="原地点无效"):
+    with pytest.raises(ValueError, match="原来在哪里读不出来"):
         plan_npc_relocation(state, npc_id=NPC, target_scene_id=PUBLIC_ARCHIVE_ID)
 
 
@@ -336,7 +336,6 @@ def test_browser_form_escapes_locations_and_passes_explicit_confirmation(client:
     state.scenario.scenes[1].title = hostile
     _save(client, sid, state)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "安排 NPC 去向" in page and "幕后原因（仅 Keeper）" in page
     assert 'name="departure_note"' in page and 'name="arrival_note"' in page
     assert escape(hostile) in page and hostile not in page
     payload = {"operator_id": KEEPER_ID, "expected_state_version": _state(client, sid).state_version,

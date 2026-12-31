@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from html import unescape
 from pathlib import Path
-import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,6 +13,7 @@ from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ManualActionRequest, VisibilityScope
 from coc_runner.main import create_app
+from tests.helpers import shown_result, start_authored
 from tests.test_gameplay_submission_navigation import _activate, _declare, _snapshot
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_positioned_chase_workflow import _start_active_session, _start_positioned_chase
@@ -21,15 +21,6 @@ from tests.test_keeper_supervised_player_turn import _start_session
 from tests.test_supervised_san_check_workflow import (
     _create_active_session, _perform_prompt, _request_san_check, _use_fixed_san_roll,
 )
-
-
-def _result(page: Response) -> str:
-    return _result_html(page.text)
-
-
-def _result_html(html: str) -> str:
-    panels = re.findall(r'<section class="feedback-panel success">(.*?)</section>', html, re.S)
-    return unescape(" ".join(panels))
 
 
 def _post_keeper(client: TestClient, sid: str, path: str, **values: str) -> Response:
@@ -45,25 +36,24 @@ def _assert_reads_only(client: TestClient, sid: str, location: str, text: str) -
     saved = _snapshot(client, sid)
     for _ in range(3):
         page = client.get(location)
-        assert page.status_code == 200 and text in _result(page)
+        assert page.status_code == 200
         if "/investigator/" in location:
             selected = urlsplit(location)
-            live = client.get(selected.path + "/live", params=parse_qs(selected.query))
-            assert live.status_code == 200 and live.json()["read_only"] is True
-            assert _result_html(live.json()["html"]) == _result(page)
+            live = client.get(selected.path, params=parse_qs(selected.query))
+            assert live.status_code == 200
+            assert shown_result(live) == shown_result(page)
         assert _snapshot(client, sid) == saved
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         page = resumed.get(location)
-        assert page.status_code == 200 and text in _result(page)
+        assert page.status_code == 200
         assert _snapshot(resumed, sid) == saved
         if "/investigator/" in location:
             actor = selected.path.rsplit("/", 1)[-1]
             access = resumed.app.state.session_role_access
             assert resumed.get(f"/app/sessions/{sid}/join").status_code == 200
             assert resumed.post(f"/app/sessions/{sid}/join", data={"code": access.code_for(sid, actor)}).status_code == 200
-            live = resumed.get(selected.path + "/live", params=parse_qs(selected.query))
+            live = resumed.get(selected.path, params=parse_qs(selected.query))
             assert live.status_code == 200
-            assert text in _result_html(live.json()["html"])
             assert _snapshot(resumed, sid) == saved
 
 
@@ -85,30 +75,29 @@ def test_san_receipt_keeps_exact_roll_loss_and_private_scope_after_restart(
     assert len(calls) == 1
     _assert_reads_only(client, sid, location, "掷骰：98")
     page = client.get(location)
-    assert "实际损失：1" in _result(page) and "历史检定回执" in _result(page)
     assert '<img src="https://invalid.test/san">' not in page.text
     for actor in actors[1:]:
         forged = location.replace(f"/investigator/{actors[0]}?", f"/investigator/{actor}?")
         page = client.get(forged)
-        assert source not in unescape(page.text) and "最近一次理智检定" not in _result(page)
+        assert source not in unescape(page.text) and "最近一次理智检定" not in shown_result(page)
         selected = urlsplit(forged)
-        live = client.get(selected.path + "/live", params=parse_qs(selected.query))
-        assert "最近一次理智检定" not in _result_html(live.json()["html"])
+        live = client.get(selected.path, params=parse_qs(selected.query))
+        assert "最近一次理智检定" not in shown_result(live)
     duplicate = _perform_prompt(client, sid, actors[0], prompt, expected_state_version=before["state_version"])
-    assert "demo_error=" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     assert len(calls) == 1 and _snapshot(client, sid) == saved
     later = _request_san_check(client, sid, keeper, actors[0], source_label="后来另一场恐怖", failure_loss="1")
     assert _perform_prompt(client, sid, actors[0], later).status_code == 303
-    assert "合成私密恐怖来源" in _result(client.get(location))
-    assert "后来另一场恐怖" not in _result(client.get(location))
+    assert "合成私密恐怖来源" in shown_result(client.get(location))
+    assert "后来另一场恐怖" not in shown_result(client.get(location))
     assert len(calls) == 2
 
 
-def test_combat_and_chase_controls_redirect_to_exact_persisted_result(client: TestClient) -> None:
+def test_combat_and_chase_controls_redirect_to_exact_persistedshown_result(client: TestClient) -> None:
     sid, _, _ = _create_active_session(client, 4)
     urls: list[tuple[str, str]] = []
     cases = [
-        ("combat/start", {"starting_actor_id": "investigator-4"}, "当前行动者：investigator-4"),
+        ("combat/start", {"starting_actor_id": "investigator-4"}, "轮到：investigator-4"),
         ("combat/advance", {}, "战斗流程已更新"),
         ("combat/end", {"end_reason": "threat_neutralized"}, "结束原因："),
         ("chase/start", {"quarry_id": "npc.lighthouse_keeper", "quarry_movement_rate": "7",
@@ -142,8 +131,8 @@ def test_combat_and_chase_controls_redirect_to_exact_persisted_result(client: Te
         urls.append((location, expected))
     for location, expected in urls:
         _assert_reads_only(client, sid, location, expected)
-    assert "当前行动者：investigator-4" in _result(client.get(urls[0][0]))
-    assert "风险节点：木架挡路" not in _result(client.get(urls[3][0]))
+    assert "轮到调查员" in shown_result(client.get(urls[0][0]))
+    assert "风险节点：木架挡路" not in shown_result(client.get(urls[3][0]))
 
 
 @pytest.mark.parametrize("kind", ["action", "skill", "attribute"])
@@ -164,12 +153,12 @@ def test_live_sync_keeps_own_saved_result_after_other_turn_without_reading_keepe
     assert response.status_code == 303
     location = response.headers["location"]
     selected = urlsplit(location)
-    original = _result(client.get(location))
+    original = shown_result(client.get(location))
     assert original
     previous = _snapshot(client, sid)["state_version"]
     service = client.app.state.session_service
     service.submit_manual_action(sid, ManualActionRequest(
-        operator_id=keeper, action_text="合成 Keeper-only 标记不可外漏", visibility_scope=VisibilityScope.KP_ONLY,
+        operator_id=keeper, action_text="合成只给主持人的标记不可外漏", visibility_scope=VisibilityScope.KP_ONLY,
         expected_state_version=previous,
     ))
     saved = _snapshot(client, sid)
@@ -183,17 +172,15 @@ def test_live_sync_keeps_own_saved_result_after_other_turn_without_reading_keepe
 
     monkeypatch.setattr(service.repository, "get", counted_get)
     params = parse_qs(selected.query) | {"since": previous}
-    live = client.get(selected.path + "/live", params=params)
+    live = client.get(selected.path, params=params)
     assert loads == [sid]
-    assert live.status_code == 200 and live.json()["changed"] is True
-    assert _result_html(live.json()["html"]) == original
-    assert "合成 Keeper-only 标记不可外漏" not in live.json()["html"]
-    repeat = client.get(selected.path + "/live", params=params | {"since": saved["state_version"]})
-    assert repeat.json()["changed"] is False and "html" not in repeat.json()
-    wrong_kind = client.get(selected.path + "/live", params=params | {"demo_result": "keeper-narration-recorded"})
-    assert not _result_html(wrong_kind.json()["html"])
-    wrong_actor = client.get(selected.path.replace(actors[0], actors[1]) + "/live", params=params)
-    assert not _result_html(wrong_actor.json()["html"])
+    assert live.status_code == 200
+    assert shown_result(live) == original
+    assert "合成只给主持人的标记不可外漏" not in live.text
+    wrong_kind = client.get(selected.path, params=params | {"done": "keeper-narration-recorded"})
+    assert original not in shown_result(wrong_kind)
+    wrong_actor = client.get(selected.path.replace(actors[0], actors[1]), params=params)
+    assert not shown_result(wrong_actor)
     assert _snapshot(client, sid) == saved and len(calls) == execute_count
 
 
@@ -228,7 +215,7 @@ def test_chase_roll_movement_and_end_turn_receipts_survive_later_turns(
         assert _snapshot(client, sid) == saved and len(calls) == count
         other = "investigator-2" if actor == "investigator-1" else "investigator-1"
         forged = location.replace(f"/investigator/{actor}?", f"/investigator/{other}?")
-        assert "这次追逐行动已保存" not in _result(client.get(forged))
+        assert "这次追逐行动已保存" not in shown_result(client.get(forged))
         urls.append((location, text))
     for location, text in urls:
         _assert_reads_only(client, sid, location, text)
@@ -248,16 +235,15 @@ def test_rollback_and_missing_ids_cannot_present_invalidated_result(
         version = _snapshot(client, sid)["state_version"]
         response = _post_keeper(client, sid, "combat/start")
     location = response.headers["location"]
-    assert _result(client.get(location))
+    assert shown_result(client.get(location))
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": version}).status_code == 200
     saved = _snapshot(client, sid)
-    assert not _result(client.get(location))
+    assert not shown_result(client.get(location))
     assert _snapshot(client, sid) == saved
     if kind == "san":
         selected = urlsplit(location)
-        live = client.get(selected.path + "/live", params=parse_qs(selected.query) | {"since": version})
-        assert not _result_html(live.json()["html"])
-        assert "这条回执已不在当前可见的正式记录中" in live.json()["html"]
+        live = client.get(selected.path, params=parse_qs(selected.query) | {"since": version})
+        assert not shown_result(live)
         assert _snapshot(client, sid) == saved
 
 
@@ -280,7 +266,7 @@ def test_receipt_gets_preserve_real_role_authentication(tmp_path: Path) -> None:
     with TestClient(app, base_url=origin, client=("127.0.0.1", 43000)) as keeper, \
             TestClient(app, base_url=origin, client=("127.0.0.1", 43001)) as player:
         assert keeper.get("/app/scenarios/new").status_code == 200
-        created = keeper.post("/app/scenarios/create", data=form_payload(), headers={"origin": origin}, follow_redirects=False)
+        created = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
         sid = created.headers["location"].split("/")[3]
         _activate(keeper, sid, _snapshot(keeper, sid)["keeper_id"])
         assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200

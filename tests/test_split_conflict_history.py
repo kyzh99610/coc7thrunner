@@ -25,12 +25,12 @@ def _split_session(
         'summary': '远离潮洞的档案室。', 'revealed': True,
     })
     result = client.post('/sessions/start', json={
-        'keeper_name': 'Keeper', 'keeper_id': KEEPER_ID, 'scenario': scenario,
+        'keeper_name': '主持人', 'keeper_id': KEEPER_ID, 'scenario': scenario,
         'participants': [make_participant(f'investigator-{i}', f'调查员{i}') for i in range(1, 5)],
     })
     assert result.status_code == 201, result.text
     sid = result.json()['session_id']
-    activated = client.post(f'/playtest/sessions/{sid}/keeper/lifecycle', data={
+    activated = client.post(f'/app/sessions/{sid}/keeper/lifecycle', data={
         'operator_id': KEEPER_ID, 'target_status': 'active',
     })
     assert activated.status_code == 200
@@ -181,14 +181,13 @@ def test_split_npc_card_retains_identity_but_not_remote_live_state(client: TestC
             assert npc['present_in_scene'] is onsite
             if not onsite:
                 assert npc['active_scene_id'] is None
-                assert npc['stance'] == '当前地点尚未确认'
+                assert npc['stance'] == '不知道现在在哪'
                 assert not npc.get('combat_status')
                 assert not npc.get('combat_capable')
                 assert not npc.get('fighting_maneuver_effects')
             html = c.get(f'/app/sessions/{sid}/investigator/{actor}').text
             card = html.split('class="list-card investigator-known-npc-card"', 1)[1].split('</article>', 1)[0]
-            assert ('当前场景在场' in card) is onsite
-            assert ('可见战斗状态' in card) is onsite
+            assert ('就在这里' in card) is onsite and '看上去' not in card
 
     verify(client)
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:

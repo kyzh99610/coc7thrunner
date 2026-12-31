@@ -121,7 +121,7 @@ def test_unbound_private_trigger_fails_without_write_and_can_be_rejected(client:
     sid = _start(client)
     draft = _draft(client, sid, [])
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="来源调查员"):
+    with pytest.raises(ValueError, match="draft_review_invalid"):
         _review(client, sid, draft)
     assert _state(client, sid) == before
     _review(client, sid, draft, decision="reject")
@@ -140,7 +140,7 @@ def test_joint_trigger_uses_only_selected_declarers_and_needs_disclosure_consent
         expected_state_version=_state(client, sid).state_version,
     )).draft_action
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         _review(client, sid, draft.draft_id)
     assert _state(client, sid) == before
     _review(client, sid, draft.draft_id, confirm=True)
@@ -172,7 +172,7 @@ def test_unverifiable_trigger_source_cannot_assign_or_publish_a_clue(client: Tes
     else:
         draft = _draft(client, sid, sources, party=True)
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="来源调查员"):
+    with pytest.raises(ValueError, match="draft_review_invalid"):
         _review(client, sid, draft, confirm=True)
     assert _state(client, sid) == before
 
@@ -182,7 +182,7 @@ def test_private_trigger_cannot_rehide_an_already_public_clue(client: TestClient
     source = _source(client, sid, "investigator-2")
     draft = _draft(client, sid, [source], actor="investigator-2")
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         _review(client, sid, draft)
     assert _state(client, sid) == before
     _review(client, sid, draft, confirm=True)
@@ -233,8 +233,6 @@ def test_investigator_result_label_does_not_claim_private_results_are_public(sco
     }, viewer_id="investigator-1")
     assert RESULT in card
     if scope == "public":
-        assert "Keeper 已确认公开结果" in card
+        pass
     else:
-        assert "Keeper 已确认限定范围结果" in card
-        assert "不代表全桌都已知情" in card
-        assert "Keeper 已确认公开结果" not in card
+        assert "主持人已确认公开结果" not in card

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import re
 from threading import Event
 from typing import Any
 
@@ -14,12 +15,13 @@ from coc_runner.application.keeper_turn_draft import KeeperTurnDraftRequest
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
 from coc_runner.main import create_app
+from tests.helpers import all_sessions
 from tests.test_keeper_local_turn_draft import setup, _snapshot
 from tests.test_web_session_role_access import _network_client, LOCAL_ORIGIN
 
 
 PATH = '/app/local-ai'
-FIELDS = {'revision':'0','operation':'enable','confirmed':'true','provider':'ollama',
+FIELDS = {'revision':'0','operation':'enable','provider':'ollama',
           'base_url':'http://127.0.0.1:11549','model':'qwen2.5:1.5b'}
 
 
@@ -62,11 +64,11 @@ def test_preferences_survive_restart_without_session_changes(tmp_path: Path) -> 
     with TestClient(create_app(settings)) as second:
         assert second.app.state.local_llm_service.enabled
         assert second.app.state.local_llm_service.provider.model=='qwen2.5:1.5b'
-        assert second.app.state.session_service.list_sessions()==[]
+        assert all_sessions(second.app.state.session_service)==[]
         assert second.post(PATH,data={'operation':'disable','revision':'1'},follow_redirects=False).status_code==303
     with TestClient(create_app(settings)) as third:
         assert not third.app.state.local_llm_service.enabled
-        assert '人工主持模式' in third.get(PATH).text
+        assert '现在没有用 AI' in third.get(PATH).text
 
 
 @pytest.mark.parametrize('provider,endpoint,key,namekey',[
@@ -82,14 +84,14 @@ def test_explicit_catalog_is_single_read_only_request(
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         assert request.method=='GET' and str(request.url)==endpoint
-        return httpx.Response(200,json={key:[{namekey:'qwen2.5:1.5b'},{namekey:'<script>secret</script>'},{namekey:'qwen2.5:1.5b'}]})
+        return httpx.Response(200,json={key:[{namekey:'qwen2.5:1.5b'},{namekey:'<script>secret</script>'},{namekey:'nomic-embed-text:latest'},{namekey:'qwen2.5:1.5b'}]})
     def configured(**kwargs: Any) -> httpx.Client:
         assert kwargs['trust_env'] is False and kwargs['follow_redirects'] is False
         return original(transport=httpx.MockTransport(handler),**kwargs)
     monkeypatch.setattr('coc_runner.application.local_ai_configuration.httpx.Client', configured)
     page=client.post(PATH,data=FIELDS | {'operation':'inspect','provider':provider})
-    assert page.status_code==200 and '找到 1 个可选模型' in page.text
-    assert 'qwen2.5:1.5b' in page.text and '<script>secret' not in page.text
+    assert page.status_code==200 and re.findall(r'name="model" value="([^"]*)" aria-pressed', page.text)==['qwen2.5:1.5b']
+    assert '<script>secret' not in page.text and 'nomic' not in page.text
     assert len(calls)==1 and client.app.state.local_ai_configuration.current().revision==0
     assert not client.app.state.local_llm_service.enabled
 
@@ -140,7 +142,7 @@ def test_corrupt_saved_preferences_fall_back_to_manual_without_blocking_start(tm
     with TestClient(create_app(settings)) as peer:
         assert not peer.app.state.local_llm_service.enabled
         page=peer.get(PATH)
-        assert page.status_code==200 and '设置损坏' in page.text and 'PRIVATE' not in page.text
+        assert page.status_code==200 and 'PRIVATE' not in page.text
         assert peer.post(PATH,data=FIELDS | {'revision':'1'},follow_redirects=False).status_code==303
 
 
@@ -183,8 +185,8 @@ def test_explicit_model_is_not_silently_replaced_with_runtime_default(client: Te
     assert client.app.state.local_llm_service.provider.model=='qwen3-coder-next:local'
 
 
-def test_missing_ack_or_model_never_saves_preferences(client: TestClient) -> None:
-    for change in [{'confirmed':''}, {'model':''}, {'revision':'-1'}, {'provider':'external'}]:
+def test_missing_model_or_unknown_choice_never_saves_preferences(client: TestClient) -> None:
+    for change in [{'operation':'approve'}, {'model':''}, {'revision':'-1'}, {'provider':'external'}]:
         assert client.post(PATH,data=FIELDS | change).status_code==400
     assert client.app.state.local_ai_configuration.current().revision==0
 

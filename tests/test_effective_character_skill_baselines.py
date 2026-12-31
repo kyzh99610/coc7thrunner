@@ -87,7 +87,7 @@ def test_quick_character_can_use_sheet_base_skill_in_chase(client: TestClient) -
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "基础技能测试 Keeper",
+            "keeper_name": "基础技能测试主持人",
             "scenario_template": "whispering_guesthouse",
             "investigator_1_name": "调查员甲",
             "investigator_2_name": "调查员乙",
@@ -101,7 +101,7 @@ def test_quick_character_can_use_sheet_base_skill_in_chase(client: TestClient) -
     actor_id = snapshot["participants"][0]["actor_id"]
     assert "跳跃" not in snapshot["participants"][0]["character"]["skills"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": snapshot["keeper_id"], "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -109,8 +109,6 @@ def test_quick_character_can_use_sheet_base_skill_in_chase(client: TestClient) -
     ordinary_page = client.get(f"/app/sessions/{session_id}/investigator/{actor_id}")
     assert '<select name="skill_name" required><option value="" selected disabled>' in ordinary_page.text
     assert '<option value="攀爬">攀爬 (20)</option>' in ordinary_page.text
-    assert "未记录的通用技能使用空白人物卡初始值" in ordinary_page.text
-    assert '<option value="" selected disabled>请选择急救技能</option>' in ordinary_page.text
     first_aid_value = snapshot["participants"][0]["character"]["skills"].get("急救", 30)
     assert f'<option value="急救">急救 ({first_aid_value})</option>' in ordinary_page.text
     ordinary_check = service.perform_investigator_skill_check(

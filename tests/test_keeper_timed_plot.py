@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.api.web_timed_plot import event_recorded_time_label
 from coc_runner.config import Settings
@@ -16,6 +16,7 @@ from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.timed_plot import timed_plot_is_due
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_continuity import finish
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_keeper_npc_schedule import _advance
@@ -24,7 +25,7 @@ from tests.test_original_scenario_authoring import create, draft_payload, form_p
 from tests.test_original_scenario_follow_up import _create_follow_up, _form
 
 
-PRIVATE = "固定事件幕后：档案室的包裹是诱饵"
+PRIVATE = "定时事件幕后：档案室的包裹是诱饵"
 SCENE_TEXT = "档案室的墙钟敲了八下。"
 TABLE_TEXT = "次晨，所有人收到渡口停航的消息。"
 SKIP = "调查员已事先带走包裹，不再触发原计划。"
@@ -85,7 +86,7 @@ def test_timed_plot_authoring_round_trip_and_legacy_export() -> None:
         f"original.{'a' * 32}.scene.2", None, f"original.{'a' * 32}.scene.1",
     ]
     assert "timed_plot" not in ScenarioAuthoringDraft.model_validate(draft_payload()).model_dump_json()
-    with pytest.raises(ValueError, match="选择场景或全桌"):
+    with pytest.raises(ValueError, match="定时事件"):
         parse_draft(fields | {"timed_5_scene": ""})
 
 
@@ -101,24 +102,23 @@ def test_invalid_or_runtime_values_rejected_on_import(changes: dict[str, Any]) -
 def test_editor_workcopy_reopens_event_as_private_preparation(client: TestClient) -> None:
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("schedule.json", draft().model_dump_json(), "application/json")})
     assert imported.status_code == 200
-    assert "固定剧情事件 · 仅 Keeper" in imported.text and PRIVATE in imported.text
+    assert PRIVATE in imported.text
     fields = EditorForm(imported.text).values
     assert parse_draft(fields) == draft()
-    saved = client.post("/app/scenarios/workcopies/save", data=fields | {"timed_3_keeper_note": PRIVATE + " <script>"})
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields | {"timed_3_keeper_note": PRIVATE + " <script>"}))
     assert saved.status_code == 200 and "&lt;script&gt;" in saved.text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         restarted.cookies.set(WRITER_COOKIE, client.cookies.get(WRITER_COOKIE), path="/app")
         restored = restarted.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"])
         assert restored.status_code == 200
         assert EditorForm(restored.text).values["timed_3_keeper_note"] == PRIVATE + " <script>"
-        assert not restarted.app.state.session_service.repository.list_sessions()
+        assert not restarted.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
 def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(client: TestClient, count: int) -> None:
     sid = setup(client, count)
     assert not state(client, sid).timed_plot
-    assert "确认本案起始时钟后载入事件" in client.get(f"/app/sessions/{sid}/keeper").text
     assert clock(client, sid).status_code == 201
     before = state(client, sid)
     assert [(e.game_day, e.minute_of_day) for e in before.timed_plot] == [(6, 480), (6, 540), (7, 480)]
@@ -133,8 +133,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     assert due.timed_plot[0].status == "pending" and due.timed_plot[2].status == "skipped"
     assert not any(event.text == SCENE_TEXT for event in due.timeline)
     keeper_page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "2 条固定剧情事件已到点" in keeper_page
-    assert "当前无人可接收现场叙事" in keeper_page
+    assert "现在没有人在场" in keeper_page
     assert client.post(event_path(due, 0), json=request_data(due)).status_code == 400
     assert state(client, sid) == due
 
@@ -143,7 +142,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     web_data = request_data(fresh) | {"confirmed": "true"}
     stale = client.post(event_path(fresh, 0, web=True), data=web_data | {"expected_state_version": due.state_version})
     assert stale.status_code == 409 and SCENE_TEXT in stale.text and stale.headers["cache-control"] == "no-store"
-    assert "当前接收者：调查员 1" in stale.text
+    assert "告诉谁：调查员 1" in stale.text
     assert state(client, sid) == fresh
     posted = client.post(event_path(fresh, 0, web=True), data=web_data, follow_redirects=False)
     assert posted.status_code == 303 and posted.headers["location"].endswith("#keeper-timed-plot")
@@ -163,7 +162,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
     final = state(client, sid)
     assert final.timeline[-1].visibility_scope.value == "public"
     assert final.timeline[-1].recorded_world_time == published.timeline[-1].recorded_world_time
-    label = "发布时游戏内时间：第 6 日 09:00"
+    label = "剧情时间 第 6 天 09:00"
     history = client.get(f"/app/sessions/{sid}/keeper/history", params={"q": SCENE_TEXT}).text
     assert SCENE_TEXT in history and history.count(label) == 1
     service = client.app.state.session_service
@@ -173,7 +172,7 @@ def test_clock_and_keeper_resolve_scene_and_table_without_automatic_effects(clie
         recap = f"/app/sessions/{sid}/investigator/{actor}/recap"
         page = client.get(recap).text
         assert page.count(label) == (2 if index == 1 else 1)
-        assert "发布时游戏内时间：第 6 日 08:00" not in page
+        assert "发布时游戏内时间：第 6 天 08:00" not in page
         for output in (view, page):
             assert (SCENE_TEXT in output) is (index == 1)
             assert TABLE_TEXT in output

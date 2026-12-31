@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import pytest
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.scenario_authoring import export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import MAX_CLUE_HANDOUT_LENGTH
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
@@ -25,16 +25,15 @@ def test_round_trip_insert_through_editor_saved_work_and_compiled_run_sheet(clie
     fields["clue_1_insert_text"] = FIRST.replace("\n", "\r\n")
     fields["clue_1_insert_revised_text"] = LAST.replace("\n", "\r\n")
     actions = re.findall(r'formaction="([^"]+)"', imported.text)
-    assert {"/app/scenarios/create", "/app/scenarios/export", "/app/scenarios/workcopies/save"} <= set(actions)
+    assert {"/app/scenarios/start", "/app/scenarios/export", "/app/scenarios/workcopies/save"} <= set(actions)
     assert all(path.startswith("/app/scenarios/") for path in actions)
-    assert 'action="/app/scenarios/preview"' in imported.text
     saved = client.post(next(path for path in actions if path.endswith("/workcopies/save")), data=fields)
     assert saved.status_code == 200
     edited = EditorForm(saved.text).values
     assert parse_draft(edited) == draft
     exported = client.post(next(path for path in actions if path.endswith("/export")), data=edited)
     assert exported.status_code == 200 and exported.json() == draft.model_dump(mode="json")
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("invalid", [

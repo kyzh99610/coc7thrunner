@@ -92,20 +92,19 @@ def test_player_names_a_known_place_and_keeper_can_only_deliver_requested_places
     page = client.get(f'{root}/{source}').text
     form = next(value for value in re.findall(r'<form\b.*?</form>', page, re.S)
                 if '/clue-share-requests"' in value and f'name="clue_id" value="{LEDGER}"' in value)
-    assert '可选：请一并介绍你已知的地点' in form and 'name="scene_requests_explicit"' in form
+    assert 'name="scene_requests_explicit"' in form
     assert f'name="request_scene__{MECHANISM}"' in form and f'name="request_scene__{CAVE}"' in form
     assert not re.search(r'<input[^>]*\bchecked\b', form)
     submission = {'clue_id': LEDGER, 'expected_state_version': str(current.state_version),
                   f'share_target__{recipient}': 'true', 'scene_requests_explicit': 'true',
                   f'request_scene__{MECHANISM}': 'true'}
     posted = client.post(f'{root}/{source}/clue-share-requests', data=submission, follow_redirects=False)
-    assert posted.status_code == 303 and 'demo_result=clue-share-requested' in posted.headers['location']
+    assert posted.status_code == 303 and 'done=clue-share-requested' in posted.headers['location']
     pending = _state(client, case)
     (request,) = pending_clue_share_requests(pending.authoritative_actions)
     case.request_id = request.action_id
     assert request.structured_action['requested_scene_introduction_ids'] == [MECHANISM]
     assert request.visible_to == [source] and pending.scenario == current.scenario
-    assert f'同时提请介绍：{heading}' in client.get(posted.headers['location']).text
     for actor in (recipient, peer):
         other = client.get(f'{root}/{actor}').text
         assert heading not in other and request.action_id not in other
@@ -115,7 +114,6 @@ def test_player_names_a_known_place_and_keeper_can_only_deliver_requested_places
     options = client.get(f'{keeper}/prompts?{query}' if queue else keeper).text
     review = next(value for value in re.findall(r'<form\b.*?</form>', options, re.S)
                   if f'clue-share-requests/{case.request_id}/decision' in value and 'value="approve"' in value)
-    assert '核对调查员请求一并介绍的地点' in review
     assert f'name="introduce_scene__{MECHANISM}"' in review and f'name="introduce_scene__{CAVE}"' not in review
     assert not re.search(r'<input[^>]*\bchecked\b', review)
     rejected = _decide(client, case, scene_introduction_ids=[MECHANISM, CAVE])
@@ -129,7 +127,7 @@ def test_player_names_a_known_place_and_keeper_can_only_deliver_requested_places
                                          f'introduce_scene__{MECHANISM}': 'true', 'scene_introductions_confirmed': 'true',
                                          **REMOTE_FORM},
                            follow_redirects=False)
-    assert approved.status_code == 303 and 'demo_error' not in approved.headers['location']
+    assert approved.status_code == 303
     after = _state(client, case)
     assert after.state_version == pending.state_version + 1
     assert after.timeline[-1].visible_to == [recipient]
@@ -155,7 +153,7 @@ def test_new_clue_only_request_does_not_offer_places_at_either_review_surface(cl
     assert _state(client, case) == saved
     base = f'/app/sessions/{case.sid}/keeper'
     for path in (base, f'{base}/prompts?' + urlencode({'source': 'collaboration', 'prompt': f'clue_share:{case.request_id}'})):
-        assert '本次只请求分享线索，未请求介绍地点。' in client.get(path).text
+        assert '只分享线索，不介绍地点。' in client.get(path).text
     assert _decide(client, case, scene_introduction_ids=[], scene_introductions_confirmed=False).status_code == 201
     assert _state(client, case).scenario.scenes == saved.scenario.scenes
 
@@ -373,7 +371,7 @@ def test_both_keeper_forms_preview_unselected_places_and_commit_one_scoped_hando
     assert page.status_code == 200
     form = next(value for value in re.findall(r'<form\b.*?</form>', page.text, re.S)
                 if f"clue-share-requests/{case.request_id}/decision" in value and 'value="approve"' in value)
-    assert "可选：同时介绍本次交流的已知地点" in form
+    assert "顺便介绍地点（可选）" in form
     assert f'name="introduce_scene__{MECHANISM}"' in form
     assert "钟楼内部只见一组停摆齿轮" not in form
     assert not re.search(r'<input[^>]*\bchecked\b', form)
@@ -393,7 +391,7 @@ def test_both_keeper_forms_preview_unselected_places_and_commit_one_scoped_hando
         assert client.get(response.headers["location"]).status_code == 200
     assert _state(client, case) == after
     if queue:
-        assert "本次一并介绍的地点（已保存原文）" in client.get(response.headers["location"]).text
+        assert "一起介绍的地点" in client.get(response.headers["location"]).text
 
 
 def test_other_investigator_cannot_approve_the_handoff_on_real_role_boundary(client: TestClient) -> None:

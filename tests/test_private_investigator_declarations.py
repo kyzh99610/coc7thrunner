@@ -20,7 +20,7 @@ from tests.test_split_party_action_audience import _move
 from tests.test_supervised_san_check_workflow import _create_active_session
 
 
-PRIVATE_TEXT = "我避开同伴，向 Keeper 说明自己认出了信上的家徽。"
+PRIVATE_TEXT = "我避开同伴，向主持人说明自己认出了信上的家徽。"
 
 
 def _form(client: TestClient, sid: str, actor: str) -> dict[str, str]:
@@ -51,7 +51,7 @@ def test_private_action_is_saved_for_self_and_keeper_without_changing_world(
     sid, keeper, actors = _create_active_session(client, players, scenario_template=template)
     before = _session(client, sid).model_dump(mode="json")
     page = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}")
-    assert 'name="private_action"' in page.text and "仅我与 Keeper 可见" in page.text
+    assert 'name="private_action"' in page.text
     assert re.search(r'<label class="checkbox-line">\s*<input type="checkbox" name="private_action"', page.text)
     token = build_player_turn_token(_session(client, sid))
     response = _declare(client, sid, actors[0])
@@ -62,12 +62,11 @@ def test_private_action_is_saved_for_self_and_keeper_without_changing_world(
     assert source.visible_to == [actors[0]]
     assert PRIVATE_TEXT in _visible(client, sid, actors[0])
     assert PRIVATE_TEXT in client.get(f"/app/sessions/{sid}/keeper").text
-    assert "私密声明：默认只向该调查员本人裁定；公开前必须明确确认扩大可见范围。" in client.get(f"/app/sessions/{sid}/keeper").text
     assert PRIVATE_TEXT not in client.get(f"/app/sessions/{sid}").text
     for peer in actors[1:]:
         for path in (f"/app/sessions/{sid}/investigator/{peer}",
                      f"/app/sessions/{sid}/investigator/{peer}/recap",
-                     f"/app/sessions/{sid}/investigator/{peer}/live"):
+                     f"/app/sessions/{sid}/investigator/{peer}"):
             assert PRIVATE_TEXT not in client.get(path).text
         assert PRIVATE_TEXT not in _visible(client, sid, peer)
     assert build_player_turn_token(after) == token
@@ -111,7 +110,6 @@ def test_invalid_private_option_fails_closed_and_keeps_private_draft(client: Tes
     assert _session(client, sid).model_dump_json() == before
     assert PRIVATE_TEXT in response.text
     assert 'name="private_action" value="true" checked' in response.text
-    assert 'data-live-draft-private="true"' in response.text
 
 
 def test_stale_private_action_keeps_text_and_private_choice_without_retry(client: TestClient) -> None:
@@ -120,7 +118,7 @@ def test_stale_private_action_keeps_text_and_private_choice_without_retry(client
     current = _session(client, sid)
     narrated = client.post(f"/sessions/{sid}/keeper/narration", json={
         "operator_id": current.keeper_id, "expected_state_version": current.state_version,
-        "narration_text": "Keeper 确认窗外传来了敲门声。", "visibility_scope": "public", "narration_confirmed": True,
+        "narration_text": "主持人确认窗外传来了敲门声。", "visibility_scope": "public", "narration_confirmed": True,
     })
     assert narrated.status_code == 201
     before = _session(client, sid).model_dump_json()
@@ -128,7 +126,7 @@ def test_stale_private_action_keeps_text_and_private_choice_without_retry(client
     assert response.status_code == 409
     assert _session(client, sid).model_dump_json() == before
     assert 'name="private_action" value="true" checked' in response.text
-    assert 'data-live-draft-private="true"' in response.text and PRIVATE_TEXT in response.text
+    assert PRIVATE_TEXT in response.text
 
 
 @pytest.mark.parametrize("explicitly_publish", [False, True])
@@ -247,12 +245,12 @@ def test_private_declaration_role_identity_is_not_taken_from_form(tmp_path: Path
         source = inspect_player_turn(_session(keeper, sid)).source_actions[0]
         assert source.actor_id == "investigator-1" and source.visible_to == ["investigator-1"]
         assert peer.get(f"/sessions/{sid}/state", params={"viewer_role": "investigator", "viewer_id": "investigator-2"}).status_code == 403
-        for suffix in ("", "/live", "/recap"):
+        for suffix in ("", "/recap"):
             response = peer.get(f"/app/sessions/{sid}/investigator/investigator-2{suffix}")
             assert response.status_code == 200 and PRIVATE_TEXT not in response.text
         before = _session(keeper, sid).model_dump_json()
         for path in (f"/app/sessions/{sid}/keeper", f"/app/sessions/{sid}/investigator/investigator-1",
-                     f"/app/sessions/{sid}/investigator/investigator-1/live"):
+                     f"/app/sessions/{sid}/investigator/investigator-1"):
             assert peer.get(path).status_code == 403
         denied = peer.post(f"/app/sessions/{sid}/investigator/investigator-1/action", data={
             **_form(peer, sid, "investigator-2"), "action_text": "冒充他人的私密行动", "private_action": "true",

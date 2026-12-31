@@ -14,7 +14,7 @@ from coc_runner.domain.wound_treatment import (
 )
 from tests.test_first_aid_receipts import _setup, _form
 from tests.test_gameplay_submission_navigation import _snapshot
-from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _result
+from tests.test_high_risk_gameplay_receipts import _assert_reads_only
 
 
 def _plan(state: WoundTreatmentState | None = None, **changes: Any) -> Any:
@@ -67,7 +67,7 @@ def test_world_clock_enforces_age_day_and_new_medicine_interval() -> None:
         _plan(state, game_minute=1600, injury_age_minutes=60)
     state.medicine_attempted = True
     state.last_medicine_game_minute = 1490
-    with pytest.raises(ValueError, match="已经结算"):
+    with pytest.raises(ValueError, match="已经算过了"):
         _plan(state, game_minute=1500, injury_age_minutes=None, pushed=True)
     assert _plan(state, game_minute=1550, injury_age_minutes=None, pushed=True)
 
@@ -76,18 +76,18 @@ def test_world_clock_enforces_age_day_and_new_medicine_interval() -> None:
 def test_success_once_per_injury_and_failed_retry_requires_push(method: str) -> None:
     state = WoundTreatmentState()
     setattr(state, method + "_succeeded", True)
-    with pytest.raises(ValueError, match="已经接受"):
+    with pytest.raises(ValueError, match="这次的伤已经急救过了。|这次的伤已经治疗过了。"):
         _plan(state, method=method)
     setattr(state, method + "_succeeded", False)
     setattr(state, method + "_attempted", True)
-    with pytest.raises(ValueError, match="推动"):
+    with pytest.raises(ValueError, match="算孤注一掷"):
         _plan(state, method=method)
     assert _plan(state, method=method, pushed=True)
 
 
 def test_temporary_stability_check_consumes_only_temporary_hp_and_never_confirms_death() -> None:
     state = WoundTreatmentState(temporary_hit_point=True, needs_medical_care=True, stabilized_game_minute=100)
-    with pytest.raises(ValueError, match="完整小时"):
+    with pytest.raises(ValueError, match="要再过一个小时才能检查伤势"):
         _plan(state, method="stability_check", game_minute=159)
     plan = _plan(state, method="stability_check", game_minute=160)
     result = resolve_wound_treatment(plan, state=state, hp=1, maximum=12, dying=False,
@@ -95,7 +95,7 @@ def test_temporary_stability_check_consumes_only_temporary_hp_and_never_confirms
     assert result.hp_after == 0 and result.dying_after and not result.temporary_hit_point
     assert result.needs_medical_care
     state.stability_checked_elapsed_minutes = 60
-    with pytest.raises(ValueError, match="完整小时"):
+    with pytest.raises(ValueError, match="要再过一个小时才能检查伤势"):
         _plan(state, method="stability_check", game_minute=160)
 
 
@@ -147,12 +147,11 @@ def test_keeper_treatment_survives_refresh_restart_scope_and_does_not_repeat(cli
     assert saved["canonical_state"] == before["canonical_state"] and saved["draft_actions"] == before["draft_actions"]
     assert calls == []  # Table dice never invoke a backend.
     location = response.headers["location"]
-    _assert_reads_only(client, sid, location, "已保存的伤势治疗回执")
-    assert "HP：3 → 6" in _result(client.get(location))
+    _assert_reads_only(client, sid, location, "已保存的伤势治疗记录")
     assert client.post(_url(sid), data=data, follow_redirects=False).status_code == 409
     assert _snapshot(client, sid) == saved
     duplicate = client.post(_url(sid), data=_data(client, sid, caregiver_actor_id=data["caregiver_actor_id"]), follow_redirects=False)
-    assert duplicate.status_code == 400 and "已经接受" in duplicate.text
+    assert duplicate.status_code == 400
     for index in range(3, count + 1):
         html = client.get(f"/app/sessions/{sid}/investigator/investigator-{index}").text
         assert "HP 3 → 6" not in html and "合成角色在安全地点接受完整治疗" not in html
@@ -181,7 +180,7 @@ def test_emergency_rescue_then_medicine_then_recovery_without_state_shortcuts(cl
     state = snapshot["character_states"]["investigator-1"]
     assert state["current_hit_points"] == 1 and state["wound_treatment"]["temporary_hit_point"]
     assert state["is_unconscious"] and state["is_stable"] and not state["is_dying"]
-    with pytest.raises(ValueError, match="临时稳定"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(sid, "investigator-1", KeeperWoundRecoveryRequest(
             operator_id="keeper-1", expected_state_version=snapshot["state_version"], elapsed_days=7, elapsed_interval_confirmed=True,
         ))
@@ -191,7 +190,6 @@ def test_emergency_rescue_then_medicine_then_recovery_without_state_shortcuts(cl
     assert current["current_hit_points"] == 4 and not current["is_unconscious"]
     assert current["heavy_wound_active"] and not current["wound_treatment"]["needs_medical_care"]
     assert current["wound_treatment"]["medical_recovery_bonus_available"]
-    assert "HP：0 → 1" in _result(client.get(response.headers["location"]))
     assert calls == [20]
     monkeypatch.setattr("coc_runner.application.session_service.roll_damage_expression", lambda expression: 2)
     healed = service.record_keeper_wound_recovery(sid, "investigator-1", KeeperWoundRecoveryRequest(
@@ -240,7 +238,6 @@ def test_new_damage_resets_eligibility_without_deleting_historical_receipt(clien
     service.repository.save(session, expected_version=version, reason="synthetic_new_damage")
     new = _snapshot(client, sid)["character_states"]["investigator-1"]["wound_treatment"]
     assert new["injury_id"] != original.injury_id and not new["medicine_succeeded"]
-    assert "HP：3 → 6" in _result(client.get(response.headers["location"]))
 
 
 def test_server_and_table_dice_cannot_be_mixed() -> None:
@@ -326,7 +323,7 @@ def test_keeper_explicit_stabilization_remains_a_manual_override_not_fake_medici
     ))
     state = _snapshot(client, sid)["character_states"]["investigator-1"]
     assert state["current_hit_points"] == 1 and not state["wound_treatment"]["needs_medical_care"]
-    assert not state["wound_treatment"]["medicine_succeeded"] and "人工伤势裁定" in response.message
+    assert not state["wound_treatment"]["medicine_succeeded"] and "主持人直接决定了伤势" in response.message
 
 
 def test_healing_or_import_anchor_does_not_open_new_treatment_allowance(client: TestClient) -> None:

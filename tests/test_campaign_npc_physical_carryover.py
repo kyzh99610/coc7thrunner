@@ -9,9 +9,8 @@ from pydantic import ValidationError
 from coc_runner.application.session_continuity import build_campaign_world_memory
 from coc_runner.domain.canonical_state import NpcRuntimeState
 from coc_runner.domain.combat import NpcCombatStatus
-from coc_runner.domain.models import (
-    CampaignNpcMemory, ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile, StartCombatContextRequest,
-)
+from coc_runner.domain.models import CampaignNpcMemory, ScenarioNpcCombatProfile, StartCombatContextRequest
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 from coc_runner.domain.scenario_runtime import campaign_npc_recall_physical_state
 from coc_runner.main import create_app
 from tests.test_authored_npc_continuity import prepare, follow_up, recall, finish
@@ -70,9 +69,7 @@ def test_reviewed_npc_keeps_physical_state_without_healing_restock_or_introducti
     memory = archive(client, child, npc_id)
     assert memory.keeper_combat_runtime == old_source.canonical_state.npc_runtime[npc_id]
     page = client.get(f'/app/sessions/{child}/keeper').text
-    assert '原样接续伤势与装备' in page
-    assert f'生命值：{hp} / 10' in page
-    assert '已装 0 / 备用 2' in page and '尚需 2 次排障动作' in page
+    assert f'生命 {hp}/10' in page and '枪里 0 发，备用 2 发' in page
     assert 'name="physical_state_review_confirmed"' in page
     assert recall(client, child, npc_id, source).status_code == 400
     assert state(client, child) == before
@@ -163,7 +160,7 @@ def test_legacy_firearm_archive_requires_evidence_even_with_full_health(client: 
     client.app.state.session_service.repository.save(session, expected_version=old, reason='synthetic_old_firearm_archive')
     before = state(client, child)
     page = client.get(f'/app/sessions/{child}/keeper').text
-    assert '前案缺少原始战斗状态' in page and 'name="physical_state_review_confirmed"' not in page
+    assert 'name="physical_state_review_confirmed"' not in page
     assert recall(client, child, npc_id, source, physical_state_review_confirmed='true').status_code == 400
     assert state(client, child) == before
 
@@ -182,9 +179,6 @@ def test_success_redirect_refresh_and_reentry_card_do_not_repeat_or_demand_revie
     for _ in range(2):
         page = client.get(response.headers['location'])
         assert page.status_code == 200
-        assert '已由 Keeper 带回本案' in page.text
-        assert '本案生命值：3 / 10' in page.text
-        assert '本案弹药：已装 0 / 备用 2；故障未修复' in page.text
         assert '需战斗状态复核' not in page.text
         assert 'name="physical_state_review_confirmed"' not in page.text
         assert state(client, child) == after

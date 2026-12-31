@@ -212,7 +212,7 @@ def test_scoped_npc_identity_needs_explicit_intro_without_sharing_old_events(cli
     state.state_version += 1
     service.repository.save(state, expected_version=version, reason='synthetic_scoped_encounter')
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='公开身份'):
+    with pytest.raises(ValueError, match="战斗里有他不认识的人"):
         service.arrive_keeper_combat_investigator(sid, _request(client, sid))
     assert service.repository.get(sid) == before
     service.arrive_keeper_combat_investigator(sid, _request(client, sid, npc_introductions_confirmed=True))
@@ -263,7 +263,7 @@ def test_tie_choice_and_domain_plan_are_explicit_and_pure(client: TestClient) ->
     assert after.combat_context.next_actor_id == 'investigator-3'
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert resumed.app.state.session_service.repository.get(sid) == after
-        assert '从第 1 轮' in resumed.get(f'/app/sessions/{sid}/investigator/investigator-3').text
+        assert '<strong>调查员3</strong>' in resumed.get(f'/app/sessions/{sid}/investigator/investigator-3').text
 
 
 def test_web_confirmation_is_read_only_until_keeper_submits_and_get_receipt_does_not_repeat(client: TestClient) -> None:
@@ -271,7 +271,7 @@ def test_web_confirmation_is_read_only_until_keeper_submits_and_get_receipt_does
     service = client.app.state.session_service
     before = service.repository.get(sid)
     page = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '分队增援 / 重新入场' in page and '确认 调查员3 增援入场' in page
+    assert '<summary>让调查员3加入战斗</summary>' in page
     assert service.repository.get(sid) == before
     form = {'operator_id': KEEPER_ID, 'expected_state_version': before.state_version, 'actor_id': 'investigator-3',
             'target_scene_id': SCENE_ID, 'reason': 'WEB_ARRIVAL_PRIVATE', 'arrival_timing': 'next_round',
@@ -282,7 +282,7 @@ def test_web_confirmation_is_read_only_until_keeper_submits_and_get_receipt_does
     assert client.get(response.headers['location']).status_code == 200
     assert client.get(response.headers['location']).status_code == 200
     assert service.repository.get(sid) == after
-    assert '从第 2 轮起' in client.get(f'/app/sessions/{sid}/investigator/investigator-3').text
+    assert '第 2 轮才能行动' in client.get(f'/app/sessions/{sid}/investigator/investigator-3').text
 
 
 def test_rescued_cover_debt_survives_departure_and_is_consumed_after_reentry(client: TestClient) -> None:

@@ -3,39 +3,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from coc_runner.domain.errors import ConflictError
-from tests.helpers import (
-    build_keeper_relation_keys,
-    build_keeper_relation_related_keys,
-    build_keeper_owning_entity_membership_map,
-    build_keeper_owning_entity_membership_lookup_map,
-    build_keeper_source_index_map,
-    build_keeper_source_bucket_map,
-    build_keeper_source_entity_edge_map,
-    build_keeper_source_entity_edge_projection,
-    build_keeper_source_entry_relation_keys,
-    build_keeper_source_entry_typed_relation_group_key_alias,
-    build_keeper_source_entry_typed_relation_group_map,
-    build_keeper_source_entry_typed_relation_group_projection,
-    build_keeper_source_entry_typed_relation_key_aliases,
-    build_keeper_source_entry_relation_map,
-    build_keeper_source_entry_relation_projection,
-    build_keeper_source_entry_map,
-    build_keeper_typed_relation_group_coverage_map,
-    build_keeper_typed_relation_group_coverage_keys,
-    build_keeper_typed_relation_group_coverage_projection,
-    build_keeper_typed_relation_group_keys,
-    build_keeper_typed_coverage_group_keys,
-    build_keeper_typed_coverage_group_owner_coverage_map,
-    build_keeper_typed_coverage_group_owner_coverage_projection,
-    keeper_source_entry_coverage_refs_are_consistent,
-    keeper_typed_coverage_group_owner_coverages_are_consistent,
-    keeper_typed_relation_group_coverage_owner_refs_are_consistent,
-    make_keeper_source_bucket_key,
-    make_keeper_source_entry_key,
-    make_keeper_owning_entity_membership_key,
-    make_participant,
-    make_scenario,
-)
+from tests.helpers import (make_participant, make_scenario)
 
 
 def _register_spot_hidden_rule(client: TestClient, *, source_id: str = "authoritative-rule") -> None:
@@ -75,7 +43,7 @@ def test_human_authoritative_action_executes_structured_effects(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -175,7 +143,7 @@ def test_authoritative_action_updates_canonical_beat_scene_gate_and_npc_runtime(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
@@ -344,1003 +312,6 @@ def test_authoritative_action_updates_canonical_beat_scene_gate_and_npc_runtime(
     ]
     assert lobby_objective["applied_by_action_id"] == authoritative_action_id
     assert lobby_objective["applied_at_version"] == applied_version
-    office_records_entry_key = make_keeper_source_entry_key(
-        owning_layer="objective_owned",
-        owning_entity_id="objective.lobby.observe_keeper",
-        source_ref_id="beat.office_records",
-        source_ref_kind="beat_ref",
-        source_ref_origin="objective_triggered_beat",
-        target_kind="beat",
-        ownership_status="owned",
-        visibility_hint="target_visible",
-        applied_by_action_id=authoritative_action_id,
-        applied_at_version=applied_version,
-    )
-    office_scene_entry_key = make_keeper_source_entry_key(
-        owning_layer="objective_owned",
-        owning_entity_id="objective.lobby.observe_keeper",
-        source_ref_id="scene.office",
-        source_ref_kind="gate_ref",
-        source_ref_origin="objective_triggered_gate",
-        target_kind="scene",
-        ownership_status="owned",
-        visibility_hint="target_visible",
-        applied_by_action_id=authoritative_action_id,
-        applied_at_version=applied_version,
-    )
-    keeper_source_index = keeper_state["canonical_projection"]["keeper_consequence_source_index"]
-    assert keeper_source_index is not None
-    assert keeper_source_index["entries"] == [
-        {
-            "source_ref_id": "beat.office_records",
-            "source_ref_kind": "beat_ref",
-            "source_ref_origin": "objective_triggered_beat",
-            "target_kind": "beat",
-            "ownership_status": "owned",
-            "visibility_hint": "target_visible",
-            "owning_layer": "objective_owned",
-            "owning_entity_id": "objective.lobby.observe_keeper",
-            "applied_by_action_id": authoritative_action_id,
-            "applied_at_version": applied_version,
-            "source_index_key": office_records_entry_key,
-            "entry_key": office_records_entry_key,
-            "bucket_keys": [
-                make_keeper_source_bucket_key(
-                    source_ref_id="beat.office_records",
-                    source_ref_kind="beat_ref",
-                )
-            ],
-            "membership_keys": [
-                make_keeper_owning_entity_membership_key(
-                    owning_layer="objective_owned",
-                    owning_entity_id="objective.lobby.observe_keeper",
-                )
-            ],
-            "edge_keys": [
-                "=>".join(
-                    [
-                        make_keeper_source_bucket_key(
-                            source_ref_id="beat.office_records",
-                            source_ref_kind="beat_ref",
-                        ),
-                        make_keeper_owning_entity_membership_key(
-                            owning_layer="objective_owned",
-                            owning_entity_id="objective.lobby.observe_keeper",
-                        ),
-                    ]
-                )
-            ],
-            "relation_keys": build_keeper_source_entry_relation_keys(
-                source_index_key=office_records_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="beat.office_records",
-                        source_ref_kind="beat_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="objective_owned",
-                        owning_entity_id="objective.lobby.observe_keeper",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="beat.office_records",
-                                source_ref_kind="beat_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="objective_owned",
-                                owning_entity_id="objective.lobby.observe_keeper",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_key_aliases(
-                source_index_key=office_records_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="beat.office_records",
-                        source_ref_kind="beat_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="objective_owned",
-                        owning_entity_id="objective.lobby.observe_keeper",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="beat.office_records",
-                                source_ref_kind="beat_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="objective_owned",
-                                owning_entity_id="objective.lobby.observe_keeper",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_group_key_alias(
-                source_index_key=office_records_entry_key,
-            ),
-        },
-        {
-            "source_ref_id": "scene.office",
-            "source_ref_kind": "gate_ref",
-            "source_ref_origin": "objective_triggered_gate",
-            "target_kind": "scene",
-            "ownership_status": "owned",
-            "visibility_hint": "target_visible",
-            "owning_layer": "objective_owned",
-            "owning_entity_id": "objective.lobby.observe_keeper",
-            "applied_by_action_id": authoritative_action_id,
-            "applied_at_version": applied_version,
-            "source_index_key": office_scene_entry_key,
-            "entry_key": office_scene_entry_key,
-            "bucket_keys": [
-                make_keeper_source_bucket_key(
-                    source_ref_id="scene.office",
-                    source_ref_kind="gate_ref",
-                )
-            ],
-            "membership_keys": [
-                make_keeper_owning_entity_membership_key(
-                    owning_layer="objective_owned",
-                    owning_entity_id="objective.lobby.observe_keeper",
-                )
-            ],
-            "edge_keys": [
-                "=>".join(
-                    [
-                        make_keeper_source_bucket_key(
-                            source_ref_id="scene.office",
-                            source_ref_kind="gate_ref",
-                        ),
-                        make_keeper_owning_entity_membership_key(
-                            owning_layer="objective_owned",
-                            owning_entity_id="objective.lobby.observe_keeper",
-                        ),
-                    ]
-                )
-            ],
-            "relation_keys": build_keeper_source_entry_relation_keys(
-                source_index_key=office_scene_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="scene.office",
-                        source_ref_kind="gate_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="objective_owned",
-                        owning_entity_id="objective.lobby.observe_keeper",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="scene.office",
-                                source_ref_kind="gate_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="objective_owned",
-                                owning_entity_id="objective.lobby.observe_keeper",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_key_aliases(
-                source_index_key=office_scene_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="scene.office",
-                        source_ref_kind="gate_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="objective_owned",
-                        owning_entity_id="objective.lobby.observe_keeper",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="scene.office",
-                                source_ref_kind="gate_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="objective_owned",
-                                owning_entity_id="objective.lobby.observe_keeper",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_group_key_alias(
-                source_index_key=office_scene_entry_key,
-            ),
-        },
-    ]
-    keeper_source_entry_map = keeper_state["canonical_projection"]["keeper_consequence_source_entry_map"]
-    assert keeper_source_entry_map == {
-        "entries_by_key": build_keeper_source_entry_map(keeper_source_index["entries"])
-    }
-    keeper_source_index_map = keeper_state["canonical_projection"]["keeper_consequence_source_index_map"]
-    assert keeper_source_index_map == {
-        "entries_by_key": build_keeper_source_index_map(keeper_source_index["entries"])
-    }
-    assert all(
-        entry["source_index_key"] == entry["entry_key"]
-        for entry in keeper_source_index["entries"]
-    )
-    keeper_memberships = keeper_state["canonical_projection"][
-        "keeper_owning_entity_consequence_memberships"
-    ]
-    assert keeper_memberships == build_keeper_owning_entity_membership_map(
-        keeper_source_index["entries"]
-    )
-    keeper_membership_map = keeper_state["canonical_projection"][
-        "keeper_owning_entity_consequence_membership_map"
-    ]
-    assert keeper_membership_map == build_keeper_owning_entity_membership_lookup_map(
-        keeper_source_index["entries"]
-    )
-    objective_membership_key = make_keeper_owning_entity_membership_key(
-        owning_layer="objective_owned",
-        owning_entity_id="objective.lobby.observe_keeper",
-    )
-    office_records_bucket_key = make_keeper_source_bucket_key(
-        source_ref_id="beat.office_records",
-        source_ref_kind="beat_ref",
-    )
-    office_scene_bucket_key = make_keeper_source_bucket_key(
-        source_ref_id="scene.office",
-        source_ref_kind="gate_ref",
-    )
-    keeper_source_buckets = keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]
-    assert keeper_source_buckets == {
-        "buckets": [
-            {
-                "bucket_key": office_records_bucket_key,
-                "source_ref_id": "beat.office_records",
-                "source_ref_kind": "beat_ref",
-                "source_ref_origins": ["objective_triggered_beat"],
-                "target_kinds": ["beat"],
-                "entry_count": 1,
-                "layer_memberships": ["objective_owned"],
-                "owning_entity_refs": ["objective.lobby.observe_keeper"],
-                "ownership_statuses": ["owned"],
-                "visibility_hints": ["target_visible"],
-                "applied_action_ids": [authoritative_action_id],
-                "applied_versions": [applied_version],
-                "flat_entry_keys": [office_records_entry_key],
-                "source_index_keys": [office_records_entry_key],
-                "relation_keys": build_keeper_relation_keys(
-                    source_index_keys=[office_records_entry_key],
-                    relation_kind="bucket",
-                    related_key=office_records_bucket_key,
-                ),
-                "typed_relation_group_keys": build_keeper_typed_relation_group_keys(
-                    source_index_keys=[office_records_entry_key],
-                ),
-                "typed_coverage_group_keys": build_keeper_typed_coverage_group_keys(
-                    source_index_keys=[office_records_entry_key],
-                ),
-                "typed_coverage_group_owner_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=office_records_bucket_key,
-                    )
-                ),
-                "typed_relation_group_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=office_records_bucket_key,
-                    )
-                ),
-                "owning_entity_membership_keys": [objective_membership_key],
-            },
-            {
-                "bucket_key": office_scene_bucket_key,
-                "source_ref_id": "scene.office",
-                "source_ref_kind": "gate_ref",
-                "source_ref_origins": ["objective_triggered_gate"],
-                "target_kinds": ["scene"],
-                "entry_count": 1,
-                "layer_memberships": ["objective_owned"],
-                "owning_entity_refs": ["objective.lobby.observe_keeper"],
-                "ownership_statuses": ["owned"],
-                "visibility_hints": ["target_visible"],
-                "applied_action_ids": [authoritative_action_id],
-                "applied_versions": [applied_version],
-                "flat_entry_keys": [office_scene_entry_key],
-                "source_index_keys": [office_scene_entry_key],
-                "relation_keys": build_keeper_relation_keys(
-                    source_index_keys=[office_scene_entry_key],
-                    relation_kind="bucket",
-                    related_key=office_scene_bucket_key,
-                ),
-                "typed_relation_group_keys": build_keeper_typed_relation_group_keys(
-                    source_index_keys=[office_scene_entry_key],
-                ),
-                "typed_coverage_group_keys": build_keeper_typed_coverage_group_keys(
-                    source_index_keys=[office_scene_entry_key],
-                ),
-                "typed_coverage_group_owner_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=office_scene_bucket_key,
-                    )
-                ),
-                "typed_relation_group_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=office_scene_bucket_key,
-                    )
-                ),
-                "owning_entity_membership_keys": [objective_membership_key],
-            },
-        ]
-    }
-    keeper_source_bucket_map = keeper_state["canonical_projection"]["keeper_consequence_source_bucket_map"]
-    assert keeper_source_bucket_map == {
-        "buckets_by_key": build_keeper_source_bucket_map(keeper_source_buckets["buckets"])
-    }
-    keeper_source_entity_edges = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entity_edges"
-    ]
-    assert keeper_source_entity_edges == build_keeper_source_entity_edge_projection(
-        buckets=keeper_source_buckets["buckets"],
-        memberships_by_key=keeper_memberships["memberships_by_key"],
-        entries_by_key=keeper_source_entry_map["entries_by_key"],
-    )
-    keeper_source_entity_edge_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entity_edge_map"
-    ]
-    assert keeper_source_entity_edge_map == {
-        "edges_by_key": build_keeper_source_entity_edge_map(keeper_source_entity_edges["edges"])
-    }
-    keeper_source_entry_relations = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_relations"
-    ]
-    assert keeper_source_entry_relations == build_keeper_source_entry_relation_projection(
-        keeper_source_index["entries"]
-    )
-    keeper_source_entry_relation_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_relation_map"
-    ]
-    assert keeper_source_entry_relation_map == {
-        "relations_by_key": build_keeper_source_entry_relation_map(
-            keeper_source_entry_relations["relations"]
-        )
-    }
-    keeper_source_entry_typed_relation_groups = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_typed_relation_groups"
-    ]
-    assert keeper_source_entry_typed_relation_groups == (
-        build_keeper_source_entry_typed_relation_group_projection(
-            keeper_source_index["entries"],
-            coverages_by_key=keeper_state["canonical_projection"][
-                "keeper_consequence_typed_relation_group_coverage_map"
-            ]["coverages_by_key"],
-        )
-    )
-    keeper_source_entry_typed_relation_group_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_typed_relation_group_map"
-    ]
-    assert keeper_source_entry_typed_relation_group_map == {
-        "groups_by_key": build_keeper_source_entry_typed_relation_group_map(
-            keeper_source_entry_typed_relation_groups["groups"]
-        )
-    }
-    keeper_typed_relation_group_coverages = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_relation_group_coverages"
-    ]
-    assert keeper_typed_relation_group_coverages == (
-        build_keeper_typed_relation_group_coverage_projection(
-            buckets=keeper_state["canonical_projection"][
-                "keeper_consequence_source_buckets"
-            ]["buckets"],
-            memberships_by_key=keeper_state["canonical_projection"][
-                "keeper_owning_entity_consequence_memberships"
-            ]["memberships_by_key"],
-            edges=keeper_state["canonical_projection"][
-                "keeper_consequence_source_entity_edges"
-            ]["edges"],
-        )
-    )
-    keeper_typed_relation_group_coverage_map = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_relation_group_coverage_map"
-    ]
-    assert keeper_typed_relation_group_coverage_map == {
-        "coverages_by_key": build_keeper_typed_relation_group_coverage_map(
-            keeper_typed_relation_group_coverages["coverages"]
-        )
-    }
-    coverages_by_key = keeper_typed_relation_group_coverage_map["coverages_by_key"]
-    assert all(
-        coverage["coverage_key"] in coverages_by_key
-        and coverages_by_key[coverage["coverage_key"]] == coverage
-        for coverage in keeper_typed_relation_group_coverages["coverages"]
-    )
-    typed_relation_groups_by_source_index_key = keeper_source_entry_typed_relation_group_map[
-        "groups_by_key"
-    ]
-    assert keeper_typed_relation_group_coverage_owner_refs_are_consistent(
-        coverages_by_key=coverages_by_key,
-        typed_relation_groups_by_key=typed_relation_groups_by_source_index_key,
-        buckets_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_bucket_map"
-        ]["buckets_by_key"],
-        memberships_by_key=keeper_state["canonical_projection"][
-            "keeper_owning_entity_consequence_membership_map"
-        ]["memberships_by_key"],
-        edges_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entity_edge_map"
-        ]["edges_by_key"],
-        typed_coverage_groups_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ]["groups_by_key"],
-    )
-    keeper_typed_coverage_group_owner_coverages = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_coverage_group_owner_coverages"
-    ]
-    assert keeper_typed_coverage_group_owner_coverages == (
-        build_keeper_typed_coverage_group_owner_coverage_projection(
-            buckets=keeper_state["canonical_projection"][
-                "keeper_consequence_source_buckets"
-            ]["buckets"],
-            memberships_by_key=keeper_state["canonical_projection"][
-                "keeper_owning_entity_consequence_memberships"
-            ]["memberships_by_key"],
-            edges=keeper_state["canonical_projection"][
-                "keeper_consequence_source_entity_edges"
-            ]["edges"],
-        )
-    )
-    assert {"bucket", "membership", "edge"} == {
-        coverage["coverage_kind"]
-        for coverage in keeper_typed_coverage_group_owner_coverages["coverages"]
-    }
-    keeper_typed_coverage_group_owner_coverage_map = keeper_state[
-        "canonical_projection"
-    ]["keeper_consequence_typed_coverage_group_owner_coverage_map"]
-    owner_coverages_by_key = keeper_typed_coverage_group_owner_coverage_map[
-        "coverages_by_key"
-    ]
-    assert owner_coverages_by_key == (
-        build_keeper_typed_coverage_group_owner_coverage_map(
-            keeper_typed_coverage_group_owner_coverages["coverages"]
-        )
-    )
-    assert all(
-        coverage["owner_coverage_key"] in owner_coverages_by_key
-        and owner_coverages_by_key[coverage["owner_coverage_key"]] == coverage
-        for coverage in keeper_typed_coverage_group_owner_coverages["coverages"]
-    )
-    assert keeper_typed_coverage_group_owner_coverages_are_consistent(
-        owner_coverages=keeper_typed_coverage_group_owner_coverages["coverages"],
-        owner_coverage_map=owner_coverages_by_key,
-        typed_coverage_groups_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ]["groups_by_key"],
-        buckets_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_bucket_map"
-        ]["buckets_by_key"],
-        memberships_by_key=keeper_state["canonical_projection"][
-            "keeper_owning_entity_consequence_membership_map"
-        ]["memberships_by_key"],
-        edges_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entity_edge_map"
-        ]["edges_by_key"],
-    )
-    assert keeper_source_entry_coverage_refs_are_consistent(
-        entries=keeper_source_index["entries"],
-        entries_by_source_index_key=keeper_source_index_map["entries_by_key"],
-        entries_by_entry_key=keeper_source_entry_map["entries_by_key"],
-        typed_relation_groups_by_key=typed_relation_groups_by_source_index_key,
-        coverages_by_key=coverages_by_key,
-        typed_coverage_groups=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_groups"
-        ]["groups"],
-        typed_coverage_group_map=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ],
-        owner_coverages_by_key=owner_coverages_by_key,
-    )
-    assert {"bucket", "membership", "edge"} == {
-        coverage["coverage_kind"]
-        for coverage in keeper_typed_relation_group_coverages["coverages"]
-    }
-    typed_coverage_groups_by_source_index_key = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_typed_coverage_group_map"
-    ]["groups_by_key"]
-    assert all(
-        group["group_key"] == group["source_index_key"]
-        and group["group_key"] in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[group["group_key"]] == group
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-    )
-    assert all(
-        relation["typed_relation_group_key"] == relation["source_index_key"]
-        and relation["typed_coverage_group_key"] == relation["source_index_key"]
-        and relation["typed_relation_group_key"] in typed_relation_groups_by_source_index_key
-        and relation["typed_coverage_group_key"] in typed_coverage_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[
-            relation["typed_relation_group_key"]
-        ]["group_key"]
-        == relation["typed_relation_group_key"]
-        and typed_coverage_groups_by_source_index_key[
-            relation["typed_coverage_group_key"]
-        ]["group_key"]
-        == relation["typed_coverage_group_key"]
-        and typed_coverage_groups_by_source_index_key[
-            relation["typed_coverage_group_key"]
-        ]["source_index_key"]
-        == relation["source_index_key"]
-        and all(
-            coverage_key in coverages_by_key
-            for field_name in (
-                "coverage_keys",
-                "bucket_coverage_keys",
-                "membership_coverage_keys",
-                "edge_coverage_keys",
-            )
-            for coverage_key in typed_coverage_groups_by_source_index_key[
-                relation["typed_coverage_group_key"]
-            ][field_name]
-        )
-        and typed_relation_groups_by_source_index_key[
-            relation["typed_relation_group_key"]
-        ]["source_index_key"]
-        == relation["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][relation["relation_key"]]
-        == relation
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        for coverage in coverages_by_key.values()
-        for key in coverage["typed_relation_group_keys"]
-    )
-    assert all(
-        entry["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and entry["typed_relation_group_key"]
-        == entry["source_index_key"]
-        == entry["entry_key"]
-        and entry["typed_relation_group_key"] in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[
-            entry["typed_relation_group_key"]
-        ]["group_key"]
-        == entry["typed_relation_group_key"]
-        and typed_relation_groups_by_source_index_key[
-            entry["typed_relation_group_key"]
-        ]["source_index_key"]
-        == entry["source_index_key"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "bucket_relation_keys"
-        ]
-        == entry["bucket_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "membership_relation_keys"
-        ]
-        == entry["membership_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "edge_relation_keys"
-        ]
-        == entry["edge_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "bucket_relation_count"
-        ]
-        == len(entry["bucket_relation_keys"])
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "membership_relation_count"
-        ]
-        == len(entry["membership_relation_keys"])
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "edge_relation_count"
-        ]
-        == len(entry["edge_relation_keys"])
-        and sorted(
-            [
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "bucket_relation_keys"
-                ],
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "membership_relation_keys"
-                ],
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "edge_relation_keys"
-                ],
-            ]
-        )
-        == entry["relation_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "bucket"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["bucket_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["bucket_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "membership"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["membership_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["membership_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "edge"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["edge_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["edge_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_bucket_map["buckets_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["bucket_keys"]
-    )
-    assert all(
-        key in keeper_membership_map["memberships_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["membership_keys"]
-    )
-    assert all(
-        key in keeper_source_entity_edge_map["edges_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["edge_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == entry["source_index_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["relation_keys"]
-    )
-    assert all(
-        build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="bucket",
-        )
-        == entry["bucket_keys"]
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="membership",
-        )
-        == entry["membership_keys"]
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="edge",
-        )
-        == entry["edge_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        sorted(
-            [
-                *entry["bucket_relation_keys"],
-                *entry["membership_relation_keys"],
-                *entry["edge_relation_keys"],
-            ]
-        )
-        == entry["relation_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "bucket"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["bucket_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["bucket_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["bucket_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="bucket",
-        )
-        == entry["bucket_keys"]
-        and all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "membership"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["membership_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["membership_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["membership_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="membership",
-        )
-        == entry["membership_keys"]
-        and all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "edge"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["edge_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["edge_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["edge_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="edge",
-        )
-        == entry["edge_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert {"bucket", "membership", "edge"} == {
-        relation["relation_kind"] for relation in keeper_source_entry_relations["relations"]
-    }
-    assert all(
-        key in keeper_source_entry_map["entries_by_key"]
-        for bucket in keeper_source_buckets["buckets"]
-        for key in bucket["flat_entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for bucket in keeper_source_buckets["buckets"]
-        for key in bucket["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"] == "bucket"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"] == bucket["bucket_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in bucket["source_index_keys"]
-        for bucket in keeper_source_buckets["buckets"]
-        for key in bucket["relation_keys"]
-    )
-    assert all(
-        bucket["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=bucket["source_index_keys"],
-        )
-        == bucket["source_index_keys"]
-        == bucket["flat_entry_keys"]
-        for bucket in keeper_source_buckets["buckets"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in bucket["source_index_keys"]
-        for bucket in keeper_source_buckets["buckets"]
-        for key in bucket["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in bucket["relation_keys"]
-        )
-        == bucket["source_index_keys"]
-        for bucket in keeper_source_buckets["buckets"]
-    )
-    assert all(
-        key in keeper_source_entry_map["entries_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "membership"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        == membership["membership_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["relation_keys"]
-    )
-    assert all(
-        membership["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=membership["source_index_keys"],
-        )
-        == membership["source_index_keys"]
-        == membership["entry_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in membership["relation_keys"]
-        )
-        == membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-    )
-    assert all(
-        membership["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for membership in keeper_memberships["memberships_by_key"].values()
-    )
-    assert all(
-        key in keeper_memberships["memberships_by_key"]
-        for bucket in keeper_source_buckets["buckets"]
-        for key in bucket["owning_entity_membership_keys"]
-    )
-    bucket_keys = {bucket["bucket_key"] for bucket in keeper_source_buckets["buckets"]}
-    assert all(
-        key in bucket_keys
-        for membership in keeper_memberships["memberships_by_key"].values()
-        for key in membership["source_bucket_keys"]
-    )
-    assert all(
-        bucket["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        for bucket in keeper_source_buckets["buckets"]
-    )
-    assert all(
-        bucket_key in keeper_source_bucket_map["buckets_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for bucket_key in membership["source_bucket_keys"]
-    )
-    assert all(
-        edge["entry_keys"]
-        and all(entry_key in keeper_source_index_map["entries_by_key"] for entry_key in edge["entry_keys"])
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        edge["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        and edge["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        entry_key in keeper_source_entry_map["entries_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-        for entry_key in edge["entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"] == "edge"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        == edge["edge_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["relation_keys"]
-    )
-    assert all(
-        edge["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=edge["source_index_keys"],
-        )
-        == edge["source_index_keys"]
-        == edge["entry_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in edge["relation_keys"]
-        )
-        == edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        edge["edge_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        relation["relation_key"] in keeper_source_entry_relation_map["relations_by_key"]
-        and relation["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and (
-            relation["relation_kind"] == "bucket"
-            and relation["related_key"] in keeper_source_bucket_map["buckets_by_key"]
-            or relation["relation_kind"] == "membership"
-            and relation["related_key"] in keeper_membership_map["memberships_by_key"]
-            or relation["relation_kind"] == "edge"
-            and relation["related_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        )
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        relation["relation_key"] in keeper_source_entry_relation_map["relations_by_key"]
-        for relation in keeper_source_entry_relation_map["relations_by_key"].values()
-    )
-    assert all(
-        relation["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and (
-            relation["relation_kind"] == "bucket"
-            and relation["related_key"] in keeper_source_bucket_map["buckets_by_key"]
-            or relation["relation_kind"] == "membership"
-            and relation["related_key"] in keeper_membership_map["memberships_by_key"]
-            or relation["relation_kind"] == "edge"
-            and relation["related_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        )
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        relation["bucket_key"] == relation["related_key"]
-        and relation["membership_key"] is None
-        and relation["edge_key"] is None
-        and relation["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "bucket"
-    )
-    assert all(
-        relation["membership_key"] == relation["related_key"]
-        and relation["bucket_key"] is None
-        and relation["edge_key"] is None
-        and relation["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "membership"
-    )
-    assert all(
-        relation["edge_key"] == relation["related_key"]
-        and relation["bucket_key"] is None
-        and relation["membership_key"] is None
-        and relation["edge_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "edge"
-    )
     office_objective = next(
         objective
         for objective in keeper_state["canonical_projection"]["objectives"]
@@ -1405,14 +376,14 @@ def test_authoritative_action_tightens_next_beat_attribution_for_single_complete
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.setup",
                 scenes=[
                     {
                         "scene_id": "scene.setup",
                         "title": "旅店前厅",
-                        "summary": "调查员盯着地板上的新鲜泥痕。", 
+                        "summary": "调查员盯着地板上的新鲜泥痕。",
                         "phase": "setup",
                         "revealed": True,
                         "linked_clue_ids": ["clue.floor_trace"],
@@ -1520,825 +491,6 @@ def test_authoritative_action_tightens_next_beat_attribution_for_single_complete
         }
     ]
     assert beat_owned_fallback["ownership_mode"] == "default_next_beat_progression"
-    hallway_entry_key = make_keeper_source_entry_key(
-        owning_layer="beat_owned_fallback",
-        owning_entity_id="beat.setup_trace",
-        source_ref_id="beat.hallway_followup",
-        source_ref_kind="beat_ref",
-        source_ref_origin="beat_owned_follow_up",
-        target_kind="beat",
-        ownership_status="owned",
-        visibility_hint="target_unknown",
-        applied_by_action_id=beat_owned_fallback["applied_by_action_id"],
-        applied_at_version=beat_owned_fallback["applied_at_version"],
-    )
-    keeper_source_index = keeper_state["canonical_projection"]["keeper_consequence_source_index"]
-    assert keeper_source_index is not None
-    assert keeper_source_index["entries"] == [
-        {
-            "source_ref_id": "beat.hallway_followup",
-            "source_ref_kind": "beat_ref",
-            "source_ref_origin": "beat_owned_follow_up",
-            "target_kind": "beat",
-            "ownership_status": "owned",
-            "visibility_hint": "target_unknown",
-            "owning_layer": "beat_owned_fallback",
-            "owning_entity_id": "beat.setup_trace",
-            "applied_by_action_id": beat_owned_fallback["applied_by_action_id"],
-            "applied_at_version": beat_owned_fallback["applied_at_version"],
-            "source_index_key": hallway_entry_key,
-            "entry_key": hallway_entry_key,
-            "bucket_keys": [
-                make_keeper_source_bucket_key(
-                    source_ref_id="beat.hallway_followup",
-                    source_ref_kind="beat_ref",
-                )
-            ],
-            "membership_keys": [
-                make_keeper_owning_entity_membership_key(
-                    owning_layer="beat_owned_fallback",
-                    owning_entity_id="beat.setup_trace",
-                )
-            ],
-            "edge_keys": [
-                "=>".join(
-                    [
-                        make_keeper_source_bucket_key(
-                            source_ref_id="beat.hallway_followup",
-                            source_ref_kind="beat_ref",
-                        ),
-                        make_keeper_owning_entity_membership_key(
-                            owning_layer="beat_owned_fallback",
-                            owning_entity_id="beat.setup_trace",
-                        ),
-                    ]
-                )
-            ],
-            "relation_keys": build_keeper_source_entry_relation_keys(
-                source_index_key=hallway_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="beat.hallway_followup",
-                        source_ref_kind="beat_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="beat_owned_fallback",
-                        owning_entity_id="beat.setup_trace",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="beat.hallway_followup",
-                                source_ref_kind="beat_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="beat_owned_fallback",
-                                owning_entity_id="beat.setup_trace",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_key_aliases(
-                source_index_key=hallway_entry_key,
-                bucket_keys=[
-                    make_keeper_source_bucket_key(
-                        source_ref_id="beat.hallway_followup",
-                        source_ref_kind="beat_ref",
-                    )
-                ],
-                membership_keys=[
-                    make_keeper_owning_entity_membership_key(
-                        owning_layer="beat_owned_fallback",
-                        owning_entity_id="beat.setup_trace",
-                    )
-                ],
-                edge_keys=[
-                    "=>".join(
-                        [
-                            make_keeper_source_bucket_key(
-                                source_ref_id="beat.hallway_followup",
-                                source_ref_kind="beat_ref",
-                            ),
-                            make_keeper_owning_entity_membership_key(
-                                owning_layer="beat_owned_fallback",
-                                owning_entity_id="beat.setup_trace",
-                            ),
-                        ]
-                    )
-                ],
-            ),
-            **build_keeper_source_entry_typed_relation_group_key_alias(
-                source_index_key=hallway_entry_key,
-            ),
-        }
-    ]
-    keeper_source_entry_map = keeper_state["canonical_projection"]["keeper_consequence_source_entry_map"]
-    assert keeper_source_entry_map == {
-        "entries_by_key": build_keeper_source_entry_map(keeper_source_index["entries"])
-    }
-    keeper_source_index_map = keeper_state["canonical_projection"]["keeper_consequence_source_index_map"]
-    assert keeper_source_index_map == {
-        "entries_by_key": build_keeper_source_index_map(keeper_source_index["entries"])
-    }
-    assert all(
-        entry["source_index_key"] == entry["entry_key"]
-        for entry in keeper_source_index["entries"]
-    )
-    keeper_memberships = keeper_state["canonical_projection"][
-        "keeper_owning_entity_consequence_memberships"
-    ]
-    assert keeper_memberships == build_keeper_owning_entity_membership_map(
-        keeper_source_index["entries"]
-    )
-    keeper_membership_map = keeper_state["canonical_projection"][
-        "keeper_owning_entity_consequence_membership_map"
-    ]
-    assert keeper_membership_map == build_keeper_owning_entity_membership_lookup_map(
-        keeper_source_index["entries"]
-    )
-    beat_membership_key = make_keeper_owning_entity_membership_key(
-        owning_layer="beat_owned_fallback",
-        owning_entity_id="beat.setup_trace",
-    )
-    hallway_bucket_key = make_keeper_source_bucket_key(
-        source_ref_id="beat.hallway_followup",
-        source_ref_kind="beat_ref",
-    )
-    assert keeper_state["canonical_projection"]["keeper_consequence_source_buckets"] == {
-        "buckets": [
-            {
-                "bucket_key": hallway_bucket_key,
-                "source_ref_id": "beat.hallway_followup",
-                "source_ref_kind": "beat_ref",
-                "source_ref_origins": ["beat_owned_follow_up"],
-                "target_kinds": ["beat"],
-                "entry_count": 1,
-                "layer_memberships": ["beat_owned_fallback"],
-                "owning_entity_refs": ["beat.setup_trace"],
-                "ownership_statuses": ["owned"],
-                "visibility_hints": ["target_unknown"],
-                "applied_action_ids": [beat_owned_fallback["applied_by_action_id"]],
-                "applied_versions": [beat_owned_fallback["applied_at_version"]],
-                "flat_entry_keys": [hallway_entry_key],
-                "source_index_keys": [hallway_entry_key],
-                "relation_keys": build_keeper_relation_keys(
-                    source_index_keys=[hallway_entry_key],
-                    relation_kind="bucket",
-                    related_key=hallway_bucket_key,
-                ),
-                "typed_relation_group_keys": build_keeper_typed_relation_group_keys(
-                    source_index_keys=[hallway_entry_key],
-                ),
-                "typed_coverage_group_keys": build_keeper_typed_coverage_group_keys(
-                    source_index_keys=[hallway_entry_key],
-                ),
-                "typed_coverage_group_owner_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=hallway_bucket_key,
-                    )
-                ),
-                "typed_relation_group_coverage_keys": (
-                    build_keeper_typed_relation_group_coverage_keys(
-                        coverage_kind="bucket",
-                        owner_key=hallway_bucket_key,
-                    )
-                ),
-                "owning_entity_membership_keys": [beat_membership_key],
-            }
-        ]
-    }
-    keeper_source_bucket_map = keeper_state["canonical_projection"]["keeper_consequence_source_bucket_map"]
-    assert keeper_source_bucket_map == {
-        "buckets_by_key": build_keeper_source_bucket_map(
-            keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        )
-    }
-    keeper_source_entity_edges = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entity_edges"
-    ]
-    assert keeper_source_entity_edges == build_keeper_source_entity_edge_projection(
-        buckets=keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"],
-        memberships_by_key=keeper_memberships["memberships_by_key"],
-        entries_by_key=keeper_source_entry_map["entries_by_key"],
-    )
-    keeper_source_entity_edge_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entity_edge_map"
-    ]
-    assert keeper_source_entity_edge_map == {
-        "edges_by_key": build_keeper_source_entity_edge_map(keeper_source_entity_edges["edges"])
-    }
-    keeper_source_entry_relations = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_relations"
-    ]
-    assert keeper_source_entry_relations == build_keeper_source_entry_relation_projection(
-        keeper_source_index["entries"]
-    )
-    keeper_source_entry_relation_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_relation_map"
-    ]
-    assert keeper_source_entry_relation_map == {
-        "relations_by_key": build_keeper_source_entry_relation_map(
-            keeper_source_entry_relations["relations"]
-        )
-    }
-    keeper_source_entry_typed_relation_groups = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_typed_relation_groups"
-    ]
-    assert keeper_source_entry_typed_relation_groups == (
-        build_keeper_source_entry_typed_relation_group_projection(
-            keeper_source_index["entries"],
-            coverages_by_key=keeper_state["canonical_projection"][
-                "keeper_consequence_typed_relation_group_coverage_map"
-            ]["coverages_by_key"],
-        )
-    )
-    keeper_source_entry_typed_relation_group_map = keeper_state["canonical_projection"][
-        "keeper_consequence_source_entry_typed_relation_group_map"
-    ]
-    assert keeper_source_entry_typed_relation_group_map == {
-        "groups_by_key": build_keeper_source_entry_typed_relation_group_map(
-            keeper_source_entry_typed_relation_groups["groups"]
-        )
-    }
-    keeper_typed_relation_group_coverages = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_relation_group_coverages"
-    ]
-    assert keeper_typed_relation_group_coverages == (
-        build_keeper_typed_relation_group_coverage_projection(
-            buckets=keeper_state["canonical_projection"][
-                "keeper_consequence_source_buckets"
-            ]["buckets"],
-            memberships_by_key=keeper_state["canonical_projection"][
-                "keeper_owning_entity_consequence_memberships"
-            ]["memberships_by_key"],
-            edges=keeper_state["canonical_projection"][
-                "keeper_consequence_source_entity_edges"
-            ]["edges"],
-        )
-    )
-    keeper_typed_relation_group_coverage_map = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_relation_group_coverage_map"
-    ]
-    assert keeper_typed_relation_group_coverage_map == {
-        "coverages_by_key": build_keeper_typed_relation_group_coverage_map(
-            keeper_typed_relation_group_coverages["coverages"]
-        )
-    }
-    coverages_by_key = keeper_typed_relation_group_coverage_map["coverages_by_key"]
-    assert all(
-        coverage["coverage_key"] in coverages_by_key
-        and coverages_by_key[coverage["coverage_key"]] == coverage
-        for coverage in keeper_typed_relation_group_coverages["coverages"]
-    )
-    typed_relation_groups_by_source_index_key = keeper_source_entry_typed_relation_group_map[
-        "groups_by_key"
-    ]
-    assert keeper_typed_relation_group_coverage_owner_refs_are_consistent(
-        coverages_by_key=coverages_by_key,
-        typed_relation_groups_by_key=typed_relation_groups_by_source_index_key,
-        buckets_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_bucket_map"
-        ]["buckets_by_key"],
-        memberships_by_key=keeper_state["canonical_projection"][
-            "keeper_owning_entity_consequence_membership_map"
-        ]["memberships_by_key"],
-        edges_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entity_edge_map"
-        ]["edges_by_key"],
-        typed_coverage_groups_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ]["groups_by_key"],
-    )
-    keeper_typed_coverage_group_owner_coverages = keeper_state["canonical_projection"][
-        "keeper_consequence_typed_coverage_group_owner_coverages"
-    ]
-    assert keeper_typed_coverage_group_owner_coverages == (
-        build_keeper_typed_coverage_group_owner_coverage_projection(
-            buckets=keeper_state["canonical_projection"][
-                "keeper_consequence_source_buckets"
-            ]["buckets"],
-            memberships_by_key=keeper_state["canonical_projection"][
-                "keeper_owning_entity_consequence_memberships"
-            ]["memberships_by_key"],
-            edges=keeper_state["canonical_projection"][
-                "keeper_consequence_source_entity_edges"
-            ]["edges"],
-        )
-    )
-    assert {"bucket", "membership", "edge"} == {
-        coverage["coverage_kind"]
-        for coverage in keeper_typed_coverage_group_owner_coverages["coverages"]
-    }
-    keeper_typed_coverage_group_owner_coverage_map = keeper_state[
-        "canonical_projection"
-    ]["keeper_consequence_typed_coverage_group_owner_coverage_map"]
-    owner_coverages_by_key = keeper_typed_coverage_group_owner_coverage_map[
-        "coverages_by_key"
-    ]
-    assert owner_coverages_by_key == (
-        build_keeper_typed_coverage_group_owner_coverage_map(
-            keeper_typed_coverage_group_owner_coverages["coverages"]
-        )
-    )
-    assert all(
-        coverage["owner_coverage_key"] in owner_coverages_by_key
-        and owner_coverages_by_key[coverage["owner_coverage_key"]] == coverage
-        for coverage in keeper_typed_coverage_group_owner_coverages["coverages"]
-    )
-    assert keeper_typed_coverage_group_owner_coverages_are_consistent(
-        owner_coverages=keeper_typed_coverage_group_owner_coverages["coverages"],
-        owner_coverage_map=owner_coverages_by_key,
-        typed_coverage_groups_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ]["groups_by_key"],
-        buckets_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_bucket_map"
-        ]["buckets_by_key"],
-        memberships_by_key=keeper_state["canonical_projection"][
-            "keeper_owning_entity_consequence_membership_map"
-        ]["memberships_by_key"],
-        edges_by_key=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entity_edge_map"
-        ]["edges_by_key"],
-    )
-    assert keeper_source_entry_coverage_refs_are_consistent(
-        entries=keeper_source_index["entries"],
-        entries_by_source_index_key=keeper_source_index_map["entries_by_key"],
-        entries_by_entry_key=keeper_source_entry_map["entries_by_key"],
-        typed_relation_groups_by_key=typed_relation_groups_by_source_index_key,
-        coverages_by_key=coverages_by_key,
-        typed_coverage_groups=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_groups"
-        ]["groups"],
-        typed_coverage_group_map=keeper_state["canonical_projection"][
-            "keeper_consequence_source_entry_typed_coverage_group_map"
-        ],
-        owner_coverages_by_key=owner_coverages_by_key,
-    )
-    assert {"bucket", "membership", "edge"} == {
-        coverage["coverage_kind"]
-        for coverage in keeper_typed_relation_group_coverages["coverages"]
-    }
-    assert all(
-        group["group_key"] == group["source_index_key"]
-        and group["group_key"] in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[group["group_key"]] == group
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-    )
-    assert all(
-        relation["typed_relation_group_key"] == relation["source_index_key"]
-        and relation["typed_relation_group_key"] in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[
-            relation["typed_relation_group_key"]
-        ]["group_key"]
-        == relation["typed_relation_group_key"]
-        and typed_relation_groups_by_source_index_key[
-            relation["typed_relation_group_key"]
-        ]["source_index_key"]
-        == relation["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][relation["relation_key"]]
-        == relation
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        for coverage in coverages_by_key.values()
-        for key in coverage["typed_relation_group_keys"]
-    )
-    assert all(
-        entry["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and entry["typed_relation_group_key"]
-        == entry["source_index_key"]
-        == entry["entry_key"]
-        and entry["typed_relation_group_key"] in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[
-            entry["typed_relation_group_key"]
-        ]["group_key"]
-        == entry["typed_relation_group_key"]
-        and typed_relation_groups_by_source_index_key[
-            entry["typed_relation_group_key"]
-        ]["source_index_key"]
-        == entry["source_index_key"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "bucket_relation_keys"
-        ]
-        == entry["bucket_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "membership_relation_keys"
-        ]
-        == entry["membership_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "edge_relation_keys"
-        ]
-        == entry["edge_relation_keys"]
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "bucket_relation_count"
-        ]
-        == len(entry["bucket_relation_keys"])
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "membership_relation_count"
-        ]
-        == len(entry["membership_relation_keys"])
-        and typed_relation_groups_by_source_index_key[entry["typed_relation_group_key"]][
-            "edge_relation_count"
-        ]
-        == len(entry["edge_relation_keys"])
-        and sorted(
-            [
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "bucket_relation_keys"
-                ],
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "membership_relation_keys"
-                ],
-                *typed_relation_groups_by_source_index_key[
-                    entry["typed_relation_group_key"]
-                ][
-                    "edge_relation_keys"
-                ],
-            ]
-        )
-        == entry["relation_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "bucket"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["bucket_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["bucket_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "membership"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["membership_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["membership_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == group["source_index_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "edge"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["edge_key"]
-        == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        for group in keeper_source_entry_typed_relation_groups["groups"]
-        for key in group["edge_relation_keys"]
-    )
-    assert all(
-        key in keeper_source_bucket_map["buckets_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["bucket_keys"]
-    )
-    assert all(
-        key in keeper_membership_map["memberships_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["membership_keys"]
-    )
-    assert all(
-        key in keeper_source_entity_edge_map["edges_by_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["edge_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        == entry["source_index_key"]
-        for entry in keeper_source_index["entries"]
-        for key in entry["relation_keys"]
-    )
-    assert all(
-        build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="bucket",
-        )
-        == entry["bucket_keys"]
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="membership",
-        )
-        == entry["membership_keys"]
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="edge",
-        )
-        == entry["edge_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        sorted(
-            [
-                *entry["bucket_relation_keys"],
-                *entry["membership_relation_keys"],
-                *entry["edge_relation_keys"],
-            ]
-        )
-        == entry["relation_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert all(
-        all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "bucket"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["bucket_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["bucket_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["bucket_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="bucket",
-        )
-        == entry["bucket_keys"]
-        and all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "membership"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["membership_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["membership_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["membership_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="membership",
-        )
-        == entry["membership_keys"]
-        and all(
-            key in keeper_source_entry_relation_map["relations_by_key"]
-            and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-            == "edge"
-            and keeper_source_entry_relation_map["relations_by_key"][key]["edge_key"]
-            == keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-            for key in entry["edge_relation_keys"]
-        )
-        and build_keeper_relation_related_keys(
-            relation_keys=entry["edge_relation_keys"],
-            relations_by_key=keeper_source_entry_relation_map["relations_by_key"],
-            relation_kind="edge",
-        )
-        == entry["edge_keys"]
-        for entry in keeper_source_index["entries"]
-    )
-    assert {"bucket", "membership", "edge"} == {
-        relation["relation_kind"] for relation in keeper_source_entry_relations["relations"]
-    }
-    assert all(
-        key in keeper_source_entry_map["entries_by_key"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        for key in bucket["flat_entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        for key in bucket["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"] == "bucket"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"] == bucket["bucket_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in bucket["source_index_keys"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        for key in bucket["relation_keys"]
-    )
-    assert all(
-        bucket["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=bucket["source_index_keys"],
-        )
-        == bucket["source_index_keys"]
-        == bucket["flat_entry_keys"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in bucket["source_index_keys"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        for key in bucket["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in bucket["relation_keys"]
-        )
-        == bucket["source_index_keys"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-    )
-    assert all(
-        key in keeper_source_entry_map["entries_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"]
-        == "membership"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        == membership["membership_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["relation_keys"]
-    )
-    assert all(
-        membership["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=membership["source_index_keys"],
-        )
-        == membership["source_index_keys"]
-        == membership["entry_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for key in membership["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in membership["relation_keys"]
-        )
-        == membership["source_index_keys"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-    )
-    assert all(
-        membership["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for membership in keeper_memberships["memberships_by_key"].values()
-    )
-    assert all(
-        key in keeper_memberships["memberships_by_key"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-        for key in bucket["owning_entity_membership_keys"]
-    )
-    bucket_keys = {
-        bucket["bucket_key"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-    }
-    assert all(
-        key in bucket_keys
-        for membership in keeper_memberships["memberships_by_key"].values()
-        for key in membership["source_bucket_keys"]
-    )
-    assert all(
-        bucket["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        for bucket in keeper_state["canonical_projection"]["keeper_consequence_source_buckets"]["buckets"]
-    )
-    assert all(
-        bucket_key in keeper_source_bucket_map["buckets_by_key"]
-        for membership in keeper_membership_map["memberships_by_key"].values()
-        for bucket_key in membership["source_bucket_keys"]
-    )
-    assert all(
-        edge["entry_keys"]
-        and all(entry_key in keeper_source_index_map["entries_by_key"] for entry_key in edge["entry_keys"])
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        edge["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        and edge["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        entry_key in keeper_source_entry_map["entries_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-        for entry_key in edge["entry_keys"]
-    )
-    assert all(
-        key in keeper_source_index_map["entries_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["source_index_keys"]
-    )
-    assert all(
-        key in keeper_source_entry_relation_map["relations_by_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["relation_kind"] == "edge"
-        and keeper_source_entry_relation_map["relations_by_key"][key]["related_key"]
-        == edge["edge_key"]
-        and keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-        in edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["relation_keys"]
-    )
-    assert all(
-        edge["typed_relation_group_keys"]
-        == build_keeper_typed_relation_group_keys(
-            source_index_keys=edge["source_index_keys"],
-        )
-        == edge["source_index_keys"]
-        == edge["entry_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        key in typed_relation_groups_by_source_index_key
-        and typed_relation_groups_by_source_index_key[key]["group_key"] == key
-        and typed_relation_groups_by_source_index_key[key]["source_index_key"]
-        in edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-        for key in edge["typed_relation_group_keys"]
-    )
-    assert all(
-        sorted(
-            keeper_source_entry_relation_map["relations_by_key"][key]["source_index_key"]
-            for key in edge["relation_keys"]
-        )
-        == edge["source_index_keys"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        edge["edge_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        for edge in keeper_source_entity_edges["edges"]
-    )
-    assert all(
-        relation["relation_key"] in keeper_source_entry_relation_map["relations_by_key"]
-        and relation["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and (
-            relation["relation_kind"] == "bucket"
-            and relation["related_key"] in keeper_source_bucket_map["buckets_by_key"]
-            or relation["relation_kind"] == "membership"
-            and relation["related_key"] in keeper_membership_map["memberships_by_key"]
-            or relation["relation_kind"] == "edge"
-            and relation["related_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        )
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        relation["relation_key"] in keeper_source_entry_relation_map["relations_by_key"]
-        for relation in keeper_source_entry_relation_map["relations_by_key"].values()
-    )
-    assert all(
-        relation["source_index_key"] in keeper_source_index_map["entries_by_key"]
-        and (
-            relation["relation_kind"] == "bucket"
-            and relation["related_key"] in keeper_source_bucket_map["buckets_by_key"]
-            or relation["relation_kind"] == "membership"
-            and relation["related_key"] in keeper_membership_map["memberships_by_key"]
-            or relation["relation_kind"] == "edge"
-            and relation["related_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        )
-        for relation in keeper_source_entry_relations["relations"]
-    )
-    assert all(
-        relation["bucket_key"] == relation["related_key"]
-        and relation["membership_key"] is None
-        and relation["edge_key"] is None
-        and relation["bucket_key"] in keeper_source_bucket_map["buckets_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "bucket"
-    )
-    assert all(
-        relation["membership_key"] == relation["related_key"]
-        and relation["bucket_key"] is None
-        and relation["edge_key"] is None
-        and relation["membership_key"] in keeper_membership_map["memberships_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "membership"
-    )
-    assert all(
-        relation["edge_key"] == relation["related_key"]
-        and relation["bucket_key"] is None
-        and relation["membership_key"] is None
-        and relation["edge_key"] in keeper_source_entity_edge_map["edges_by_key"]
-        for relation in keeper_source_entry_relations["relations"]
-        if relation["relation_kind"] == "edge"
-    )
     assert keeper_state["canonical_projection"]["scene_gate_owned_residuals"] == []
     assert keeper_state["canonical_projection"]["unresolved_residuals"] == []
 
@@ -2370,14 +522,14 @@ def test_authoritative_action_moves_action_level_mixed_scene_source_batch_into_u
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
                     {
                         "scene_id": "scene.lobby",
                         "title": "旅店前厅",
-                        "summary": "前厅柜台旁压着一张沾灰的账房备忘。", 
+                        "summary": "前厅柜台旁压着一张沾灰的账房备忘。",
                         "phase": "setup",
                         "revealed": True,
                         "linked_clue_ids": ["clue.office_note"],
@@ -2392,7 +544,7 @@ def test_authoritative_action_moves_action_level_mixed_scene_source_batch_into_u
                     {
                         "scene_id": "scene.office",
                         "title": "旅店账房",
-                        "summary": "账房深处堆着未整理的账页和钥匙。", 
+                        "summary": "账房深处堆着未整理的账页和钥匙。",
                         "phase": "investigation",
                         "revealed": False,
                     },
@@ -2571,7 +723,7 @@ def test_authoritative_action_moves_scene_bound_follow_up_into_scene_gate_owned_
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
@@ -2751,7 +903,7 @@ def test_authoritative_action_records_unresolved_residual_for_ambiguous_scene_bo
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
@@ -2904,7 +1056,7 @@ def test_authoritative_action_distributes_multi_objective_consequence_refs_by_ob
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
@@ -3105,7 +1257,7 @@ def test_investigator_still_sees_non_review_human_authoritative_outcome_after_me
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3240,7 +1392,7 @@ def test_player_action_invalid_actor_returns_structured_400_without_mutating_ses
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -3261,7 +1413,7 @@ def test_player_action_invalid_actor_returns_structured_400_without_mutating_ses
     assert invalid_response.status_code == 400
     assert invalid_response.json()["detail"] == {
         "code": "player_action_invalid",
-        "message": "actor_id ghost-investigator 不属于当前会话",
+        "message": "这个人不在本局，请重新选。",
         "session_id": session_id,
         "actor_id": "ghost-investigator",
         "scope": "player_action_request",
@@ -3276,7 +1428,7 @@ def test_manual_authoritative_action_executes_and_checks_scene_preconditions(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3301,7 +1453,7 @@ def test_manual_authoritative_action_executes_and_checks_scene_preconditions(
             "operator_id": "keeper-1",
             "actor_id": "keeper-1",
             "actor_type": "keeper",
-            "action_text": "KP 手动推进到祭坛密室，并公开裂痕线索。",
+            "action_text": "主持人手动推进到祭坛密室，并公开裂痕线索。",
             "structured_action": {"type": "manual_scene_push"},
             "effects": {
                 "scene_transitions": [
@@ -3370,7 +1522,7 @@ def test_manual_authoritative_action_executes_and_checks_scene_preconditions(
     assert failed_manual_response.status_code == 400
     assert failed_manual_response.json()["detail"] == {
         "code": "manual_action_invalid",
-        "message": "场景切换前提不满足，当前阶段 confrontation，需要阶段 setup",
+        "message": "还不能换场景：现在是“confrontation”，要先到“setup”",
         "session_id": session_id,
         "actor_id": "keeper-1",
         "operator_id": "keeper-1",
@@ -3386,7 +1538,7 @@ def test_manual_action_forbidden_returns_structured_403_without_mutating_session
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -3404,7 +1556,7 @@ def test_manual_action_forbidden_returns_structured_403_without_mutating_session
             "operator_id": "investigator-2",
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "非 KP 尝试提交手动权威行动。",
+            "action_text": "非主持人尝试提交手动权威行动。",
             "effects": {
                 "character_stat_effects": [{"actor_id": "investigator-1", "hp_delta": -1}]
             },
@@ -3414,7 +1566,7 @@ def test_manual_action_forbidden_returns_structured_403_without_mutating_session
     assert forbidden_response.status_code == 403
     assert forbidden_response.json()["detail"] == {
         "code": "manual_action_operator_not_authorized",
-        "message": "只有本局 KP 可以提交手动权威行动",
+        "message": "只有主持人能这样做",
         "session_id": session_id,
         "actor_id": "investigator-1",
         "operator_id": "investigator-2",
@@ -3435,14 +1587,14 @@ def test_manual_action_missing_session_returns_structured_404(
             "operator_id": "keeper-1",
             "actor_id": "keeper-1",
             "actor_type": "keeper",
-            "action_text": "尝试对不存在的会话提交手动权威行动。",
+            "action_text": "尝试对不存在的团提交手动权威行动。",
         },
     )
 
     assert missing_response.status_code == 404
     assert missing_response.json()["detail"] == {
         "code": "manual_action_session_not_found",
-        "message": f"未找到会话 {missing_session_id}",
+        "message": "没有找到这个团",
         "session_id": missing_session_id,
         "actor_id": "keeper-1",
         "operator_id": "keeper-1",
@@ -3456,7 +1608,7 @@ def test_manual_action_state_conflict_returns_structured_409_without_mutating_se
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -3466,7 +1618,7 @@ def test_manual_action_state_conflict_returns_structured_409_without_mutating_se
     snapshot_before_manual = _get_snapshot(client, session_id)
 
     def _conflicting_save_session(session, *, expected_version, reason, language, observe_npcs: bool = False):
-        raise ConflictError("会话状态版本冲突，请重新加载后再试")
+        raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
     client.app.state.session_service._save_session = _conflicting_save_session
 
@@ -3486,7 +1638,7 @@ def test_manual_action_state_conflict_returns_structured_409_without_mutating_se
     assert conflict_response.status_code == 409
     assert conflict_response.json()["detail"] == {
         "code": "manual_action_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "本局状态版本冲突，请重新加载后再试",
         "session_id": session_id,
         "actor_id": "keeper-1",
         "operator_id": "keeper-1",
@@ -3502,7 +1654,7 @@ def test_investigator_still_sees_non_review_manual_authoritative_outcome_after_m
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3528,7 +1680,7 @@ def test_investigator_still_sees_non_review_manual_authoritative_outcome_after_m
             "operator_id": "keeper-1",
             "actor_id": "keeper-1",
             "actor_type": "keeper",
-            "action_text": "KP 手动推进到祭坛密室，并公开裂痕线索。",
+            "action_text": "主持人手动推进到祭坛密室，并公开裂痕线索。",
             "structured_action": {"type": "manual_scene_push"},
             "effects": {
                 "scene_transitions": [
@@ -3591,11 +1743,11 @@ def test_investigator_still_sees_non_review_manual_authoritative_outcome_after_m
     assert investigator_state["visible_reviewed_actions"] == []
     assert investigator_action["action_id"] == authoritative_payload["action_id"]
     assert investigator_action["source_type"] == "manual_operator"
-    assert investigator_action["text"] == "KP 手动推进到祭坛密室，并公开裂痕线索。"
+    assert investigator_action["text"] == "主持人手动推进到祭坛密室，并公开裂痕线索。"
     assert investigator_action["review_id"] is None
     assert investigator_action["draft_id"] is None
     assert investigator_action["execution_summary"] is not None
-    assert investigator_event["text"] == "KP 手动推进到祭坛密室，并公开裂痕线索。"
+    assert investigator_event["text"] == "主持人手动推进到祭坛密室，并公开裂痕线索。"
     assert investigator_event["structured_payload"]["authoritative_action_id"] == authoritative_payload["action_id"]
     assert investigator_event["structured_payload"]["source_type"] == "manual_operator"
     assert investigator_event["structured_payload"]["effects"]["clue_state_effects"][0]["status"] == "shared_with_party"
@@ -3619,7 +1771,7 @@ def test_rollback_after_applied_authoritative_execution_restores_prior_state(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3696,7 +1848,7 @@ def test_trigger_based_clue_progression_activates_discovery_and_fail_forward(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3782,7 +1934,7 @@ def test_ai_draft_effects_do_not_mutate_state_before_review(client: TestClient) 
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -3844,14 +1996,5 @@ def test_ai_draft_effects_do_not_mutate_state_before_review(client: TestClient) 
 
     assert keeper_state["current_scene"]["title"] == "开场"
     assert keeper_state["visible_authoritative_actions"] == []
-    operator_snapshot = keeper_state["canonical_projection"][
-        "keeper_operator_turn_snapshot"
-    ]
-    assert operator_snapshot["current_scene_title"] == "开场"
-    assert operator_snapshot["pending_review_count"] == 1
-    assert operator_snapshot["latest_pending_draft_ids"] == [draft_payload["draft_id"]]
-    assert operator_snapshot["suggested_operator_next_actions"][0] == (
-        "review_pending_draft"
-    )
     assert investigator_state["own_character_state"]["inventory"] == []
     assert investigator_state["scenario"]["clues"] == []

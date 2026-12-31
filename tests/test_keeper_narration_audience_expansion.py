@@ -69,7 +69,6 @@ def test_local_source_cannot_be_accidentally_published_by_keeper_narration(clien
     assert private_observation not in _view(client, session_id, "investigator-2")
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert '<option value="">请选择叙事可见范围</option>' in keeper_page.text
     assert 'name="audience_expansion_confirmed"' in keeper_page.text
 
 
@@ -112,7 +111,7 @@ def test_original_local_witnesses_can_receive_group_result_without_expansion_ack
     assert submitted.status_code == 200, submitted.text
     source = inspect_player_turn(service.repository.get(session_id)).source_actions[0]
     assert set(source.visible_to) == {"investigator-1", "investigator-3"}
-    local_result = "Keeper 仅向档案室这组说明登记页已经核对。"
+    local_result = "主持人仅向档案室这组说明登记页已经核对。"
     response = client.post(
         f"/sessions/{session_id}/keeper/narration",
         json={
@@ -134,7 +133,7 @@ def test_original_local_witnesses_can_receive_group_result_without_expansion_ack
 def test_keeper_can_explicitly_relay_reviewed_result_across_groups(client: TestClient) -> None:
     session_id, source_id, private_observation = _local_source(client)
     service = client.app.state.session_service
-    approved_message = "Keeper 确认可以通过电话告知队友：档案室有可追查的登记记录。"
+    approved_message = "主持人确认可以通过电话告知队友：档案室有可追查的登记记录。"
     response = client.post(
         f"/sessions/{session_id}/keeper/narration",
         json={
@@ -214,7 +213,7 @@ def test_generic_manual_action_cannot_impersonate_checked_keeper_resolution(clie
 def test_keeper_form_relay_requires_explicit_checkbox(client: TestClient) -> None:
     session_id, source_id, private_observation = _local_source(client)
     service = client.app.state.session_service
-    relayed = "Keeper 明确确认通过电话转述了线索方向。"
+    relayed = "主持人确认通过电话转述了线索方向。"
     response = client.post(
         f"/app/sessions/{session_id}/keeper/narration",
         data={

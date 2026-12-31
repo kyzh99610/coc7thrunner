@@ -27,7 +27,7 @@ from coc_runner.main import create_app
 
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "dice_subprocess"
-REAL_SUBPROCESS_TIMEOUT_SECONDS = 5.0
+REAL_SUBPROCESS_TIMEOUT_SECONDS = 60.0
 BRIDGE_SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "src"

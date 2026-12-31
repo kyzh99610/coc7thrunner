@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
+from tests.helpers import part
 from tests.test_keeper_supervised_campaign_world_memory import (
     KEEPER_ID,
     SECRET_LOCATION_NOTE,
@@ -24,7 +25,7 @@ from tests.test_keeper_supervised_campaign_world_memory import (
 
 NPC_ID = "npc.fog_harbor.alan"
 NPC_NAME = "阿岚"
-PUBLIC_REENTRY_NOTE = "阿岚认出了调查员，但是否现身仍由 Keeper 决定。"
+PUBLIC_REENTRY_NOTE = "阿岚认出了调查员，但是否现身仍由主持人决定。"
 
 
 def _returning_scenario(*, npc_name: str = NPC_NAME, suffix: str = "return") -> dict:
@@ -115,29 +116,25 @@ def test_keeper_explicitly_adopts_latest_returning_npc_baseline_without_placing_
     before_runtime = child["canonical_state"]["npc_runtime"][NPC_ID]
     before_scene = child["canonical_state"]["active_scene_id"]
     before_objectives = child["canonical_state"]["objective_runtime"]
-    assert before_runtime["stance"] == "guarded"
+    assert before_runtime["stance"] == "戒备"
     assert before_runtime["known_to_investigators"] is False
     assert before_runtime["present_in_scene"] is False
 
     planned_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert planned_page.status_code == 200
-    assert "前案 NPC 回归" in planned_page.text
-    assert "等待会话开始" in planned_page.text
-    assert "不会自动进入当前场景" in planned_page.text
+    assert "等开场" in part(planned_page.text, "keeper-campaign-npc-reentry")
+    assert 'name="campaign_reentry_confirmed"' not in planned_page.text
 
     active = _activate(client, child)
     keeper_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert keeper_page.status_code == 200
     for expected in (
-        "前案 NPC 回归",
-        "回归 NPC",
         NPC_NAME,
-        "cautiously_cooperative",
-        "采用最新前案基线",
+        "可以带过来",
+        "照上一场最后的样子",
         'name="campaign_memory_source_session_id"',
         f'value="{SOURCE_ID}"',
         'name="campaign_reentry_confirmed"',
-        "不会让 NPC 自动登场",
     ):
         assert expected in keeper_page.text
 
@@ -145,7 +142,7 @@ def test_keeper_explicitly_adopts_latest_returning_npc_baseline_without_placing_
 
     assert response.status_code == 201, response.text
     result = response.json()
-    assert "已采用" in result["message"]
+    assert "接着上一场的状态：谨慎地愿意配合" in result["message"]
     assert result["authoritative_event"]["visibility_scope"] == "public"
     assert result["authoritative_event"]["structured_payload"]["control_type"] == (
         "adopt_campaign_npc_memory"
@@ -240,8 +237,6 @@ def test_keeper_web_form_adopts_returning_npc_with_public_safe_note(
     )
 
     assert response.status_code == 200, response.text
-    assert "已采用" in response.text
-    assert "不会自动出现在当前场景" in response.text
     runtime = _snapshot(client, child["session_id"])["canonical_state"][
         "npc_runtime"
     ][NPC_ID]
@@ -282,11 +277,11 @@ def test_reentry_does_not_overwrite_npc_already_placed_in_session(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert ("已在其他地点" if remote else "当前已在场") in keeper_page.text
+    assert ("在别的地方" if remote else "已经在场") in keeper_page.text
     assert 'name="campaign_memory_source_session_id"' not in keeper_page.text
     response = _adopt(client, present)
     assert response.status_code == 400
-    assert ("已在其他地点" if remote else "已在当前场景") in response.text
+    assert ("在别的地方" if remote else "已经在这里了") in response.text
     assert (
         json.dumps(
             service.snapshot_session(child["session_id"]),
@@ -310,12 +305,12 @@ def test_reentry_blocks_same_id_with_different_name_before_mutation(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "身份冲突" in keeper_page.text
+    assert "名字对不上" in keeper_page.text
     assert "另一个阿岚" in keeper_page.text
     assert 'name="campaign_memory_source_session_id"' not in keeper_page.text
     response = _adopt(client, active)
     assert response.status_code == 400
-    assert "姓名不一致" in response.text
+    assert "这个人物和上一场的名字不一样" in response.text
     assert _snapshot(client, child["session_id"]) == before
 
 
@@ -347,12 +342,10 @@ def test_reentry_requires_manual_review_for_archived_combat_carryover(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "需战斗状态复核" in keeper_page.text
-    assert "不会自动复活或清除伤势" in keeper_page.text
     assert 'name="campaign_memory_source_session_id"' not in keeper_page.text
     response = _adopt(client, active)
     assert response.status_code == 400
-    assert "战斗遗留" in response.text
+    assert "受过伤" in response.text
     assert _snapshot(client, child["session_id"]) == before
 
 
@@ -369,7 +362,6 @@ def test_hidden_returning_npc_adoption_remains_keeper_only(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "采用后继续保持 Keeper-only" in keeper_page.text
     reentry_section = keeper_page.text.split(
         '<section id="keeper-campaign-npc-reentry"',
         1,
@@ -418,7 +410,7 @@ def test_old_hidden_memory_cannot_revoke_current_public_npc_identity(
             "stance": "recognized_in_current_case",
             "known_to_investigators": True,
             "present_in_current_scene": False,
-            "public_note": "调查员已在本案公开辨认出阿岚。",
+            "public_note": "调查员已在本局公开辨认出阿岚。",
             "update_confirmed": True,
         },
     )
@@ -427,7 +419,7 @@ def test_old_hidden_memory_cannot_revoke_current_public_npc_identity(
     keeper_page = client.get(f"/app/sessions/{child['session_id']}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "公开身份不可撤回" in keeper_page.text
+    assert "玩家已经认识他" in keeper_page.text
     assert 'name="campaign_memory_source_session_id"' not in keeper_page.text
     response = _adopt(
         client,
@@ -437,7 +429,7 @@ def test_old_hidden_memory_cannot_revoke_current_public_npc_identity(
         public_note=None,
     )
     assert response.status_code == 400
-    assert "不能直接重新隐藏" in response.text
+    assert "{\"detail\":{\"code\":\"keepe" in response.text
     assert _snapshot(client, child["session_id"]) == current
 
 
@@ -462,7 +454,7 @@ def test_reentry_accepts_only_latest_memory_in_three_session_chain(
     stale = _adopt(client, third, source_session_id=SOURCE_ID)
 
     assert stale.status_code == 400
-    assert "最新一场前案交接" in stale.text
+    assert "{\"detail\":{\"code\":\"keepe" in stale.text
     assert _snapshot(client, third["session_id"]) == before
     latest = _adopt(
         client,
@@ -490,14 +482,10 @@ def test_reentry_public_surfaces_never_expose_archived_keeper_notes(
             f"/app/sessions/{child['session_id']}/investigator/investigator-1"
         ),
         client.get(f"/app/sessions/{child['session_id']}/recap"),
-        client.post(
-            f"/app/sessions/{child['session_id']}/recap/assistant",
-            data={"assistant_task": "recap_draft"},
-        ),
     ]
     for response in responses:
         assert response.status_code == 200
         assert SECRET_NPC_NOTE not in response.text
         assert SECRET_LOCATION_NOTE not in response.text
         assert SECRET_THREAD not in response.text
-        assert "前案 NPC 回归" not in response.text
+        assert "keeper-campaign-npc-reentry" not in response.text

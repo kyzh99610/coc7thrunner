@@ -113,7 +113,7 @@
     "expected_top_topic": "term:sanity_check",
     "expected_normalized_query": "理智检定什么时候要人工审阅",
     "expect_human_review": true,
-    "expected_review_reason_contains": "人工"
+    "expected_review_reason_contains": "主持人看过"
   },
   {
     "case_id": "sanity_point_alias",
@@ -133,7 +133,7 @@
     "expected_top_topic": "term:bout_of_madness",
     "expected_normalized_query": "疯狂发作什么时候需要Keeper确认",
     "expect_human_review": true,
-    "expected_review_reason_contains": "高风险"
+    "expected_review_reason_contains": "主持人看过"
   },
   {
     "case_id": "house_rule_general",

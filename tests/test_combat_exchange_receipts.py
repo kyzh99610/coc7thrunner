@@ -9,9 +9,10 @@ from fastapi.testclient import TestClient
 from coc_runner.api.routes.web_app import _saved_combat_receipt
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from tests.helpers import shown_result
 from tests.test_attack_declaration_receipts import _setup, _submit
 from tests.test_gameplay_submission_navigation import _snapshot
-from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _post_keeper, _result, _result_html
+from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _post_keeper
 from tests.test_keeper_supervised_npc_combat import KEEPER_ID, NPC_ID, NPC_SECRET
 from tests.test_keeper_world_control_refresh import _database_rows
 
@@ -68,29 +69,29 @@ def test_combat_exchange_refresh_restart_duplicate_and_historical_rolls(
     location = response.headers["location"]
     parsed = urlsplit(location)
     query = parse_qs(parsed.query)
-    assert set(query) == {"demo_result", "receipt_event_id"}
+    assert set(query) == {"done", "receipt_event_id"}
     assert parsed.path.endswith("/keeper" if kind != "investigator-defense" else "/investigator/investigator-1")
     assert "invalid.test" not in location and NPC_ID not in location
     saved = _snapshot(client, sid)
     assert saved["state_version"] == before["state_version"] + 1
     assert len(saved["timeline"]) == len(before["timeline"]) + 1
     assert len(calls) == (0 if kind == "declaration" else 2)
-    expected = "当时的攻击声明" if kind == "declaration" else "已保存的近战结算回执"
+    expected = "当时的攻击声明" if kind == "declaration" else "已保存的近战结算记录"
     rows = _database_rows(client)
     _assert_reads_only(client, sid, location, expected)
     assert _database_rows(client) == rows
-    receipt = _result(client.get(location))
+    receipt = shown_result(client.get(location))
     if kind != "declaration":
         event = saved["timeline"][-1]["structured_payload"]
         assert event["roll"]["total"] == 20 and event["defender_roll"]["total"] == 80
         assert set(event["roll"]) == {"total", "outcome"}
-        assert "掷骰：20" in receipt and "掷骰：80" in receipt
-        assert f"伤害：{event['final_damage']}" in receipt
+        assert "20" in receipt and "80" in receipt
+        assert f"{event['final_damage']} 点伤害" in receipt
     assert NPC_SECRET not in client.get(location).text
     assert '<img src="https://invalid.test/npc">' not in client.get(location).text
     wrong_kind = "npc-attack-declared" if kind != "declaration" else "npc-melee-defense-resolved"
-    assert not _result(client.get(parsed.path, params={**query, "demo_result": wrong_kind}))
-    assert not _result(client.get(parsed.path, params={**query, "receipt_event_id": "missing"}))
+    assert not shown_result(client.get(parsed.path, params={**query, "done": wrong_kind}))
+    assert not shown_result(client.get(parsed.path, params={**query, "receipt_event_id": "missing"}))
     assert _database_rows(client) == rows
     duplicate = client.post(path, data=fields, follow_redirects=False)
     assert duplicate.status_code == 409 and "location" not in duplicate.headers
@@ -104,16 +105,16 @@ def test_combat_exchange_refresh_restart_duplicate_and_historical_rolls(
             "expected_state_version": saved["state_version"], "defense_mode": "dodge",
         }, follow_redirects=False).status_code == 303
     later_rows = _database_rows(client)
-    assert _result(client.get(location)) == receipt
+    assert shown_result(client.get(location)) == receipt
     assert _database_rows(client) == later_rows
     other, _ = _setup(client, 1, "melee")
     cross_session_rows = _database_rows(client)
-    assert not _result(client.get(location.replace(sid, other)))
+    assert not shown_result(client.get(location.replace(sid, other)))
     if kind == "investigator-defense":
         for actor_index in range(2, count + 1):
             peer = parsed.path.replace("investigator-1", f"investigator-{actor_index}")
-            assert not _result(client.get(peer, params=query))
-            assert not _result_html(client.get(peer + "/live", params=query).json()["html"])
+            assert not shown_result(client.get(peer, params=query))
+            assert not shown_result(client.get(peer, params=query).text)
     assert _database_rows(client) == cross_session_rows
 
 

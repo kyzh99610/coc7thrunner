@@ -22,14 +22,14 @@ HEALTH_FIELDS = (
 
 def _start(client: TestClient, players: int = 4, *, scenario: dict[str, Any] | None = None) -> str:
     response = client.post("/sessions/start", json={
-        "keeper_name": "旅店 Keeper", "keeper_id": KEEPER,
+        "keeper_name": "旅店主持人", "keeper_id": KEEPER,
         "scenario": scenario or whispering_guesthouse_payload(),
         "participants": [make_participant(f"investigator-{i}", f"旅店调查员{i}")
                          for i in range(1, players + 1)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    active = client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    active = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER, "target_status": "active",
     })
     assert active.status_code == 200, active.text
@@ -155,7 +155,7 @@ def test_guesthouse_conclusions_block_missing_evidence_pending_and_stale_request
     before = _snapshot(client, sid)
     assert _resolve(client, sid).status_code == 400
     assert _snapshot(client, sid) == before
-    bypass = client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    bypass = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER, "target_status": "completed",
     })
     assert bypass.status_code == 400

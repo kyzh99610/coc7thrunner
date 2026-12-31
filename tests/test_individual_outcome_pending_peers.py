@@ -15,7 +15,7 @@ from tests.test_fog_harbor_multi_investigator_round import _submit
 from tests.test_fog_harbor_opening_routes import _source
 
 
-ANSWER = 'Keeper 确认第二位调查员亲自作出了自己的选择。'
+ANSWER = '主持人确认第二位调查员亲自作出了自己的选择。'
 
 
 def test_individual_outcome_keeps_other_same_site_declarations_open(client: TestClient) -> None:
@@ -54,7 +54,6 @@ def test_individual_outcome_keeps_other_same_site_declarations_open(client: Test
         operator_id=waiting.keeper_id, expected_state_version=waiting.state_version,
     ))
     ready = state(client, sid)
-    assert '现场确认只裁定选中的一条；同场其他声明仍待处理' in client.get(f'/app/sessions/{sid}/keeper').text
     kept = choose(ready, [selected])
     assert kept.status_code == 201, kept.text
     after = state(client, sid)

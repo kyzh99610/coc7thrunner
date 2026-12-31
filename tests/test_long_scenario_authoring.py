@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -10,59 +9,23 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_authoring_limits import MAX_CONTENT_BYTES, ROW_LIMITS
 from coc_runner.main import create_app
+from tests.helpers import form_values, start_authored, story
 from tests.test_original_scenario_authoring import create, draft_payload
 from tests.test_original_scenario_follow_up import _completed_source, _counts, _form as follow_up_form, _prefix
 
 
-class EditorForm(HTMLParser):
-    """Submit the controls a browser would send, including collapsed rows and defaults."""
+class EditorForm:
+    """What the scenario editor would send, including collapsed rows and defaults."""
 
     def __init__(self, html: str) -> None:
-        super().__init__(convert_charrefs=True)
-        self.values: dict[str, str] = {}
-        self.active = False
-        self.textarea: str | None = None
-        self.select: str | None = None
-        self.feed(html)
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attributes = dict(attrs)
-        if tag == "form":
-            self.active = attributes.get("action", "").endswith("/preview")
-        if not self.active:
-            return
-        name = attributes.get("name")
-        if tag == "input" and name:
-            kind = attributes.get("type", "text")
-            if kind not in {"file", "submit", "button"} and (kind not in {"checkbox", "radio"} or "checked" in attributes):
-                self.values[name] = attributes.get("value") or ""
-        elif tag == "textarea" and name:
-            self.textarea = name
-            self.values[name] = ""
-        elif tag == "select" and name:
-            self.select = name
-        elif tag == "option" and self.select:
-            if self.select not in self.values or "selected" in attributes:
-                self.values[self.select] = attributes.get("value") or ""
-
-    def handle_data(self, data: str) -> None:
-        if self.active and self.textarea:
-            self.values[self.textarea] += data
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form":
-            self.active = False
-        elif tag == "textarea":
-            self.textarea = None
-        elif tag == "select":
-            self.select = None
+        self.values = form_values(html, "/preview")
 
 
 def long_payload(*, at_limit: bool = False) -> dict:
@@ -85,7 +48,7 @@ def long_payload(*, at_limit: bool = False) -> dict:
         } for key in range(1, ROW_LIMITS["schedule"] + 1)]
         payload["timed_plot"] = [{
             "key": key, "scene": last if key % 2 else None, "game_day": key, "hour": 8, "minute": 30,
-            "title": f"第{key}日固定事件", "keeper_note": "PRIVATE：核对是否仍适用。",
+            "title": f"第{key}日定时事件", "keeper_note": "PRIVATE：核对是否仍适用。",
         } for key in range(1, ROW_LIMITS["timed"] + 1)]
         payload["npc_investigation_plans"] = [{
             "key": key, "npc": 1, "scene": last, "clue": key, "title": f"查访记录{key}",
@@ -97,10 +60,10 @@ def long_payload(*, at_limit: bool = False) -> dict:
             "keeper_note": "仅在确实看见结果后确认。",
         } for key in range(1, ROW_LIMITS["result"] + 1)]
         payload["investigator_tracks"] = [{
-            "key": key, "title": f"个人计量{key}", "maximum": 12, "initial": 2,
+            "key": key, "title": f"个人计数{key}", "maximum": 12, "initial": 2,
         } for key in range(1, ROW_LIMITS["track"] + 1)]
         payload["shared_tracks"] = [{
-            "key": key, "title": f"全桌计量{key}", "maximum": 100, "initial": 60,
+            "key": key, "title": f"全桌计数{key}", "maximum": 100, "initial": 60,
         } for key in range(1, ROW_LIMITS["shared"] + 1)]
         payload["case_ties"] = [{
             "key": key, "title": f"约定{key}", "motivation": "赴约", "track_key": 1, "initial": 0,
@@ -130,18 +93,17 @@ def test_empty_editor_is_small_and_addition_retains_incomplete_text_without_writ
     assert len(values) < 150
     assert "scene_2_title" in values and "scene_3_title" not in values
     assert "ending_1_title" in values and "ending_2_title" not in values
-    values.update(title="仍在写的案件", keeper_truth="PRIVATE <script>不执行</script>\n第二行", investigator_1_name="小林")
+    values.update(title="仍在写的案件", keeper_truth="PRIVATE <script>不执行</script>\n第二行", )
     monkeypatch.setattr(client.app.state.session_service, "start_session", lambda *args: pytest.fail("editing cannot create games"))
     monkeypatch.setattr(client.app.state.scenario_workcopy_service, "save", lambda *args: pytest.fail("editing cannot auto-save"))
     for kind in ROW_LIMITS:
-        response = client.post("/app/scenarios/expand", data=values | {"add_row": kind})
+        response = client.post("/app/scenarios/expand", data=story(values | {"add_row": kind}))
         assert response.status_code == 200, response.text
         after = EditorForm(response.text).values
         for key, value in values.items():
             if key != f"{kind}_order":
                 assert after[key] == value, key
-        new_key = 3 if kind == "scene" else 1 if kind in {"search", "result", "track", "shared", "tie"} else 2
-        assert f'id="authoring-{kind}-{new_key}" open' in response.text
+        assert re.search(rf'id="authoring-{kind}-\d+" open', response.text)
         assert "<script>不执行</script>" not in response.text
         assert response.headers["cache-control"] == "no-store"
         values = after
@@ -167,10 +129,10 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
     assert len(values) > 768
     assert 256 * 1024 < len(urlencode(values).encode()) < 1024 * 1024
     assert parse_draft(values) == draft
-    preview = client.post("/app/scenarios/preview", data=values)
+    preview = client.post("/app/scenarios/preview", data=story(values))
     assert preview.status_code == 200, preview.text
     assert "长案scene第32项" in preview.text and "长案ending第16项" in preview.text
-    saved = client.post("/app/scenarios/workcopies/save", data=values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(values))
     assert saved.status_code == 200, re.findall(r'<section class="detail-error".*?</section>', saved.text)
     values = EditorForm(saved.text).values
     owner = client.cookies.get(WRITER_COOKIE)
@@ -184,11 +146,11 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
         assert restored.status_code == 200, restored.text
         values = EditorForm(restored.text).values
         assert parse_draft(values) == draft
-        values.update(keeper_name="长团主持", authoring_confirmed="true", financial_reference="modern",
+        values.update(keeper_name="长团主持", financial_reference="modern",
                       campaign_era_review_confirmed="true", starting_inventory_confirmed="true")
         for number in range(1, 5):
             values[f"investigator_{number}_name"] = f"玩家{number}"
-        created = restarted.post("/app/scenarios/create", data=values, follow_redirects=False)
+        created = start_authored(restarted, values, follow_redirects=False)
         assert created.status_code == 303, re.findall(r'<section class="detail-error".*?</section>', created.text)
         session_id = created.headers["location"].split("/")[3]
         assert _counts(restarted) == (1, 1)
@@ -204,9 +166,8 @@ def test_full_browser_form_at_capacity_can_preview_save_restart_import_and_creat
 def test_add_at_capacity_does_not_replace_any_existing_row(client: TestClient, kind: str) -> None:
     draft = ScenarioAuthoringDraft.model_validate(long_payload(at_limit=True))
     values = draft_form_values(draft)
-    response = client.post("/app/scenarios/expand", data=values | {"add_row": kind})
+    response = client.post("/app/scenarios/expand", data=story(values | {"add_row": kind}))
     assert response.status_code == 400
-    assert "数量上限" in response.text
     assert parse_draft(EditorForm(response.text).values) == draft
     assert _counts(client) == (0, 0)
 
@@ -228,12 +189,12 @@ def test_partial_large_row_reference_and_empty_slots_survive_add_and_save(client
     values = EditorForm(client.get("/app/scenarios/new").text).values
     values.update(scene_order="12,2,9", scene_12_title="开场月台", scene_9_summary="未写完的第二站",
                   clue_17_title="晚班交接记录", clue_17_primary_scene="12", clue_17_alternate_scene="9")
-    response = client.post("/app/scenarios/expand", data=values | {"add_row": "scene"})
+    response = client.post("/app/scenarios/expand", data=story(values | {"add_row": "scene"}))
     after = EditorForm(response.text).values
     assert after["scene_order"] == "12,2,9,1,3"
     assert after["clue_17_primary_scene"] == "12" and after["clue_17_alternate_scene"] == "9"
     assert after["scene_9_summary"] == values["scene_9_summary"]
-    assert client.post("/app/scenarios/workcopies/save", data=after).status_code == 200
+    assert client.post("/app/scenarios/workcopies/save", data=story(after)).status_code == 200
 
 
 def test_expansion_also_works_for_follow_up_without_changing_source_or_carryover(client: TestClient) -> None:
@@ -248,15 +209,14 @@ def test_expansion_also_works_for_follow_up_without_changing_source_or_carryover
     assert after["replacement_1_name"] == values["replacement_1_name"]
     assert after["scene_order"] == "12,1,2,3"
     assert after["carryover_confirmed"] == values["carryover_confirmed"]
-    assert "authoring_confirmed" not in after
     assert client.app.state.session_service.snapshot_session(source_id) == before
     assert _counts(client)[0] == 1
 
 
 def test_invalid_editor_action_cannot_create_or_save_a_game(client: TestClient) -> None:
     for kind in ("", "session", "../../create"):
-        assert client.post("/app/scenarios/expand", data={"title": "保留的标题", "add_row": kind}).status_code == 400
-    for suffix in ("preview", "create", "workcopies/save"):
+        assert client.post("/app/scenarios/expand", data=story({"title": "保留的标题", "add_row": kind})).status_code == 400
+    for suffix in ("preview", "start", "workcopies/save"):
         assert client.post("/app/scenarios/" + suffix, data={"add_row": "scene"}).status_code == 400
     assert _counts(client) == (0, 0)
 
@@ -269,7 +229,7 @@ def test_whole_module_byte_limit_is_enforced_even_when_each_field_is_valid() -> 
         clue.update(text="线" * 1200, fail_forward="路" * 600)
     assert len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_CONTENT_BYTES
     draft = ScenarioAuthoringDraft.model_validate(payload)
-    with pytest.raises(ValueError, match="256 KiB"):
+    with pytest.raises(ValueError, match="剧本太长了"):
         draft.compile("a" * 32)
 
 
@@ -319,12 +279,12 @@ def test_new_edit_route_keeps_local_origin_and_role_guards(tmp_path: Path) -> No
         keeper.headers.update({"origin": origin})
         keeper.get("/app/scenarios/new")
         form = {"add_row": "scene", "keeper_truth": "EDITOR_PRIVATE"}
-        assert keeper.post("/app/scenarios/expand", data=form, headers={"origin": origin}).status_code == 200
-        assert keeper.post("/app/scenarios/expand", data=form, headers={"origin": "http://foreign.test"}).status_code == 403
+        assert keeper.post("/app/scenarios/expand", data=story(form), headers={"origin": origin}).status_code == 200
+        assert keeper.post("/app/scenarios/expand", data=story(form), headers={"origin": "http://foreign.test"}).status_code == 403
         session_id = create(keeper)
         with network() as player, network() as stranger:
             player.get(f"/app/sessions/{session_id}/join")
             player.post(f"/app/sessions/{session_id}/join", data={"code": app.state.session_role_access.code_for(session_id, "investigator-1")}, headers={"origin": origin})
             for actor in (player, stranger):
-                response = actor.post("/app/scenarios/expand", data=form, headers={"origin": origin})
+                response = actor.post("/app/scenarios/expand", data=story(form), headers={"origin": origin})
                 assert response.status_code == 403 and "EDITOR_PRIVATE" not in response.text

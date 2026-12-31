@@ -78,9 +78,9 @@ def test_follow_up_new_imported_member_cannot_override_gear_source() -> None:
 def test_unconfirmed_api_request_creates_no_partial_session(client: TestClient) -> None:
     payload = _payload(4)
     payload["participants"][2]["starting_inventory_confirmed"] = False
-    before = len(client.app.state.session_service.list_sessions())
+    before = len(client.app.state.session_service.list_session_ids())
     assert client.post("/sessions/start", json=payload).status_code == 422
-    assert len(client.app.state.session_service.list_sessions()) == before
+    assert len(client.app.state.session_service.list_session_ids()) == before
 
 
 def test_legacy_participants_keep_empty_inventory_metadata_absent() -> None:
@@ -138,14 +138,12 @@ def test_consumed_starting_gear_is_not_regranted_in_follow_up(client: TestClient
     assert carried["investigator-1"].inventory == []
 
 
-@pytest.mark.parametrize("path", ["/app/setup", "/playtest/sessions/create"])
+@pytest.mark.parametrize("path", ["/app/setup", ])
 def test_setup_displays_optional_gear_fields_without_granting_defaults(client: TestClient, path: str) -> None:
     html = client.get(path).text
     for index in range(1, 5):
         assert f'name="investigator_{index}_inventory"' in html
     assert 'name="starting_inventory_confirmed"' in html
-    assert "开局随身物品" in html
-    assert "不代替购买、武器或规则数值确认" in html
 
 
 def _form() -> dict[str, str]:
@@ -163,7 +161,7 @@ def test_setup_keeps_gear_with_its_seat_when_empty_seats_are_compacted(client: T
     assert state.character_states["investigator-1"].inventory == ["手电", "记录本"]
 
 
-@pytest.mark.parametrize("path", ["/app/setup", "/playtest/sessions/create"])
+@pytest.mark.parametrize("path", ["/app/setup", ])
 @pytest.mark.parametrize("change", [
     {"starting_inventory_confirmed": ""},
     {"investigator_1_inventory": "遗落在空席的物品"},
@@ -173,14 +171,14 @@ def test_setup_keeps_gear_with_its_seat_when_empty_seats_are_compacted(client: T
 def test_invalid_setup_preserves_form_and_does_not_create_partial_sessions(
     client: TestClient, change: dict[str, str], path: str,
 ) -> None:
-    before = len(client.app.state.session_service.list_sessions())
+    before = len(client.app.state.session_service.list_session_ids())
     response = client.post(path, data={**_form(), **change})
     assert response.status_code == 400
     assert "第三席调查员" in response.text
     assert "validation error" not in response.text
     assert "input_value=" not in response.text
     assert "errors.pydantic.dev" not in response.text
-    assert len(client.app.state.session_service.list_sessions()) == before
+    assert len(client.app.state.session_service.list_session_ids()) == before
 
 
 def test_gear_errors_are_escaped_and_gear_does_not_create_weapon_stats(client: TestClient) -> None:

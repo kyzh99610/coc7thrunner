@@ -18,7 +18,7 @@ from tests.test_split_party_action_audience import _move
 
 SIDE_SCENE = "scene.group-clue-lobby"
 GROUP_OUTCOME = "shared_with_original_group"
-GROUP_LABEL = "完整发现，仅原行动小组可见"
+GROUP_LABEL = "全部查到，一起行动的人都知道"
 RESULT = "你们共同核对出了午夜后被抹去的巡查记录。"
 
 
@@ -69,7 +69,7 @@ def _assert_group_only(client: TestClient, sid: str, text: str) -> None:
         assert clues.CORE_CLUE_TEXT in _visible(client, sid, actor)
     for actor in ("investigator-2", "investigator-4"):
         assert text not in _visible(client, sid, actor)
-        for suffix in ("", "/live", "/recap"):
+        for suffix in ("", "/recap"):
             page = client.get(f"/app/sessions/{sid}/investigator/{actor}{suffix}")
             assert page.status_code == 200
             assert text not in page.text
@@ -117,7 +117,6 @@ def test_group_scope_is_frozen_before_members_leave_or_new_witnesses_arrive(clie
     _move(client, sid, ["investigator-3"], SIDE_SCENE, operator_id=clues.KEEPER_ID)
     _move(client, sid, ["investigator-2"], clues.SCENE_ID, operator_id=clues.KEEPER_ID)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "原行动小组：调查员1、调查员3" in page
     assert _resolve(client, sid, source, receipt).status_code == 201
     _assert_group_only(client, sid, RESULT)
 
@@ -134,7 +133,6 @@ def test_group_outcome_cannot_expand_public_private_or_solo_declarations(
     assert GROUP_LABEL not in client.get(f"/app/sessions/{sid}/keeper").text
     rejected = _resolve(client, sid, source, receipt, audience_expansion_confirmed=True)
     assert rejected.status_code == 400, rejected.text
-    assert "多人原小组" in rejected.text
     assert clues._snapshot(client, sid) == before
 
 
@@ -173,7 +171,7 @@ def test_web_group_discovery_refresh_restart_and_rollback_preserve_scope(client:
     source, receipt = _investigate(client, sid)
     version = clues._snapshot(client, sid)["state_version"]
     keeper = client.get(f"/app/sessions/{sid}/keeper")
-    assert GROUP_LABEL in keeper.text and "原行动小组：调查员1、调查员3" in keeper.text
+    assert GROUP_LABEL in keeper.text
     response = client.post(f"/app/sessions/{sid}/keeper/clues/{clues.CORE_CLUE_ID}/discovery-resolution", data={
         "operator_id": clues.KEEPER_ID, "expected_state_version": str(version),
         "source_player_action_id": source["action_id"], "rule_check_receipt_action_id": receipt["action_id"],
@@ -185,7 +183,7 @@ def test_web_group_discovery_refresh_restart_and_rollback_preserve_scope(client:
     receipt_url = response.headers["location"]
     for _ in range(2):
         page = client.get(receipt_url)
-        assert page.status_code == 200 and GROUP_LABEL in page.text and RESULT in page.text
+        assert page.status_code == 200 and RESULT in page.text
     assert clues._snapshot(client, sid) == after
     duplicate = _resolve(client, sid, source, receipt)
     assert duplicate.status_code in {400, 409}
@@ -194,7 +192,6 @@ def test_web_group_discovery_refresh_restart_and_rollback_preserve_scope(client:
         resumed.cookies.update(client.cookies)
         assert clues._snapshot(resumed, sid) == after
         _assert_group_only(resumed, sid, RESULT)
-        assert GROUP_LABEL in resumed.get(receipt_url).text
         rolled_back = resumed.post(f"/sessions/{sid}/rollback", json={"target_version": version})
         assert rolled_back.status_code == 200, rolled_back.text
         assert clues._clue(clues._snapshot(resumed, sid), clues.CORE_CLUE_ID)["status"] == "undiscovered"

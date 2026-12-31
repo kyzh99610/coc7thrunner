@@ -14,7 +14,7 @@ from coc_runner.api.local_web_trust import (
 )
 from coc_runner.config import Settings
 from coc_runner.main import create_app
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import all_sessions, make_participant, make_scenario
 
 
 LOCAL_ORIGIN = "http://127.0.0.1:8765"
@@ -61,7 +61,6 @@ def _copy_cookies(source: TestClient, target: TestClient) -> None:
 
 def test_explicit_setup_paths_take_precedence_over_session_route_matching() -> None:
     assert local_trust_scope_for_path("/app/setup").value == "setup"
-    assert local_trust_scope_for_path("/playtest/sessions/create").value == "setup"
     assert local_trust_scope_for_path("/sessions/start").value == "setup"
     assert (
         local_trust_scope_for_path("/sessions/session-a/player-action").value
@@ -135,7 +134,7 @@ def test_referer_fallback_is_exact_origin_and_host_spoofing_is_rejected() -> Non
             headers={"host": "attacker.invalid"},
         )
         assert spoofed_host.status_code == 403
-        assert "受信任的本机地址" in spoofed_host.text
+        assert "请从启动器打开页面" in spoofed_host.text
 
         disguised_test_host = client.get(
             "/app/setup",
@@ -196,7 +195,7 @@ def test_integrated_web_setup_rejects_csrf_without_mutating_dev_db(tmp_path: Pat
     app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}"))
     with _network_client(app) as client:
         payload = {
-            "keeper_name": "本地 Keeper",
+            "keeper_name": "本地主持人",
             "playtest_group": "local-trust-test",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "本地调查员",
@@ -208,7 +207,7 @@ def test_integrated_web_setup_rejects_csrf_without_mutating_dev_db(tmp_path: Pat
             follow_redirects=False,
         )
         assert rejected.status_code == 403
-        assert app.state.session_service.list_sessions() == []
+        assert all_sessions(app.state.session_service) == []
 
         setup_page = client.get("/app/setup")
         assert setup_page.status_code == 200
@@ -220,7 +219,7 @@ def test_integrated_web_setup_rejects_csrf_without_mutating_dev_db(tmp_path: Pat
         )
         assert accepted.status_code == 303
         assert accepted.headers["location"].startswith("/app/sessions/session-")
-        assert len(app.state.session_service.list_sessions()) == 1
+        assert len(all_sessions(app.state.session_service)) == 1
         for cookie in client.cookies.jar:
             assert cookie.value not in accepted.text
             assert cookie.value not in accepted.headers["location"]

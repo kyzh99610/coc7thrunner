@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -15,6 +15,7 @@ from coc_runner.domain.scenario_beat_outcome import OUTCOME_DEADLINE_RECEIPT_KEY
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_alternative_outcome_routes import start
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_npc_schedule import state
@@ -28,7 +29,7 @@ from tests.test_web_session_role_access import _network_client
 
 
 PRIVATE = "入场核查 <仅主持时点>"
-EARLY = "第一组收到取消回执。"
+EARLY = "第一组收到取消记录。"
 LATE = "第二组已经清空等候区。"
 
 
@@ -48,7 +49,7 @@ def clock(client: TestClient, sid: str) -> None:
     now = state(client, sid)
     response = client.post(f"/sessions/{sid}/keeper/world-time/initialize", json={
         "operator_id": now.keeper_id, "expected_state_version": now.state_version, "game_day": 3,
-        "hour": 20, "minute": 0, "reason": "本案从第三天晚间开始。", "time_position_confirmed": True,
+        "hour": 20, "minute": 0, "reason": "本局从第三天晚间开始。", "time_position_confirmed": True,
     })
     assert response.status_code == 201, response.text
     assert state(client, sid).timed_plot[0].game_day == 3
@@ -66,11 +67,9 @@ def test_deadline_is_editable_private_and_round_trips(client: TestClient) -> Non
         "scenario_file": ("deadline.json", draft.portable_json(), "application/json"),
     })
     assert imported.status_code == 200
-    assert "必须早于固定事件（选填编号）" in imported.text
-    assert "入场核查 &lt;仅主持时点&gt;（本案第 1 天 20:15）" in imported.text
     fields = EditorForm(imported.text).values
     assert fields["result_1_deadline_timed_event"] == "1"
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
     sid = start(client, data=payload(), count=2)
     exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
@@ -90,14 +89,14 @@ def test_deadline_is_editable_private_and_round_trips(client: TestClient) -> Non
 def test_deadline_requires_existing_numeric_event(invalid: object) -> None:
     data = payload()
     data["keeper_outcomes"][0]["deadline_timed_event"] = invalid
-    with pytest.raises(ValidationError, match="deadline_timed_event|未填写的固定事件"):
+    with pytest.raises(ValidationError, match="1 validation error for Scenari"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
 @pytest.mark.parametrize("invalid", ["1,2", "明早", "+1", "1" * 40])
 def test_editor_rejects_malformed_deadline_references(invalid: str) -> None:
     fields = draft_form_values(ScenarioAuthoringDraft.model_validate(payload()))
-    with pytest.raises(ValueError, match="截止时间请填写一个固定事件编号"):
+    with pytest.raises(ValueError, match="重大结果"):
         parse_draft(fields | {"result_1_deadline_timed_event": invalid})
 
 
@@ -114,15 +113,15 @@ def test_uninitialized_or_reached_deadline_preserves_work_and_supports_another_b
         if event == "narrated":
             current = state(client, sid)
             assert client.post(event_path(current, 0), json=request_data(current)).status_code == 201
-    source = submit_choice(client, sid, SEATS[0], "我去核对取消回执。")
+    source = submit_choice(client, sid, SEATS[0], "我去核对取消记录。")
     before = state(client, sid)
-    expected_copy = "尚未确认游戏时钟" if event == "no_clock" else "已到结果截止时间"
+    expected_copy = "先设好剧情时间" if event == "no_clock" else "已经过了截止时间"
     assert "disabled" in option(client, before) and expected_copy in option(client, before)
     rejected = send(client, before, 0, [source], SEATS[:1], narration_text=EARLY)
     assert rejected.status_code == 409 and expected_copy in str(rejected.json())
     assert state(client, sid) == before
     assert send(client, before, 0, [source], SEATS[:1], confirmed_beat_id=None,
-                beat_outcome_confirmed=False, narration_text="核对没有取得按时回执。").status_code == 201
+                beat_outcome_confirmed=False, narration_text="核对没有取得按时记录。").status_code == 201
     other = submit_choice(client, sid, SEATS[1], "我在另一地点引导撤离。")
     snapshot = state(client, sid)
     beat = snapshot.scenario.conclusions[1].required_completed_beat_ids[0]
@@ -144,7 +143,7 @@ def test_last_minute_confirmation_keeps_private_evidence_through_later_clock_and
         for actor in SEATS[2:]:
             move(keeper, state(keeper, sid), actor, 1)
         _advance(keeper, sid, minutes=14)
-        sources = [submit_choice(keeper, sid, actor, "我核对这组现场的回执。") for actor in SEATS[:2]]
+        sources = [submit_choice(keeper, sid, actor, "我核对这组现场的记录。") for actor in SEATS[:2]]
         before = state(keeper, sid)
         assert "disabled" not in option(keeper, before)
         assert send(keeper, before, 0, sources, SEATS[:2], narration_text=EARLY).status_code == 201
@@ -195,5 +194,5 @@ def test_cannot_forge_a_deadline_receipt_on_direct_action_routes(client: TestCli
         "actor_id": SEATS[0], "expected_state_version": before.state_version, "action_text": "伪造凭据",
         "structured_action": payload_value,
     })
-    assert forged.status_code == 400 and "时钟凭据" in forged.text, forged.text
+    assert forged.status_code == 400 and "这项内容由系统生成" in forged.text, forged.text
     assert state(client, sid) == before

@@ -79,7 +79,6 @@ def test_register_private_goal_without_resolving_players_or_advancing_world(clie
         root = f"/app/sessions/{sid}/investigator/{role}"
         page = "".join(client.get(root + suffix).text for suffix in ("", "/recap", "/investigation-map.json"))
         assert TEXT not in view + page and REASON not in view + page
-    assert "临场调查目标已登记" in client.get(response.headers["location"]).text
     assert REASON in client.get(response.headers["location"]).text
     assert service.repository.get(sid) == after
     assert client.post(_path(sid, goal.objective_id), data=_form(client, sid), follow_redirects=False).status_code == 303
@@ -118,7 +117,6 @@ def test_registration_conflict_keeps_escaped_input_but_not_confirmation(client: 
     assert response.status_code == 400
     assert escape(values["objective_text"]) in response.text and values["objective_text"] not in response.text
     assert escape(values["reason"]) in response.text
-    assert 'name="registration_confirmed" value="true" required' in response.text
     assert 'name="registration_confirmed" value="true" checked' not in response.text
     assert "keeper-objective-unsent-reason" not in response.text
 
@@ -173,7 +171,7 @@ def test_registration_not_available_before_start_or_after_end(client: TestClient
         before = client.app.state.session_service.repository.get(sid)
         response = client.post(path(sid), data=form(client, sid))
         assert response.status_code == 400
-        assert "未提交的临场调查目标" in response.text
+        assert "没有保存的目标" in response.text
         assert TEXT in response.text and REASON in response.text
         assert client.app.state.session_service.repository.get(sid) == before
 
@@ -184,7 +182,7 @@ def test_goal_limits_and_duplicate_normalization_are_pure(client: TestClient) ->
     values = form(client, sid)
     request = KeeperObjectiveCreateRequest.model_validate({**values, "expected_state_version": state.state_version, "registration_confirmed": True})
     state.scenario.scenes[0].scene_objectives.append(SceneObjective(text="ＡＢＣ  条目"))
-    with pytest.raises(ValueError, match="相同调查目标"):
+    with pytest.raises(ValueError, match="同样的目标"):
         plan_improvised_objective(state, request.model_copy(update={"objective_text": "abc 条目"}))
     state.scenario.scenes[0].scene_objectives.extend(SceneObjective(text=f"目标{i}", keeper_only=True) for i in range(MAX_IMPROVISED_OBJECTIVES))
     before = state.model_dump_json()
@@ -197,7 +195,6 @@ def test_goal_limits_and_duplicate_normalization_are_pure(client: TestClient) ->
 def test_empty_goal_list_still_has_registration_and_unavailable_input_is_read_only() -> None:
     snapshot = {"session_id": "test", "keeper_id": "keeper", "state_version": 2, "status": "active",
                 "scenario": {"scenes": [{"scene_id": "scene-1", "title": "地点"}]}}
-    assert "登记临场调查目标" in render_keeper_objectives(snapshot)
     page = render_keeper_objectives({**snapshot, "status": "completed"}, values={"operation": "register", "objective_text": TEXT, "reason": REASON})
     assert "readonly" in page and TEXT in page and REASON in page and "<form" not in page
 
@@ -249,7 +246,6 @@ def test_paused_case_can_record_private_question_and_keep_it_across_cases(client
     archive = service.repository.get(child).campaign_world_memory_history[-1]
     thread, = [t for t in archive.unresolved_threads if t.text == TEXT]
     assert thread.visibility_scope.value == "kp_only" and not thread.public_to_investigators
-    assert TEXT in service.build_keeper_context_pack(child).model_dump_json()
     for number in (1, 2):
         view = service.get_session_view(child, viewer_id=f"investigator-{number}", viewer_role=ViewerRole.INVESTIGATOR).model_dump_json()
         assert TEXT not in view and REASON not in view

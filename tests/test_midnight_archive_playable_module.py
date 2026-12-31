@@ -18,14 +18,14 @@ RESOLVED = "conclusion.archive_resolved"
 
 def _start(client: TestClient, players: int = 4, *, scenario: dict | None = None) -> str:
     response = client.post("/sessions/start", json={
-        "keeper_name": "档案馆 Keeper", "keeper_id": KEEPER,
+        "keeper_name": "档案馆主持人", "keeper_id": KEEPER,
         "scenario": scenario or midnight_archive_payload(),
         "participants": [make_participant(f"investigator-{i}", f"调查员{i}")
                          for i in range(1, players + 1)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    activated = client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    activated = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER, "target_status": "active",
     })
     assert activated.status_code == 200, activated.text
@@ -64,7 +64,7 @@ def _investigate(client: TestClient, sid: str, actor: str, text: str, clue: str)
     assert declared["current_scene"] == before["current_scene"]
     reviewed = client.post(f"/sessions/{sid}/keeper/narration", json={
         "operator_id": KEEPER, "expected_state_version": declared["state_version"],
-        "narration_text": "Keeper 核对行动：可以取得本次指明的材料，未核实的动机仍保留疑问。",
+        "narration_text": "主持人核对行动：可以取得本次指明的材料，未核实的动机仍保留疑问。",
         "source_player_action_ids": [action.json()["authoritative_action"]["action_id"]],
         "narration_confirmed": True,
     })

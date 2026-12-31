@@ -13,7 +13,8 @@ from coc_runner.domain.firearm_profiles import (
     format_firearm_damage_profile,
     parse_firearm_damage_profile,
 )
-from coc_runner.domain.models import CharacterWeaponProfile, ScenarioNpcFirearmProfile
+from coc_runner.domain.models import CharacterWeaponProfile
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 
 
 SHOTGUN_DAMAGE = "4d6/2d6/1d6"

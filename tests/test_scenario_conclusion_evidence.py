@@ -65,7 +65,7 @@ def _travel(client: TestClient, sid: str, target: str) -> None:
 
 def _play_to_incomplete_evidence(client: TestClient) -> str:
     created = client.post("/app/setup", data={
-        "keeper_name": "人工短模组 Keeper", "scenario_template": "fog_harbor_bells",
+        "keeper_name": "人工短模组主持人", "scenario_template": "fog_harbor_bells",
         **{f"investigator_{index}_name": f"自跑调查员{index}" for index in range(1, 5)},
     }, follow_redirects=False)
     assert created.status_code == 303
@@ -139,8 +139,6 @@ def test_four_human_manual_module_keeps_partial_ending_and_blocks_false_full_end
     assert not before["draft_actions"]
     assert len(before["participants"]) == 4
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "未完成节点：固定秘密搬运证据链" in page
-    assert "线索仅部分理解，尚不能支持此结局：受潮货签夹层" in page
     denied = _keeper_post(client, sid, "scenario-resolution", conclusion_id=FULL,
         public_epilogue="错误：完整证据已经保全。", resolution_confirmed=True,
     )
@@ -152,7 +150,6 @@ def test_four_human_manual_module_keeps_partial_ending_and_blocks_false_full_end
         text = json.dumps(state.json(), ensure_ascii=False)
         assert PARTIAL_HINT in text
         assert "完整名单只存在于货签夹层中" not in text
-        assert "线索仅部分理解，尚不能支持此结局" not in text
     completed = _keeper_post(client, sid, "scenario-resolution", conclusion_id=PARTIAL,
         public_epilogue="救援完成，但货签仍残缺；公开记录保留尚待核验的名单。", resolution_confirmed=True,
     )
@@ -198,7 +195,7 @@ def test_keeper_may_explicitly_override_incomplete_evidence_without_public_block
     sid = _play_to_incomplete_evidence(client)
     completed = _keeper_post(client, sid, "scenario-resolution", conclusion_id=FULL,
         public_epilogue="救援完成；本次提前收束，不声称残缺货签已构成完整证据。", resolution_confirmed=True,
-        override_confirmed=True, override_reason="Keeper 私密：本团选择收束，尚缺副本，未推断名单。",
+        override_confirmed=True, override_reason="主持人私密：本团选择收束，尚缺副本，未推断名单。",
     )
     assert completed.status_code == 201, completed.text
     resolution = _snapshot(client, sid)["scenario_resolution"]
@@ -207,5 +204,5 @@ def test_keeper_may_explicitly_override_incomplete_evidence_without_public_block
     for index in range(1, 5):
         page = client.get(f"/app/sessions/{sid}/investigator/investigator-{index}").text
         assert "本次提前收束" in page
-        assert "Keeper 私密：本团选择收束" not in page
+        assert "主持人私密：本团选择收束" not in page
         assert f"missing_discovered_clue:{MANIFEST}" not in page

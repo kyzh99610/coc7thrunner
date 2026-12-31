@@ -17,7 +17,7 @@ from tests.test_split_conflict_private_check_outcomes import split, state
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
-ORIGIN = {"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}
+ORIGIN = {"origin": LOCAL_ORIGIN}
 DRAFT = "我核对值班登记的笔迹，先不告诉远处的同伴。"
 
 
@@ -28,14 +28,8 @@ def form_tokens(page: str, path: str) -> dict[str, str]:
     return fields
 
 
-def live(client: TestClient, workspace: str, **params: str | int) -> dict:
-    response = client.get(workspace + "/live", params=params)
-    assert response.status_code == 200
-    return response.json()
-
-
 @pytest.mark.parametrize("authored", [True, False])
-def test_remote_private_confirmation_does_not_replace_live_form_or_reject_old_text(client: TestClient, authored: bool) -> None:
+def test_remote_private_confirmation_does_not_reject_old_text(client: TestClient, authored: bool) -> None:
     sid, sources = split(client)
     paths = [f"/app/sessions/{sid}/investigator/{actor}" for actor in SEATS]
     before = state(client, sid)
@@ -43,8 +37,6 @@ def test_remote_private_confirmation_does_not_replace_live_form_or_reject_old_te
         _join(other, SEATS[0], sid)
         _join(witness, SEATS[2], sid)
         form = form_tokens(other.get(paths[0]).text, paths[0] + "/action")
-        old_other = live(other, paths[0], since_view="0" * 64)
-        old_witness = live(witness, paths[2], since_view="0" * 64)
         options = {} if authored else {"confirmed_beat_id": None, "beat_outcome_confirmed": False}
         result = send(client, before, 1, sources, SEATS[2:], **options)
         assert result.status_code == 201, result.text
@@ -53,14 +45,12 @@ def test_remote_private_confirmation_does_not_replace_live_form_or_reject_old_te
         stored = after.authoritative_actions[-1].structured_action[REMOTE_NARRATION_REBASE_KEY]
         assert stored == {"actor_ids": SEATS[:2], "discount": 3}
         assert build_player_turn_token(after) != build_player_turn_token(before)
-        next_other = live(other, paths[0], since=old_other["state_version"], since_view=old_other["visible_revision"])
-        assert next_other["changed"] is False and "html" not in next_other
-        next_witness = live(witness, paths[2], since=old_witness["state_version"], since_view=old_witness["visible_revision"])
-        assert next_witness["changed"] and RESULTS[1] in next_witness["html"]
-        assert REMOTE_NARRATION_REBASE_KEY not in next_witness["html"]
+        assert RESULTS[1] not in other.get(paths[0]).text
+        seen = witness.get(paths[2]).text
+        assert RESULTS[1] in seen and REMOTE_NARRATION_REBASE_KEY not in seen
         stale = other.post(paths[0] + "/action", data=form | {"action_text": DRAFT, "private_action": "true"},
                            headers=ORIGIN, follow_redirects=False)
-        assert stale.status_code == 201
+        assert stale.status_code == 303
         repeat = other.post(paths[0] + "/action", data=form | {"action_text": DRAFT, "private_action": "true"},
                             headers=ORIGIN, follow_redirects=False)
         assert repeat.status_code == 409
@@ -158,5 +148,5 @@ def test_custom_actions_cannot_supply_a_remote_turn_discount(client: TestClient,
             "actor_ids": SEATS, "discount": 3,
         }},
     })
-    assert attempted.status_code == 400 and "版本凭据由系统生成" in attempted.text
+    assert attempted.status_code == 400 and "这项内容由系统生成" in attempted.text
     assert state(client, sid) == current

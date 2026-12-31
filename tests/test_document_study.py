@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 import pytest
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -184,7 +184,7 @@ def test_departure_cancel_and_reissue_do_not_credit_an_unrolled_check(client: Te
     assert study(client, state(client, sid), A, 10).status_code == 303
     source = declare(client, sid)
     assert request_check(client, state(client, sid), source).status_code == 303
-    with pytest.raises(ConflictError, match="未裁定声明"):
+    with pytest.raises(ConflictError, match="要走的人还有行动没给结果"):
         move(client, sid, [A], 2)
     before = state(client, sid)
     backend = RecordingDiceBackend(1)
@@ -197,7 +197,7 @@ def test_departure_cancel_and_reissue_do_not_credit_an_unrolled_check(client: Te
     assert request_check(client, current, source).status_code == 303
     move(client, sid, [B], 2)
     focus(client, sid, B)
-    assert "请在本人的指定检定中掷骰" in client.get(f"/app/sessions/{sid}/investigator/{A}").text
+    assert "请在主持人要求的检定里掷骰" in client.get(f"/app/sessions/{sid}/investigator/{A}").text
     assert roll(client, state(client, sid), backend).status_code == 303
     assert len(backend.requests) == 1
 
@@ -226,7 +226,7 @@ def test_adjusted_result_is_the_only_valid_study_evidence(client: TestClient, ad
                 "rule_check_receipt_action_id": first.receipt_id, "expected_state_version": current.state_version,
                 "justification": "不能替玩家决定冒险。",
             }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
-            assert response.status_code == 303 and "demo_error" in response.headers["location"]
+            assert response.status_code in {400, 403, 409}
             assert state(keeper, sid) == current
             assert len(backend.requests) == 1
 

@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from copy import deepcopy
 from html import unescape
 import re
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.web_app import _render_keeper_first_turn_human_surface
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import KeeperCheckPromptRequest, KPDraftRequest
@@ -18,27 +15,28 @@ from tests.test_keeper_local_turn_draft import MODEL_TEXT, Provider
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
-def card(html: str) -> str:
-    match = re.search(r'<article id="keeper-demo-turn"[^>]*>(.*?)</article>', html, re.S)
-    assert match is not None
-    return unescape(match.group(1))
+def section(html: str, node_id: str) -> str:
+    """The named block of the desk, up to the next one."""
+    return unescape(re.split(r'<(?:section|article|aside)[^>]* id="', html.split(f'id="{node_id}"', 1)[1], maxsplit=1)[0])
 
 
 def start(client: TestClient, template: str = "whispering_guesthouse") -> str:
     created = client.post("/app/setup", data={
-        "keeper_name": "通用主持指引试玩", "scenario_template": template,
+        "keeper_name": "主持台试玩", "scenario_template": template,
         **{f"investigator_{i}_name": f"调查员{i}" for i in range(1, 5)},
     }, follow_redirects=False)
     assert created.status_code == 303
     sid = created.headers["location"].split("/")[3]
-    service = client.app.state.session_service
-    state = service.snapshot_session(sid)
-    result = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
-        "operator_id": state["keeper_id"], "target_status": "active",
-        "expected_state_version": state["state_version"],
-    }, follow_redirects=False)
-    assert result.status_code == 303
+    lifecycle(client, sid, "active")
     return sid
+
+
+def lifecycle(client: TestClient, sid: str, target: str) -> None:
+    state = client.app.state.session_service.snapshot_session(sid)
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
+        "operator_id": state["keeper_id"], "target_status": target,
+        "expected_state_version": state["state_version"],
+    }, follow_redirects=False).status_code == 303
 
 
 def declare(client: TestClient, sid: str, actor: str) -> str:
@@ -58,63 +56,48 @@ def prepare(client: TestClient, sid: str, source: str) -> Provider:
     client.app.state.local_llm_service = LocalLLMService(provider, enabled=True)
     snapshot = service.snapshot_session(sid)
     response = client.post(f"/app/sessions/{sid}/keeper/local-turn-draft", data={
-        "operator_id": snapshot["keeper_id"], "source_player_action_id": source,
-        "expected_state_version": snapshot["state_version"], "authorize_local_generation": "true",
+        "operator_id": snapshot["keeper_id"], f"resolve_player_action__{source}": "true",
+        "expected_state_version": snapshot["state_version"],
     }, follow_redirects=False)
     assert response.status_code == 303
     return provider
 
 
 @pytest.mark.parametrize("template", ["fog_harbor_bells", "whispering_guesthouse", "midnight_archive", "blackout_clinic"])
-def test_every_module_prioritizes_real_pending_review_without_another_generation(client: TestClient, template: str) -> None:
+def test_a_waiting_draft_is_on_the_desk_and_nobody_else_sees_it(client: TestClient, template: str) -> None:
     sid = start(client, template)
-    source = declare(client, sid, "investigator-1")
-    provider = prepare(client, sid, source)
+    provider = prepare(client, sid, declare(client, sid, "investigator-1"))
     service = client.app.state.session_service
     before = service.snapshot_session(sid)
     for _ in range(2):
         page = client.get(f"/app/sessions/{sid}/keeper")
         assert page.status_code == 200
-        next_step = card(page.text)
-        assert "先审查当前草稿" in next_step and 'href="#keeper-draft-review"' in next_step
-        assert "experimental-ai-demo" not in next_step and "local-turn-draft" not in next_step
-        assert "等待调查员声明行动" not in next_step and "审查 1 条待审草稿" in page.text
-        assert MODEL_TEXT in page.text and 'class="keeper-review-form"' in page.text
+        assert MODEL_TEXT in section(page.text, "keeper-draft-review")
+        assert 'class="keeper-review-form"' in page.text
         assert service.snapshot_session(sid) == before
-    assert len(provider.calls) == 1
     with ExitStack() as stack:
         for i in range(1, 5):
             actor = f"investigator-{i}"
             player = stack.enter_context(_network_client(client.app))
             player.get("/app/sessions")
-            joined = player.post("/app/join", data={"code": client.app.state.session_role_access.code_for(sid, actor)},
-                                 headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
-            assert joined.status_code == 303
+            assert player.post("/app/join", data={"code": client.app.state.session_role_access.code_for(sid, actor)},
+                               headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
             own = player.get(f"/app/sessions/{sid}/investigator/{actor}")
             assert own.status_code == 200 and MODEL_TEXT not in own.text
-            assert "keeper-demo-turn" not in own.text
             assert player.get(f"/app/sessions/{sid}/keeper").status_code == 403
     assert service.snapshot_session(sid) == before and len(provider.calls) == 1
 
 
-def test_generic_current_action_link_uses_real_form_not_experimental_fixture(client: TestClient) -> None:
+def test_a_players_action_waits_in_the_narration_form(client: TestClient) -> None:
     sid = start(client)
-    service = client.app.state.session_service
-    empty = card(client.get(f"/app/sessions/{sid}/keeper").text)
-    assert "等待调查员声明行动" in empty
-    assert "experimental-ai-demo" not in empty and "keeper-local-turn-draft" not in empty
     source = declare(client, sid, "investigator-3")
-    before = service.snapshot_session(sid)
-    page = client.get(f"/app/sessions/{sid}/keeper")
-    ready = card(page.text)
-    assert 'href="#keeper-manual-narration"' in ready
-    assert 'href="#keeper-local-turn-draft"' in ready and "experimental-ai-demo" not in ready
-    assert 'id="keeper-local-turn-draft"' in page.text
-    assert f'value="{source}"' in page.text and 'name="authorize_local_generation"' in page.text
-    assert service.snapshot_session(sid) == before
+    before = client.app.state.session_service.snapshot_session(sid)
+    form = section(client.get(f"/app/sessions/{sid}/keeper").text, "keeper-manual-narration")
+    assert f'name="resolve_player_action__{source}"' in form and "调查员3" in form
+    assert client.app.state.session_service.snapshot_session(sid) == before
 
 
-def test_mixed_review_and_pending_check_guide_each_actor_without_resolving_either(client: TestClient) -> None:
+def test_drafts_and_requested_checks_keep_their_own_actions(client: TestClient) -> None:
     sid = start(client)
     first = declare(client, sid, "investigator-1")
     second = declare(client, sid, "investigator-2")
@@ -126,47 +109,44 @@ def test_mixed_review_and_pending_check_guide_each_actor_without_resolving_eithe
         check_kind="skill", check_name="侦查", expected_state_version=before["state_version"],
     ))
     before = service.snapshot_session(sid)
-    next_step = card(client.get(f"/app/sessions/{sid}/keeper").text)
-    assert "先审查当前草稿" in next_step and "另有待执行检定：调查员2" in next_step
-    assert service.snapshot_session(sid) == before and len(provider.calls) == 1
+    desk = client.get(f"/app/sessions/{sid}/keeper").text
+    assert MODEL_TEXT in section(desk, "keeper-draft-review")
     draft = next(item for item in before["draft_actions"] if item["review_status"] == "pending")
     rejected = client.post(f"/app/sessions/{sid}/draft-actions/{draft['draft_id']}/review", data={
         "reviewer_id": before["keeper_id"], "expected_state_version": before["state_version"],
-        "decision": "reject", "keep_review_draft": "true", "review_context_confirmed": "true",
+        "decision": "reject",
     }, follow_redirects=False)
     assert rejected.status_code == 303
-    receipt = client.get(rejected.headers["location"])
-    assert receipt.status_code == 200 and "刷新不会再次审稿" in receipt.text
-    after = service.snapshot_session(sid)
-    assert next(item for item in after["draft_actions"] if item["draft_id"] == draft["draft_id"])["review_status"] == "rejected"
-    next_step = card(client.get(f"/app/sessions/{sid}/keeper").text)
-    assert "先审查当前草稿" not in next_step
-    assert "裁定调查员本轮声明" in next_step and "等待指定检定：调查员2" in next_step
-    assert 'href="#keeper-local-turn-draft"' in next_step
+    page = client.get(rejected.headers["location"])
+    assert "草稿已退回" in section(page.text, rejected.headers["location"].rpartition("#")[2])
+    form = section(page.text, "keeper-manual-narration")
+    assert f'name="resolve_player_action__{first}"' in form
     assert len(inspect_player_turn(service.repository.get(sid)).source_actions) == 2
-    assert service.snapshot_session(sid) == after and len(provider.calls) == 1
+    assert len(provider.calls) == 1
 
 
-def test_pending_review_never_overrides_an_urgent_combat_response(client: TestClient) -> None:
+def test_combat_comes_before_an_older_draft(client: TestClient) -> None:
     sid, calls = combat_setup(client, 4, "melee")
     service = client.app.state.session_service
-    before = service.snapshot_session(sid)
     service.submit_kp_draft(sid, KPDraftRequest(
-        draft_text="待人工核对的场景草稿，不能代替当前战斗回应。", expected_state_version=before["state_version"],
+        draft_text="待人工核对的场景草稿，不能代替这场战斗回应。",
+        expected_state_version=service.snapshot_session(sid)["state_version"],
     ))
     before = service.snapshot_session(sid)
-    next_step = card(client.get(f"/app/sessions/{sid}/keeper").text)
-    assert "等待当前调查员选择战斗行动" in next_step
-    assert "先审查当前草稿" not in next_step
+    page = client.get(f"/app/sessions/{sid}/keeper").text
+    assert page.index('id="keeper-next-step"') < page.index('id="keeper-draft-review"')
+    assert page.index('id="keeper-combat-control"') < page.index('data-tab-panel')
     assert service.snapshot_session(sid) == before and not calls
 
 
-@pytest.mark.parametrize("status,expected", [("planned", "本局尚未开始"), ("paused", "本局已暂停"), ("completed", "本局已结束")])
-def test_non_active_session_guidance_still_wins_over_old_drafts(status: str, expected: str) -> None:
-    snapshot: dict[str, Any] = {"status": status, "participants": [], "scenario": {"scenario_id": "original"}}
-    view = {"visible_draft_actions": [{"draft_id": "pending-one", "review_status": "pending"}]}
-    before = deepcopy((snapshot, view))
-    html = _render_keeper_first_turn_human_surface(session_id="original", snapshot=snapshot, keeper_view=view)
-    next_step = card(html)
-    assert expected in next_step and 'href="#keeper-draft-review"' not in next_step
-    assert (snapshot, view) == before
+@pytest.mark.parametrize("status,title", [("planned", "还没开场"), ("paused", "本局暂停中")])
+def test_a_table_that_is_not_running_says_so(client: TestClient, status: str, title: str) -> None:
+    sid = start(client)
+    if status == "planned":
+        created = client.post("/app/setup", data={
+            "keeper_name": "主持台试玩", "scenario_template": "midnight_archive", "investigator_1_name": "林舟",
+        }, follow_redirects=False)
+        sid = created.headers["location"].split("/")[3]
+    else:
+        lifecycle(client, sid, "paused")
+    assert f"<h2>{title}</h2>" in client.get(f"/app/sessions/{sid}/keeper").text

@@ -30,8 +30,8 @@ from tests.test_web_session_role_access import _network_client
 def opening(client: TestClient, count: int = 1) -> str:
     fields = EditorForm(client.get("/app/scenarios/examples/three-minute-tide").text).values
     sid = create(client, fields | {
-        "keeper_name": "守秘人", "financial_reference": "modern",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "keeper_name": "主持人", "financial_reference": "modern",
+        "campaign_era_review_confirmed": "true",
         **{f"investigator_{i}_name": f"接船人{i}" for i in range(1, count + 1)},
     })
     current = state(client, sid)
@@ -93,7 +93,7 @@ def settle(client: TestClient, sid: str, rolls: tuple[int, int], monkeypatch: py
         assert result.status_code == 303 and calls == [65], result.text[:400]
     assert not available(state(client, sid))
     assert step(client, sid, 1, "withhold", reason="岸上暂不公开").status_code == 303
-    assert "等待回信" in ending_card(client, state(client, sid))
+    assert "还在等回信" in ending_card(client, state(client, sid))
     _advance(client, sid, minutes=1)
     assert not available(state(client, sid))
     assert step(client, sid, 0, "report", delivery="remote", narration="船侧的单独回信。",
@@ -109,11 +109,10 @@ def test_group_and_remote_results_require_both_private_rolls_and_reply(
     sid = opening(client, count)
     meet(client, sid)
     assign(client, sid)
-    assert "在岗，可核对现场声明" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "在岗，处理同伴之前先看他的行动" in client.get(f"/app/sessions/{sid}/keeper").text
     rule(client, sid, count)
     current = state(client, sid)
     assert not available(current)
-    assert "待核对多线结局" in ending_card(client, current)
     assert 'name="override_confirmed"' not in ending_card(client, current)
     _advance(client, sid, minutes=3)
     settle(client, sid, rolls, monkeypatch)
@@ -144,7 +143,7 @@ def test_a_missed_rendezvous_is_not_a_failed_roll_or_an_automatic_loss(
         assert step(client, sid, 0, "roll").status_code == 303
     rule(client, sid)
     if case == "after":
-        assert "不能事后补派" in ending_card(client, state(client, sid))
+        assert "不能补派" in ending_card(client, state(client, sid))
         assign(client, sid)
     if case == "interrupted":
         assert step(client, sid, 0, "resume").status_code == 303
@@ -222,7 +221,7 @@ def test_clock_plan_stops_for_joint_decision_then_late_reply_without_playing_for
     assert plan(client, sid, "start", hours=0, minutes=10, label="等两站回信").status_code == 303
     paused = state(client, sid)
     assert paused.pending_clock_plan.remaining_minutes == 7 and not calls
-    assert "多线协同已到点" in client.get(url).text
+    assert "几条线都到时间了" in client.get(url).text
     assert not available(paused)
     rule(client, sid)
     for index in (0, 1):

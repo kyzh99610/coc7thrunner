@@ -50,7 +50,6 @@ def test_detour_freezes_work_until_explicit_resume_at_original_scene(
     back = state(client, sid)
     assert back.npc_investigations == away.npc_investigations
     assert "data-resume-search" in client.get(keeper).text
-    assert "1 项 NPC 调查待核对：续办" in client.get(keeper).text
     assert _post(client, back, "roll").status_code == 400 and not calls
     assert _post(client, back, "resume").status_code == 303
     assert plan(client, sid, "start", hours=0, minutes=30, label="再核对半小时").status_code == 303

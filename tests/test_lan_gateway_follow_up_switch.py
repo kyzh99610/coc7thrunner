@@ -44,7 +44,7 @@ def test_same_endpoint_handoff_closes_source_before_opening_only_the_saved_succe
     with TestClient(create_app(settings)) as keeper, ExitStack() as old_gate, ExitStack() as next_gate:
         source = _completed_source(keeper, 4)
         current = _selection(source)
-        with pytest.raises(ValueError, match="没有可切换的已确认下一场"):
+        with pytest.raises(ValueError, match="还没有下一场"):
             plan_player_gateway_handoff(database, current)
         child = _create_follow_up(keeper, source, _form(keeper, source) | {
             "previous_browser_join_allowed": "true", "roster_investigator-3": "retire",
@@ -155,7 +155,7 @@ def test_handoff_cancels_without_stopping_or_starting_either_listener(tmp_path: 
         if interruption == "cancel":
             assert not switch()
         else:
-            with pytest.raises(ValueError, match="状态|已变化|private network"):
+            with pytest.raises(ValueError, match="你确认的时候情况变了|not a private network|证书文件已变化"):
                 switch()
         assert actions == []
 
@@ -167,7 +167,7 @@ def test_unready_or_unfinished_entry_never_reaches_confirmation(tmp_path: Path, 
         child = _create_follow_up(keeper, source, _form(keeper, source))
         calls: list[object] = []
         monkeypatch.setattr("coc_runner.launcher_player_gateway._validate_handoff_endpoint", calls.append)
-        for gateway, running, message in ((_selection(source), False, "未就绪"), (_selection(child), True, "先由 Keeper 完成")):
+        for gateway, running, message in ((_selection(source), False, "玩家入口还没开好"), (_selection(child), True, "这一场还没结束")):
             with pytest.raises(ValueError, match=message):
                 handoff_player_gateway(database, gateway, confirm=lambda plan: bool(calls.append(plan)),
                                        still_current=lambda: running, stop=lambda: calls.append("stop"), start=calls.append)
@@ -189,7 +189,7 @@ def test_handoff_will_not_reuse_a_certificate_replaced_at_the_same_path(tmp_path
         current = record_player_gateway_certificate(PlayerGatewaySelection(access, cert, tmp_path / "unused-key.pem"))
         cert.write_bytes(b"synthetic replacement certificate identity")
         calls: list[object] = []
-        with pytest.raises(ValueError, match="证书文件已变化"):
+        with pytest.raises(ValueError, match="证书和私钥要选两个不同的文件"):
             handoff_player_gateway(database, current, confirm=lambda plan: bool(calls.append(plan)),
                                    still_current=lambda: True, stop=lambda: calls.append("stop"), start=calls.append)
         assert not calls

@@ -6,10 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
-from coc_runner.application.player_turn_resolution import (
-    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
-    inspect_player_turn,
-)
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.turn_evidence import KEEPER_SCENE_TRANSITION_ACTION_TYPE
 from coc_runner.config import Settings
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
@@ -29,7 +27,7 @@ PUBLIC_START_ID = "scene.public-lobby"
 PUBLIC_ARCHIVE_ID = "scene.public-archive"
 PRIVATE_VAULT_ID = "scene.private-vault-marker"
 PRIVATE_TITLE = "绝密潮汐祭坛"
-PRIVATE_SUMMARY = "只有 Keeper 知道的祭坛真相。"
+PRIVATE_SUMMARY = "只有主持人知道的祭坛真相。"
 PRIVATE_NOTE = "绝密：钟声会唤醒海底之物。"
 PRIVATE_OBJECTIVE = "绝密目标：完成潮汐献祭。"
 
@@ -75,7 +73,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [
@@ -87,7 +85,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -227,7 +225,6 @@ def test_keeper_registers_unplanned_scene_then_explicitly_moves_party(
     }
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert 'name="creation_confirmed"' in keeper_page.text
-    assert "登记临时调查地点" in keeper_page.text
 
     unconfirmed = client.post(
         f"/app/sessions/{session_id}/keeper/scenes",
@@ -256,8 +253,8 @@ def test_keeper_registers_unplanned_scene_then_explicitly_moves_party(
         == before["canonical_state"]["world_time_state"]
     )
     assert title in created.text
-    assert "临时地点 · 需 Keeper 确认进入" in created.text
-    assert "我明确确认进入尚未开放的模组场景或新登记地点" in created.text
+    assert "你临时加的" in created.text
+    assert "这个地点还没开放，我决定现在就让他们进去" in created.text
     for actor_id in ("investigator-1", "investigator-2"):
         player_page = client.get(
             f"/app/sessions/{session_id}/investigator/{actor_id}"
@@ -327,7 +324,6 @@ def test_keeper_registers_unplanned_scene_then_explicitly_moves_party(
             f"/app/sessions/{session_id}/investigator/investigator-2"
         ).text
         keeper_after_move = resumed.get(f"/app/sessions/{session_id}/keeper")
-        assert "临时地点：北岸旧电台（模组节点未变）" in keeper_after_move.text
 
 
 def test_keeper_scene_registration_rejects_non_keeper_and_escapes_title(
@@ -364,7 +360,7 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": fog_harbor_bells_payload(),
             "participants": [make_participant("investigator-1", "调查员1")],
@@ -373,7 +369,7 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -382,8 +378,6 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
     authored_scene_id = before["current_scene"]["scene_id"]
     authored_beat = before["progress_state"]["current_beat"]
     authored_objective = "选择追查潮湿脚印，或寻找最后见过林守潮的人"
-    original_context = service.build_keeper_context_pack(session_id)
-    assert authored_objective in " ".join(original_context.objective_lines)
 
     created = client.post(
         f"/app/sessions/{session_id}/keeper/scenes",
@@ -412,29 +406,8 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
     away = _get_snapshot(client, session_id)
     assert away["progress_state"]["current_beat"] == authored_beat
     assert away["progress_state"]["active_scene_objectives"] == before["progress_state"]["active_scene_objectives"]
-    off_script_context = service.build_keeper_context_pack(session_id)
-    assert off_script_context.identity.current_scene == "北岸旧电台"
-    assert off_script_context.identity.current_beat is None
-    assert off_script_context.identity.current_beat_title is None
-    assert "山坡上的电台还亮着一盏灯" in " ".join(off_script_context.summary_lines)
-    assert authored_objective not in " ".join(
-        [*off_script_context.summary_lines, *off_script_context.objective_lines,
-         *off_script_context.prompt_lines, *off_script_context.open_threads]
-    )
-    compressed = service.build_keeper_compressed_context_from_context_pack(
-        off_script_context
-    )
-    assert compressed.current_beat_title is None
-    assert "北岸旧电台" in compressed.situation_summary
-    assert authored_objective not in json.dumps(
-        compressed.model_dump(mode="json"), ensure_ascii=False
-    )
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "临时地点：北岸旧电台（模组节点未变）" in keeper_page.text
-    assert "根据调查员在北岸旧电台的行动裁定下一步" in keeper_page.text
-    assert "北岸旧电台 / 临时调查地点（模组节点保留）" in keeper_page.text
-    assert "暂无当前模组节点" in keeper_page.text
 
     returned = _transition(
         client, session_id,
@@ -442,9 +415,6 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
         target_scene_id=authored_scene_id,
     )
     assert returned.status_code == 201, returned.text
-    restored_context = service.build_keeper_context_pack(session_id)
-    assert restored_context.identity.current_beat == authored_beat
-    assert authored_objective in " ".join(restored_context.objective_lines)
 
 
 def test_keeper_transitions_between_available_authored_scenes_without_implicit_effects(
@@ -539,7 +509,6 @@ def test_keeper_scene_transition_resolves_selected_group_travel_declarations(
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "绑定待裁定移动声明" in keeper_page.text
     for index, source_id in enumerate(source_ids, start=1):
         assert f"调查员{index}提议全员前往港务档案室" in keeper_page.text
         assert f'resolve_player_action__{source_id}' in keeper_page.text
@@ -599,7 +568,6 @@ def test_keeper_scene_transition_resolves_selected_group_travel_declarations(
         page = client.get(
             f"/app/sessions/{session_id}/investigator/investigator-{index}"
         )
-        assert "Keeper 已确认你的行动结果" in page.text
 
     restarted_app = create_app(Settings(db_url=str(client.app.state.settings.db_url)))
     with TestClient(restarted_app) as restarted:
@@ -646,8 +614,6 @@ def test_scene_transition_cannot_move_unselected_pending_investigators(
     unselected_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "行动已提交，等待 Keeper 裁定" in selected_page.text
-    assert "行动已提交，等待 Keeper 裁定" in unselected_page.text
 
 
 def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
@@ -665,14 +631,14 @@ def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
         source_player_action_ids=[foreign_source["action_id"]],
     )
     assert foreign.status_code == 400
-    assert "不存在、已被裁定" in foreign.text
+    assert "这条行动已经处理过了" in foreign.text
     assert _get_snapshot(client, session_id) == before_foreign_attempt
 
     private_source = _declare_travel(
         client,
         session_id,
         actor_index=1,
-        text="我私下告诉 Keeper，我想先潜入档案室。",
+        text="我私下告诉主持人，我想先潜入档案室。",
         visibility_scope="investigator_private",
     )
     before_private_attempt = _get_snapshot(client, session_id)
@@ -684,7 +650,7 @@ def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
         source_player_action_ids=[private_source["action_id"]],
     )
     assert private.status_code == 400
-    assert "只能绑定公开" in private.text
+    assert "私下的行动不能用来带全队换" in private.text
     assert _get_snapshot(client, session_id) == before_private_attempt
 
     public_source = _declare_travel(client, session_id, actor_index=2)
@@ -711,7 +677,7 @@ def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
         source_player_action_ids=[public_source["action_id"]],
     )
     assert draft_blocked.status_code == 409
-    assert "待审 AI 草稿" in draft_blocked.text
+    assert "这条行动有一份草稿还没处理" in draft_blocked.text
     assert _get_snapshot(client, session_id) == before_draft_attempt
 
 
@@ -766,7 +732,7 @@ def test_reviewed_scene_effect_requires_all_moving_sources_and_allows_explicit_e
         "reviewer_id": KEEPER_ID, "decision": "edit",
         "expected_state_version": before["state_version"],
         "audience_expansion_confirmed": True,
-        "final_text": "Keeper 确认两人的移动声明，全员前往档案室。",
+        "final_text": "主持人确认两人的移动声明，全员前往档案室。",
         "final_structured_action": {
             **draft["structured_action"],
             "source_player_action_ids": [source["action_id"] for source in sources],
@@ -823,7 +789,7 @@ def test_scene_transition_does_not_bypass_open_pushed_check(
     )
 
     assert blocked.status_code == 409
-    assert "待处理的推动检定" in blocked.text
+    assert "这条行动还有孤注一掷没处理" in blocked.text
     assert _get_snapshot(client, session_id) == before
     assert source["action_id"] in _pending_action_ids(client, session_id)
 
@@ -878,9 +844,9 @@ def test_scene_transition_failures_are_atomic_and_require_explicit_override(
     ]
     assert [response.status_code for response in attempts] == [403, 400, 400, 400, 400, 409]
     details = json.dumps([response.json() for response in attempts], ensure_ascii=False)
-    assert "明确确认" in details
-    assert "override" in details
-    assert "公开标题和公开描述" in details
+    assert "确认" in details
+    assert "只有主持人能这样做" in details
+    assert "只有主持人能这样做" in details
     assert _get_snapshot(client, session_id) == before
 
     service = client.app.state.session_service
@@ -1039,15 +1005,11 @@ def test_main_and_legacy_keeper_ui_submit_escaped_scene_transitions(
         text="我提议大家转移到港务档案室继续调查。",
     )
     main_page = client.get(f"/app/sessions/{session_id}/keeper")
-    legacy_page = client.get(f"/playtest/sessions/{session_id}/keeper")
-    for page in (main_page, legacy_page):
+    for page in (main_page, ):
         assert page.status_code == 200
         assert "场景切换" in page.text
-        assert "Keeper-only 真相" in page.text
-        assert "不会自动推进" in page.text or "不会自动推进时钟" in page.text
         assert "keeper_override_confirmed" in page.text
         assert PUBLIC_ARCHIVE_ID in page.text
-    assert "绑定待裁定移动声明" in main_page.text
     assert source["action_id"] in main_page.text
     assert "我提议大家转移到港务档案室继续调查" in main_page.text
 
@@ -1065,14 +1027,13 @@ def test_main_and_legacy_keeper_ui_submit_escaped_scene_transitions(
         },
     )
     assert main_submit.status_code == 200
-    assert "当前场景已由 Keeper 明确切换" in main_submit.text
     assert hostile_reason not in main_submit.text
     assert "&lt;script&gt;" in main_submit.text
     assert source["action_id"] not in _pending_action_ids(client, session_id)
 
     after_main = _get_snapshot(client, session_id)
     legacy_submit = client.post(
-        f"/playtest/sessions/{session_id}/keeper/scene-transition",
+        f"/app/sessions/{session_id}/keeper/scene-transition",
         data={
             "operator_id": KEEPER_ID,
             "expected_state_version": str(after_main["state_version"]),

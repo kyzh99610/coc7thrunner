@@ -8,13 +8,14 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_beat_outcome import investigator_personal_ending_choices, keeper_confirmed_beat_ids
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_alternative_outcome_routes import confirm, routes_payload, start
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_keeper_outcome import record
@@ -47,7 +48,7 @@ def test_personal_ending_authoring_import_workcopy_export(client: TestClient) ->
         "scenario_file": ("ending.json", draft.portable_json().encode(), "application/json"),
     })
     assert imported.status_code == 200 and escape(GROUP) in imported.text
-    saved = client.post("/app/scenarios/workcopies/save", data=EditorForm(imported.text).values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(EditorForm(imported.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
     sid = start(client, data=personal_ending_payload())
     exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
@@ -61,14 +62,14 @@ def test_personal_ending_authoring_import_workcopy_export(client: TestClient) ->
 def test_personal_ending_cannot_drive_shared_conclusion(field: str, value: list[object]) -> None:
     data = personal_ending_payload()
     data["endings"][0][field] = value
-    with pytest.raises(ValidationError, match="全队结局 .* 不能以个人结局为条件"):
+    with pytest.raises(ValidationError, match="不能要求个人结局"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
 def test_personal_ending_requires_own_declaration_and_cannot_unlock_shared_beats() -> None:
     data = personal_ending_payload()
     data["keeper_outcomes"][-1]["requires_player_declaration"] = False
-    with pytest.raises(ValidationError, match="个人结局必须由该调查员亲自声明"):
+    with pytest.raises(ValidationError, match="个人结局要勾"):
         ScenarioAuthoringDraft.model_validate(data)
     compiled = ScenarioAuthoringDraft.model_validate(personal_ending_payload()).compile("a" * 32)
     record_data = compiled.model_dump(mode="json")
@@ -136,8 +137,8 @@ def test_same_and_opposite_personal_endings_remain_private_across_reopen_and_con
         current = state(reopened, sid)
         assert investigator_personal_ending_choices(current) == choices
         keeper = reopened.get(f"/app/sessions/{sid}/keeper").text
-        assert f"本分支已确认：{escape(names[actors[0]])}、{escape(names[actors[1]])}。" in keeper
-        assert f"本分支已确认：{escape(names[actors[2]])}。" in keeper
+        assert f"已经发生：{escape(names[actors[0]])}、{escape(names[actors[1]])}。" in keeper
+        assert f"已经发生：{escape(names[actors[2]])}。" in keeper
         result = conclude(reopened, current)
         assert result.status_code == 201, result.text
         assert state(reopened, sid).scenario_resolution.conclusion_id == shared.conclusion_id
@@ -165,11 +166,11 @@ def test_same_and_opposite_personal_endings_remain_private_across_reopen_and_con
         assert GROUP not in public and all(copy not in public for copy in COPY)
 
         service = reopened.app.state.session_service
-        sessions = len(service.repository.list_sessions())
+        sessions = len(service.repository.list_session_ids())
         backup = state(reopened, sid).model_dump(mode="json")
-        with pytest.raises(ValueError, match="个人结局，只能恢复到已启用角色隔离"):
+        with pytest.raises(ValueError, match="备份里有只给个人看的内容"):
             service.import_session(backup)
-        assert len(service.repository.list_sessions()) == sessions
+        assert len(service.repository.list_session_ids()) == sessions
         restored = reopened.post("/sessions/import", json=backup)
         assert restored.status_code == 201, restored.text
         copied = restored.json()["new_session_id"]

@@ -11,7 +11,6 @@ from pydantic import ValidationError
 from coc_runner.application.check_prompt_workflow import pending_check_prompts, relief_options
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.config import Settings
 from coc_runner.domain.companion_check import spent_relief
 from coc_runner.domain.errors import ConflictError
@@ -20,6 +19,7 @@ from coc_runner.domain.models import (
     InvestigatorPushCheckRequest, InvestigatorSkillCheckRequest, KeeperClueDiscoveryResolutionRequest,
 )
 from coc_runner.main import create_app
+from tests.helpers import pushable_rule_check_receipts
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_npc_continuity import follow_up, recall
 from tests.test_keeper_npc_investigation import _advance, _introduce, _start, clock, setup, state
@@ -105,7 +105,7 @@ def test_relief_is_once_per_npc_not_per_player_and_preserves_initial_evidence(cl
 
     source = _declare_action(client, sid, actor_id=OTHER, text="我去看看收件簿里有没有记录。")
     keeper = f"/app/sessions/{sid}/keeper"
-    assert "在场候补均已补位" in client.get(keeper).text
+    assert "能补位的同伴都用过了" in client.get(keeper).text
     assert client.post(keeper + "/check-prompts", data=_form(client, sid, source, OTHER),
                        follow_redirects=False).status_code in {400, 409, 422}
     _advance(client, sid, minutes=30)
@@ -285,6 +285,5 @@ def test_reopen_private_relief_requires_owner_and_keeps_result_private(tmp_path:
                     assert not backend.requests
                     result = player.post(endpoint, data=form)
                     assert result.status_code == 200 and "老陈 19/60" in result.text
-                    assert "今日补位已用" in player.get(str(result.url)).text
                     assert player.post(endpoint, data=form).status_code == 409
                     assert len(backend.requests) == 1

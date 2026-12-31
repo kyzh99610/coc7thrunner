@@ -18,8 +18,8 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 def opening_tickets(client: TestClient) -> str:
     fields = EditorForm(client.get("/app/scenarios/examples/three-minute-tide").text).values
     sid = create(client, fields | {
-        "keeper_name": "守秘人", "financial_reference": "modern",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "keeper_name": "主持人", "financial_reference": "modern",
+        "campaign_era_review_confirmed": "true",
         **{f"investigator_{i}_name": f"接船人{i}" for i in range(1, 5)},
     })
     activate(client, sid)
@@ -39,8 +39,8 @@ def test_different_readings_of_the_same_ticket_are_not_transferred_by_clue_shari
     move(client, sid, [B], 2)
     assert send(client, state(client, sid), A, B).status_code == 400
     desk = client.get(keeper_url).text
-    assert "接船人2：不在当前现场" in desk
-    assert "须完整取得《两条分开的声道》和《不同步的倒影》" in desk
+    assert "接船人2：不在现场" in desk
+    assert "要先拿到完整的《两条分开的声道》和《不同步的倒影》" in desk
     assert send(client, state(client, sid), A).status_code == 303
     _advance(client, sid, 3)
     move(client, sid, [B], 1)
@@ -50,7 +50,7 @@ def test_different_readings_of_the_same_ticket_are_not_transferred_by_clue_shari
     with _network_client(client.app) as player:
         _join(player, A, sid)
         workspace = f"/app/sessions/{sid}/investigator/{A}"
-        assert "不包括守秘人单独交给你的附页" in player.get(workspace).text
+        assert "分享线索时不会带上附页" in player.get(workspace + "/recap").text
         request = player.post(workspace + "/clue-share-requests", data={
             "clue_id": clue.clue_id, "expected_state_version": current.state_version, f"share_target__{D}": "true",
             "scene_requests_explicit": "true",
@@ -60,12 +60,12 @@ def test_different_readings_of_the_same_ticket_are_not_transferred_by_clue_shari
     share, = pending_clue_share_requests(pending.authoritative_actions)
     query = urlencode({"source": "collaboration", "prompt": f"clue_share:{share.action_id}"})
     queue = client.get(f"{keeper_url}/prompts?{query}").text
-    assert "017 号" in queue and "附页不随线索转发" in queue
+    assert "017 号" in queue and "附页要另外给" in queue
     assert "五个湿指印" not in queue and "我在最后一排" not in queue
     approval = client.post(f"{keeper_url}/clue-share-requests/{share.action_id}/decision?{query}&return_to_queue=true",
                            data={"expected_state_version": pending.state_version, "operator_id": current.keeper_id,
                                  "decision": "approve", "decision_confirmed": "true"}, follow_redirects=False)
-    assert approval.status_code == 303 and "demo_error" not in approval.headers["location"]
+    assert approval.status_code == 303
     for role in (A, B, C, D):
         with _network_client(client.app) as player:
             _join(player, role, sid)

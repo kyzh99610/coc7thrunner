@@ -2,26 +2,26 @@
 
 import pytest
 
-from coc_runner.api.routes.playtest_setup import _playtest_investigator_profiles
-from coc_runner.api.routes.web_app import _default_manual_investigator_form_values
+from coc_runner.api.campaign_setup import setup_investigator_profiles
+from coc_runner.api.character_form import default_form_values
 from coc_runner.application.investigator_creation import (
     build_manual_investigator_preview,
     build_manual_investigator_source,
     manual_investigator_draft_from_source,
 )
-from coc_runner.api.routes.web_app import _build_manual_investigator_draft_from_form
+from coc_runner.api.character_form import draft_from_form
 from coc_runner.domain.investigator_occupation_templates import (
     ORIGINAL_OCCUPATION_TEMPLATES,
 )
 
 
-@pytest.mark.parametrize("profile", _playtest_investigator_profiles(), ids=lambda p: p["profile_id"])
+@pytest.mark.parametrize("profile", setup_investigator_profiles(), ids=lambda p: p["profile_id"])
 def test_original_preset_matches_reviewed_template(profile: dict[str, object]) -> None:
     template_id = str(profile["profile_id"])
     template = ORIGINAL_OCCUPATION_TEMPLATES[template_id]
-    values = _default_manual_investigator_form_values(preset_id=template_id)
+    values = default_form_values(preset_id=template_id)
     values["investigator_name"] = "测试调查员"
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
     review = build_manual_investigator_preview(draft).occupation_template_review
 
     assert template.occupation == profile["occupation"]
@@ -35,7 +35,7 @@ def _preset_values() -> dict[str, str]:
     from coc_runner.domain.character_background import CREATION_BACKGROUND_REQUIRED_FIELDS
     from tests.test_manual_investigator_creation import _form
 
-    values = _default_manual_investigator_form_values(preset_id="archive_researcher")
+    values = default_form_values(preset_id="archive_researcher")
     values.update({key: _form()[key] for key in CREATION_BACKGROUND_REQUIRED_FIELDS})
     values["investigator_name"] = "测试调查员"
     values["keeper_review_confirmed"] = "confirmed"
@@ -45,19 +45,19 @@ def _preset_values() -> dict[str, str]:
 def test_occupation_points_outside_template_are_previewed_and_blocked() -> None:
     values = _preset_values()
     values["skills_text"] += "\n急救=30+1+0"
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
     review = build_manual_investigator_preview(draft).occupation_template_review
 
     assert review.status == "requires_keeper_override"
-    assert review.issues == ("职业点投向模板外技能：急救",)
-    with pytest.raises(ValueError, match="职业点与原创职业模板不一致"):
+    assert review.issues == ("这些不是本职技能，不能加职业点：急救。",)
+    with pytest.raises(ValueError, match="有职业点加在了本职以外的技能上"):
         build_manual_investigator_source(draft)
 
 
 def test_personal_interest_points_outside_template_are_allowed() -> None:
     values = _preset_values()
     values["skills_text"] += "\n急救=30+0+1"
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
 
     assert build_manual_investigator_preview(draft).occupation_template_review.status == "verified"
 
@@ -67,19 +67,19 @@ def test_edited_template_definition_requires_override_or_custom_review() -> None
     values["occupation_point_formula"] = "education_x2_plus_attribute_x2"
     values["occupation_bonus_attribute"] = "dexterity"
     values["occupation_credit_rating_maximum"] = "80"
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
     review = build_manual_investigator_preview(draft).occupation_template_review
 
-    assert "职业点公式与所选模板不一致" in review.issues
-    assert "信用评级范围与所选模板不一致" in review.issues
+    assert "算职业点的方法和“档案研究员”不一样。" in review.issues
+    assert "信用评级的范围和“档案研究员”不一样。" in review.issues
     values["occupation_point_formula"] = "education_x4"
     values["occupation_bonus_attribute"] = ""
-    draft = _build_manual_investigator_draft_from_form(values)
-    with pytest.raises(ValueError, match="职业点与原创职业模板不一致"):
+    draft = draft_from_form(values)
+    with pytest.raises(ValueError, match="有职业点加在了本职以外的技能上"):
         build_manual_investigator_source(draft)
 
     values["occupation_template_id"] = ""
-    custom = _build_manual_investigator_draft_from_form(values)
+    custom = draft_from_form(values)
     assert build_manual_investigator_preview(custom).occupation_template_review.status == "custom_keeper_review"
 
 
@@ -87,8 +87,8 @@ def test_keeper_override_records_status_without_reason_text() -> None:
     values = _preset_values()
     values["skills_text"] += "\n急救=30+1+0"
     values["keeper_skill_rule_override_confirmed"] = "confirmed"
-    values["keeper_skill_rule_override_reason"] = "Keeper 已核对自定义职业的急救资格。"
-    draft = _build_manual_investigator_draft_from_form(values)
+    values["keeper_skill_rule_override_reason"] = "主持人已核对自定义职业的急救资格。"
+    draft = draft_from_form(values)
 
     source, preview = build_manual_investigator_source(draft)
 
@@ -100,7 +100,7 @@ def test_keeper_override_records_status_without_reason_text() -> None:
 
 
 def test_saved_template_round_trips_for_editing() -> None:
-    draft = _build_manual_investigator_draft_from_form(_preset_values())
+    draft = draft_from_form(_preset_values())
     source, _ = build_manual_investigator_source(draft)
 
     rebuilt = manual_investigator_draft_from_source(source)
@@ -112,5 +112,5 @@ def test_saved_template_round_trips_for_editing() -> None:
 def test_unknown_template_id_fails_closed() -> None:
     values = _preset_values()
     values["occupation_template_id"] = "untrusted-template"
-    with pytest.raises(ValueError, match="未知的原创职业模板"):
-        _build_manual_investigator_draft_from_form(values)
+    with pytest.raises(ValueError, match="没有这个职业，请重新选。"):
+        draft_from_form(values)

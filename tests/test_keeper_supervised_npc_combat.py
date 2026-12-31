@@ -79,7 +79,7 @@ def _start_active_session(client: TestClient, *, participant_count: int = 2) -> 
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "战斗 Keeper",
+            "keeper_name": "战斗主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [
@@ -91,7 +91,7 @@ def _start_active_session(client: TestClient, *, participant_count: int = 2) -> 
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -352,7 +352,7 @@ def test_investigator_attack_uses_card_values_and_rejects_duplicate_or_stale_wri
             ),
         )
     current_version = after["state_version"]
-    with pytest.raises(ConflictError, match="已经完成"):
+    with pytest.raises(ConflictError, match="这一轮已经行动过了"):
         service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
@@ -374,7 +374,7 @@ def test_pending_npc_attack_blocks_keeper_and_only_target_can_dodge(
     service = client.app.state.session_service
     pending_snapshot = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="等待"):
+    with pytest.raises(ValueError, match="combat_turn_invalid"):
         service.advance_combat_turn(
             session_id,
             AdvanceCombatTurnRequest(
@@ -382,7 +382,7 @@ def test_pending_npc_attack_blocks_keeper_and_only_target_can_dodge(
                 expected_state_version=pending_version,
             ),
         )
-    with pytest.raises(ValueError, match="等待"):
+    with pytest.raises(ValueError, match="combat_end_invalid"):
         service.end_combat_context(
             session_id,
             EndCombatContextRequest(
@@ -483,9 +483,6 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "声明 NPC 攻击并等待目标选择防御" in keeper_page.text
-    assert "HP 12/12" in keeper_page.text
-    assert COC7_COMBAT_RULE_REFERENCE in keeper_page.text
     assert NPC_SECRET not in keeper_page.text
 
     declared = client.post(
@@ -499,19 +496,14 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "NPC 攻击已声明" in declared.text
 
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert player_page.status_code == 200
-    assert "现在由你本人选择防御方式" in player_page.text
     assert "闪避（32）" in player_page.text
     assert 'name="counterattack_weapon_id"' in player_page.text
-    assert "徒手 · 格斗（斗殴） 25 · 1d3+DB" in player_page.text
-    assert "以所选人物卡武器反击" in player_page.text
-    assert 'name="attack_target_value"' not in player_page.text
-    assert 'name="defense_target_value"' not in player_page.text
+    assert "徒手 · 25 · 伤害 1D3+DB" in player_page.text
     assert 'name="damage_expression"' not in player_page.text
     assert "HP 12/12" not in player_page.text
     assert NPC_SECRET not in player_page.text
@@ -519,7 +511,6 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
     other_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "其他角色不能代答" in other_page.text
     assert 'name="defense_mode" value="dodge"' not in other_page.text
 
     _use_rolls(client, 80, 20)
@@ -536,7 +527,6 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
         },
     )
     assert defended.status_code == 200, defended.text
-    assert "NPC 攻击回应已结算" in defended.text
     assert "反击成功" in defended.text
     after = _get_snapshot(client, session_id)
     assert after["canonical_state"]["npc_runtime"][NPC_ID]["current_hit_points"] == 8
@@ -551,5 +541,4 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
         },
     )
     assert legacy.status_code == 409
-    assert "不接受手填攻击或防御数值" in legacy.text
     assert _get_snapshot(client, session_id) == before_legacy

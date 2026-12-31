@@ -12,12 +12,11 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import KeeperNarrationRequest, SessionState, ViewerRole
 from tests.test_authored_ending_exclusions import submit_choice
-from tests.test_keeper_narration_working_copy import _copy_section
 from tests.test_shared_case_tracks import ACTORS, HIDDEN, _join, _network_client, _record, _start, state
 
 
 A, B = ACTORS[:2]
-NOTE = "仅主持人：凭据 <夜班签名> 不要发送"
+NOTE = "只给主持人看：凭据 <夜班签名> 不要发送"
 HUSH = {"scope": "keeper", "track_key": 1, "expected_value": 67, "delta": -33, "confirmed": True}
 DECK = {"scope": "public", "track_key": 2, "expected_value": 6, "delta": -1, "confirmed": True}
 OWN = {"scope": "personal", "actor_id": A, "track_key": 1, "expected_value": 2, "delta": 1, "confirmed": True}
@@ -55,7 +54,7 @@ def test_keeper_form_links_private_and_shared_changes_without_expanding_the_acti
     sid = game.session_id
     url = f"/app/sessions/{sid}/keeper"
     panel = client.get(url).text.split('id="keeper-narration-tracks"', 1)[1].split("</details>", 1)[0]
-    assert "全桌计量" in panel and "个人计量" in panel and "向全桌公布变化" in panel
+    assert "全桌计数" in panel and "个人计数" in panel and "向全桌公布变化" in panel
     assert f"personal:1:2:{A}" in panel and f"personal:1:2:{B}" not in panel
     form = _form(game, source)
     with _network_client(client.app) as player:
@@ -75,7 +74,7 @@ def test_keeper_form_links_private_and_shared_changes_without_expanding_the_acti
     assert after.timed_plot[0].shared_reading(after) == 34
     assert after.timed_plot[0].track_branch.current_value(after, A) == 3
     receipt = client.get(saved.headers["location"]).text
-    assert "本次计量 · 仅主持人" in receipt and "67 → 34" in receipt and escape(NOTE) in receipt
+    assert "只有你能看到：全桌计数" in receipt and "67 → 34" in receipt and escape(NOTE) in receipt
     assert "（个人）：「潮引」：2 → 3" in receipt and "keeper-narration-tracks" not in receipt
     for actor in (A, B):
         view = client.app.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
@@ -91,7 +90,7 @@ def test_keeper_form_links_private_and_shared_changes_without_expanding_the_acti
     restored = state(client, sid)
     assert restored.shared_track_values == restored.investigator_track_values == {}
     assert inspect_player_turn(restored).source_action_ids == (source,)
-    assert "本次计量 ·" not in client.get(saved.headers["location"]).text
+    assert "本次计数 ·" not in client.get(saved.headers["location"]).text
 
 
 def test_group_sources_can_set_independent_values_and_publish_a_separate_counter(client: TestClient) -> None:
@@ -133,7 +132,7 @@ def test_refuse_invalid_target_scope_version_and_partial_save(client: TestClient
     data = _payload(game, source, OWN)
     assert client.post(path, json=data | {"source_player_action_ids": []}).status_code == 422
     assert client.post(f"/sessions/{sid}/manual-action", json={
-        "operator_id": game.keeper_id, "expected_state_version": game.state_version, "action_text": "伪造计量",
+        "operator_id": game.keeper_id, "expected_state_version": game.state_version, "action_text": "伪造计数",
         "structured_action": {"type": "keeper_narration", "track_settlement": data["track_settlement"]},
     }).status_code == 400
     assert state(client, sid) == game
@@ -149,10 +148,6 @@ def test_invalid_form_retains_only_safe_prose_and_never_rechecks_changes(client:
     ]:
         response = client.post(path, data=form | {field: value})
         assert response.status_code == 400
-        copy = _copy_section(response.text)
-        assert form["narration_text"] in copy and "track_delta__" not in copy and "track_confirm__" not in copy
-        if field != "track_reason":
-            assert escape(NOTE) in copy and NOTE not in copy
     assert state(client, game.session_id) == game
 
 

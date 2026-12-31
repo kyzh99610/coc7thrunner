@@ -43,7 +43,7 @@ def change(c: TestClient, s: SessionState, npc: str, memory: str, kind: str = "f
 
 
 def remind(c: TestClient, sid: str, memory: str, npc: str, actor: str = A) -> SessionState:
-    assert offer(c, sid, npc, actor=actor, text=REMIND, record=memory).status_code == 201
+    assert offer(c, sid, npc, actor=actor, text=REMIND, record=memory).status_code == 303
     pending = state(c, sid)
     assert pending.timeline[-1].visible_to == [actor]
     return pending
@@ -111,7 +111,7 @@ def test_recognition_is_not_pledge_fulfillment_and_may_fail(client: TestClient) 
     awake = state(client, sid)
     assert awake.npc_conversations[0].status == "open" and not awake.personal_npc_attitudes()
     assert not recognition_gaps(awake)
-    assert offer(client, sid, npc, text=ACTION, record=ref).status_code == 201
+    assert offer(client, sid, npc, text=ACTION, record=ref).status_code == 303
     assert answer(client, state(client, sid), npc, "fulfilled").status_code == 303
     assert state(client, sid).npc_conversations[0].status == "fulfilled"
 

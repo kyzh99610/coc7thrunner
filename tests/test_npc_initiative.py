@@ -6,12 +6,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, read_last_goodnight
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.scenario_authoring import export_authored_draft
 from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROOF
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import start
 from tests.test_authored_npc_placement import focus
 from tests.test_authored_opening_time import activate
@@ -35,7 +37,7 @@ YES = "好，就在这儿，十分钟后回来找我。"
 def settle(c: TestClient, sid: str, npc: str, outcome: str = "fulfilled", actor: str = A) -> None:
     original = accept(c, sid, npc, actor)
     assert not approach_cues(state(c, sid))
-    assert offer(c, sid, npc, actor=actor, record=original, text="把笔还给秦阿姨。").status_code == 201
+    assert offer(c, sid, npc, actor=actor, record=original, text="把笔还给秦阿姨。").status_code == 303
     assert not approach_cues(state(c, sid))
     assert answer(c, state(c, sid), npc, outcome, actor=actor, text="我记下了。").status_code == 303
 
@@ -68,7 +70,7 @@ def test_offer_waits_for_personal_reply_then_separate_departure_and_scoped_repor
     paused = state(client, sid)
     assert paused.pending_clock_plan.remaining_minutes == 20 and not paused.npc_investigations
     page = client.get(keeper).text
-    assert "核对人物交谈机会" in page and task.approach.line in page
+    assert "看人物交谈机会" in page and task.approach.line in page
     assert invite(client, paused, B) == 400
     assert address(client, paused, npc_id=npc, kind="promise", investigation_plan_id=task.plan_id) == 400
     assert _start(client, paused).status_code == 400
@@ -80,7 +82,7 @@ def test_offer_waits_for_personal_reply_then_separate_departure_and_scoped_repor
     assert invited.current_scene == before.current_scene
     assert not approach_cues(invited) and invite(client, invited) == 400
     assert start(client, invited).status_code == 400
-    assert offer(client, sid, npc, record=invitation.record_id, text=REQUEST).status_code == 201
+    assert offer(client, sid, npc, record=invitation.record_id, text=REQUEST).status_code == 303
     pending = state(client, sid)
     assert f'<option value="{task.plan_id}">' in client.get(keeper).text
     assert answer(client, pending, npc, "promise", investigation_plan_id=task.plan_id, text=YES).status_code == 303
@@ -130,7 +132,7 @@ def test_untimed_promise_and_secondhand_quote_do_not_grant_permission(client: Te
     sid, npc = setup(client)
     settle(client, sid, npc)
     keeper = f"/app/sessions/{sid}/keeper"
-    assert "先确认游戏时间" in client.get(keeper).text and invite(client, state(client, sid)) == 400
+    assert "先设好剧情时间" in client.get(keeper).text and invite(client, state(client, sid)) == 400
     _clock(client, sid)
     _advance(client, sid, 5)
     ready = state(client, sid)
@@ -141,13 +143,13 @@ def test_untimed_promise_and_secondhand_quote_do_not_grant_permission(client: Te
     assert _share(client, rid, actor=A, targets=(B,), session_id=sid).status_code == 200
     assert _decide(client, rid, session_id=sid, operator_id=ready.keeper_id).status_code == 200
     assert INVITE in scoped(client, sid, B)
-    assert offer(client, sid, npc, actor=B, record=rid, text=REQUEST).status_code == 201
+    assert offer(client, sid, npc, actor=B, record=rid, text=REQUEST).status_code == 303
     attempt = state(client, sid)
     assert f'<option value="{key}">' not in client.get(keeper).text
     assert answer(client, attempt, npc, "promise", actor=B, investigation_plan_id=key).status_code == 400
     assert state(client, sid) == attempt
     assert answer(client, attempt, npc, "statement", actor=B, text="还是请他自己来。").status_code == 303
-    assert offer(client, sid, npc, record=rid, text="我宁可自己查。").status_code == 201
+    assert offer(client, sid, npc, record=rid, text="我宁可自己查。").status_code == 303
     assert answer(client, state(client, sid), npc, "statement", text="那我就不插手了。").status_code == 303
     assert start(client, state(client, sid)).status_code == 400
 
@@ -161,7 +163,7 @@ def test_restore_checks_order_private_source_and_exact_offer(client: TestClient)
     invited = state(client, sid)
     key = invited.scenario.npc_investigation_plans[0].plan_id
     rid = invited.npc_conversations[-1].record_id
-    assert offer(client, sid, npc, record=rid, text=REQUEST).status_code == 201
+    assert offer(client, sid, npc, record=rid, text=REQUEST).status_code == 303
     assert answer(client, state(client, sid), npc, "promise", text=YES, investigation_plan_id=key).status_code == 303
     current = state(client, sid)
     assert SessionState.model_validate_json(current.model_dump_json()) == current
@@ -194,8 +196,8 @@ def test_restore_checks_order_private_source_and_exact_offer(client: TestClient)
 def test_personal_credit_is_not_pooled_with_someone_elses_briefing(client: TestClient) -> None:
     fields = EditorForm(client.get("/app/scenarios/examples/last-goodnight").text).values
     sid = create(client, fields | {
-        "keeper_name": "守秘人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
-        "authoring_confirmed": "true", "investigator_1_name": "李一", "investigator_2_name": "蒋二",
+        "keeper_name": "主持人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
+        "investigator_1_name": "李一", "investigator_2_name": "蒋二",
         "search_1_briefing_clue": "2",
     })
     activate(client, sid)
@@ -223,14 +225,14 @@ def test_personal_credit_is_not_pooled_with_someone_elses_briefing(client: TestC
 
 
 def test_authoring_saves_kept_pledge_gate_without_inventing_materials(client: TestClient) -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     fields = EditorForm(client.get("/app/scenarios/examples/last-goodnight").text).values
     assert fields["search_1_approach_requires_kept_pledge"] == "true"
     assert export_authored_draft(parse_draft(fields).compile("c" * 32)) == draft
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     opened = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"])
     assert parse_draft(EditorForm(opened.text).values) == draft
     for field, value in (("approach_requires_kept_pledge", ""), ("approach_requires_kept_pledge", "false"),
                          ("requires_witnessed_promise", ""), ("approach_line", "")):
-        with pytest.raises(ValueError, match="主动搭话"):
+        with pytest.raises(ValueError, match="他要主动来找玩家|要说的话|选项读不出来"):
             parse_draft(draft_form_values(draft) | {f"search_1_{field}": value})

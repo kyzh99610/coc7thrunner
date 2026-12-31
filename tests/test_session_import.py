@@ -67,7 +67,7 @@ def _snapshot_scenario() -> dict:
                         "reveal_scenes": [{"scene_id": "scene.archive"}],
                         "queue_kp_prompts": [
                             {
-                                "prompt_text": "KP：档案室的低语压力已具备条件，请保留一次理智审阅。",
+                                "prompt_text": "主持人：档案室的低语压力已具备条件，请保留一次理智审阅。",
                                 "category": "sanity_review",
                                 "scene_id": "scene.foyer",
                                 "reason": "潮湿纸条已经把调查指向档案室。",
@@ -117,7 +117,7 @@ def _start_snapshot_session(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _snapshot_scenario(),
             "participants": participants,
@@ -384,7 +384,7 @@ def _reveal_private_journal(client: TestClient, session_id: str) -> None:
             "operator_id": KEEPER_ID,
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "KP 确认林舟在档案室角落找到一本只供自己阅读的残缺日记。",
+            "action_text": "主持人确认林舟在档案室角落找到一本只供自己阅读的残缺日记。",
             "structured_action": {"type": "confirm_private_journal"},
             "effects": {
                 "clue_state_effects": [
@@ -477,7 +477,7 @@ def test_import_invalid_snapshot_returns_structured_400_without_creating_session
     assert import_response.status_code == 400
     detail = import_response.json()["detail"]
     assert detail["code"] == "session_import_invalid_snapshot"
-    assert detail["message"] == "导入快照校验失败"
+    assert detail["message"] == "这份备份打不开，内容不完整或格式不对。"
     assert detail["scope"] == "session_import_payload"
     assert detail["original_session_id"] == original_session_id
     assert any(
@@ -501,7 +501,7 @@ def test_import_state_conflict_returns_structured_409_without_creating_session(
     repository = client.app.state.session_service.repository
 
     def _conflicting_create(session, *, reason: str) -> None:
-        raise ConflictError("会话状态版本冲突，请重新加载后再试")
+        raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
     monkeypatch.setattr(repository, "create", _conflicting_create, raising=False)
 
@@ -510,7 +510,7 @@ def test_import_state_conflict_returns_structured_409_without_creating_session(
     assert import_response.status_code == 409
     assert import_response.json()["detail"] == {
         "code": "session_import_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "本局状态版本冲突，请重新加载后再试",
         "scope": "session_import_state",
         "original_session_id": original_session_id,
         "original_version": snapshot["state_version"],
@@ -535,7 +535,7 @@ def test_imported_session_supports_continued_play(client: TestClient) -> None:
     clue_statuses = _clue_statuses(keeper_state)
 
     assert "我顺着纸条指向前往档案室继续调查。" in visible_event_texts
-    assert "KP 确认林舟在档案室角落找到一本只供自己阅读的残缺日记。" in visible_event_texts
+    assert "主持人确认林舟在档案室角落找到一本只供自己阅读的残缺日记。" in visible_event_texts
     assert keeper_state["progress_state"]["current_beat"] != "beat-find-note"
     assert _beat_statuses(keeper_state)["beat-archive-truth"] == "completed"
     assert clue_statuses["clue-private-journal"] == "private_to_actor"
@@ -648,7 +648,7 @@ def test_create_checkpoint_persists_named_snapshot_without_mutating_session(
         operator_id=KEEPER_ID,
     )
 
-    assert checkpoint_response["message"] == "检查点已创建"
+    assert checkpoint_response["message"] == "存档好了"
     assert checkpoint_response["session_id"] == session_id
     checkpoint = checkpoint_response["checkpoint"]
     assert checkpoint["checkpoint_id"].startswith("checkpoint-")
@@ -741,7 +741,7 @@ def test_export_checkpoint_missing_session_returns_structured_404_without_mutati
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_session_not_found",
-        "message": "未找到会话 session-missing",
+        "message": "没有找到这个团",
         "scope": "session_checkpoint_session",
         "session_id": "session-missing",
     }
@@ -760,7 +760,7 @@ def test_export_checkpoint_missing_checkpoint_returns_structured_404_without_mut
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_not_found",
-        "message": "未找到检查点 checkpoint-missing",
+        "message": "没有找到这份存档",
         "scope": "session_checkpoint_record",
         "session_id": session_id,
         "checkpoint_id": "checkpoint-missing",
@@ -831,7 +831,7 @@ def test_restore_checkpoint_inherits_import_warnings_for_missing_external_source
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -900,7 +900,7 @@ def test_import_checkpoint_payload_creates_manageable_restorable_checkpoint_with
             checkpoint_count_before_import = _count_checkpoint_records(import_env_client)
             import_payload = _import_checkpoint_payload(import_env_client, export_payload)
 
-            assert import_payload["message"] == "检查点已导入"
+            assert import_payload["message"] == "备份导入好了"
             imported_checkpoint = import_payload["checkpoint"]
             assert import_payload["original_checkpoint_id"] == original_checkpoint["checkpoint_id"]
             assert imported_checkpoint["checkpoint_id"] != original_checkpoint["checkpoint_id"]
@@ -949,7 +949,7 @@ def test_import_checkpoint_payload_creates_manageable_restorable_checkpoint_with
                 imported_checkpoint["checkpoint_id"],
             )
             assert delete_payload == {
-                "message": "检查点已删除",
+                "message": "存档删掉了",
                 "session_id": session_id,
                 "checkpoint_id": imported_checkpoint["checkpoint_id"],
             }
@@ -960,7 +960,7 @@ def test_import_checkpoint_payload_creates_manageable_restorable_checkpoint_with
             assert restore_missing_response.status_code == 404
             assert restore_missing_response.json()["detail"] == {
                 "code": "session_checkpoint_not_found",
-                "message": f"未找到检查点 {imported_checkpoint['checkpoint_id']}",
+                "message": "没有找到这份存档",
                 "scope": "session_checkpoint_record",
                 "session_id": session_id,
                 "checkpoint_id": imported_checkpoint["checkpoint_id"],
@@ -978,7 +978,7 @@ def test_imported_checkpoint_restore_inherits_import_warnings_for_missing_extern
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -1047,7 +1047,7 @@ def test_update_checkpoint_label_only_preserves_other_metadata_and_list_view(
     )
 
     updated = update_payload["checkpoint"]
-    assert update_payload["message"] == "检查点已更新"
+    assert update_payload["message"] == "存档改好了"
     assert updated["checkpoint_id"] == checkpoint["checkpoint_id"]
     assert updated["source_session_id"] == checkpoint["source_session_id"]
     assert updated["source_session_version"] == checkpoint["source_session_version"]
@@ -1146,7 +1146,7 @@ def test_delete_checkpoint_removes_it_without_affecting_original_or_restored_ses
     assert delete_response.status_code == 200
     delete_payload = delete_response.json()
     assert delete_payload == {
-        "message": "检查点已删除",
+        "message": "存档删掉了",
         "session_id": session_id,
         "checkpoint_id": checkpoint["checkpoint_id"],
     }
@@ -1159,7 +1159,7 @@ def test_delete_checkpoint_removes_it_without_affecting_original_or_restored_ses
     assert missing_restore_response.status_code == 404
     assert missing_restore_response.json()["detail"] == {
         "code": "session_checkpoint_not_found",
-        "message": f"未找到检查点 {checkpoint['checkpoint_id']}",
+        "message": "没有找到这份存档",
         "scope": "session_checkpoint_record",
         "session_id": session_id,
         "checkpoint_id": checkpoint["checkpoint_id"],
@@ -1245,7 +1245,7 @@ def test_update_checkpoint_missing_session_returns_structured_404_without_mutati
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_session_not_found",
-        "message": "未找到会话 session-missing",
+        "message": "没有找到这个团",
         "scope": "session_checkpoint_session",
         "session_id": "session-missing",
     }
@@ -1273,7 +1273,7 @@ def test_update_checkpoint_missing_checkpoint_returns_structured_404_without_mut
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_not_found",
-        "message": "未找到检查点 checkpoint-missing",
+        "message": "没有找到这份存档",
         "scope": "session_checkpoint_record",
         "session_id": session_id,
         "checkpoint_id": "checkpoint-missing",
@@ -1304,7 +1304,7 @@ def test_update_checkpoint_without_mutations_returns_structured_400_without_muta
     assert response.status_code == 400
     assert response.json()["detail"] == {
         "code": "session_checkpoint_update_invalid",
-        "message": "检查点更新请求至少要提供 label 或 note。",
+        "message": "没有保存，请检查填写的内容。",
         "scope": "session_checkpoint_update",
         "session_id": session_id,
         "checkpoint_id": checkpoint["checkpoint_id"],
@@ -1333,7 +1333,7 @@ def test_delete_checkpoint_missing_session_returns_structured_404_without_mutati
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_session_not_found",
-        "message": "未找到会话 session-missing",
+        "message": "没有找到这个团",
         "scope": "session_checkpoint_session",
         "session_id": "session-missing",
     }
@@ -1359,7 +1359,7 @@ def test_delete_checkpoint_missing_checkpoint_returns_structured_404_without_mut
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "session_checkpoint_not_found",
-        "message": "未找到检查点 checkpoint-missing",
+        "message": "没有找到这份存档",
         "scope": "session_checkpoint_record",
         "session_id": session_id,
         "checkpoint_id": "checkpoint-missing",
@@ -1393,7 +1393,7 @@ def test_import_checkpoint_invalid_payload_returns_structured_400_without_creati
     assert response.status_code == 400
     detail = response.json()["detail"]
     assert detail["code"] == "session_checkpoint_import_invalid_payload"
-    assert detail["message"] == "检查点导入载荷校验失败"
+    assert detail["message"] == "这份备份打不开，内容不完整或格式不对。"
     assert detail["scope"] == "session_checkpoint_import_payload"
     assert detail["source_session_id"] == "session-import-invalid"
     assert detail["original_checkpoint_id"] == "checkpoint-invalid"
@@ -1434,7 +1434,7 @@ def test_same_environment_import_with_existing_sources_keeps_warnings_empty(clie
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -1464,7 +1464,7 @@ def test_cross_environment_import_returns_structured_missing_source_warnings_but
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -1555,7 +1555,7 @@ def test_cross_environment_import_allows_rules_grounding_to_degrade_without_cras
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -1617,7 +1617,7 @@ def test_cross_environment_import_allows_rules_grounding_to_degrade_without_cras
             assert degraded_grounding["matched_topics"] == []
             assert (
                 degraded_grounding["review_summary"]
-                == "规则依据降级：当前环境缺少外部知识源，未命中可用规则依据。"
+                == "规则资料不全，没有找到能用的依据。"
             )
             assert (
                 degraded_event["structured_payload"]["rules_grounding"]["citations"] == []
@@ -1655,13 +1655,13 @@ def test_cross_environment_review_summary_surfaces_grounding_degraded_for_keeper
     client: TestClient,
 ) -> None:
     character_source_id = "character-sheet-template-import-review-summary"
-    degraded_summary = "规则依据降级：当前环境缺少外部知识源，未命中可用规则依据。"
+    degraded_summary = "规则资料不全，没有找到能用的依据。"
 
     _import_character_sheet_source(client, source_id=character_source_id)
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _high_risk_grounding_review_scenario(),
             "participants": [
                 make_participant(
@@ -1797,7 +1797,7 @@ def test_cross_environment_missing_character_import_source_refresh_fails_without
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant(
@@ -1826,7 +1826,7 @@ def test_cross_environment_missing_character_import_source_refresh_fails_without
                         "actor_id": "investigator-1",
                         "add_status_effects": ["受惊"],
                         "add_temporary_conditions": ["需要休整"],
-                        "add_private_notes": ["手动确认：先保留当前会话状态。"],
+                        "add_private_notes": ["手动确认：先保留本局状态。"],
                     }
                 ],
             },
@@ -1843,7 +1843,7 @@ def test_cross_environment_missing_character_import_source_refresh_fails_without
     assert "现场证物" in original_character_state["inventory"]
     assert "受惊" in original_character_state["status_effects"]
     assert "需要休整" in original_character_state["temporary_conditions"]
-    assert "手动确认：先保留当前会话状态。" in original_character_state["private_notes"]
+    assert "手动确认：先保留本局状态。" in original_character_state["private_notes"]
     assert any(ref.startswith(f"knowledge_source:{source_id}") for ref in original_character_state["secret_state_refs"])
 
     import_env_client, run_dir = _make_cross_environment_client("missing_character_refresh_source")
@@ -1874,7 +1874,7 @@ def test_cross_environment_missing_character_import_source_refresh_fails_without
             refresh_detail = refresh_response.json()["detail"]
             assert refresh_detail == {
                 "code": "character_import_source_not_found",
-                "message": f"未找到角色导入源 {source_id}",
+                "message": "没有找到这张人物卡",
                 "source_id": source_id,
                 "session_id": imported_session_id,
                 "actor_id": "investigator-1",
@@ -1892,7 +1892,7 @@ def test_cross_environment_missing_character_import_source_refresh_fails_without
             assert "现场证物" in imported_character_state["inventory"]
             assert "受惊" in imported_character_state["status_effects"]
             assert "需要休整" in imported_character_state["temporary_conditions"]
-            assert "手动确认：先保留当前会话状态。" in imported_character_state["private_notes"]
+            assert "手动确认：先保留本局状态。" in imported_character_state["private_notes"]
 
             keeper_state = _get_keeper_state(import_env_client, imported_session_id)
             investigator_state = _get_investigator_state(
@@ -1963,7 +1963,7 @@ def test_apply_character_import_missing_session_returns_structured_404_without_c
     assert isinstance(detail, dict)
     assert detail == {
         "code": "character_import_session_not_found",
-        "message": "未找到会话 missing-character-import-session",
+        "message": "没有找到这个团",
         "source_id": "character-sheet-template-missing-session",
         "session_id": "missing-character-import-session",
         "actor_id": "investigator-1",
@@ -1980,7 +1980,7 @@ def test_apply_character_import_missing_extraction_returns_structured_400_withou
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -2001,7 +2001,7 @@ def test_apply_character_import_missing_extraction_returns_structured_400_withou
     assert apply_response.status_code == 400
     assert apply_response.json()["detail"] == {
         "code": "character_import_missing_extraction",
-        "message": f"知识源 {source_id} 尚未生成人物卡提取结果",
+        "message": "这张人物卡还没读好",
         "source_id": source_id,
         "session_id": session_id,
         "actor_id": "investigator-1",
@@ -2020,7 +2020,7 @@ def test_apply_character_import_force_review_required_returns_structured_400_wit
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -2041,7 +2041,7 @@ def test_apply_character_import_force_review_required_returns_structured_400_wit
     assert blocked_response.status_code == 400
     assert blocked_response.json()["detail"] == {
         "code": "character_import_force_review_required",
-        "message": "该导入仍需人工复核；如需强制覆盖会话状态，请显式启用 force_apply_manual_review",
+        "message": "这张导入的人物卡还要看一遍。确定要覆盖本局状态，请勾选强制采用",
         "source_id": source_id,
         "session_id": session_id,
         "actor_id": "investigator-1",
@@ -2074,7 +2074,7 @@ def test_apply_character_import_not_supported_returns_structured_400_without_mut
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -2095,7 +2095,7 @@ def test_apply_character_import_not_supported_returns_structured_400_without_mut
     assert apply_response.status_code == 400
     assert apply_response.json()["detail"] == {
         "code": "character_import_not_supported",
-        "message": "当前会话服务未启用角色导入知识仓库",
+        "message": "现在不能导入人物卡",
         "source_id": source_id,
         "session_id": session_id,
         "actor_id": "investigator-1",
@@ -2114,7 +2114,7 @@ def test_apply_character_import_forbidden_returns_structured_403_without_mutatin
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [
                 make_participant("investigator-1", "占位调查员"),
@@ -2138,7 +2138,7 @@ def test_apply_character_import_forbidden_returns_structured_403_without_mutatin
     assert apply_response.status_code == 403
     assert apply_response.json()["detail"] == {
         "code": "character_import_operator_not_authorized",
-        "message": "只有本局 KP 可以应用角色导入结果",
+        "message": "只有主持人能导入人物卡",
         "source_id": source_id,
         "session_id": session_id,
         "actor_id": "investigator-1",
@@ -2158,7 +2158,7 @@ def test_apply_character_import_state_conflict_returns_structured_409_without_mu
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": _snapshot_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -2168,7 +2168,7 @@ def test_apply_character_import_state_conflict_returns_structured_409_without_mu
     snapshot_before_apply = _get_snapshot(client, session_id)
 
     def _conflicting_save_session(session, *, expected_version, reason, language, observe_npcs: bool = False):
-        raise ConflictError("会话状态版本冲突，请重新加载后再试")
+        raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
     client.app.state.session_service._save_session = _conflicting_save_session
 
@@ -2184,7 +2184,7 @@ def test_apply_character_import_state_conflict_returns_structured_409_without_mu
     assert apply_response.status_code == 409
     assert apply_response.json()["detail"] == {
         "code": "character_import_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "本局状态版本冲突，请重新加载后再试",
         "source_id": source_id,
         "session_id": session_id,
         "actor_id": "investigator-1",

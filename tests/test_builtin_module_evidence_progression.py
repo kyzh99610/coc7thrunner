@@ -49,7 +49,7 @@ def _discovery(
     return client.post(f"/sessions/{sid}/keeper/clues/{clue_id}/discovery-resolution", json={
         "operator_id": module.KEEPER, "expected_state_version": module._snapshot(client, sid)["state_version"],
         "source_player_action_id": source.json()["authoritative_action"]["action_id"],
-        "no_check_required_confirmed": True, "no_check_reason": "工作人员允许检查原件，由 Keeper 判断是否已经核验完整。",
+        "no_check_required_confirmed": True, "no_check_reason": "工作人员允许检查原件，由主持人判断是否已经核验完整。",
         "outcome": outcome, "resolution_confirmed": True,
         "result_narration": "只有部分内容可读，仍需沿副本与证言路径核对。" if outcome == "partial_fail_forward"
                             else "已用新取得的副本逐项核对本次原件，具体信息仅给选定接收者，不替他们决定处置。",

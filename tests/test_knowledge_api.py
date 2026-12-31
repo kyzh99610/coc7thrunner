@@ -149,7 +149,7 @@ def test_ingest_text_missing_source_returns_structured_404_without_mutating_chun
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "knowledge_source_not_found",
-        "message": "未找到知识源 missing-source",
+        "message": "没有找到这份资料",
         "scope": "knowledge_source_lookup",
         "source_id": "missing-source",
     }
@@ -162,7 +162,7 @@ def test_get_source_missing_source_returns_structured_404(client: TestClient) ->
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "knowledge_source_not_found",
-        "message": "未找到知识源 missing-source",
+        "message": "没有找到这份资料",
         "scope": "knowledge_source_lookup",
         "source_id": "missing-source",
     }
@@ -179,7 +179,7 @@ def test_retrieve_only_visible_chunks(client: TestClient) -> None:
     _register_source(
         client,
         source_id="kp-source",
-        source_title_zh="KP 私有规则",
+        source_title_zh="主持人私有规则",
         document_identity="kp-source",
         default_priority=40,
         default_visibility="kp_only",
@@ -195,7 +195,7 @@ def test_retrieve_only_visible_chunks(client: TestClient) -> None:
     )
 
     _ingest_text(client, source_id="public-source", content="聆听判定的公共说明。")
-    _ingest_text(client, source_id="kp-source", content="斗殴检定的 KP 说明。")
+    _ingest_text(client, source_id="kp-source", content="斗殴检定的主持人说明。")
     _ingest_text(client, source_id="shared-source", content="侦查检定的共享说明。")
 
     investigator_one = client.post(
@@ -219,7 +219,7 @@ def test_retrieve_only_visible_chunks(client: TestClient) -> None:
         "聆听判定的公共说明。"
     ]
     assert [chunk["text"] for chunk in keeper.json()["matched_chunks"]] == [
-        "斗殴检定的 KP 说明。",
+        "斗殴检定的主持人说明。",
         "侦查检定的共享说明。",
         "聆听判定的公共说明。",
     ]

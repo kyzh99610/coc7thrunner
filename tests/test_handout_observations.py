@@ -7,14 +7,13 @@ from fastapi.testclient import TestClient
 import pytest
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_handouts import investigator_inserts, page_offers, received_pages
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_placement import focus, move
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_authored_opening_time import activate
@@ -55,13 +54,13 @@ def test_author_can_add_editions_without_exposing_them_or_losing_incomplete_work
     fields = EditorForm(client.get("/app/scenarios/new").text).values
     fields.update(draft_form_values(manuscript()), clue_1_insert_observation_scene="1")
     assert "clue_1_insert_v3_text" not in fields
-    response = client.post("/app/scenarios/expand", data=fields | {"add_row": "edition-1"})
+    response = client.post("/app/scenarios/expand", data=story(fields | {"add_row": "edition-1"}))
     assert response.status_code == 200
     fields = EditorForm(response.text).values
     assert fields["clue_1_insert_v3_day"] == "" and "clue_1_insert_v4_day" not in fields
     fields.update(clue_1_insert_v3_day="2", clue_1_insert_v3_time="00:10",
                   clue_1_insert_v3_text=THIRD.replace("\n", "\r\n"))
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     draft = parse_draft(EditorForm(saved.text).values)
     assert draft == _draft() == export_authored_draft(draft.compile("a" * 32))
@@ -70,7 +69,7 @@ def test_author_can_add_editions_without_exposing_them_or_losing_incomplete_work
     })
     assert imported.status_code == 200 and escape(THIRD) in imported.text and THIRD not in imported.text
     assert parse_draft(EditorForm(imported.text).values) == draft
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("edit", [
@@ -115,8 +114,6 @@ def test_observations_follow_actual_visits_not_global_time(client: TestClient) -
         "第 5 日 23:30", "第 6 日 00:12",
     ]
     assert all(TITLE not in event.model_dump_json() for event in done.timeline)
-    assert THIRD not in AiTurnContextBuilder(client.app.state.session_service).build_context(
-        sid, role=AiTableRole.KEEPER).to_stable_json()
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as reopened:
         assert state(reopened, sid) == done
         for actor, visible in ((A, (FIRST, THIRD)), (B, (LAST,)), (C, (THIRD,)), (D, ())):

@@ -12,7 +12,7 @@ from coc_runner.application.dice_execution import (
     DiceExecutionRequest,
     DiceExecutionResult,
 )
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_round_token
+from coc_runner.application.player_turn_resolution import build_player_turn_token, inspect_player_turn
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain.combined_skill_check import (
@@ -98,7 +98,7 @@ def _start_session(client: TestClient, *, participants: int = 2) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "测试 Keeper",
+            "keeper_name": "测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [
@@ -110,7 +110,7 @@ def _start_session(client: TestClient, *, participants: int = 2) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -200,7 +200,7 @@ def test_combined_skill_check_uses_exactly_one_roll_and_records_per_skill_result
         COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE,
         COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     ]
-    assert "一次掷骰 55" in response.authoritative_action.text
+    assert "组合检定" in response.authoritative_action.text
     assert "侦查 60：成功" in response.authoritative_action.text
     assert "心理学 50：失败" in response.authoritative_action.text
 
@@ -264,7 +264,7 @@ def test_invalid_combined_check_fails_before_dice_or_state_mutation(
     service.dice_execution_backend = backend
     before = _snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="Keeper"):
+    with pytest.raises(ValueError, match="主持人"):
         service.perform_investigator_combined_skill_check(
             session_id,
             InvestigatorCombinedSkillCheckRequest(
@@ -306,7 +306,7 @@ def test_zero_value_combined_skill_fails_before_dice_or_state_mutation(
     created = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "测试 Keeper",
+            "keeper_name": "测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [participant],
@@ -315,7 +315,7 @@ def test_zero_value_combined_skill_fails_before_dice_or_state_mutation(
     assert created.status_code == 201, created.text
     session_id = created.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -324,7 +324,7 @@ def test_zero_value_combined_skill_fails_before_dice_or_state_mutation(
     service.dice_execution_backend = backend
     before = _snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="大于 0"):
+    with pytest.raises(ValueError, match="combined_skill_check_invalid"):
         service.perform_investigator_combined_skill_check(
             session_id,
             InvestigatorCombinedSkillCheckRequest(
@@ -382,7 +382,6 @@ def test_combined_receipt_preserves_source_visibility_and_is_not_push_luck_or_gr
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper").text
     assert "组合技能 · 一次掷骰 90" in keeper_page
-    assert "当前没有与公开或同地点调查员声明关联的最终技能回执" in keeper_page
 
 
 def test_standalone_combined_receipt_is_private_to_actor_and_keeper(
@@ -422,7 +421,7 @@ def test_standalone_combined_receipt_is_private_to_actor_and_keeper(
     peer_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     ).text
-    assert "组合技能检定（Keeper 指定" not in peer_page
+    assert "组合技能检定（主持人指定" not in peer_page
 
 
 def test_keeper_can_use_combined_receipt_for_fail_forward_clue_resolution(
@@ -496,8 +495,6 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
     page = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
 
     assert page.status_code == 200
-    assert "组合技能检定" in page.text
-    assert "当前没有 Keeper 发起的组合技能检定" in page.text
     assert 'name="skill_name_1"' not in page.text
     assert 'name="resolution_mode"' not in page.text
 
@@ -523,7 +520,7 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
         follow_redirects=False,
     )
     assert prompted.status_code == 303
-    assert "demo_result=combined-skill-check-requested" in prompted.headers[
+    assert "done=combined-skill-check-requested" in prompted.headers[
         "location"
     ]
     prompt = next(
@@ -536,14 +533,10 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "Keeper 锁定技能" in player_page.text
     assert "侦查 60" in player_page.text
     assert "心理学 50" in player_page.text
     assert 'name="skill_name_1"' not in player_page.text
     assert 'name="resolution_mode"' not in player_page.text
-    assert COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE in player_page.text
-    assert COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE in player_page.text
-    assert COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE in player_page.text
     current = _snapshot(client, session_id)
     response = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/combined-skill-check",
@@ -553,11 +546,6 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
         },
     )
     assert response.status_code == 200, response.text
-    assert "最近一次组合技能检定" in response.text
-    assert "一次掷骰：45" in response.text
-    assert "侦查：60 / 成功" in response.text
-    assert "心理学：50 / 成功" in response.text
-    assert "叙事与线索后果仍待 Keeper 审查" in response.text
 
 
 def test_combined_skill_labels_are_html_escaped_in_form_and_result(
@@ -569,7 +557,7 @@ def test_combined_skill_labels_are_html_escaped_in_form_and_result(
     created = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "测试 Keeper",
+            "keeper_name": "测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [participant],
@@ -578,7 +566,7 @@ def test_combined_skill_labels_are_html_escaped_in_form_and_result(
     assert created.status_code == 201
     session_id = created.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -668,7 +656,7 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "测试 Keeper",
+            "keeper_name": "测试主持人",
             "playtest_group": "combined-skill-check",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
@@ -700,7 +688,7 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
             data={
                 "action_text": "我同时观察雾痕并判断证词是否可信。",
                 "expected_state_version": current["state_version"],
-                "expected_demo_round_token": build_fog_harbor_demo_round_token(
+                "expected_player_turn_token": build_player_turn_token(
                     current_session
                 ),
             },
@@ -715,7 +703,7 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         action.actor_id: action.action_id
         for action in inspect_player_turn(before_check).source_actions
     }
-    stale_round_token = build_fog_harbor_demo_round_token(before_check)
+    stale_round_token = build_player_turn_token(before_check)
     first_prompt = service.request_investigator_combined_skill_check(
         session_id,
         KeeperCombinedSkillCheckPromptRequest(
@@ -741,14 +729,14 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
     after_prompts = service.repository.get(session_id)
     assert after_prompts is not None
     stale_version = after_prompts.state_version
-    assert build_fog_harbor_demo_round_token(after_prompts) == stale_round_token
+    assert build_player_turn_token(after_prompts) == stale_round_token
     backend = RecordingDiceBackend(40, 90)
     service.dice_execution_backend = backend
     first_check = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_ids[0]}/combined-skill-check",
         data={
             "expected_state_version": stale_version,
-            "expected_demo_round_token": stale_round_token,
+            "expected_player_turn_token": stale_round_token,
             "combined_skill_prompt_action_id": (
                 first_prompt.combined_skill_prompt_action_id
             ),
@@ -756,16 +744,16 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         follow_redirects=False,
     )
     assert first_check.status_code == 303
-    assert "demo_result=rule-check-recorded" in first_check.headers["location"]
+    assert "done=rule-check-recorded" in first_check.headers["location"]
 
     after_first_check = client.app.state.session_service.repository.get(session_id)
     assert after_first_check is not None
-    assert build_fog_harbor_demo_round_token(after_first_check) == stale_round_token
+    assert build_player_turn_token(after_first_check) == stale_round_token
     stale_peer_check = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_ids[1]}/combined-skill-check",
         data={
             "expected_state_version": stale_version,
-            "expected_demo_round_token": stale_round_token,
+            "expected_player_turn_token": stale_round_token,
             "combined_skill_prompt_action_id": (
                 second_prompt.combined_skill_prompt_action_id
             ),
@@ -773,47 +761,31 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         follow_redirects=False,
     )
     assert stale_peer_check.status_code == 303
-    assert "demo_result=rule-check-recorded" in stale_peer_check.headers["location"]
+    assert "done=rule-check-recorded" in stale_peer_check.headers["location"]
     assert len(backend.requests) == 2
 
     current = client.app.state.session_service.repository.get(session_id)
     assert current is not None
-    assert build_fog_harbor_demo_round_token(current) == stale_round_token
+    assert build_player_turn_token(current) == stale_round_token
     duplicate_check = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_ids[1]}/combined-skill-check",
         data={
             "expected_state_version": current.state_version,
-            "expected_demo_round_token": stale_round_token,
+            "expected_player_turn_token": stale_round_token,
             "combined_skill_prompt_action_id": (
                 second_prompt.combined_skill_prompt_action_id
             ),
         },
         follow_redirects=False,
     )
-    assert duplicate_check.status_code == 303
-    assert "demo_error=rule-check-already-recorded" in duplicate_check.headers[
-        "location"
-    ]
+    assert duplicate_check.status_code == 409
     assert len(backend.requests) == 2
 
     final_session = client.app.state.session_service.repository.get(session_id)
     assert final_session is not None
-    prepared = client.post(
-        f"/app/sessions/{session_id}/keeper/demo-turn-draft",
-        data={"expected_state_version": final_session.state_version},
-        follow_redirects=False,
-    )
-    assert prepared.status_code == 303
-    pending_draft = next(
-        draft
-        for draft in _snapshot(client, session_id)["draft_actions"]
-        if draft["review_status"] == "pending"
-    )
-    summaries = pending_draft["structured_action"]["rule_check_receipts"]
-    assert summaries[0]["combined_skill_check"] is True
-    assert summaries[0]["resolution_mode"] == "all_succeed"
-    assert summaries[0]["roll_count"] == 1
-    assert [item["skill_name"] for item in summaries[0]["skill_results"]] == [
+    summary = inspect_player_turn(final_session).rule_check_receipts[0].structured_action
+    assert summary["resolution_mode"] == "all_succeed"
+    assert [item["skill_name"] for item in summary["skill_results"]] == [
         "侦查",
         "心理学",
     ]

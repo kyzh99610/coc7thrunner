@@ -162,7 +162,7 @@ def test_persisted_visibility_constraints_hold_for_validation_queries(client: Te
         client,
         source_id="validation-kp",
         source_kind="module",
-        source_title_zh="KP 私有验证规则",
+        source_title_zh="主持人私有验证规则",
         source_path=FIXTURE_DIR / "query_validation_core_rules.md",
         default_priority=60,
         default_visibility="kp_only",

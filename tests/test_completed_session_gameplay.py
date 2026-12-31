@@ -16,7 +16,7 @@ def _snapshot(client: TestClient, sid: str) -> dict[str, Any]:
 
 def _complete(client: TestClient) -> tuple[str, str]:
     created = client.post("/sessions/start", json={
-        "keeper_name": "结团验收 Keeper", "scenario": make_scenario(),
+        "keeper_name": "结团验收主持人", "scenario": make_scenario(),
         "participants": [
             make_participant("investigator-1", "林舟"),
             make_participant("ai-1", "草稿调查员", kind="ai"),
@@ -52,7 +52,7 @@ def _forbid_work(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
 @pytest.mark.parametrize("path,payload", [
     ("player-action", {"actor_id": "investigator-1", "action_text": "旧页仍想继续调查。"}),
     ("player-action", {"actor_id": "ai-1", "action_text": "不得在结团后新增 AI 草稿。"}),
-    ("kp-draft", {"draft_text": "不得在结团后创建 Keeper 草稿。"}),
+    ("kp-draft", {"draft_text": "不得在结团后创建主持人草稿。"}),
     ("manual-action", {"operator_id": "keeper-1", "action_text": "不得追加正式叙事。"}),
 ])
 def test_completed_session_rejects_generic_gameplay_before_any_work(
@@ -67,7 +67,7 @@ def test_completed_session_rejects_generic_gameplay_before_any_work(
     _forbid_work(monkeypatch, client)
     response = client.post(f"/sessions/{sid}/{path}", json=request)
     assert response.status_code == 409, response.text
-    assert "本局已结束" in response.json()["detail"]["message"]
+    assert "本局已经结束" in response.json()["detail"]["message"]
     assert _snapshot(client, sid) == before
 
 
@@ -88,7 +88,6 @@ def test_old_pending_review_cannot_rewrite_completed_session(
     response = client.post(f"{prefix}/sessions/{sid}/draft-actions/{draft_id}/review",
         **({"data": request} if web else {"json": request}), follow_redirects=False)
     assert response.status_code == 409, response.text
-    assert "本局已结束" in response.text
     assert _snapshot(client, sid) == before
 
 

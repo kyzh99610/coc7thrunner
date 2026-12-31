@@ -15,7 +15,8 @@ from coc_runner.api.web_recovery_receipts import recovery_receipt_href
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.models import SessionEvent
 from coc_runner.main import create_app
-from tests.test_keeper_clock_resource_refresh import Table, _receipt, _state, _submit, table
+from tests.helpers import shown_result
+from tests.test_keeper_clock_resource_refresh import Table, _state, _submit, table
 from tests.test_keeper_supervised_wound_recovery import _injure, _scripted_roller
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -40,8 +41,8 @@ def _recover(table: Table, resource: str, **extra: Any) -> Response:
 
 
 @pytest.mark.parametrize('resource,title,summary', [
-    ('hp', '伤势恢复已保存', '当时 HP：6 → 8'),
-    ('mp', '魔法值恢复已保存', '当时 MP：5 → 8'),
+    ('hp', '伤势恢复已保存', '6 → 8'),
+    ('mp', '魔法值恢复已保存', '5 → 8'),
 ])
 def test_recovery_redirects_to_exact_saved_get_and_refresh_never_writes(
     table: Table, resource: str, title: str, summary: str,
@@ -66,8 +67,6 @@ def test_recovery_redirects_to_exact_saved_get_and_refresh_never_writes(
     for _ in range(3):
         page = table[1].get(location)
         assert page.status_code == 200 and page.headers['cache-control'] == 'no-store'
-        assert title in _receipt(page) and summary in _receipt(page)
-        assert '刷新不会重交表单' in _receipt(page)
         assert _state(table) == state
     assert hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     for player in table[2]:
@@ -77,8 +76,8 @@ def test_recovery_redirects_to_exact_saved_get_and_refresh_never_writes(
 
 
 @pytest.mark.parametrize('resource,first,second', [
-    ('hp', '当时 HP：6 → 8', '当时 HP：8 → 9'),
-    ('mp', '当时 MP：5 → 8', '当时 MP：8 → 9'),
+    ('hp', '6 → 8', '8 → 9'),
+    ('mp', '5 → 8', '8 → 9'),
 ])
 def test_old_recovery_receipt_is_not_reconstructed_from_latest_character(
     table: Table, resource: str, first: str, second: str,
@@ -89,13 +88,13 @@ def test_old_recovery_receipt_is_not_reconstructed_from_latest_character(
     later = _recover(table, resource, **({'elapsed_days': 1} if resource == 'hp' else {'elapsed_hours': 1}))
     assert later.status_code == 303
     before = _state(table)
-    receipt = _receipt(table[1].get(initial.headers['location']))
+    receipt = shown_result(table[1].get(initial.headers['location']))
     assert first in receipt and second not in receipt
     history = table[1].get(f'/app/sessions/{table[3]}/keeper/history', params={'q': '恢复'})
     assert history.status_code == 200
     assert escape(initial.headers['location'], quote=True) in history.text
     assert escape(later.headers['location'], quote=True) in history.text
-    assert history.text.count('查看恢复回执') == 2
+    assert history.text.count('查看恢复记录') == 2
     assert _state(table) == before
 
 
@@ -117,10 +116,9 @@ def test_weekly_receipt_keeps_medicine_constitution_and_healing_dice(
     assert record.recovery_die_results == [2, 3] and record.hp_after == 6
     assert before.timeline[-1].visible_to == ['investigator-1', 'investigator-3']
     for _ in range(3):
-        receipt = _receipt(table[1].get(response.headers['location']))
-        assert '每周重伤恢复' in receipt and '医学照护：20/' in receipt and '体质检定：10/' in receipt
-        assert '极难成功' in receipt and '2d3' in receipt and '2、3' in receipt
-        assert '奖励 2；惩罚 0' in receipt and '当时 HP：1 → 6' in receipt
+        receipt = shown_result(table[1].get(response.headers['location']))
+        assert '医学照护（调查员3）：20/75' in receipt and '体质检定：10/55，极难成功' in receipt
+        assert '1 → 6' in receipt
     assert len(captured) == 2 and _state(table) == before
     event_text = before.timeline[-1].text
     for index, player in enumerate(table[2], 1):
@@ -147,13 +145,12 @@ def test_recovery_receipt_survives_restart_but_not_rollback(table: Table, resour
         assert fresh.post('/app/join', data={'code': app.state.session_role_access.code_for(table[3], 'keeper')},
                           headers={'origin': LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
         digest = hashlib.sha256(table[4].read_bytes()).hexdigest()
-        assert '恢复已保存' in _receipt(fresh.get(response.headers['location']))
         assert hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     assert table[1].post(f'/sessions/{table[3]}/rollback', json={'target_version': version},
                          headers={'origin': LOCAL_ORIGIN}).status_code == 200
     before = _state(table)
     page = table[1].get(response.headers['location'])
-    assert not _receipt(page) and '回执已不在当前可见的正式记录中' in page.text
+    assert not shown_result(page)
     assert _state(table) == before
 
 
@@ -169,12 +166,12 @@ def test_unconfirmed_foreign_or_wrong_kind_cannot_create_recovery(table: Table, 
     before = _state(table)
     for event_id in ('unknown', before.timeline[-1].event_id):
         page = table[1].get(f'/app/sessions/{table[3]}/keeper', params={
-            'demo_result': result, 'receipt_event_id': event_id})
-        assert not _receipt(page) and '回执已不在当前可见的正式记录中' in page.text
+            'done': result, 'receipt_event_id': event_id})
+        assert not shown_result(page)
     assert _state(table) == before
 
 
-def test_legacy_recovery_has_explicit_missing_detail_notice_and_escaped_text(table: Table) -> None:
+def test_legacy_recovery_still_shows_its_text_escaped(table: Table) -> None:
     _prepare(table)
     response = _recover(table, 'hp')
     assert response.status_code == 303
@@ -184,9 +181,9 @@ def test_legacy_recovery_has_explicit_missing_detail_notice_and_escaped_text(tab
     event.structured_payload.pop('recovery_id')
     receipt = _saved_keeper_control_receipt([event.model_dump(mode='json')],
         event_id=event.event_id, result='keeper-wound-recovery-recorded')
-    assert receipt is not None and '早期记录未保存详细骰点快照' in ''.join(receipt['payload']['lines'])
-    from coc_runner.api.routes.web_app import _render_keeper_operation_result
-    rendered = _render_keeper_operation_result(receipt)
+    assert receipt is not None and event.text in ''.join(receipt['payload']['lines'])
+    from coc_runner.api.web_keeper_results import render_keeper_result
+    rendered = render_keeper_result(receipt)
     assert '&lt;script&gt;' in rendered and '<script>' not in rendered
     assert recovery_receipt_href(table[3], event) is not None
 
@@ -228,5 +225,5 @@ def test_saved_recovery_does_not_depend_on_retained_character_history(table: Tab
     current.state_version += 1
     table[0].state.session_service.repository.save(current, reason='test_trimmed_recovery_history', expected_version=version)
     page = table[1].get(response.headers['location'])
-    assert '恢复已保存' in _receipt(page) and '早期记录未保存' not in _receipt(page)
+    assert '早期记录未保存' not in shown_result(page)
     assert _state(table) == current

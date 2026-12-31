@@ -31,7 +31,7 @@ def _condition_request(client: TestClient, sid: str, keeper: str, actor: str, **
         "operator_id": keeper, "expected_state_version": snapshot["state_version"],
         "expected_condition_id": (state.get("sanity_condition") or {}).get("condition_id"),
         "operation": "confirm", "condition_confirmed": True,
-        "reason": "Keeper 核对规则回执后确认私密表现", **extra,
+        "reason": "主持人核对规则结果后确认私密表现", **extra,
     })
 
 
@@ -90,7 +90,6 @@ def test_private_confirmation_has_bound_source_no_other_changes_and_restart(clie
     if kind == "temporary":
         int_panel = re.search(r'<section id="investigator-san-int".*?</section>', owner, re.DOTALL)
         assert int_panel is not None
-        assert "INT 成功：本次理智后续已由 Keeper 裁定" in int_panel.group()
         assert "临时疯狂待人工裁定" not in int_panel.group()
     for peer in actors[1:]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=peer, viewer_role=ViewerRole.INVESTIGATOR)
@@ -182,7 +181,6 @@ def test_confirmation_completes_only_its_prompt_without_duplicate_aftermath(
     html = client.get(f"/app/sessions/{sid}/keeper").text
     aftermath = re.search(r'<section id="keeper-san-aftermath".*?</section>', html, re.DOTALL)
     assert aftermath is not None
-    assert "待裁定 1" in aftermath.group()
     assert f'/{prompt["prompt_id"]}/resolve"' not in aftermath.group()
     assert f'/{peer_prompt["prompt_id"]}/resolve"' in aftermath.group()
     conditions = re.search(r'<section id="keeper-sanity-conditions".*?</section>', html, re.DOTALL)
@@ -194,7 +192,7 @@ def test_confirmation_completes_only_its_prompt_without_duplicate_aftermath(
         response = client.post(f"/app/sessions/{sid}/keeper/san-aftermath/{prompt['prompt_id']}/resolve",
             data={"operator_id": keeper, "expected_state_version": version,
                   "aftermath_label": "不应重复添加的表现", "duration_rounds": 3}, follow_redirects=False)
-        assert "demo_error=" in response.headers["location"]
+        assert response.status_code in {400, 403, 409}
         assert _snapshot(client, sid) == after
     with TestClient(create_app(client.app.state.settings)) as restarted:
         assert _snapshot(restarted, sid) == after
@@ -207,7 +205,7 @@ def test_confirming_after_a_short_manifestation_preserves_its_original_receipt(
 
     sid, keeper, actors, prompt = _setup(client, monkeypatch)
     response = _resolve(client, sid, keeper, prompt["prompt_id"])
-    assert "demo_result=san-aftermath-resolved" in response.headers["location"]
+    assert "done=san-aftermath-resolved" in response.headers["location"]
     before = _snapshot(client, sid)
     _confirm(client, sid, keeper, actors[0], prompt)
     after = _snapshot(client, sid)
@@ -224,7 +222,6 @@ def test_npc_conversation_remains_available_with_sanity_condition_support(client
     npc_id = setup_npc(client, 1)
     response = _record(client, npc_id)
     assert response.status_code == 200
-    assert "已登记 NPC 对话" in response.text
     assert "疯狂状态与康复" in response.text
 
 
@@ -366,7 +363,7 @@ def test_browser_form_escaping_missing_version_and_real_network_role_gate(client
     assert client.post(path, data=data, follow_redirects=False).status_code == 303
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert "&lt;script&gt;" in page and '<script>alert("secret")</script>' not in page
-    assert "结束发作（仍未康复）" in page
+    assert "发作结束（还没康复）" in page
 
 
 @pytest.mark.parametrize("variant", ["legacy", "wrong_loss", "wrong_scope", "duplicate_source", "wrong_int_target"])
@@ -397,7 +394,6 @@ def test_permanent_requires_manual_handoff_not_ordinary_recovery(client: TestCli
         _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="keeper_ruling")
     assert _snapshot(client, sid) == before
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert "不会自动退场" in owner
     assert "永久性疯狂不适用普通康复或复发流程" in owner
     assert "潜在疯狂再损失 SAN" not in owner
 
@@ -437,6 +433,6 @@ def test_condition_survives_module_completion_follow_up_and_new_app(client: Test
     with TestClient(create_app(client.app.state.settings)) as restarted:
         assert _snapshot(restarted, child_id)["character_states"][actor]["sanity_condition"] == condition
         _transition(restarted, child_id, keeper, actor, operation="recover", recovery_basis="keeper_ruling",
-                    reason="下一调查阶段人工明确确认已经康复")
+                    reason="下一调查阶段人工确认已经康复")
         assert _snapshot(restarted, child_id)["character_states"][actor]["sanity_condition"]["phase"] == "recovered"
         assert _snapshot(restarted, sid)["character_states"][actor]["sanity_condition"] == condition

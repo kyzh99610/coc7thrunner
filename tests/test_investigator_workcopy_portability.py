@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.api.routes.web_app import _manual_investigator_form_values_from_source
+from coc_runner.api.character_form import form_values_from_source
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.api.web_character_rolls import apply_standard_roll_to_form
 from coc_runner.application.investigator_creation import manual_investigator_draft_from_source
@@ -54,7 +54,7 @@ def test_private_backup_is_content_only_and_never_exports_owner_or_roll_key(clie
     assert client.cookies.get(WRITER_COOKIE).encode() not in content
     assert not {"owner_hash", "secret_hex", "draft_id", "revision", *CHARACTER_CONFIRMATIONS} & payload["fields"].keys()
     assert client.app.state.knowledge_service.list_sources() == []
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_new_browser_import_does_not_grant_access_to_original_or_overwrite_it(client: TestClient) -> None:
@@ -66,7 +66,7 @@ def test_new_browser_import_does_not_grant_access_to_original_or_overwrite_it(cl
         denied = other.get(ROOT + "/" + form["character_workcopy_id"] + "/export")
         assert denied.status_code == 404 and form["keeper_secret"] not in denied.text
         response = _upload(other, content)
-        assert response.status_code == 200 and "尚未保存" in response.text
+        assert response.status_code == 200
         values = _imported_form(response.text, form)
         assert values["creation_request_id"] != form["creation_request_id"]
         assert values["character_workcopy_id"] != form["character_workcopy_id"]
@@ -87,7 +87,6 @@ def test_import_retains_exact_incomplete_fields_and_does_not_preconfirm(client: 
     assert "&lt;script&gt;不执行&lt;/script&gt;" in response.text and "<script>不执行</script>" not in response.text
     assert _input(response.text, "age") == "" and _input(response.text, "attribute_strength") == ""
     assert _input(response.text, "skill_row_0_base") == ""
-    assert "技能点尚无法核对" in response.text
     for field in CHARACTER_CONFIRMATIONS:
         assert not re.search(rf'name="{field}"[^>]*checked', response.text)
 
@@ -99,7 +98,7 @@ def test_reopened_grid_budget_uses_saved_rows_not_stale_text(client: TestClient)
         form.update({f"skill_row_{index}_name": name, f"skill_row_{index}_base": base,
                      f"skill_row_{index}_occupation": occupation, f"skill_row_{index}_interest": "0"})
     response = client.post(ROOT + "/save", data=form)
-    assert response.status_code == 200 and "职业点：已分配 59 /" in response.text
+    assert response.status_code == 200 and "59 / " in response.text
     assert _item(client, form).content.fields["skills_text"] == form["skills_text"]
 
 
@@ -118,7 +117,7 @@ def test_other_workspace_keeps_dice_as_unverified_reference_and_age_progress(tmp
     content = _export(client, form)
     with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'other.sqlite').as_posix()}"))) as other:
         response = _upload(other, content)
-        assert response.status_code == 200 and "外来骰点参考（未由本机验证）" in response.text
+        assert response.status_code == 200 and "别处掷的属性（只供参考）" in response.text
         values = _imported_form(response.text, form)
         assert values["standard_roll_receipt"] == ""
         assert StandardInvestigatorRoll.model_validate_json(values["external_roll_reference"]) == receipt
@@ -134,13 +133,12 @@ def test_other_workspace_keeps_dice_as_unverified_reference_and_age_progress(tmp
         assert final.status_code == 303
         source_id = final.headers["location"].rsplit("/", 1)[1]
         source = other.app.state.knowledge_service.get_source(source_id)
-        assert "外来骰点记录：未由本机验证" in other.get(final.headers["location"]).text
         saved = manual_investigator_draft_from_source(source)
         assert saved.standard_roll_receipt is None and saved.external_roll_reference == receipt
         assert source.character_sheet_extraction.source_metadata["external_roll_reference_verified"] == "false"
         assert "standard_roll_receipt_json" not in source.character_sheet_extraction.source_metadata
-        assert any("未验证参考" in warning for warning in source.character_sheet_review.warnings)
-        reopened, fingerprint, _ = _manual_investigator_form_values_from_source(source)
+        assert any("掷骰记录没有核实过" in warning for warning in source.character_sheet_review.warnings)
+        reopened, fingerprint, _ = form_values_from_source(source)
         assert reopened["external_roll_reference"] == receipt.model_dump_json()
         edited = other.post(f"/app/knowledge/{source_id}/edit-investigator", data=reopened | {
             "expected_fingerprint": fingerprint, "intent": "save", "keeper_review_confirmed": "confirmed",
@@ -159,7 +157,7 @@ def test_file_never_promotes_claimed_dice_or_overwrites_current_attributes(clien
     assert response.status_code == 200
     assert _input(response.text, "standard_roll_receipt") == ""
     assert _input(response.text, "attribute_strength") == form["attribute_strength"] != "90"
-    assert "外来骰点参考（未由本机验证）" in response.text
+    assert "别处掷的属性（只供参考）" in response.text
 
 
 def test_new_local_roll_replaces_reference_only_after_explicit_user_action(client: TestClient) -> None:
@@ -184,7 +182,7 @@ def test_new_local_roll_replaces_reference_only_after_explicit_user_action(clien
 def test_bad_archives_fail_closed_without_saving_or_echoing_content(client: TestClient, payload: bytes) -> None:
     client.get(ROOT)
     response = _upload(client, payload)
-    assert response.status_code == 400 and "未载入人物草稿" in response.text
+    assert response.status_code == 400 and "这份备份打不开" in response.text
     assert client.app.state.investigator_workcopy_service.list(client.cookies.get(WRITER_COOKIE)) == []
     assert client.app.state.knowledge_service.list_sources() == []
     assert "0 MiB" not in response.text

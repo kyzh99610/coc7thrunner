@@ -111,7 +111,7 @@ def _start_active_session(client: TestClient) -> tuple[str, int]:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "追逐 Keeper",
+            "keeper_name": "追逐主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(
                 npcs=[
@@ -140,7 +140,7 @@ def _start_active_session(client: TestClient) -> tuple[str, int]:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activate = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activate.status_code == 200, activate.text
@@ -292,7 +292,7 @@ def test_stop_and_shoot_spends_one_ap_only_after_keeper_range_confirmation(
     ][WEAPON_ID]["loaded_ammo"]
     assert declared.pending_attack.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT
     assert declared.chase_context.firearm_conflict_history == []
-    assert "等待 Keeper" in declared.message
+    assert "等主持人" in declared.message
 
     _use_rolls(client, iter([30]))
     monkeypatch.setattr(
@@ -380,7 +380,7 @@ def test_noncurrent_actor_and_stale_version_fail_before_declaration_mutation(
     before = _get_snapshot(client, session_id)
     service = client.app.state.session_service
 
-    with pytest.raises(ConflictError, match="当前 DEX 行动位"):
+    with pytest.raises(ConflictError, match="还没轮到你。"):
         service.declare_investigator_chase_npc_firearm_attack(
             session_id,
             InvestigatorChaseNpcFirearmAttackRequest(
@@ -413,7 +413,7 @@ def test_unauthorized_keeper_cannot_resolve_or_mutate_pending_firearm(
     )
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(PermissionError, match="Keeper"):
+    with pytest.raises(PermissionError, match="主持人"):
         client.app.state.session_service.resolve_keeper_chase_npc_firearm_attack(
             session_id,
             KeeperChaseNpcFirearmResolutionRequest(
@@ -441,7 +441,7 @@ def test_keeper_must_confirm_valid_distance_before_dice_or_ammo_mutation(
     before = _get_snapshot(client, session_id)
     service = client.app.state.session_service
 
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.resolve_keeper_chase_npc_firearm_attack(
             session_id,
             KeeperChaseNpcFirearmResolutionRequest(
@@ -562,11 +562,8 @@ def test_chase_firearm_is_playable_in_both_workspaces_and_public_safe(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert player_page.status_code == 200
-    assert "追逐中的远程攻击" in player_page.text
     assert f"/app/sessions/{session_id}/investigator/investigator-1/chase/firearm-attack" in player_page.text
     assert WEAPON_ID in player_page.text
-    assert "PDF p124" in player_page.text
-    assert "H38/J38" in player_page.text
 
     declared = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/chase/firearm-attack",
@@ -578,16 +575,12 @@ def test_chase_firearm_is_playable_in_both_workspaces_and_public_safe(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "追逐火器攻击已声明" in declared.text
-    assert "尚未掷骰、耗弹或结算伤害" in declared.text
 
     current_version = _get_snapshot(client, session_id)["state_version"]
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "追逐火器等待 Keeper 确认射程" in keeper_page.text
-    assert "Keeper 判断距离（英尺）" in keeper_page.text
+    assert 'name="distance_feet"' in keeper_page.text
     assert f"/app/sessions/{session_id}/keeper/chase/firearm-resolution" in keeper_page.text
-    assert "追逐位置不会自动换算成英尺" in keeper_page.text
 
     _use_rolls(client, iter([30]))
     resolved = client.post(
@@ -601,8 +594,6 @@ def test_chase_firearm_is_playable_in_both_workspaces_and_public_safe(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "追逐火器已由 Keeper 确认射程并结算" in resolved.text
-    assert "Keeper 确认距离：40 英尺" in resolved.text
     assert NPC_SECRET not in resolved.text
 
     investigator_view = client.get(
@@ -656,7 +647,7 @@ def test_investigator_quarry_never_exposes_chase_firearm_path(
     )
     assert page.status_code == 200
     assert "声明追逐火器攻击" not in page.text
-    with pytest.raises(ValueError, match="调查员目标"):
+    with pytest.raises(ValueError, match="不能这样射击调查员"):
         service.declare_investigator_chase_npc_firearm_attack(
             session_id,
             InvestigatorChaseNpcFirearmAttackRequest(

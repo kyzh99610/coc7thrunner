@@ -3,7 +3,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -77,7 +76,7 @@ def test_successful_care_requires_separate_source_bound_keeper_recovery(client, 
     assert after["sanity_loss_period"] == before["sanity_loss_period"]
     assert after["sanity_condition"] == before["sanity_condition"]
     record = after["sanity_treatment"]["history"][-1]
-    assert "根据护理回执确认康复" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "根据护理记录确认康复" in client.get(f"/app/sessions/{sid}/keeper").text
     with pytest.raises(ValueError):
         _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="monthly_care", treatment_record_id="missing")
     _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="monthly_care", treatment_record_id=record["record_id"])
@@ -86,8 +85,8 @@ def test_successful_care_requires_separate_source_bound_keeper_recovery(client, 
     assert final["sanity_condition"]["phase"] == "recovered"
     assert final["sanity_condition"]["recovery_basis"] == "monthly_care"
     owner_page = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert "本次康复检定成功（以当前疯狂状态为准）" in owner_page
-    assert "康复检定成功，仍待 Keeper 确认" not in owner_page
+    assert "康复检定成功" in owner_page
+    assert "康复检定成功，仍等主持人看过" not in owner_page
     with pytest.raises(ValueError):
         _transition(client, sid, keeper, actors[0], operation="recover", recovery_basis="monthly_care", treatment_record_id=record["record_id"])
 
@@ -158,7 +157,7 @@ def test_treatment_int_fact_never_changes_world_pressure_or_reveals_wildcard_clu
     session = _session(client, sid)
     version = session.state_version
     session.scenario.clues.append(ScenarioClue(
-        clue_id="unrelated-treatment-evidence", title="与治疗无关的隐藏证据", text="不可因规则回执公开。",
+        clue_id="unrelated-treatment-evidence", title="与治疗无关的隐藏证据", text="不可因规则结果公开。",
         discovery_triggers=[ClueDiscoveryTrigger(action_types=[], reveal_to="party")],
     ))
     session.state_version += 1

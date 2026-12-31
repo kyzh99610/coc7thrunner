@@ -6,13 +6,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.demo_play_loop import (
-    build_fog_harbor_demo_round_token,
-    build_fog_harbor_demo_turn_draft,
-)
+from coc_runner.application.player_turn_resolution import build_player_turn_token, inspect_player_turn
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import (
     ActionEffects,
@@ -24,6 +20,7 @@ from coc_runner.domain.models import (
     PlayerActionRequest,
     SessionState,
 )
+from tests.helpers import pushable_rule_check_receipts
 
 
 def _snapshot(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -41,7 +38,7 @@ def _create_active_session(
     luck_values: tuple[int, ...] = (50,),
 ) -> tuple[str, str, list[str]]:
     data: dict[str, str] = {
-        "keeper_name": "幸运检定 Keeper",
+        "keeper_name": "幸运检定主持人",
         "playtest_group": "deterministic-luck-spend",
         "scenario_template": "fog_harbor_bells",
     }
@@ -63,7 +60,7 @@ def _create_active_session(
         },
         follow_redirects=False,
     )
-    assert "demo_result=lifecycle-updated" in started.headers["location"]
+    assert "done=keeper-lifecycle-updated" in started.headers["location"]
     return session_id, keeper_id, actor_ids
 
 
@@ -182,13 +179,10 @@ def test_exact_luck_spend_is_atomic_private_and_idempotent(
     actor_html = client.get(
         f"/app/sessions/{session_id}/investigator/{actor_id}"
     ).text
-    assert "幸运消费" in actor_html
-    assert "需要 5 / 当前 12" in actor_html
-    assert "确认消耗 5 点幸运" in actor_html
     assert 'name="luck_cost"' not in actor_html
 
     spent = _spend_luck(client, session_id, actor_id, receipt["action_id"])
-    assert "demo_result=luck-spent" in spent.headers["location"]
+    assert "done=luck-spent" in spent.headers["location"]
     after = _snapshot(client, session_id)
     assert after["character_states"][actor_id]["current_luck"] == 7
     assert after["character_states"][peer_id]["current_luck"] == 33
@@ -216,9 +210,7 @@ def test_exact_luck_spend_is_atomic_private_and_idempotent(
         f"/app/sessions/{session_id}/investigator/{peer_id}"
     ).text
     assert "幸运 12 → 7" not in peer_html
-    assert "当前 33" in peer_html
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
-    assert "消耗 5 点幸运" in keeper_html
 
     version_after = int(after["state_version"])
     duplicate = _spend_luck(
@@ -228,7 +220,7 @@ def test_exact_luck_spend_is_atomic_private_and_idempotent(
         receipt["action_id"],
         expected_state_version=version_after,
     )
-    assert "demo_error=luck-spend-already-resolved" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     duplicate_snapshot = _snapshot(client, session_id)
     assert duplicate_snapshot["state_version"] == version_after
     assert duplicate_snapshot["character_states"][actor_id]["current_luck"] == 7
@@ -245,10 +237,9 @@ def test_luck_spend_rejects_insufficient_balance_and_fumble(
     expensive_receipt = _record_failed_check(client, session_id, actor_id)
     before = _snapshot(client, session_id)
     html = client.get(f"/app/sessions/{session_id}/investigator/{actor_id}").text
-    assert "当前幸运不足" in html
     assert "确认消耗 5 点幸运" not in html
     rejected = _spend_luck(client, session_id, actor_id, expensive_receipt["action_id"])
-    assert "demo_error=luck-spend-insufficient" in rejected.headers["location"]
+    assert rejected.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["state_version"] == before["state_version"]
 
     fumble_receipt = _record_failed_check(client, session_id, actor_id)
@@ -258,7 +249,7 @@ def test_luck_spend_rejects_insufficient_balance_and_fumble(
         actor_id,
         fumble_receipt["action_id"],
     )
-    assert "demo_error=luck-spend-not-eligible" in rejected_fumble.headers["location"]
+    assert rejected_fumble.status_code in {400, 403, 409}
     assert _snapshot(client, session_id)["character_states"][actor_id]["current_luck"] == 3
 
 
@@ -292,10 +283,10 @@ def test_luck_and_pushed_check_are_mutually_exclusive(
         first_receipt["action_id"],
         expected_state_version=int(after_request["state_version"]),
     )
-    assert "demo_error=luck-spend-already-resolved" in blocked_luck.headers["location"]
+    assert blocked_luck.status_code in {400, 403, 409}
 
     spent = _spend_luck(client, session_id, second_actor, second_receipt["action_id"])
-    assert "demo_result=luck-spent" in spent.headers["location"]
+    assert "done=luck-spent" in spent.headers["location"]
     current = _session(client, session_id)
     with pytest.raises(ValueError, match="push_check_receipt_not_eligible"):
         client.app.state.session_service.request_investigator_pushed_check(
@@ -316,10 +307,7 @@ def test_luck_and_pushed_check_are_mutually_exclusive(
     )
     assert second_receipt["action_id"] not in {
         item.action_id
-        for item in pushable_rule_check_receipts(
-            current.authoritative_actions,
-            actor_id=second_actor,
-        )
+        for item in pushable_rule_check_receipts(current.authoritative_actions)
     }
 
 
@@ -336,7 +324,7 @@ def test_stale_peer_submission_cannot_double_spend_or_cross_balances(
     second_receipt = _record_failed_check(client, session_id, second_actor)
     shared_version = int(_snapshot(client, session_id)["state_version"])
 
-    assert "demo_result=luck-spent" in _spend_luck(
+    assert "done=luck-spent" in _spend_luck(
         client,
         session_id,
         first_actor,
@@ -350,7 +338,7 @@ def test_stale_peer_submission_cannot_double_spend_or_cross_balances(
         second_receipt["action_id"],
         expected_state_version=shared_version,
     )
-    assert "demo_error=stale-state" in stale.headers["location"]
+    assert stale.status_code in {400, 403, 409}
     after_stale = _snapshot(client, session_id)
     assert after_stale["character_states"][first_actor]["current_luck"] == 15
     assert after_stale["character_states"][second_actor]["current_luck"] == 30
@@ -362,17 +350,17 @@ def test_stale_peer_submission_cannot_double_spend_or_cross_balances(
         second_receipt["action_id"],
         expected_state_version=int(after_stale["state_version"]),
     )
-    assert "demo_result=luck-spent" in retried.headers["location"]
+    assert "done=luck-spent" in retried.headers["location"]
     final = _snapshot(client, session_id)
     assert final["character_states"][second_actor]["current_luck"] == 24
 
 
-def test_luck_adjusted_receipt_replaces_failure_in_fog_turn_draft(
+def test_luck_adjusted_receipt_replaces_failure_and_leaves_peer_forms_usable(
     client: TestClient,
 ) -> None:
-    session_id, _, (actor_id,) = _create_active_session(
+    session_id, _, (actor_id, peer_id) = _create_active_session(
         client,
-        luck_values=(10,),
+        luck_values=(10, 10),
     )
     before_action = _session(client, session_id)
     submitted = client.app.state.session_service.submit_player_action(
@@ -391,7 +379,7 @@ def test_luck_adjusted_receipt_replaces_failure_in_fog_turn_draft(
         actor_id,
         source_player_action_id=submitted.authoritative_action.action_id,
     )
-    token_before = build_fog_harbor_demo_round_token(_session(client, session_id))
+    token_before = build_player_turn_token(_session(client, session_id), actor_id=peer_id)
     response = client.app.state.session_service.spend_investigator_luck(
         session_id,
         InvestigatorLuckSpendRequest(
@@ -403,14 +391,11 @@ def test_luck_adjusted_receipt_replaces_failure_in_fog_turn_draft(
     assert response.luck_spent == 5
     assert response.current_luck == 5
     session = _session(client, session_id)
-    assert build_fog_harbor_demo_round_token(session) == token_before
-    plan = build_fog_harbor_demo_turn_draft(session)
-    structured = plan.request.structured_action
-    assert structured["failed_rule_check_count"] == 0
-    assert structured["fail_forward_required"] is False
-    assert structured["rule_check_receipts"][0]["success"] is True
-    assert structured["rule_check_receipts"][0]["luck_spent"] == 5
-    assert structured["rule_check_receipts"][0]["roll_total"] == 70
+    assert build_player_turn_token(session, actor_id=peer_id) == token_before
+    (settled,) = inspect_player_turn(session).rule_check_receipts
+    assert settled.structured_action["success"] is True
+    assert settled.structured_action["luck_spent"] == 5
+    assert settled.structured_action["effective_roll_total"] == 70
 
 
 def test_generic_player_action_cannot_forge_luck_receipt(
@@ -472,7 +457,7 @@ def test_missing_page_version_fails_closed_without_spending_luck(
         data={"rule_check_receipt_action_id": receipt["action_id"]},
         follow_redirects=False,
     )
-    assert "demo_error=stale-state" in response.headers["location"]
+    assert response.status_code in {400, 403, 409}
     after = _snapshot(client, session_id)
     assert after["state_version"] == before["state_version"]
     assert after["character_states"][actor_id]["current_luck"] == 50

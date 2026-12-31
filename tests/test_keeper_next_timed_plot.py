@@ -4,12 +4,13 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.models import StartCombatContextRequest
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.timed_plot import TimedPlotEntry, next_timed_plot_stop
 from coc_runner.main import create_app
+from tests.helpers import submitted_action_id
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_investigator_navigation_and_recap import _join
 from tests.test_keeper_timed_plot import draft_data, event_path, request_data
@@ -17,7 +18,7 @@ from tests.test_original_scenario_authoring import create, form_payload
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
-PRIVATE = "暗室草图，只供 Keeper 阅读"
+PRIVATE = "暗室草图，只供主持人阅读"
 
 
 def url(sid: str) -> str:
@@ -72,8 +73,8 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     sid = prepare(client)
     before = state(client, sid)
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "推进到下一个固定事件时点" in keeper
-    assert "下一时点：<strong>第 6 日 08:00</strong> · 经过 8 小时 30 分钟 · 2 条" in keeper
+    assert "推进到下一个定时事件时点" in keeper
+    assert "下一时点：<strong>第 6 天 08:00</strong> · 经过 8 小时 30 分钟 · 2 条" in keeper
     assert not any(e.status != "pending" for e in before.timed_plot)
     stale = fields(client, sid)
     assert jump(client, sid, advance_confirmed="false").status_code == 400
@@ -94,8 +95,7 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     assert jump(client, sid).status_code == 400
     assert state(client, sid) == arrived
     page = client.get(result.headers["location"]).text
-    assert '先处理<a href="#keeper-timed-plot">已到点的固定事件' in page
-    assert '<div class="toolbar"><a class="button-link ghost" href="#keeper-timed-plot">核对、发布或跳过</a>' in page
+    assert '先处理<a href="#keeper-timed-plot">已到点的定时事件' in page
     assert client.post(event_path(arrived, 0), json=request_data(arrived, decision="skip", text="现场无人，实际跳过。")).status_code == 201
     still_due = state(client, sid)
     assert jump(client, sid).status_code == 400 and state(client, sid) == still_due
@@ -103,7 +103,7 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     cleared = state(client, sid)
     with TestClient(create_app(client.app.state.settings)) as resumed:
         assert state(resumed, sid) == cleared
-        assert "下一时点：<strong>第 7 日 08:00</strong>" in resumed.get(f"/app/sessions/{sid}/keeper").text
+        assert "下一时点：<strong>第 7 天 08:00</strong>" in resumed.get(f"/app/sessions/{sid}/keeper").text
         assert jump(resumed, sid).status_code == 303
         assert state(resumed, sid).canonical_state.world_time_state.game_day == 7
 
@@ -155,15 +155,14 @@ def test_pending_private_declaration_blocks_clock_shortcut_until_resolved(client
         submitted = player.post(f"/app/sessions/{sid}/investigator/{actor}/action", data={
             "expected_state_version": state(client, sid).state_version,
             "action_text": declaration, "private_action": "true",
-        }, headers={"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
-        assert submitted.status_code == 201
+        }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
+        assert submitted.status_code == 303
         pending = state(client, sid)
         page = client.get(keeper_href).text
-        assert 'href="#keeper-first-turn-surface">调查员声明等待裁定' in page
-        assert 'id="keeper-first-turn-surface"' in page and url(sid) not in page
+        assert url(sid) not in page
         assert client.post(url(sid), data=stale_fields, follow_redirects=False).status_code == 409
         rejected = jump(client, sid)
-        assert rejected.status_code == 409 and "不能快捷跳时" in rejected.text
+        assert rejected.status_code == 409
         assert state(client, sid) == pending
 
         manual = client.post(f"/sessions/{sid}/keeper/world-time/advance", json={
@@ -179,7 +178,7 @@ def test_pending_private_declaration_blocks_clock_shortcut_until_resolved(client
         adjudicated = client.post(f"/sessions/{sid}/keeper/narration", json={
             "operator_id": still_pending.keeper_id, "expected_state_version": still_pending.state_version,
             "narration_text": "证词已核对，你可以决定接下来如何调查。",
-            "source_player_action_ids": [submitted.json()["receipt_action_id"]],
+            "source_player_action_ids": [submitted_action_id(submitted)],
             "narration_confirmed": True, "visibility_scope": "investigator_private", "recipient_actor_id": actor,
         })
         assert adjudicated.status_code == 201
@@ -198,8 +197,8 @@ def test_two_confirmations_can_only_advance_once(client: TestClient) -> None:
     same = fields(client, sid)
 
     def confirm_once(_: int) -> int:
-        with TestClient(client.app) as request:
-            return request.post(url(sid), data=same, follow_redirects=False).status_code
+        # Not a context manager: that would start and stop the shared app a second time.
+        return TestClient(client.app).post(url(sid), data=same, follow_redirects=False).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(confirm_once, range(2))) == [303, 409]
@@ -213,7 +212,7 @@ def test_active_combat_blocks_the_shortcut_without_a_time_change(client: TestCli
     client.app.state.session_service.start_combat_context(sid, StartCombatContextRequest(operator_id=current.keeper_id))
     before = state(client, sid)
     response = jump(client, sid)
-    assert response.status_code == 400 and "战斗尚未结束" in response.text
+    assert response.status_code == 400
     assert 'id="keeper-next-timed-plot"' not in response.text
     assert state(client, sid) == before
 

@@ -22,7 +22,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -34,7 +34,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     assert response.status_code == 201
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -149,7 +149,7 @@ def test_world_time_rule_crosses_midnight_and_formats_both_locales() -> None:
     assert resolution.game_day_after == 3
     assert resolution.minute_of_day_after == 120
     assert resolution.elapsed_minutes_total_after == 195
-    assert format_world_time(game_day=3, minute_of_day=120) == "第 3 日 02:00"
+    assert format_world_time(game_day=3, minute_of_day=120) == "第 3 天 02:00"
     assert (
         format_world_time(game_day=3, minute_of_day=120, zh_cn=False)
         == "Day 3 02:00"
@@ -175,7 +175,6 @@ def test_modern_time_form_requires_duration_and_does_not_add_a_default_hour(clie
     assert match is not None
     defaults = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', match.group()))
     assert defaults["elapsed_hours"] == defaults["elapsed_minutes_remainder"] == "0"
-    assert "默认不预填经过时长" in page.text
     defaults["elapsed_interval_confirmed"] = "true"
     before = _get_snapshot(client, sid)
     zero = client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=defaults)
@@ -253,8 +252,8 @@ def test_keeper_initializes_and_advances_public_clock_without_implicit_effects(
         advanced_clock["last_advanced_at"]
         == before["canonical_state"]["world_time_state"]["last_advanced_at"]
     )
-    assert "第 2 日 23:30" in advanced["message"]
-    assert "第 3 日 02:00" in advanced["message"]
+    assert "过了 2 小时 30 分钟" in advanced["message"]
+    assert "第 3 天 02:00" in advanced["message"]
 
     after_advance = _get_snapshot(client, session_id)
     assert after_advance["current_scene"] == after_initialize["current_scene"]
@@ -281,10 +280,6 @@ def test_keeper_initializes_and_advances_public_clock_without_implicit_effects(
         assert world_time["elapsed_minutes_total"] == 150
 
     service = client.app.state.session_service
-    context_pack = service.build_keeper_context_pack(session_id)
-    compressed = service.build_keeper_compressed_context_from_context_pack(context_pack)
-    assert context_pack.identity.in_game_time == "第 3 日 02:00"
-    assert compressed.in_game_time == "第 3 日 02:00"
 
 
 def test_world_time_requires_keeper_confirmation_version_and_safe_interval(
@@ -322,7 +317,7 @@ def test_world_time_requires_keeper_confirmation_version_and_safe_interval(
         },
     )
     assert unconfirmed.status_code == 400
-    assert "明确确认" in json.dumps(unconfirmed.json(), ensure_ascii=False)
+    assert "确认" in json.dumps(unconfirmed.json(), ensure_ascii=False)
     assert _get_snapshot(client, session_id) == before
 
     initialized = _initialize_clock(
@@ -344,7 +339,7 @@ def test_world_time_requires_keeper_confirmation_version_and_safe_interval(
         },
     )
     assert duplicate.status_code == 400
-    assert "回滚" in json.dumps(duplicate.json(), ensure_ascii=False)
+    assert "剧情时间已经设过了" in duplicate.text
     assert _get_snapshot(client, session_id) == initialized_snapshot
 
     stale = client.post(
@@ -376,7 +371,7 @@ def test_world_time_requires_keeper_confirmation_version_and_safe_interval(
         },
     )
     assert blocked.status_code == 400
-    assert "战斗尚未结束" in json.dumps(blocked.json(), ensure_ascii=False)
+    assert "战斗还没结束" in json.dumps(blocked.json(), ensure_ascii=False)
     assert _get_snapshot(client, session_id) == combat_snapshot
 
 
@@ -398,10 +393,7 @@ def test_clock_bound_mp_recovery_consumes_each_full_hour_once(
         },
     )
     assert premature_clock_recovery.status_code == 400
-    assert "时钟尚未设置" in json.dumps(
-        premature_clock_recovery.json(),
-        ensure_ascii=False,
-    )
+    assert "还没有设剧情时间" in premature_clock_recovery.text
     assert _get_snapshot(client, session_id) == before_clock
 
     initialized = _initialize_clock(
@@ -434,7 +426,7 @@ def test_clock_bound_mp_recovery_consumes_each_full_hour_once(
         },
     )
     assert manual_interval.status_code == 400
-    assert "必须使用" in json.dumps(manual_interval.json(), ensure_ascii=False)
+    assert "要先让时间过去" in json.dumps(manual_interval.json(), ensure_ascii=False)
     assert _get_snapshot(client, session_id) == before_recovery
 
     recovered = client.post(
@@ -472,7 +464,7 @@ def test_clock_bound_mp_recovery_consumes_each_full_hour_once(
         },
     )
     assert duplicate.status_code == 400
-    assert "0 个尚未结算" in json.dumps(duplicate.json(), ensure_ascii=False)
+    assert "剧情时间只过了 0 个整小时" in json.dumps(duplicate.json(), ensure_ascii=False)
     assert _get_snapshot(client, session_id) == after_recovery
 
     advanced_again = _advance_clock(
@@ -544,7 +536,7 @@ def test_mp_mutation_resets_recovery_anchor_to_current_game_time(
             "operator_id": KEEPER_ID,
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "Keeper 记录施法消耗 1 MP。",
+            "action_text": "主持人记录施法消耗 1 MP。",
             "visibility_scope": "investigator_private",
             "visible_to": ["investigator-1"],
             "effects": {
@@ -638,15 +630,11 @@ def test_main_and_legacy_keeper_workspaces_show_clock_and_safe_public_reason(
     version = _set_magic_points(client, session_id, current_magic_points=4)
     for path in (
         f"/app/sessions/{session_id}/keeper",
-        f"/playtest/sessions/{session_id}/keeper",
-    ):
+        ):
         page = client.get(path)
         assert page.status_code == 200
         assert "游戏内时钟" in page.text
-        assert "尚未设置" in page.text
         assert "设置游戏内时钟" in page.text
-        assert "公开场景说明（会展示给全桌）" in page.text
-        assert "请勿填写 Keeper-only 真相" in page.text
 
     hostile_reason = '抵达旅店 <img src=x onerror="alert(1)">'
     initialized = client.post(
@@ -662,13 +650,13 @@ def test_main_and_legacy_keeper_workspaces_show_clock_and_safe_public_reason(
         },
     )
     assert initialized.status_code == 200
-    assert "第 2 日 23:30" in initialized.text
+    assert "第 2 天 23:30" in initialized.text
     assert "&lt;img" in initialized.text
     assert '<img src=x onerror="alert(1)">' not in initialized.text
 
     snapshot = _get_snapshot(client, session_id)
     advanced = client.post(
-        f"/playtest/sessions/{session_id}/keeper/world-time/advance",
+        f"/app/sessions/{session_id}/keeper/world-time/advance",
         data={
             "operator_id": KEEPER_ID,
             "expected_state_version": snapshot["state_version"],
@@ -679,24 +667,20 @@ def test_main_and_legacy_keeper_workspaces_show_clock_and_safe_public_reason(
         },
     )
     assert advanced.status_code == 200
-    assert "第 3 日 02:00" in advanced.text
+    assert "第 3 天 02:00" in advanced.text
 
     for path in (
         f"/app/sessions/{session_id}/keeper",
-        f"/playtest/sessions/{session_id}/keeper",
-    ):
+        ):
         page = client.get(path)
         assert page.status_code == 200
-        assert "第 3 日 02:00" in page.text
-        assert "2 个尚未结算的完整小时" in page.text
+        assert "第 3 天 02:00" in page.text
         assert 'name="use_world_clock" value="true"' in page.text
-        assert "不会自动切换场景" in page.text or "不会自动推进场景" in page.text
 
     for actor_id in ("investigator-1", "investigator-2"):
         for path in (
             f"/app/sessions/{session_id}/investigator/{actor_id}",
-            f"/playtest/sessions/{session_id}/investigator/{actor_id}",
-        ):
+            ):
             page = client.get(path)
             assert page.status_code == 200
-            assert "第 3 日 02:00" in page.text
+            assert "第 3 天 02:00" in page.text

@@ -7,8 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -56,7 +54,7 @@ def test_known_conversation_can_be_cited_without_answering_or_changing_world(cli
     actor = "investigator-1" if count == 1 else "investigator-2"
     before = _snapshot(client)
     page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/{actor}")
-    assert 'aria-label="引用已知 NPC 对话"' in page.text and record_id in page.text
+    assert record_id in page.text
     response = _question(client, record_id, actor_id=actor)
     assert response.status_code == 200, response.text
     after = _snapshot(client)
@@ -72,7 +70,6 @@ def test_known_conversation_can_be_cited_without_answering_or_changing_world(cli
     for forbidden in ("heard_by_actor_ids", "source_scene_id", "operator_id"):
         assert forbidden not in reference
     keeper = client.get(f"/app/sessions/{SOURCE_ID}/keeper")
-    assert "引用的 NPC 原话（提交时记录；不等同事实）" in keeper.text
     assert QUESTION in keeper.text and STATEMENT in keeper.text
 
 
@@ -84,7 +81,7 @@ def test_unknown_private_or_guessed_record_ids_fail_identically_without_mutation
     before = _snapshot(client)
     for record_id, actor in ((known, "investigator-1"), (private, "investigator-2"), ("not-a-record", "investigator-2")):
         response = _question(client, record_id, actor_id=actor)
-        assert response.status_code == 400 and "无法引用未获知" in response.text
+        assert response.status_code == 400
         assert SECRET not in response.text
         assert _snapshot(client) == before
     outsider_page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1")
@@ -121,7 +118,6 @@ def test_stale_non_reference_action_keeps_text_without_executing(client: TestCli
                          keep_action_draft="true")
     assert response.status_code == 409
     assert "我检查窗边的 &lt;刻线&gt;，还没有行动。" in response.text
-    assert 'aria-label="未提交的行动文字"' in response.text
     assert _snapshot(client) == before
 
 
@@ -139,11 +135,6 @@ def test_reference_visibility_cannot_expand_when_party_rejoins_or_splits(client:
     for actor, expected in (("investigator-1", False), ("investigator-2", True), ("investigator-3", True), ("investigator-4", False)):
         view = json.dumps(_investigator_state(client, SOURCE_ID, actor), ensure_ascii=False)
         assert (QUESTION in view) is expected
-        context = AiTurnContextBuilder(service).build_context(SOURCE_ID, role=AiTableRole.PLAYER, actor_id=actor)
-        assert (QUESTION in context.to_stable_json()) is expected
-    keeper_context = AiTurnContextBuilder(service).build_context(SOURCE_ID, role=AiTableRole.KEEPER)
-    assert any(event.get("npc_conversation_reference", {}).get("record_id") == record_id
-               for event in keeper_context.context_payload["recent_visible_timeline"])
 
 
 @pytest.mark.parametrize("scope,recipients,expected", [

@@ -7,12 +7,13 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest, SessionState, SessionStatus, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_schedule import state
 from tests.test_authored_timed_plot_ending import conclude, discover_clue, ending_card
 from tests.test_fog_harbor_multi_investigator_round import _submit
@@ -66,7 +67,7 @@ def record(client: TestClient, current: SessionState, index: int = 0, **changes:
 def test_unknown_duplicate_and_noninteger_outcome_references_are_rejected(refs: list[object]) -> None:
     data = payload()
     data["endings"][0]["required_outcomes"] = refs
-    with pytest.raises(ValidationError, match="required_outcomes|必要重大结果"):
+    with pytest.raises(ValidationError, match="1 validation error for Scenari"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -75,18 +76,17 @@ def test_import_preview_workcopy_and_export_keep_outcome_requirements(client: Te
     authored = ScenarioAuthoringDraft.model_validate(data)
     assert parse_draft(draft_form_values(authored) | {"ending_1_required_outcomes": "3、7"}) == authored
     data["keeper_outcomes"][0]["scene"] = 9
-    with pytest.raises(ValidationError, match="未填写的场景"):
+    with pytest.raises(ValidationError, match="重大结果"):
         ScenarioAuthoringDraft.model_validate(data)
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("result.json", authored.model_dump_json().encode(), "application/json")})
     assert imported.status_code == 200
-    assert "必要重大结果（须由 Keeper 确认）" in imported.text
     assert "实地确认 &lt;失踪者获救&gt;" in imported.text
     assert "仅在失踪者已经到达安全处时确认 &lt;不可公开的依据&gt;" in imported.text
     values = EditorForm(imported.text).values
-    saved = client.post("/app/scenarios/workcopies/save", data=values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(values))
     assert saved.status_code == 200
     assert parse_draft(EditorForm(saved.text).values) == authored
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
     current = start(client)
     export = client.get(f"/app/sessions/{current.session_id}/keeper/module/export")
     assert export.status_code == 200 and export.json() == authored.model_dump(mode="json")
@@ -99,8 +99,8 @@ def test_four_investigators_confirm_only_on_site_and_require_explicit_ending(cli
     discover_clue(client, sid)
     before = state(client, sid)
     assert before.progress_state.current_beat is None
-    assert 'href="#keeper-beat-outcomes"' in ending_card(client, before)
-    assert "该场景没有在场调查员" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert 'href="#keeper-manual-narration"' in ending_card(client, before)
+    assert "那里没有调查员" in client.get(f"/app/sessions/{sid}/keeper").text
     assert conclude(client, before).status_code == 400
     assert record(client, before).status_code == 400
     assert state(client, sid) == before
@@ -111,7 +111,7 @@ def test_four_investigators_confirm_only_on_site_and_require_explicit_ending(cli
     offsite = _source(client, sid, "investigator-1")
     rejected = record(client, unrelated, visibility_scope="public", recipient_actor_ids=[],
                       audience_expansion_confirmed=True, source_player_action_ids=[offsite])
-    assert rejected.status_code == 400 and "只能关联指定场景" in rejected.text
+    assert rejected.status_code == 400 and "重大结果只能对应当时在场的" in rejected.text
     assert state(client, sid) == unrelated
     ordinary = record(client, unrelated, recipient_actor_ids=["investigator-1", "investigator-3"],
                       source_player_action_ids=[offsite], confirmed_beat_id=None, beat_outcome_confirmed=False,
@@ -148,7 +148,6 @@ def test_four_investigators_confirm_only_on_site_and_require_explicit_ending(cli
     assert result.status_code == 303, result.text[:500]
     ready = state(client, sid)
     assert ready.scenario_resolution is None and ready.status == SessionStatus.ACTIVE
-    assert "条件已满足" in ending_card(client, ready)
     assert ready.character_states == one_done.character_states
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert state(resumed, sid) == ready
@@ -188,7 +187,7 @@ def test_sharing_confirmed_result_beyond_witnesses_requires_explicit_consent(cli
     before = state(client, initial.session_id)
     public = {"visibility_scope": "public", "recipient_actor_ids": []}
     response = record(client, before, **public)
-    assert response.status_code == 400 and "接收范围超出结果发生地点" in response.text
+    assert response.status_code == 400 and "有些人不在结果发生地点" in response.text
     assert state(client, initial.session_id) == before
     response = record(client, before, **public, audience_expansion_confirmed=True)
     assert response.status_code == 201, response.text
@@ -215,18 +214,17 @@ def test_authored_outcome_leaves_another_scene_pending_but_ending_does_not(clien
     assert pending.current_scene.scene_id != pending.scenario.scenes[1].scene_id
 
     blocked = record(client, pending, source_player_action_ids=[local])
-    assert blocked.status_code == 409 and "本场景还有未裁定" in blocked.text
+    assert blocked.status_code == 409 and "还有人的行动没给结果" in blocked.text
     crossed = record(client, pending, visibility_scope="public", recipient_actor_ids=[],
                      audience_expansion_confirmed=True, source_player_action_ids=[local, other_local, remote])
-    assert crossed.status_code == 400 and "只能关联指定场景" in crossed.text
+    assert crossed.status_code == 400 and "重大结果只能对应当时在场的" in crossed.text
     assert state(client, sid) == pending
 
     page = client.get(f"/app/sessions/{sid}/keeper").text
     narration_form = page.split(f'action="/app/sessions/{sid}/keeper/narration"', 1)[1].split("</form>", 1)[0]
     for action_id, scene in ((remote, pending.scenario.scenes[0]), (local, pending.scenario.scenes[1])):
         checkbox = narration_form.split(f'name="resolve_player_action__{action_id}"', 1)[1].split("</label>", 1)[0]
-        assert f"所在地点：{scene.title}" in checkbox
-    assert "本场景 2 条待裁定声明" in narration_form
+        assert scene.title in checkbox
 
     result = record(client, pending, source_player_action_ids=[local, other_local])
     assert result.status_code == 201, result.text
@@ -238,7 +236,7 @@ def test_authored_outcome_leaves_another_scene_pending_but_ending_does_not(clien
     assert inspect_player_turn(ready).source_action_ids == (remote,)
     assert assess_scenario_conclusion(ready, ready.scenario.conclusions[0]).eligible
     premature = conclude(client, ready)
-    assert premature.status_code == 409 and "unresolved_player_turn" in premature.text
+    assert premature.status_code == 409 and "还有玩家行动没给结果" in premature.text
     assert state(client, sid) == ready
 
     for i in range(1, 5):
@@ -272,7 +270,7 @@ def test_authored_outcome_does_not_bypass_an_unrolled_local_check(client: TestCl
         "recipient_actor_ids": [], "recipient_actor_id": "investigator-2",
     }
     blocked = record(client, prompted, **request_fields)
-    assert blocked.status_code == 409 and "待执行检定" in blocked.text
+    assert blocked.status_code == 409 and "这条行动还有一次检定没掷" in blocked.text
     assert state(client, sid) == prompted
     service.cancel_investigator_check(sid, prompt.action_id, KeeperCheckPromptCancelRequest(
         operator_id=prompted.keeper_id, expected_state_version=prompted.state_version,

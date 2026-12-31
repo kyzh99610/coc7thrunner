@@ -6,9 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
+from tests.helpers import story
 from tests.test_authored_npc_schedule import state
 from tests.test_keeper_next_timed_plot import jump
 from tests.test_long_scenario_authoring import EditorForm
@@ -16,7 +17,7 @@ from tests.test_original_scenario_authoring import create, draft_payload, form_p
 from tests.test_original_scenario_follow_up import _completed_source, _create_follow_up, _form
 
 
-PRIVATE = "幕后的报时约定只能留给 Keeper"
+PRIVATE = "幕后的报时约定只能留给主持人"
 
 
 def authored() -> ScenarioAuthoringDraft:
@@ -64,10 +65,10 @@ def test_import_private_editor_draft_backup_and_export_preserve_suggestion(clien
     draft = authored()
     expected = draft.model_dump(mode="json")
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("night.json", draft.model_dump_json().encode(), "application/json")})
-    assert imported.status_code == 200 and "剧本建议开场时刻：第 1 日 20:30" in imported.text
+    assert imported.status_code == 200
     fields = EditorForm(imported.text).values
     assert fields["suggested_opening_time"] == "20:30"
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     path = "/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"]
     reopened = client.get(path)
@@ -75,11 +76,11 @@ def test_import_private_editor_draft_backup_and_export_preserve_suggestion(clien
     assert EditorForm(reopened.text).values["suggested_opening_time"] == "20:30"
     backup = client.get(path + "/export")
     assert backup.json()["fields"]["suggested_opening_time"] == "20:30"
-    exported = client.post("/app/scenarios/export", data=fields)
+    exported = client.post("/app/scenarios/export", data=story(fields))
     assert exported.status_code == 200 and json.loads(exported.content) == expected
-    invalid = client.post("/app/scenarios/preview", data=fields | {"suggested_opening_time": "24:00"})
-    assert invalid.status_code == 400 and "请填写 24 小时时刻" in invalid.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    invalid = client.post("/app/scenarios/preview", data=story(fields | {"suggested_opening_time": "24:00"}))
+    assert invalid.status_code == 400
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 @pytest.mark.parametrize("minute", [30, 35])

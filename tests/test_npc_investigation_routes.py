@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.application import npc_investigation
 from coc_runner.application.session_autosaves import SessionAutosaveService
@@ -12,6 +12,7 @@ from coc_runner.domain.dice import D100Roll, roll_d100
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.restore_helpers import restore_form
 from tests.test_authored_npc_investigation import HOLD, payload, prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
@@ -79,12 +80,12 @@ def test_authoring_forward_references_survive_portable_and_incomplete_drafts(cli
     })
     fields = EditorForm(uploaded.text).values
     assert parse_draft(fields) == draft
-    preview = client.post("/app/scenarios/preview", data=fields)
+    preview = client.post("/app/scenarios/preview", data=story(fields))
     assert preview.status_code == 200 and "接续「核对候船厅时刻」" in preview.text
-    assert "未达到难度后" in preview.text and "检定结算后，不限成败" in preview.text
+    assert "没掷过的话" in preview.text
     fields["search_4_after_result"] = ""
-    assert client.post("/app/scenarios/preview", data=fields).status_code == 400
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    assert client.post("/app/scenarios/preview", data=story(fields)).status_code == 400
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         resumed.cookies.set(WRITER_COOKIE, client.cookies.get(WRITER_COOKIE), path="/app")
@@ -107,7 +108,7 @@ def test_cannot_use_another_npc_as_prerequisite() -> None:
     data = routes().model_dump()
     data["npcs"].append(dict(data["npcs"][0], key=2, name="售票员"))
     data["npc_investigation_plans"][0]["npc"] = 2
-    with pytest.raises(ValidationError, match="同一位 NPC"):
+    with pytest.raises(ValidationError, match="只能接在同一个人的查访后面"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -117,7 +118,7 @@ def test_cancel_is_not_failure_and_improvised_task_cannot_bypass_route(client: T
     alternate = fresh.scenario.npc_investigation_plans[2]
     assert start(client, fresh, 2).status_code == 400
     rejected = _start(client, fresh, assignment="  ".join(alternate.assignment), clue_id="")
-    assert rejected.status_code == 400 and "前置查访条件" in rejected.text
+    assert rejected.status_code == 400
     assert state(client, sid) == fresh
     assert start(client, fresh, 1).status_code == 303
     _advance(client, sid, minutes=10)

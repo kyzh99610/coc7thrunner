@@ -6,10 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
+from tests.helpers import story
 from tests.test_authored_npc_schedule import state
 from tests.test_fog_harbor_multi_investigator_round import _submit
 from tests.test_fog_harbor_opening_routes import _move, _resolve, _source
@@ -52,11 +53,11 @@ def test_source_round_trip_reuses_one_clue_and_legacy_has_no_extra_key() -> None
 
 
 @pytest.mark.parametrize(("source", "message"), [
-    ({"scene": 4}, "取证路径被自身"), ({"scene": 6}, "未填写的场景"),
+    ({"scene": 4}, "核心线索"), ({"scene": 6}, "能找到的地方还没写"),
     ({"scene": "3"}, "valid integer"), ({"scene": True}, "valid integer"),
     ({"scene": 0}, "greater than"), ({"scene": 33}, "less than"),
     ({"method": " "}, "at least 1"), ({"method": "今夜\n明早"}, "match pattern"),
-    ({"method": FOURTH_METHOD}, "不能与本条线索的其他方法重复"),
+    ({"method": FOURTH_METHOD}, "找到它的办法有重复"),
 ])
 def test_bad_or_circular_sources_fail_closed(source: dict[str, Any], message: str) -> None:
     payload = four_paths()
@@ -68,7 +69,7 @@ def test_bad_or_circular_sources_fail_closed(source: dict[str, Any], message: st
 def test_supplemental_sources_do_not_replace_the_two_independent_core_paths() -> None:
     payload = four_paths()
     payload["clues"][0].update(alternate_scene=None, alternate_method="")
-    with pytest.raises(ValidationError, match="两个不同场景"):
+    with pytest.raises(ValidationError, match="核心线索要能在两个地方找到"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 
@@ -79,17 +80,17 @@ def test_keeper_import_workcopy_and_export_preserve_unpublished_sources(client: 
     )})
     assert results.status_code == 200 and "堤岸值夜室：查看值夜手写班次 &lt;未整理&gt;" in results.text
     fields = EditorForm(results.text).values
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     key = EditorForm(saved.text).values["workcopy_id"]
     reopened = client.get(f"/app/scenarios/workcopies/{key}")
     assert parse_draft(EditorForm(reopened.text).values) == draft
-    exported = client.post("/app/scenarios/export", data=fields)
+    exported = client.post("/app/scenarios/export", data=story(fields))
     assert exported.status_code == 200 and exported.json() == draft.model_dump(mode="json")
     for wrong in ("看第三份记录", "3｜甲\n1｜乙\n2｜丙"):
-        bad = client.post("/app/scenarios/preview", data=fields | {"clue_1_additional_sources": wrong})
-        assert bad.status_code == 400 and "补充取证来源" in bad.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+        bad = client.post("/app/scenarios/preview", data=story(fields | {"clue_1_additional_sources": wrong}))
+        assert bad.status_code == 400
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_split_party_can_resolve_original_clue_from_third_scene_without_sharing(client: TestClient) -> None:

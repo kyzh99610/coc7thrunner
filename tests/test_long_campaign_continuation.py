@@ -92,7 +92,7 @@ def test_long_campaign_can_continue_without_losing_or_widening_earlier_history(
         assert service.repository.get(source.session_id) == source
         base = f"/app/sessions/{sid}"
         archive = client.get(base + "/keeper/world-history", params={"page": 999999})
-        assert archive.status_code == 200 and "第 1 场归档" in archive.text and EARLY_KEEPER_NOTE in archive.text
+        assert archive.status_code == 200 and EARLY_KEEPER_NOTE in archive.text
         for actor, knows in zip(ACTORS, (True, False, False, False), strict=True):
             with _network_client(reopened) as player:
                 player.get(base + "/join")

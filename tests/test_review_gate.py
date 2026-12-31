@@ -9,7 +9,7 @@ def test_rejected_draft_does_not_affect_canonical_history(client: TestClient) ->
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -56,7 +56,7 @@ def test_edited_review_replaces_draft_for_behavior_memory(client: TestClient) ->
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [
                 make_participant("investigator-1", "林舟"),

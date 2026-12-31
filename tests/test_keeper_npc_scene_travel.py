@@ -37,12 +37,12 @@ def _setup(client: TestClient, count: int = 4, *, audience: list[str] | None = N
         {"npc_id": OTHER, "name": "留守人", "role": "柜员"},
     ]
     response = client.post("/sessions/start", json={
-        "keeper_name": "KP", "keeper_id": KEEPER_ID, "scenario": scenario,
+        "keeper_name": "主持人", "keeper_id": KEEPER_ID, "scenario": scenario,
         "participants": [make_participant(f"investigator-{i}", f"调查员{i}") for i in range(1, count + 1)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER_ID, "target_status": "active",
     }).status_code == 200
     for npc_id in (NPC, OTHER):
@@ -193,7 +193,7 @@ def test_private_npc_cannot_be_introduced_to_other_movers_by_travel(client: Test
     before = _state(client, sid)
     assert _whole(client, sid).status_code == 400
     assert _state(client, sid) == before
-    with pytest.raises(ValueError, match="全部认识"):
+    with pytest.raises(ValueError, match="有调查员还不认识他，请先介绍。"):
         _split(client, sid)
     assert _state(client, sid) == before
 
@@ -202,7 +202,7 @@ def test_remote_npc_cannot_teleport_or_be_carried_by_absent_mover(client: TestCl
     sid = _setup(client)
     _split(client, sid)
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="不能从远处"):
+    with pytest.raises(ValueError, match="有人不在出发的地方"):
         _split(client, sid, actor_ids=["investigator-3"], target_scene_id=PRIVATE_VAULT_ID,
                keeper_override_confirmed=True, public_title="小室", public_summary="潮湿的石室。")
     assert _state(client, sid) == before
@@ -213,7 +213,7 @@ def test_remote_npc_cannot_teleport_or_be_carried_by_absent_mover(client: TestCl
         for actor in ("investigator-1", "investigator-2")
     }
     # Validate the same domain boundary even if an attendance update races with travel.
-    with pytest.raises(ValueError, match="不能从远处"):
+    with pytest.raises(ValueError, match="有人不在出发的地方"):
         plan_accompanying_npcs(state, actor_ids=("investigator-1", "investigator-2"),
                               npc_ids=(NPC,), target_scene_id=PUBLIC_START_ID, confirmed=True)
 
@@ -267,7 +267,7 @@ def test_web_forms_require_separate_npc_confirmation(client: TestClient, split: 
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert page.count('name="accompany_npc__npc.guide"') == 2
     assert page.count('name="npc_travel_confirmed"') == 2
-    assert "随队 NPC（可选，不会自动跟随）" in page
+    assert "谁跟着一起走（不勾就留在原地）" in page
     before = _state(client, sid)
     form = {"operator_id": KEEPER_ID, "expected_state_version": str(before.state_version),
             "target_scene_id": PUBLIC_ARCHIVE_ID, "reason": "一起去查档案。",

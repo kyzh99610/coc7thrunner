@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import multiprocessing
 import sqlite3
 import time
@@ -28,7 +29,7 @@ def _start_body(session_id: str) -> dict[str, Any]:
     scenario["scenario_id"] = "scenario.cross-process-safety"
     return {
         "session_id": session_id,
-        "keeper_name": "并发 Keeper",
+        "keeper_name": "并发主持人",
         "language_preference": "zh-CN",
         "scenario": scenario,
         "participants": [make_participant("investigator-1", "并发调查员")],
@@ -158,7 +159,7 @@ def _seed_session(db_path: Path, session_id: str) -> None:
 
 
 def _table_count(db_path: Path, table: str, *, session_id: str) -> int:
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         row = connection.execute(
             f"SELECT COUNT(*) FROM {table} WHERE session_id = ?",  # noqa: S608
             (session_id,),
@@ -168,7 +169,7 @@ def _table_count(db_path: Path, table: str, *, session_id: str) -> int:
 
 
 def _session_version(db_path: Path, session_id: str) -> int:
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         row = connection.execute(
             "SELECT current_version FROM sessions WHERE session_id = ?",
             (session_id,),
@@ -178,7 +179,7 @@ def _session_version(db_path: Path, session_id: str) -> int:
 
 
 def _assert_sqlite_healthy(db_path: Path) -> None:
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -368,7 +369,7 @@ def test_killed_writer_rolls_back_uncommitted_session_and_snapshot(
         _table_count(db_path, "session_snapshots", session_id=session_id)
         == before_snapshots
     )
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM session_snapshots WHERE snapshot_id = ?",
             ("snapshot-interrupted-process",),

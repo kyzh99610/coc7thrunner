@@ -6,9 +6,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
-from coc_runner.api.routes.scenario_authoring import parse_draft, read_last_goodnight
+from coc_runner.api.scenario_form import parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
+from tests.helpers import story
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_document_consultation import A, B, root, seat
 from tests.test_keeper_timed_plot import event_path, request_data
@@ -21,7 +23,7 @@ from tests.test_simultaneous_endings import activate
 
 
 def test_editor_keeps_the_prompt_private_and_optional_through_save_and_import(client: TestClient) -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     question = draft.timed_plot[0].memory_question
     assert "厂门钥匙" in question
     draft_form = EditorForm(client.get("/app/scenarios/examples/last-goodnight").text).values
@@ -29,7 +31,7 @@ def test_editor_keeps_the_prompt_private_and_optional_through_save_and_import(cl
     unsafe = "瓷杯上刻着什么？\n</textarea><script>问号</script>"
     draft_form["timed_1_memory_question"] = unsafe.replace("\n", "\r\n")
     draft_form.pop("timed_1_individual_narration")
-    saved = client.post("/app/scenarios/workcopies/save", data=draft_form)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(draft_form))
     assert saved.status_code == 200 and escape(unsafe) in saved.text and unsafe not in saved.text
     fields = EditorForm(saved.text).values
     fields["timed_1_individual_narration"] = "true"
@@ -43,7 +45,7 @@ def test_editor_keeps_the_prompt_private_and_optional_through_save_and_import(cl
 
 
 def test_only_one_individual_window_and_no_silent_change_to_compiled_story() -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     data = draft.model_dump(mode="json")
     first = data["timed_plot"][0]
     first.pop("decision_group")
@@ -51,7 +53,7 @@ def test_only_one_individual_window_and_no_silent_change_to_compiled_story() -> 
     for edit in ({"individual_narration": False}, {"memory_question": "物" * 241}, {"memory_question": 123}):
         with pytest.raises(ValidationError):
             ScenarioAuthoringDraft.model_validate(data | {"timed_plot": [first | edit]})
-    with pytest.raises(ValidationError, match="私人伏笔"):
+    with pytest.raises(ValidationError, match="整个剧本只能有一件定时事件在开场时问小事"):
         ScenarioAuthoringDraft.model_validate(data | {"timed_plot": [first, first | {"key": 2}]})
     original = draft.compile("d" * 32).model_dump(mode="json")
     original["timed_plot"][0]["memory_question"] = "改写"
@@ -60,7 +62,7 @@ def test_only_one_individual_window_and_no_silent_change_to_compiled_story() -> 
 
 
 def _two_windows(client: TestClient) -> str:
-    data = read_last_goodnight().model_dump(mode="json")
+    data = read_bundled_draft("last-goodnight.json").model_dump(mode="json")
     first = data["timed_plot"][0]
     first.pop("decision_group")
     first.pop("additional_decision_scenes")
@@ -69,8 +71,8 @@ def _two_windows(client: TestClient) -> str:
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("case.json", draft.portable_json())})
     assert imported.status_code == 200
     return create(client, EditorForm(imported.text).values | {
-        "keeper_name": "守秘人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
-        "authoring_confirmed": "true", "investigator_1_name": "学徒", "investigator_2_name": "师傅",
+        "keeper_name": "主持人", "financial_reference": "modern", "campaign_era_review_confirmed": "true",
+        "investigator_1_name": "学徒", "investigator_2_name": "师傅",
     })
 
 
@@ -93,7 +95,7 @@ def test_edited_question_before_clock_and_only_that_seat_in_that_scene(client: T
         assert plan.memory_question not in player.get(card(sid)).text
         asked = _invite(client, sid)
         page = player.get(card(sid)).text
-        assert ASK in page and "仅允许" in page
+        assert ASK in page
         assert not any(s in page for s in (plan.plan_id, plan.title, plan.memory_question, "23:05"))
         assert post(player, card(sid), response(asked) | {"recall_plan_id": other.plan_id}).status_code == 400
         assert post(player, card(sid), response(asked)).status_code == 303
@@ -104,7 +106,7 @@ def test_edited_question_before_clock_and_only_that_seat_in_that_scene(client: T
     assert "现在唤起" not in client.get(desk(sid)).text
     assert post(client, desk(sid), keeper(current, recall=True)).status_code == 409
     html = client.get(desk(sid).removesuffix("/memories")).text
-    assert "第 9 日 23:05" in html and html.count(f'value="{revision}"') == 1
+    assert "第 9 天 23:05" in html and html.count(f'value="{revision}"') == 1
     payload = request_data(current, text=SCENE, recipient_actor_id=A, recall_revision=revision)
     assert client.post(event_path(current, 1), json=payload).status_code == 409
     assert client.post(event_path(current, 0), json=payload | {"recipient_actor_id": B}).status_code == 409
@@ -145,15 +147,15 @@ def test_passing_the_moment_never_blocks_play_or_reuses_a_late_offer(client: Tes
     assert delivered.timed_plot[0].status == "pending"
     with seat(client, sid, A) as player:
         html = player.get(card(sid)).text
-        assert "邀请已结束" in html and "更新我的回忆" not in html
+        assert "已经结束" in html and "<textarea" not in html
         assert post(player, card(sid), response(delivered)).status_code == 409
         assert post(player, card(sid), response(delivered, detail="")).status_code == 303
-        assert "本次不提供 · 邀请已结束" in player.get(card(sid)).text
+        assert "没有给出 · 已经结束" in player.get(card(sid)).text
     now = state(client, sid)
     assert client.post(event_path(now, 0), json=request_data(now, decision="skip")).status_code == 201
     skipped = state(client, sid)
     with seat(client, sid, B) as other:
-        assert "邀请已结束" in other.get(card(sid, B)).text
+        assert "已经结束" in other.get(card(sid, B)).text
         assert post(other, card(sid, B), response(skipped, B)).status_code == 409
     assert state(client, sid) == skipped
 

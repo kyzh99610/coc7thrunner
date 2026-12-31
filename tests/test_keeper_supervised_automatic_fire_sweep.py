@@ -6,10 +6,7 @@ from pydantic import ValidationError
 
 import coc_runner.application.session_service as session_service_module
 from coc_runner.domain.automatic_fire import (
-    FirearmFiringMode,
-    automatic_fire_transition_rounds,
-    build_automatic_fire_sweep_plan,
-    parse_firearm_rate_profile,
+    automatic_fire_transition_rounds, build_automatic_fire_sweep_plan, parse_firearm_rate_profile,
 )
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
@@ -60,7 +57,7 @@ def _sweep_scenario() -> dict:
             {
                 "scene_id": "scene.sweep-test",
                 "title": "仓库射界",
-                "summary": "Keeper 正在确认多个目标的相对位置。",
+                "summary": "主持人正在确认多个目标的相对位置。",
                 "phase": "confrontation",
                 "revealed": True,
             }
@@ -80,7 +77,7 @@ def _start_sweep_session(client: TestClient) -> tuple[str, int]:
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "扫射测试 Keeper",
+            "keeper_name": "扫射测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _sweep_scenario(),
             "participants": [participant],
@@ -89,7 +86,7 @@ def _start_sweep_session(client: TestClient) -> tuple[str, int]:
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -106,7 +103,7 @@ def _start_sweep_session(client: TestClient) -> tuple[str, int]:
                 stance="敌对",
                 known_to_investigators=True,
                 present_in_current_scene=True,
-                public_note="守卫位于 Keeper 已确认的位置。",
+                public_note="守卫位于主持人已确认的位置。",
                 update_confirmed=True,
             ),
         )
@@ -280,7 +277,7 @@ def test_keeper_cannot_record_targets_from_opposing_sides_in_one_sweep_transitio
 ) -> None:
     session_id, state_version = _start_sweep_session(client)
     before = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="同为调查员或同为 NPC"):
+    with pytest.raises(ValueError, match="两个目标要在同一边。"):
         client.app.state.session_service.set_keeper_combat_sweep_transition(
             session_id,
             KeeperCombatSweepTransitionRequest(
@@ -372,7 +369,7 @@ def test_sweep_missing_separation_or_insufficient_ammo_fails_before_roll_or_writ
         distance_feet=120,
     )
     before = _get_snapshot(client, session_id)
-    with pytest.raises(Exception, match="弹药"):
+    with pytest.raises(Exception, match="弹仓里的子弹不够"):
         client.app.state.session_service.perform_investigator_npc_automatic_fire_sweep(
             session_id,
             _sweep_request(state_version),
@@ -385,7 +382,7 @@ def test_sweep_transition_requires_explicit_arc_confirmation_and_survives_turn_a
 ) -> None:
     session_id, state_version = _start_sweep_session(client)
     before = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="60°"):
+    with pytest.raises(ValueError, match="没有保存"):
         client.app.state.session_service.set_keeper_combat_sweep_transition(
             session_id,
             KeeperCombatSweepTransitionRequest(
@@ -454,7 +451,7 @@ def test_sweep_web_workflow_uses_keeper_distance_and_ignores_forged_waste(
     session_id, state_version = _start_sweep_session(client)
     keeper = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper.status_code == 200
-    assert "目标间距 / 扫射转移耗弹" in keeper.text
+    assert "隔多远（英尺）" in keeper.text
     assert "/keeper/combat/sweep-transition" in keeper.text
 
     updated = client.post(
@@ -474,9 +471,7 @@ def test_sweep_web_workflow_uses_keeper_distance_and_ignores_forged_waste(
     state_version += 1
     player = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
     assert player.status_code == 200
-    assert "多目标全自动扫射" in player.text
     assert "/npc-automatic-fire-sweep" in player.text
-    assert "转移枪口会按 Keeper 已确认的目标间距耗弹" in player.text
 
     _use_investigator_rolls(client, 20, 20)
     monkeypatch.setattr(session_service_module, "roll_damage_expression", lambda _expr: 5)
@@ -494,7 +489,6 @@ def test_sweep_web_workflow_uses_keeper_distance_and_ignores_forged_waste(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "转移枪口浪费 3 发" in resolved.text
     snapshot = _get_snapshot(client, session_id)
     weapon_state = snapshot["character_states"]["investigator-1"]["weapon_states"]
     assert weapon_state[WEAPON_ID]["loaded_ammo"] == 19

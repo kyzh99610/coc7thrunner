@@ -16,6 +16,7 @@ from coc_runner.domain.models import (
     PlayerActionRequest,
     QueuedKPPrompt,
 )
+from coc_runner.domain.npc_attitude import same_attitude
 from tests.test_keeper_narration_npc_outcome import _setup, _state, _narrate
 
 
@@ -71,7 +72,7 @@ def test_remote_npc_reminder_does_not_prevent_initial_local_introduction(
     assert after.current_scene == before.current_scene
     assert after.canonical_state.world_time_state == before.canonical_state.world_time_state
     npc = after.canonical_state.npc_runtime["npc.fog_harbor.alan"]
-    assert npc.stance == "guarded" and npc.active_scene_id == "scene.fog_harbor_inn"
+    assert same_attitude(npc.stance, "戒备") and npc.active_scene_id == "scene.fog_harbor_inn"
     assert npc.visible_to == ["investigator-1", "investigator-2"]
     assert "active_keeper_prompt" in collect_scenario_resolution_runtime_blockers(after)
     for i in range(1, 5):
@@ -96,7 +97,7 @@ def test_initial_introduction_keeps_local_global_unknown_and_rule_prompts_blocki
     sid, _ = _split_table(client, **change)
     before = deepcopy(_state(client, sid).model_dump(mode="json"))
     response = _introduce(client, sid)
-    assert response.status_code == 409 and "active_keeper_prompt" in response.text
+    assert response.status_code == 409 and "还有待办没处理" in response.text
     assert _state(client, sid).model_dump(mode="json") == before
 
 
@@ -129,7 +130,7 @@ def test_remote_reminders_do_not_bypass_review_or_enable_substantive_npc_changes
     ))
     before = _state(client, sid)
     response = _introduce(client, sid)
-    assert response.status_code == 409 and "pending_draft" in response.text
+    assert response.status_code == 409 and "还有草稿没审" in response.text
     assert _state(client, sid) == before
 
 

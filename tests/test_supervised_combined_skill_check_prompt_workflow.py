@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
 )
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_round_token
+from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.config import Settings
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.errors import ConflictError
@@ -94,7 +94,6 @@ def test_keeper_prompt_is_private_persistent_and_has_no_effect(
     initial_player_html = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     ).text
-    assert "当前没有 Keeper 发起的组合技能检定" in initial_player_html
     assert 'name="skill_name_1"' not in initial_player_html
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
     assert "发起组合技能检定" in keeper_html
@@ -151,7 +150,6 @@ def test_keeper_prompt_is_private_persistent_and_has_no_effect(
     peer_html = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     ).text
-    assert "Keeper 锁定技能" in target_html
     assert f'value="{prompt.action_id}"' in target_html
     assert 'name="resolution_mode"' not in target_html
     assert prompt.action_id not in peer_html
@@ -273,7 +271,7 @@ def test_wrong_actor_cancel_and_duplicate_prompt_fail_before_roll(
     service.dice_execution_backend = backend
     current = _snapshot(client, session_id)
 
-    with pytest.raises(PermissionError, match="不属于当前调查员"):
+    with pytest.raises(PermissionError, match="combined_skill_prompt_target_mismatch"):
         service.perform_investigator_combined_skill_check(
             session_id,
             InvestigatorCombinedSkillCheckRequest(
@@ -282,7 +280,7 @@ def test_wrong_actor_cancel_and_duplicate_prompt_fail_before_roll(
                 expected_state_version=current["state_version"],
             ),
         )
-    with pytest.raises(ConflictError, match="已有一条待执行"):
+    with pytest.raises(ConflictError, match="combined_skill_prompt_already_pending"):
         _request_prompt(client, session_id, source_action_id)
     assert backend.requests == []
 
@@ -340,7 +338,6 @@ def test_prompt_survives_restart_and_rolls_back_cleanly(client: TestClient) -> N
             f"/app/sessions/{session_id}/investigator/investigator-1"
         ).text
         assert prompt.action_id in html
-        assert "Keeper 锁定技能" in html
 
     client.app.state.session_service.rollback_session(
         session_id,
@@ -410,7 +407,7 @@ def test_prompt_blocks_development_and_closed_source_does_not_reroll(
     )
     paused = service.repository.get(session_id)
     assert paused is not None
-    with pytest.raises(ValueError, match="组合技能检定"):
+    with pytest.raises(ValueError, match="development_phase_pending_combined_skill_check"):
         service.open_investigator_development_phase(
             session_id,
             OpenDevelopmentPhaseRequest(
@@ -465,7 +462,7 @@ def test_fog_harbor_prompt_lifecycle_rebases_peer_safe_forms(
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "组合检定 Keeper",
+            "keeper_name": "组合检定主持人",
             "playtest_group": "combined-prompt-rebase",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
@@ -501,7 +498,7 @@ def test_fog_harbor_prompt_lifecycle_rebases_peer_safe_forms(
     ]
     before_prompts = service.repository.get(session_id)
     assert before_prompts is not None
-    round_token = build_fog_harbor_demo_round_token(before_prompts)
+    round_token = build_player_turn_token(before_prompts)
 
     first_prompt = _request_prompt(
         client,
@@ -519,7 +516,7 @@ def test_fog_harbor_prompt_lifecycle_rebases_peer_safe_forms(
     )
     after_prompts = service.repository.get(session_id)
     assert after_prompts is not None
-    assert build_fog_harbor_demo_round_token(after_prompts) == round_token
+    assert build_player_turn_token(after_prompts) == round_token
 
     backend = RecordingDiceBackend(45)
     service.dice_execution_backend = backend
@@ -537,7 +534,7 @@ def test_fog_harbor_prompt_lifecycle_rebases_peer_safe_forms(
     assert len(backend.requests) == 1
     after_resolution = service.repository.get(session_id)
     assert after_resolution is not None
-    assert build_fog_harbor_demo_round_token(after_resolution) == round_token
+    assert build_player_turn_token(after_resolution) == round_token
 
     service.cancel_investigator_combined_skill_check(
         session_id,
@@ -549,4 +546,4 @@ def test_fog_harbor_prompt_lifecycle_rebases_peer_safe_forms(
     )
     after_cancel = service.repository.get(session_id)
     assert after_cancel is not None
-    assert build_fog_harbor_demo_round_token(after_cancel) == round_token
+    assert build_player_turn_token(after_cancel) == round_token

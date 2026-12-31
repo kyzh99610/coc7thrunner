@@ -72,7 +72,7 @@ def test_colliding_legacy_summaries_follow_the_source_clue_and_exact_audience(
             candidate_witness_ids=list(child.character_states),
         )
         assert material == ref and audience == ["investigator-1", own_witness]
-        with pytest.raises(ValueError, match="未获知的往期线索"):
+        with pytest.raises(ValueError, match="你不知道这条旧线索，请从自己的档案里重新选。"):
             archived_clue_action_reference(child, actor_id=excluded, reference_key=ref.reference_key, candidate_witness_ids=[])
     html = client.get(f"/app/sessions/{child_id}/investigator/investigator-1/case-history").text
     assert all(f"archived_clue_key={ref.reference_key}" in html for ref in (ref_a, ref_b))

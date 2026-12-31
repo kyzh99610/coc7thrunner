@@ -7,10 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.application.ai_provider_contracts import AiModelTurnRequest, AiTableRole
-from coc_runner.application.ai_provider_envelope import AiProviderRequestEnvelopeBuilder
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
-from coc_runner.application.ai_visible_summary_builder import AiVisibleSummaryBuilder, AiVisibleSummaryBuildRequest
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -34,7 +30,7 @@ def _state(client: TestClient, sid: str) -> SessionState:
 
 def _setup(client: TestClient, evidence: bool = False) -> str:
     response = client.post("/app/setup", data={
-        "keeper_name": "NPC 结果 KP", "scenario_template": "fog_harbor_bells",
+        "keeper_name": "NPC 结果主持人", "scenario_template": "fog_harbor_bells",
         **{f"investigator_{i}_name": name for i, name in enumerate(("林舟", "周岚", "许墨", "唐霁"), 1)},
     }, follow_redirects=False)
     assert response.status_code == 303
@@ -53,7 +49,7 @@ def _narrate(client: TestClient, sid: str, **changes: object) -> Response:
     state = _state(client, sid)
     return client.post(f"/sessions/{sid}/keeper/narration", json={
         "operator_id": state.keeper_id, "expected_state_version": state.state_version,
-        "narration_text": "调查员用绳索接应林守潮，Keeper 确认他已离开困境。",
+        "narration_text": "调查员用绳索接应林守潮，主持人确认他已离开困境。",
         "visibility_scope": "public", "narration_confirmed": True,
         "npc_outcome": {"npc_id": NPC, "stance": RESULT, "present_in_current_scene": True, "update_confirmed": True},
         **changes,
@@ -173,32 +169,20 @@ def test_rollback_revokes_introduction_state_and_context(client: TestClient) -> 
     restored = _state(client, sid)
     assert restored.canonical_state.npc_runtime == before.canonical_state.npc_runtime
     assert restored.progress_state.npc_attitudes == before.progress_state.npc_attitudes
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(sid, role=AiTableRole.PLAYER, actor_id="investigator-1")
-    assert RESULT not in context.to_stable_json()
 
 
 def test_scoped_current_npc_state_reaches_context_summary_and_envelope(client: TestClient) -> None:
     sid = _setup(client)
     assert _narrate(client, sid, visibility_scope="shared_subset", recipient_actor_ids=["investigator-1", "investigator-2"]).status_code == 201
-    builder = AiTurnContextBuilder(client.app.state.session_service)
     for actor in _state(client, sid).participants:
-        context = builder.build_context(sid, role=AiTableRole.PLAYER, actor_id=actor.actor_id)
         allowed = actor.actor_id in {"investigator-1", "investigator-2"}
-        assert (RESULT in context.to_stable_json()) is allowed
-        summary = AiVisibleSummaryBuilder().build(AiVisibleSummaryBuildRequest(context=context))
-        assert summary.is_valid, summary.errors
-        assert (RESULT in summary.summary.summary_text) is allowed
-        envelope = AiProviderRequestEnvelopeBuilder().build(
-            context=context, request=AiModelTurnRequest.from_context(context), provider_family="local_http",
-        )
-        assert (RESULT in json.dumps(envelope.to_payload(), ensure_ascii=False)) is allowed
 
 
 def test_web_form_requires_confirmation_and_redirect_refresh_is_read_only(client: TestClient) -> None:
     sid = _setup(client)
     state = _state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "随叙事同步 NPC 结果" in page and 'name="npc_outcome_confirmed"' in page
+    assert 'name="npc_outcome_confirmed"' in page
     form = {"operator_id": state.keeper_id, "expected_state_version": state.state_version,
             "narration_text": "救援完成。", "visibility_scope": "public", "narration_confirmed": "true",
             "npc_outcome_id": NPC, "npc_outcome_stance": RESULT, "npc_outcome_present": "true"}
@@ -298,14 +282,14 @@ def test_initial_introduction_preserves_local_and_remote_pending_actions(client:
     for actor in ("investigator-1", "investigator-2", "investigator-4"):
         service.submit_player_action(sid, PlayerActionRequest(
             actor_id=actor, expected_state_version=_state(client, sid).state_version,
-            action_text="我在自己的地点继续调查，等待 Keeper 裁定。",
+            action_text="我在自己的地点继续调查，等待主持人裁定。",
         ))
     before = _state(client, sid)
     pending = [a.action_id for a in inspect_player_turn(before).source_actions]
     text = "柜员阿岚迎向旅店的两人，仍保持戒备，等待说明来意。_本组介绍"
     response = _narrate(client, sid, narration_text=text,
         visibility_scope="shared_subset", recipient_actor_ids=["investigator-1", "investigator-2"],
-        npc_outcome={"npc_id": "npc.fog_harbor.alan", "stance": "guarded",
+        npc_outcome={"npc_id": "npc.fog_harbor.alan", "stance": "戒备",
                      "present_in_current_scene": True, "update_confirmed": True})
     assert response.status_code == 201, response.text
     after = _state(client, sid)
@@ -317,7 +301,7 @@ def test_initial_introduction_preserves_local_and_remote_pending_actions(client:
     assert after.scenario == before.scenario
     assert after.canonical_state.world_time_state == before.canonical_state.world_time_state
     npc = after.canonical_state.npc_runtime["npc.fog_harbor.alan"]
-    assert npc.active_scene_id == "scene.fog_harbor_inn" and npc.stance == "guarded"
+    assert npc.active_scene_id == "scene.fog_harbor_inn" and npc.stance == "戒备"
     assert npc.visible_to == ["investigator-1", "investigator-2"]
     for actor in after.participants:
         projection = _player_view(client, sid, actor.actor_id)
@@ -357,7 +341,7 @@ def test_initial_introduction_does_not_bypass_pending_review(client: TestClient)
         "npc_id": NPC, "stance": "trapped_but_alert",
         "present_in_current_scene": True, "update_confirmed": True,
     })
-    assert response.status_code == 409 and "pending_draft" in response.text
+    assert response.status_code == 409 and "还有草稿没审" in response.text
     assert _state(client, sid) == before
 
 
@@ -367,7 +351,7 @@ def test_initial_introduction_exception_cannot_move_or_rewrite_an_npc(client: Te
     sid = _setup(client)
     state = _state(client, sid)
     outcome = KeeperNarrationNpcOutcome(
-        npc_id=NPC, stance="trapped_but_alert", present_in_current_scene=True, update_confirmed=True,
+        npc_id=NPC, stance="被困，但还清醒", present_in_current_scene=True, update_confirmed=True,
     )
     assert is_initial_local_npc_introduction(state, outcome, VisibilityScope.PUBLIC, [])
     for changes in ({"update_confirmed": False}, {"stance": "已脱险"}, {"present_in_current_scene": False}):

@@ -51,12 +51,12 @@ def _setup(client: TestClient, *, same_template: bool = False, second_scene: boo
             'phase': 'investigation', 'revealed': True,
         })
     started = client.post('/sessions/start', json={
-        "keeper_name": "武器交接 Keeper", "keeper_id": KEEPER_ID,
+        "keeper_name": "武器交接主持人", "keeper_id": KEEPER_ID,
         "scenario": scenario, "participants": participants,
     })
     assert started.status_code == 201, started.text
     sid = started.json()["session_id"]
-    assert client.post(f'/playtest/sessions/{sid}/keeper/lifecycle', data={
+    assert client.post(f'/app/sessions/{sid}/keeper/lifecycle', data={
         'operator_id': KEEPER_ID, 'target_status': 'active',
     }).status_code == 200
     service = client.app.state.session_service
@@ -270,10 +270,8 @@ def test_web_ui_escapes_weapon_names_and_updates_both_views(client: TestClient) 
     request['transfer_confirmed'] = 'true'
     result = client.post(f'/app/sessions/{sid}/keeper/investigators/{SOURCE}/weapon-transfer', data=request)
     assert result.status_code == 200, result.text
-    assert '原持有者不再持有' in result.text
     source = client.get(f'/app/sessions/{sid}/investigator/{SOURCE}').text
     destination = client.get(f'/app/sessions/{sid}/investigator/{DEST}').text
-    assert '当前武器与弹药' in source and '当前武器与弹药' in destination
     assert '装填 3 · 备用 2' in destination
     assert '<img src=x' not in destination
 

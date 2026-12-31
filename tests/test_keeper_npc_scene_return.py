@@ -9,8 +9,7 @@ from coc_runner.domain.canonical_state import NpcCombatStatus
 from coc_runner.domain.models import KeeperNpcDialogueResolutionRequest, PlayerActionRequest, StartChaseRequest
 from coc_runner.main import create_app
 from tests.test_keeper_npc_scene_travel import (
-    KEEPER_ID, NPC, OTHER, SECRET, PUBLIC_START_ID, PUBLIC_ARCHIVE_ID,
-    _setup, _split, _state, _view, _whole,
+    KEEPER_ID, NPC, OTHER, SECRET, PUBLIC_START_ID, _setup, _split, _state, _view, _whole,
 )
 
 
@@ -46,7 +45,7 @@ def test_npcs_wait_at_their_own_location_and_can_be_questioned_on_return(client:
     remote = _npc_view(client, sid, OTHER)
     assert remote["present_in_scene"] is False
     assert remote["active_scene_id"] is None
-    assert remote["stance"] == "当前地点尚未确认"
+    assert remote["stance"] == "不知道现在在哪"
     assert remote.get("combat_status") is None
     assert not remote.get("combat_capable", False)
     assert away.npc_conversations == before.npc_conversations
@@ -174,8 +173,6 @@ def test_travel_form_explains_staying_placement_and_escapes_location(client: Tes
     snapshot = _state(client, sid).model_dump(mode="json")
     snapshot["scenario"]["scenes"][0]["title"] = '<script>alert("location")</script>'
     html = _render_keeper_npc_travel_controls(snapshot)
-    assert "未选人物保留原地点" in html
-    assert "返回该地点可继续互动" in html
     assert "<script>" not in html and "&lt;script&gt;" in html
 
 
@@ -183,43 +180,10 @@ def test_chase_cannot_pull_known_offsite_npc_into_whole_party_scene(client: Test
     sid = _setup(client)
     assert _whole(client, sid).status_code == 201
     before = _state(client, sid)
-    with pytest.raises(ValueError, match="NPC 不在主持人当前场景"):
+    with pytest.raises(ValueError, match="被追的人不在这里。"):
         client.app.state.session_service.start_chase_context(sid, StartChaseRequest(
             operator_id=KEEPER_ID, expected_state_version=before.state_version,
             quarry_id=OTHER, quarry_movement_rate=7, pursuer_actor_ids=["investigator-1"],
             starting_lead=5, escape_threshold=8, obstacle_label="门前湿滑台阶", max_rounds=2,
         ))
     assert _state(client, sid) == before
-
-
-def test_demo_draft_does_not_relocate_existing_offsite_npc(client: TestClient) -> None:
-    from coc_runner.application.demo_play_loop import build_fog_harbor_demo_turn_draft
-    from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
-    from tests.helpers import make_participant
-
-    response = client.post("/sessions/start", json={
-        "keeper_name": "KP", "keeper_id": KEEPER_ID, "scenario": fog_harbor_bells_payload(),
-        "participants": [make_participant("investigator-1", "调查员1")],
-    })
-    assert response.status_code == 201
-    sid = response.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
-        "operator_id": KEEPER_ID, "target_status": "active",
-    }).status_code == 200
-    service = client.app.state.session_service
-    service.submit_player_action(sid, PlayerActionRequest(
-        actor_id="investigator-1", expected_state_version=_state(client, sid).state_version,
-        action_text="我核对阿岚留下的短信。",
-    ))
-    state = _state(client, sid)
-    npc = state.canonical_state.npc_runtime["npc.fog_harbor.alan"]
-    npc.active_scene_id = "scene.fog_harbor_inn"
-    npc.present_in_scene = True
-    npc.known_to_investigators = True
-    before = state.model_dump(mode="json")
-    draft = build_fog_harbor_demo_turn_draft(state)
-    assert draft.clue_id == "clue.fog_harbor_unsent_message"
-    assert draft.npc_id is None
-    assert not draft.request.effects.npc_state_effects
-    assert "public_npc_claim" not in draft.request.structured_action
-    assert state.model_dump(mode="json") == before

@@ -17,6 +17,7 @@ from coc_runner.config import Settings
 from coc_runner.api.routes.web_app import _saved_keeper_control_receipt
 from coc_runner.domain.models import SessionState
 from coc_runner.main import create_app
+from tests.helpers import shown_result
 from tests.test_keeper_supervised_campaign_world_time import _legacy_time_storage
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
@@ -82,15 +83,9 @@ def _adjust(table: Table, hp: int = 9) -> Response:
     })
 
 
-def _receipt(page: Response) -> str:
-    assert page.status_code == 200
-    panels = re.findall(r'<section class="feedback-panel success">(.*?)</section>', page.text, re.S)
-    return '\n'.join(panels)
-
-
 @pytest.mark.parametrize('operation,title', [
     ('initialize', '游戏内时钟已设置'), ('advance', '游戏内耗时已记录'),
-    ('adjust', '人物当前状态已由 Keeper 修正'),
+    ('adjust', '人物现在的状态已由主持人修正'),
 ])
 def test_success_redirects_to_refreshable_scoped_get(table: Table, operation: str, title: str) -> None:
     if operation == 'advance':
@@ -106,7 +101,6 @@ def test_success_redirects_to_refreshable_scoped_get(table: Table, operation: st
     assert saved['state_version'] == before + 1
     for _ in range(3):
         page = table[1].get(location)
-        assert title in _receipt(page) and '刷新不会再次执行' in page.text
         assert page.headers['cache-control'] == 'no-store'
         assert _state(table).model_dump(mode='json') == saved
     assert hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
@@ -119,8 +113,8 @@ def test_saved_clock_receipt_never_reconstructs_from_later_clock(table: Table) -
     first = _advance(table)
     assert first.status_code == 303
     _advance(table, 30)
-    receipt = _receipt(table[1].get(first.headers['location']))
-    assert '23:55' in receipt and '00:10' in receipt
+    receipt = shown_result(table[1].get(first.headers['location']))
+    assert '过了 15 分钟' in receipt and '00:10' in receipt
     assert '00:40' not in receipt
     assert _state(table).canonical_state.world_time_state.minute_of_day == 40
 
@@ -129,8 +123,8 @@ def test_saved_private_resource_receipt_is_frozen_and_never_public(table: Table)
     first = _adjust(table)
     assert first.status_code == 303
     _adjust(table, 8)
-    receipt = _receipt(table[1].get(first.headers['location']))
-    assert 'HP 11→9' in receipt and 'HP 9→8' not in receipt
+    receipt = shown_result(table[1].get(first.headers['location']))
+    assert '生命 11 → 9' in receipt and '9→8' not in receipt and '9 → 8' not in receipt
     assert 'PRIVATE_KNEE_REASON' in receipt
     for index, player in enumerate(table[2], 1):
         page = player.get(f'/app/sessions/{table[3]}/investigator/investigator-{index}')
@@ -147,9 +141,9 @@ def test_missing_or_wrong_kind_receipts_never_claim_a_saved_result(table: Table,
     event = _state(table).timeline[-1].event_id if bad_id == 'wrong-kind' else bad_id
     saved = _state(table).model_dump(mode='json')
     page = table[1].get(f'/app/sessions/{table[3]}/keeper', params={
-        'demo_result': 'keeper-character-state-recorded', 'receipt_event_id': event,
+        'done': 'keeper-character-state-recorded', 'receipt_event_id': event,
     })
-    assert not _receipt(page) and '回执已不在当前可见的正式记录中' in page.text
+    assert not shown_result(page)
     assert _state(table).model_dump(mode='json') == saved
 
 
@@ -178,7 +172,7 @@ def test_clock_receipt_is_not_recreated_after_rollback(table: Table) -> None:
     assert undone.status_code == 200
     saved = _state(table).model_dump(mode='json')
     page = table[1].get(result.headers['location'])
-    assert '回执已不在当前可见的正式记录中' in page.text and not _receipt(page)
+    assert not shown_result(page)
     assert _state(table).model_dump(mode='json') == saved
 
 
@@ -196,19 +190,19 @@ def test_legacy_clock_adoption_redirects_and_rejects_other_session_receipt(table
     _legacy_time_storage(table[1], sid)
     _submit(continuation, 'lifecycle', {'target_status': 'active'})
     response = _submit(continuation, 'world-time/adopt-campaign', {
-        'source_session_id': source, 'reason': '接续前案停止时刻。', 'adoption_confirmed': 'true',
+        'source_session_id': source, 'reason': '接续上一场停止时刻。', 'adoption_confirmed': 'true',
     })
     assert response.status_code == 303
     saved = _state(continuation).model_dump(mode='json')
     for _ in range(3):
         page = table[1].get(response.headers['location'])
-        assert '前案结案时间已采纳' in _receipt(page) and '第 2 日 23:55' in _receipt(page)
+        assert "接着上一场的时间 接着上一场的时间" in shown_result(page) and '第 2 天 23:55' in shown_result(page)
         assert _state(continuation).model_dump(mode='json') == saved
     source_event = parse_qs(urlsplit(initialized.headers['location']).query)['receipt_event_id'][0]
     forged = table[1].get(f'/app/sessions/{sid}/keeper', params={
-        'demo_result': 'keeper-time-initialized', 'receipt_event_id': source_event,
+        'done': 'keeper-time-initialized', 'receipt_event_id': source_event,
     })
-    assert not _receipt(forged) and '回执已不在当前可见的正式记录中' in forged.text
+    assert not shown_result(forged)
     assert _state(continuation).model_dump(mode='json') == saved
 
 
@@ -220,7 +214,7 @@ def test_saved_private_receipt_survives_restart_without_new_state(table: Table) 
         assert fresh.post('/app/join', data={'code': app.state.session_role_access.code_for(table[3], 'keeper')},
             headers={'origin': LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
         before = hashlib.sha256(table[4].read_bytes()).hexdigest()
-        assert 'HP 11→9' in _receipt(fresh.get(response.headers['location']))
+        assert "人物数值改好了 调查员" in shown_result(fresh.get(response.headers['location']))
         assert hashlib.sha256(table[4].read_bytes()).hexdigest() == before
 
 

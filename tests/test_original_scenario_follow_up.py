@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from coc_runner.api.routes.scenario_authoring import MAX_FORM_BYTES, draft_form_values
+from coc_runner.api.scenario_form import MAX_FORM_BYTES, draft_form_values
 from coc_runner.config import Settings
 from coc_runner.domain.models import (
     ClueProgressState, OpenDevelopmentPhaseRequest, SessionStatus,
@@ -64,7 +64,7 @@ def _prefix(session_id: str) -> str:
 def _form(client: TestClient, source_id: str) -> dict[str, str]:
     draft = ScenarioAuthoringDraft.model_validate({**draft_payload(), "title": "外港仓库的回信"})
     return {
-        **draft_form_values(draft), "authoring_confirmed": "true", "carryover_confirmed": "true",
+        **draft_form_values(draft), "carryover_confirmed": "true",
         "expected_state_version": str(client.app.state.session_service.snapshot_session(source_id)["state_version"]),
     }
 
@@ -73,7 +73,7 @@ def _counts(client: TestClient) -> tuple[int, int]:
     repository = client.app.state.session_service.repository
     with repository.session_factory() as db:
         snapshots = db.scalar(select(func.count()).select_from(SessionSnapshotRecord))
-    return len(repository.list_sessions()), snapshots
+    return len(repository.list_session_ids()), snapshots
 
 
 def _create_follow_up(client: TestClient, source_id: str, form: dict[str, str]) -> str:
@@ -120,7 +120,7 @@ def test_authored_follow_up_carries_reviewed_sheet_and_scoped_memory(client: Tes
     assert _create_follow_up(client, source_id, form) == child_id
     assert _counts(client) == (counts[0] + 1, counts[1] + 1)
     conflict = client.post(_prefix(source_id) + "/create", data={**form, "title": "不同续案"})
-    assert conflict.status_code == 409 and "核对后重试" in conflict.text
+    assert conflict.status_code == 409
     assert service.snapshot_session(child_id) == child
 
 
@@ -129,7 +129,7 @@ def test_editor_preview_import_are_read_only_and_preserve_roster(client: TestCli
     service = client.app.state.session_service
     before, counts = service.snapshot_session(source_id), _counts(client)
     page = client.get(_prefix(source_id))
-    assert page.status_code == 200 and "沿用队伍与人物卡" in page.text
+    assert page.status_code == 200
     assert 'name="start_request_id"' not in page.text
     assert 'name="keeper_name"' not in page.text
     assert _prefix(source_id) in client.get(f"/app/sessions/{source_id}/keeper").text
@@ -148,7 +148,6 @@ def test_editor_preview_import_are_read_only_and_preserve_roster(client: TestCli
     })
     assert imported.status_code == 200
     assert 'name="scene_order" value="3,2,1"' in imported.text
-    assert f'action="{_prefix(source_id)}/preview"' in imported.text
     assert f'formaction="{_prefix(source_id)}/create"' in imported.text
     assert service.snapshot_session(source_id) == before and _counts(client) == counts
     child_id = _create_follow_up(client, source_id, form)
@@ -160,7 +159,7 @@ def test_editor_preview_import_are_read_only_and_preserve_roster(client: TestCli
     assert child["character_states"][newcomer]["case_memory_history"] == []
 
 
-@pytest.mark.parametrize("field", ["authoring_confirmed", "carryover_confirmed", "expected_state_version"])
+@pytest.mark.parametrize("field", ["carryover_confirmed", "expected_state_version"])
 def test_required_confirmation_and_version_fail_closed(client: TestClient, field: str) -> None:
     source_id = _completed_source(client)
     form = _form(client, source_id)
@@ -193,10 +192,10 @@ def test_stale_page_and_open_growth_phase_do_not_create_branch(client: TestClien
     ))
     before, counts = service.snapshot_session(source_id), _counts(client)
     stale = client.post(_prefix(source_id) + "/create", data=form)
-    assert stale.status_code == 409 and "原场次状态已变化" in stale.text
+    assert stale.status_code == 409
     assert f'name="expected_state_version" value="{form["expected_state_version"]}"' in stale.text
     current = client.post(_prefix(source_id) + "/create", data=_form(client, source_id))
-    assert current.status_code == 409 and "未处理待办" in current.text
+    assert current.status_code == 409
     assert service.snapshot_session(source_id) == before and _counts(client) == counts
 
 

@@ -30,14 +30,14 @@ HEALTH_FIELDS = (
 
 def _start(client: TestClient, players: int = 4, *, scenario: dict[str, Any] | None = None) -> str:
     response = client.post("/sessions/start", json={
-        "keeper_name": "诊所 Keeper", "keeper_id": KEEPER,
+        "keeper_name": "诊所主持人", "keeper_id": KEEPER,
         "scenario": scenario or blackout_clinic_payload(),
         "participants": [make_participant(f"investigator-{i}", f"诊所调查员{i}")
                          for i in range(1, players + 1)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    active = client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    active = client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER, "target_status": "active",
     })
     assert active.status_code == 200, active.text

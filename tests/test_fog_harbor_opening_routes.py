@@ -37,7 +37,7 @@ def _resolve(
     return client.post(f"/app/sessions/{sid}/keeper/clues/{clue}/discovery-resolution", data={
         "operator_id": keeper, "expected_state_version": _snapshot(client, sid)["state_version"],
         "source_player_action_id": source, "no_check_required_confirmed": "true",
-        "no_check_reason": "对方自愿交出清楚可读的材料，Keeper 确认不需冒险或技能挑战。",
+        "no_check_reason": "对方自愿交出清楚可读的材料，主持人确认不需冒险或技能挑战。",
         "outcome": outcome, "result_narration": "先核对原件和来历，不把猜测当成确定结论。",
         "resolution_confirmed": "true" if confirmed else "false",
     }, follow_redirects=False)

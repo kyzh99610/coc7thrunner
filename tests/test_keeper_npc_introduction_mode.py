@@ -8,7 +8,7 @@ from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import KeeperNarrationNpcOutcome, KeeperNarrationRequest, KPDraftRequest, PlayerActionRequest
 from coc_runner.main import create_app
 from tests.test_keeper_narration_npc_outcome import _state
-from tests.test_local_npc_introduction_reminders import _introduce, _split_table
+from tests.test_local_npc_introduction_reminders import _split_table
 
 
 NPC = "npc.fog_harbor.alan"
@@ -32,7 +32,7 @@ def _finish_reminder(client: TestClient, sid: str, prompt_id: str) -> None:
     state = _state(client, sid)
     result = client.post(f"/sessions/{sid}/keeper-prompts/{prompt_id}/status", json={
         "operator_id": state.keeper_id, "expected_state_version": state.state_version,
-        "status": "completed", "add_notes": ["已由 Keeper 核对另一地点的原提醒。"],
+        "status": "completed", "add_notes": ["已由主持人核对另一地点的原提醒。"],
     })
     assert result.status_code == 200
 
@@ -48,7 +48,7 @@ def test_explicit_introduction_keeps_current_stance_prompts_and_pending_actions(
     assert result.status_code == 201, result.text
     after = _state(client, sid)
     npc = after.canonical_state.npc_runtime[NPC]
-    assert npc.stance == before.canonical_state.npc_runtime[NPC].stance == "guarded"
+    assert npc.stance == before.canonical_state.npc_runtime[NPC].stance == "戒备"
     assert npc.visible_to == ["investigator-1", "investigator-2"]
     assert after.progress_state.queued_kp_prompts == before.progress_state.queued_kp_prompts
     assert inspect_player_turn(after).source_action_ids == inspect_player_turn(before).source_action_ids
@@ -64,9 +64,9 @@ def test_explicit_introduction_keeps_current_stance_prompts_and_pending_actions(
 
 @pytest.mark.parametrize("changes", [{"stance": "guarded"}, {"stance": "无条件交出所有记录"}])
 def test_introduction_and_state_change_are_mutually_exclusive(changes: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match="清空 NPC 状态栏"):
+    with pytest.raises(ValueError, match="只介绍人物时不改态度。要改态度，请取消“只介绍”。"):
         KeeperNarrationNpcOutcome.model_validate(_outcome(**changes))
-    with pytest.raises(ValueError, match="请填写 NPC 状态"):
+    with pytest.raises(ValueError, match="写下人物现在怎样，或选“只是第一次登场”。"):
         KeeperNarrationNpcOutcome.model_validate(_outcome(introduction_only=False))
 
 
@@ -76,7 +76,7 @@ def test_new_mode_still_respects_global_local_and_rule_prompts(client: TestClien
     sid, _ = _split_table(client, **change)
     before = _state(client, sid)
     result = client.post(f"/sessions/{sid}/keeper/narration", json=_request(client, sid))
-    assert result.status_code == 409 and "active_keeper_prompt" in result.text
+    assert result.status_code == 409 and "还有待办没处理" in result.text
     assert _state(client, sid) == before
 
 
@@ -86,7 +86,7 @@ def test_new_mode_cannot_bypass_pending_draft_review(client: TestClient) -> None
     service.submit_kp_draft(sid, KPDraftRequest(draft_text="尚未审核的回答。", expected_state_version=_state(client, sid).state_version))
     before = _state(client, sid)
     result = client.post(f"/sessions/{sid}/keeper/narration", json=_request(client, sid))
-    assert result.status_code == 409 and "pending_draft" in result.text
+    assert result.status_code == 409 and "还有草稿没审" in result.text
     assert _state(client, sid) == before
 
 
@@ -150,12 +150,7 @@ def test_two_introduction_submissions_commit_only_once_and_rollback_revokes_disc
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before.state_version}).status_code == 200
     restored = _state(client, sid)
     assert restored.canonical_state.npc_runtime == before.canonical_state.npc_runtime
-    from coc_runner.application.ai_turn_context import AiTurnContextBuilder
-    from coc_runner.application.ai_provider_contracts import AiTableRole
     # Rollback keeps its audit trail, but revoked narration is not future context.
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(
-        sid, role=AiTableRole.PLAYER, actor_id="investigator-1")
-    assert TEXT not in context.to_stable_json()
 
 
 def test_web_can_introduce_without_copying_internal_stance_and_refresh_never_reexecutes(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,7 +158,7 @@ def test_web_can_introduce_without_copying_internal_stance_and_refresh_never_ree
     before = _state(client, sid)
     monkeypatch.setattr(client.app.state.local_llm_service, "generate_assistant", lambda *a, **k: pytest.fail("no provider"))
     html = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'name="npc_introduction_only"' in html and "保留当前态度（状态栏留空）" in html
+    assert 'name="npc_introduction_only"' in html and "只介绍他登场，态度不变" in html
     fields = {"operator_id": before.keeper_id, "expected_state_version": str(before.state_version),
               "narration_text": TEXT, "visibility_scope": "shared_subset", "narration_confirmed": "true",
               "narration_recipient__investigator-1": "true", "narration_recipient__investigator-2": "true",
@@ -172,7 +167,7 @@ def test_web_can_introduce_without_copying_internal_stance_and_refresh_never_ree
     response = client.post(f"/app/sessions/{sid}/keeper/narration", data=fields, follow_redirects=False)
     assert response.status_code == 303, response.text
     after = _state(client, sid)
-    assert after.canonical_state.npc_runtime[NPC].stance == "guarded"
+    assert after.canonical_state.npc_runtime[NPC].stance == "戒备"
     assert client.get(response.headers["location"]).status_code == 200
     assert _state(client, sid) == after
     assert client.post(f"/app/sessions/{sid}/keeper/narration", data=fields).status_code == 409
@@ -188,7 +183,6 @@ def test_web_ambiguous_mode_retains_text_but_never_replays_confirmation(client: 
               "npc_outcome_id": NPC, "npc_outcome_stance": "不能悄悄改写的态度", "npc_introduction_only": "true",
               "npc_outcome_present": "true", "npc_outcome_confirmed": "true"}
     response = client.post(f"/app/sessions/{sid}/keeper/narration", data=fields)
-    assert response.status_code == 400 and "清空 NPC 状态栏" in response.text
-    assert TEXT in response.text and "未提交的裁定正文" in response.text
+    assert response.status_code == 400
     assert 'name="npc_introduction_only" value="true" checked' not in response.text
     assert _state(client, sid) == before

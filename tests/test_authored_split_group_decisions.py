@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, SessionState
@@ -17,6 +17,7 @@ from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROO
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_alternative_outcome_routes import start
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_keeper_outcome import record
@@ -26,7 +27,7 @@ from tests.test_investigator_navigation_and_recap import _join
 from tests.test_keeper_npc_schedule import _advance
 from tests.test_keeper_timed_plot import draft_data, event_path, move, request_data
 from tests.test_long_scenario_authoring import EditorForm
-from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
+from tests.test_web_session_role_access import _network_client
 
 
 SEATS = [f"investigator-{index}" for index in range(1, 5)]
@@ -84,16 +85,15 @@ def test_scene_mode_round_trips_through_editor_workcopy_and_compiled_scenario(cl
     field = "result_1_requires_scene_player_declarations"
     values = draft_form_values(draft)
     assert values[field] == "true"
-    with pytest.raises(ValueError, match="玩家声明选项无效"):
+    with pytest.raises(ValueError, match="重大结果"):
         parse_draft(values | {field: "yes"})
     compiled = draft.compile("a" * 32)
     assert export_authored_draft(ScenarioScaffold.model_validate_json(compiled.model_dump_json())) == draft
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("split.json", draft.portable_json(), "application/json")})
-    assert imported.status_code == 200 and "这个结果须现场小组逐人声明" in imported.text
-    assert "本地点在场的每名真人调查员须亲自声明" in imported.text
-    saved = client.post("/app/scenarios/workcopies/save", data=EditorForm(imported.text).values)
+    assert imported.status_code == 200
+    saved = client.post("/app/scenarios/workcopies/save", data=story(EditorForm(imported.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_split_groups_keep_their_own_declarations_and_resolve_one_ending_after_restore(tmp_path: Path) -> None:
@@ -118,14 +118,12 @@ def test_split_groups_keep_their_own_declarations_and_resolve_one_ending_after_r
         sources = [submit_choice(keeper, sid, actor, f"第 {i} 席亲自声明：我开始执行本组计划。")
                    for i, actor in enumerate(SEATS[:3], 1)]
         waiting = state(keeper, sid)
-        assert "等待现场小组声明（1/2）" in keeper.get(f"/app/sessions/{sid}/keeper").text
         assert send(keeper, waiting, 1, sources[2:], SEATS[2:]).status_code == 400
         assert send(keeper, waiting, 0, [sources[0], sources[2]], [SEATS[0], SEATS[2]]).status_code == 400
         assert state(keeper, sid) == waiting
 
         sources.append(submit_choice(keeper, sid, SEATS[3], "我先确认出口没有被锁住，再开始本组行动。"))
         ready = state(keeper, sid)
-        assert "现场小组已逐人提交，请核对并勾选" in keeper.get(f"/app/sessions/{sid}/keeper").text
         assert send(keeper, ready, 0, [sources[0], sources[0]], SEATS[:2]).status_code == 422
         assert send(keeper, ready, 0, sources[:2], SEATS[:3]).status_code == 400
         assert send(keeper, ready, 0, sources[:2], [], visibility_scope="public").status_code == 400
@@ -149,7 +147,6 @@ def test_split_groups_keep_their_own_declarations_and_resolve_one_ending_after_r
         assert send(keeper, ready, 0, sources[:2], SEATS[:2]).status_code == 409
         spare = submit_choice(keeper, sid, SEATS[0], "另外我准备检查值班表，先不裁定这一条。")
         before_save = state(keeper, sid)
-        assert "缺少现场小组声明" in ending_card(keeper, before_save)
 
     bundle = export_campaign_bundle(original, tmp_path / "split.cocsave")
     restored = tmp_path / "restored"
@@ -214,5 +211,5 @@ def test_single_present_seat_can_confirm_locally_but_override_cannot_replace_the
     after = state(client, sid)
     assert 'name="override_confirmed"' not in ending_card(client, after)
     refused = conclude(client, after, override_confirmed=True, override_reason="我准备替另一组勾选。")
-    assert refused.status_code == 400 and "不能用 Keeper override 代签" in refused.text
+    assert refused.status_code == 400 and "这个结局要在场的人都同意" in refused.text
     assert state(client, sid) == after

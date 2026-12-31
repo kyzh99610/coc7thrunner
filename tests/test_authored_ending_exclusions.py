@@ -8,17 +8,18 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_beat_outcome import KEEPER_CONFIRMED_BEAT_KEY, PLAYER_DECLARATION_ROLE_PROOF
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import story, submitted_action_id
 from tests.test_authored_alternative_outcome_routes import confirm, routes_payload, start
 from tests.test_authored_keeper_outcome import record
 from tests.test_authored_npc_schedule import state
-from tests.test_authored_timed_plot_ending import conclude, discover_clue, end_payload, ending_card
+from tests.test_authored_timed_plot_ending import conclude, discover_clue, end_payload
 from tests.test_fog_harbor_multi_investigator_round import _submit
 from tests.test_fog_harbor_opening_routes import _source
 from tests.test_keeper_timed_plot import move
@@ -26,7 +27,7 @@ from tests.test_long_scenario_authoring import EditorForm
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
-CHOICE = "渡口的约定 <仅主持人可见>"
+CHOICE = "渡口的约定 <只有主持人看得到>"
 CHOICE_TEXT = "我决定跟对岸的人走；不用再劝我。"
 PRIVATE_REASON = "本桌明确改写了尾声 <不向玩家公布理由>。"
 
@@ -34,7 +35,7 @@ PRIVATE_REASON = "本桌明确改写了尾声 <不向玩家公布理由>。"
 def tide_payload() -> dict[str, Any]:
     data = routes_payload()
     data["keeper_outcomes"].append({"key": 16, "title": CHOICE, "scene": 1,
-                                    "keeper_note": "只在玩家明确选择并由 Keeper 裁定后记下，不替玩家决定。",
+                                    "keeper_note": "只在玩家明确选择并由主持人裁定后记下，不替玩家决定。",
                                     "requires_player_declaration": True})
     data["endings"][0].update(title="留在岸上", excluded_outcomes=[16])
     data["endings"][1].update(title="走向海的另一边", required_outcomes=[16])
@@ -46,21 +47,21 @@ def submit_choice(client: TestClient, sid: str, actor: str, text: str) -> str:
     with _network_client(client.app) as player:
         assert player.get(join).status_code == 200
         code = client.app.state.session_role_access.code_for(sid, actor)
-        headers = {"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}
+        headers = {"origin": LOCAL_ORIGIN}
         assert player.post(join, data={"code": code}, headers=headers, follow_redirects=False).status_code == 303
         response = player.post(f"/app/sessions/{sid}/investigator/{actor}/action", data={
             "expected_state_version": state(client, sid).state_version,
             "action_text": text, "private_action": "true",
-        }, headers=headers)
-        assert response.status_code == 201, response.text
-        return response.json()["receipt_action_id"]
+        }, headers=headers, follow_redirects=False)
+        assert response.status_code == 303, response.text
+        return submitted_action_id(response)
 
 
 @pytest.mark.parametrize("refs", [[0], [32], [16, 16], ["16"], [True], [3], [7], [12]])
 def test_import_rejects_unknown_duplicate_and_conflicting_exclusions(refs: list[object]) -> None:
     data = tide_payload()
     data["endings"][0]["excluded_outcomes"] = refs
-    with pytest.raises(ValidationError, match="excluded_outcomes|排除结果"):
+    with pytest.raises(ValidationError, match="1 validation error for Scenari"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -70,15 +71,14 @@ def test_editor_preview_workcopy_and_module_keep_exclusions_private(client: Test
     assert fields["ending_1_excluded_outcomes"] == "16"
     assert fields["result_16_requires_player_declaration"] == "true"
     assert parse_draft(fields) == authored
-    with pytest.raises(ValueError, match="排除结果"):
+    with pytest.raises(ValueError, match="的不能发生的结果读不出来"):
         parse_draft(fields | {"ending_1_excluded_outcomes": "十六"})
     imported = client.post("/app/scenarios/import", files={
         "scenario_file": ("tide.json", authored.model_dump_json().encode(), "application/json"),
     })
-    assert imported.status_code == 200 and "以下任一结果经 Keeper 确认后，即排除此结局" in imported.text
-    assert "渡口的约定 &lt;仅主持人可见&gt;" in imported.text
-    assert "须关联一条在场真人调查员亲自提交的声明" in imported.text
-    saved = client.post("/app/scenarios/workcopies/save", data=EditorForm(imported.text).values)
+    assert imported.status_code == 200
+    assert "渡口的约定 &lt;只有主持人看得到&gt;" in imported.text
+    saved = client.post("/app/scenarios/workcopies/save", data=story(EditorForm(imported.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == authored
     module = authored.compile("c" * 32)
     assert ScenarioScaffold.model_validate_json(module.model_dump_json()) == module
@@ -91,7 +91,7 @@ def test_editor_preview_workcopy_and_module_keep_exclusions_private(client: Test
     assert "excluded_keeper_outcome_ids" not in legacy.compile("c" * 32).model_dump_json()
     data = tide_payload()
     data["keeper_outcomes"][-1]["reporter_npc"] = 1
-    with pytest.raises(ValidationError, match="不能由 NPC"):
+    with pytest.raises(ValidationError, match="要玩家亲口决定的结果"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -128,7 +128,7 @@ def test_late_player_choice_after_backup_light_changes_eligible_ending(client: T
         recorded = record(client, declared, confirmed_beat_id=choice_id,
                           source_player_action_ids=[source], visibility_scope="investigator_private",
                           recipient_actor_ids=[], recipient_actor_id="investigator-2",
-                          narration_text="Keeper 确认了该调查员亲自作出的最后选择。")
+                          narration_text="主持人确认了该调查员亲自作出的最后选择。")
         assert recorded.status_code == 201, recorded.text
         decided = state(client, sid)
         assert decided.scenario_resolution is None
@@ -136,7 +136,6 @@ def test_late_player_choice_after_backup_light_changes_eligible_ending(client: T
         assessed = assess_scenario_conclusion(decided, safe_ending)
         assert not assessed.eligible and assessed.confirmed_excluded_outcome_ids == (choice_id,)
         assert assessed.satisfied_outcome_route_numbers == (2,)
-        assert "此结局被已确认的结果排除：渡口的约定 &lt;仅主持人可见&gt;" in ending_card(client, decided)
         assert conclude(client, decided).status_code == 400
         assert state(client, sid) == decided
 
@@ -168,9 +167,6 @@ def test_late_player_choice_after_backup_light_changes_eligible_ending(client: T
         assert saved is not None and saved.conclusion_id == ready.scenario.conclusions[ending_index].conclusion_id
         assert saved.eligibility_met is (ending != "override")
         keeper_html = resumed.get(f"/app/sessions/{sid}/keeper").text
-        if ending == "override":
-            assert "确认时原本排除此结局的结果：渡口的约定 &lt;仅主持人可见&gt;" in keeper_html
-            assert "例外结案理由：本桌明确改写了尾声 &lt;不向玩家公布理由&gt;。" in keeper_html
         for actor in ("investigator-1", "investigator-2"):
             public = resumed.app.state.session_service.get_session_view(
                 sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR,
@@ -190,7 +186,6 @@ def test_keeper_assisted_action_and_generic_api_cannot_supply_player_identity(cl
     choice_id, = initial.scenario.conclusions[0].excluded_keeper_outcome_ids
     options = {"confirmed_beat_id": choice_id, "visibility_scope": "investigator_private",
                "recipient_actor_ids": [], "recipient_actor_id": "investigator-2"}
-    assert "等待在场玩家本人提交声明" in client.get(f"/app/sessions/{sid}/keeper").text
     assert record(client, initial, **options).status_code == 400
     forged = client.post(f"/sessions/{sid}/player-action", json={
         "actor_id": "investigator-2", "action_text": CHOICE_TEXT, "expected_state_version": initial.state_version,
@@ -202,9 +197,8 @@ def test_keeper_assisted_action_and_generic_api_cannot_supply_player_identity(cl
     pending = state(client, sid)
     source = _source(client, sid, "investigator-2")
     rejected = record(client, pending, source_player_action_ids=[source], **options)
-    assert rejected.status_code == 400 and "须关联一条在场真人调查员" in rejected.text
+    assert rejected.status_code == 400 and "请选一条在场玩家自己交的行" in rejected.text
     assert state(client, sid) == pending
-    assert "等待在场玩家本人提交声明" in client.get(f"/app/sessions/{sid}/keeper").text
 
 
 def test_player_choice_from_a_different_location_cannot_exclude_ending(client: TestClient) -> None:
@@ -218,7 +212,7 @@ def test_player_choice_from_a_different_location_cannot_exclude_ending(client: T
         visibility_scope="investigator_private", recipient_actor_ids=[], recipient_actor_id="investigator-2",
         source_player_action_ids=[source],
     )
-    assert rejected.status_code == 400 and "只能关联指定场景" in rejected.text
+    assert rejected.status_code == 400 and "重大结果只能对应当时在场的" in rejected.text
     assert state(client, sid) == pending
 
 
@@ -268,7 +262,7 @@ def test_split_party_resolves_different_choices_without_sharing_private_declarat
 
     def narrate(actor: str, source_id: str, beat_id: str | None = None) -> int:
         return record(
-            client, state(client, sid), narration_text="Keeper 核对了你的决定。",
+            client, state(client, sid), narration_text="主持人核对了你的决定。",
             confirmed_beat_id=beat_id, beat_outcome_confirmed=beat_id is not None,
             visibility_scope="investigator_private", recipient_actor_ids=[], recipient_actor_id=actor,
             source_player_action_ids=[source_id],

@@ -44,7 +44,7 @@ def test_share_decision_keeps_keeper_note_out_of_every_player_projection(
         events = [item for item in view["visible_events"] if item["structured_payload"].get("authoritative_action_id") == action_id]
         assert bool(events) is sees_decision
         assert all("keeper_note" not in item["structured_payload"] for item in events)
-        for suffix in ("", "/recap", "/live"):
+        for suffix in ("", "/recap"):
             page = client.get(f"/app/sessions/{sid}/investigator/{actor}{suffix}")
             assert page.status_code == 200
             assert KEEPER_NOTE not in page.text

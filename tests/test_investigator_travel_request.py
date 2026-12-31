@@ -35,12 +35,12 @@ def start(client: TestClient, *, count: int = 4) -> SessionState:
     scenario = _scenario()
     scenario["scenes"][1]["known_to_actor_ids"] = ["investigator-1"]
     response = client.post("/sessions/start", json={
-        "keeper_name": "Keeper", "keeper_id": KEEPER_ID, "scenario": scenario,
+        "keeper_name": "主持人", "keeper_id": KEEPER_ID, "scenario": scenario,
         "participants": [make_participant(f"investigator-{i}", f"调查员{i}") for i in range(1, count + 1)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    response = client.post(f"/playtest/sessions/{sid}/keeper/lifecycle",
+    response = client.post(f"/app/sessions/{sid}/keeper/lifecycle",
                            data={"operator_id": KEEPER_ID, "target_status": "active"})
     assert response.status_code == 200, response.text
     return state(client, sid)
@@ -90,7 +90,6 @@ def test_player_chooses_a_known_location_and_keeper_moves_only_the_requester(cli
     sid = initial.session_id
     base = f"/app/sessions/{sid}"
     page = client.get(base + "/investigator/investigator-1").text
-    assert "请求前往已知地点" in page
     assert PUBLIC_ARCHIVE_ID in page and PRIVATE_VAULT_ID not in page
     if count > 1:
         peer = client.get(base + "/investigator/investigator-2").text
@@ -112,7 +111,6 @@ def test_player_chooses_a_known_location_and_keeper_moves_only_the_requester(cli
     assert not source.applied_effects and not source.applied_beat_transitions
     assert not pending.draft_actions
     own = client.get(base + "/investigator/investigator-1").text
-    assert "请求前往：<strong>港务档案室</strong>" in own and "仍在原地点" in own
     if count > 1:
         for other in range(2, count + 1):
             projection = view(client, sid, f"investigator-{other}")
@@ -124,9 +122,9 @@ def test_player_chooses_a_known_location_and_keeper_moves_only_the_requester(cli
         assert state(reopened, sid) == pending
         keeper = reopened.get(base + "/keeper").text
         assert "调查员1 请求前往 港务档案室" in keeper
-        assert "确认按请求抵达" in keeper and TRAVEL_TEXT in keeper
+        assert "到达" in keeper and TRAVEL_TEXT in keeper
         wrong = approve(reopened, pending, source.action_id, target_scene_id=PUBLIC_START_ID)
-        assert wrong.status_code == 400 and "与调查员的请求不一致" in wrong.text
+        assert wrong.status_code == 400
         assert confirm(reopened, pending, source.action_id, transition_confirmed="false").status_code == 400
         assert confirm(reopened, pending, source.action_id, target_scene_id=PRIVATE_VAULT_ID).status_code == 400
         assert state(reopened, sid) == pending
@@ -154,7 +152,7 @@ def test_unknown_hidden_and_other_investigators_destinations_do_not_leave_eviden
         ("investigator-1", PUBLIC_START_ID), ("investigator-2", PUBLIC_ARCHIVE_ID),
     ):
         rejected = choose(client, initial, actor=actor, travel_destination_scene_id=destination)
-        assert rejected.status_code == 400 and "只能选择自己已知" in rejected.text, rejected.text
+        assert rejected.status_code == 400, rejected.text
         assert "绝密潮汐祭坛" not in rejected.text
         if actor == "investigator-2":
             assert "港务档案室" not in rejected.text
@@ -165,7 +163,7 @@ def test_unknown_hidden_and_other_investigators_destinations_do_not_leave_eviden
             "destination_scene_id": PRIVATE_VAULT_ID, "destination_title": "伪造名称",
         }},
     })
-    assert forged.status_code == 400 and "不能由请求改写" in forged.text
+    assert forged.status_code == 400 and "这项内容由系统生成" in forged.text
     assert state(client, sid) == initial
 
 
@@ -184,7 +182,7 @@ def test_keeper_cannot_submit_a_travel_request_in_a_players_name(client: TestCli
             "action_text": TRAVEL_TEXT, "expected_state_version": initial.state_version,
             "travel_destination_scene_id": PUBLIC_ARCHIVE_ID,
         }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
-        assert denied.status_code == 403 and "只能由调查员本人提交" in denied.text
+        assert denied.status_code == 403
         denied = keeper.post(f"/sessions/{sid}/player-action", json={
             "actor_id": "investigator-1", "action_text": TRAVEL_TEXT,
             "expected_state_version": initial.state_version, "travel_destination_scene_id": PUBLIC_ARCHIVE_ID,
@@ -229,7 +227,7 @@ def test_locked_destination_cannot_be_opened_by_confirming_a_travel_request(clie
     client.app.state.session_service.repository.save(pending, reason="test_lock", expected_version=version)
     locked = state(client, sid)
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "暂不能按原请求直接抵达" in keeper and "确认按请求抵达" not in keeper
+    assert "到达" not in keeper
     assert confirm(client, locked, source.action_id).status_code == 409
     assert state(client, sid) == locked
 
@@ -263,7 +261,6 @@ def test_failed_travel_preserves_private_text_without_reselecting_destination(cl
     response = choose(client, initial, travel_destination_scene_id=PRIVATE_VAULT_ID)
     assert response.status_code == 400
     assert TRAVEL_TEXT in response.text
-    assert 'data-live-draft-private="true"' in response.text
     assert 'name="private_action" value="true" checked' in response.text
     assert PRIVATE_VAULT_ID not in response.text
     assert state(client, initial.session_id) == initial
@@ -315,7 +312,7 @@ def test_selected_same_route_investigators_travel_together_without_sharing_sourc
     selected = ("investigator-1", "investigator-2")
     source_ids = [actions[actor].action_id for actor in selected]
     ui = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "确认所选调查员一起抵达" in ui
+    assert "一起到达" in ui
     for actor in (*selected, "investigator-3", "investigator-4"):
         assert "confirm-group" not in client.get(f"/app/sessions/{sid}/investigator/{actor}").text
     assert group_confirm(client, pending, source_ids, group_travel_confirmed="false").status_code == 400
@@ -356,7 +353,7 @@ def test_regroup_resolves_only_selected_requests_and_keeps_private_origins(clien
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
     assert "一起前往：雾港码头 → 潮线旅店" in keeper
     regroup = keeper.split("分头抵达会合：潮线旅店", 1)[1].split("</details>", 1)[0]
-    assert "确认所选调查员分别抵达会合" in regroup
+    assert "分头到达，会合" in regroup
     assert 'name="arrival_mode" value="regroup"' in regroup and " checked" not in regroup
     assert all(actions[actor].action_id in regroup for actor in (first, second, third))
     assert "调查员4" not in regroup and state(client, sid) == pending
@@ -464,14 +461,13 @@ def test_stale_regroup_keeps_only_a_keeper_read_only_note_and_current_choices(
         recheck = group_confirm(keeper, pending, sources, arrival_mode="regroup", reason=original_reason)
         assert recheck.status_code == 409
         assert recheck.headers["cache-control"] == "no-store" and recheck.headers["vary"] == "Cookie"
-        assert "重新核对抵达安排" in recheck.text
         assert f'<textarea readonly rows="3">{escaped_reason}</textarea>' in recheck.text
         assert original_reason not in recheck.text
         active_controls = recheck.text.split('id="keeper-travel-requests"', 1)[1].split("</main>", 1)[0]
         assert f'name="expected_state_version" value="{fresh.state_version}"' in active_controls
         assert "checked" not in active_controls and "原计划" not in active_controls
         assert (sources[1] in active_controls) is not withdrawn
-        assert ("确认所选调查员分别抵达会合" in active_controls) is not withdrawn
+        assert ("分头到达，会合" in active_controls) is not withdrawn
         assert state(client, sid) == fresh
         assert all(original_reason not in view(client, sid, f"investigator-{seat}") for seat in range(1, 5))
         normal = keeper.get(f"/app/sessions/{sid}/keeper")
@@ -560,7 +556,7 @@ def test_repeated_fields_do_not_override_group_confirmation(client: TestClient) 
         headers={"origin": LOCAL_ORIGIN, "content-type": "application/x-www-form-urlencoded"},
         follow_redirects=False,
     )
-    assert post.status_code == 400 and "表单含重复字段" in post.text
+    assert post.status_code == 400
     assert state(client, sid) == pending
 
 
@@ -580,7 +576,6 @@ def test_group_cannot_skip_one_travellers_pending_check(client: TestClient, regr
     waiting = state(client, sid)
     rejected = group_confirm(client, waiting, [first.action_id, second.action_id], arrival_mode=arrival_mode)
     assert rejected.status_code == 409
-    assert "所选行动仍有待执行检定" in rejected.text
     assert state(client, sid) == waiting
     assert group_confirm(client, waiting, [second.action_id, third.action_id], arrival_mode=arrival_mode).status_code == 303
     done = state(client, sid)

@@ -3,22 +3,22 @@ import errno
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
-import sys
-from types import SimpleNamespace
+from threading import Thread
+import time
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 from httpx import Response
 import pytest
 
+from coc_runner import lan_player_runtime
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.config import Settings
-from coc_runner.launcher_player_addresses import LocalPlayerAddress
-from coc_runner.launcher_player_gateway import (
-    PlayerGatewaySelection, playable_protected_sessions, select_player_gateway, validate_player_bind,
-)
+from coc_runner.launcher_player_gateway import playable_protected_sessions
+from coc_runner.local_server import RunRecord, listen_locally
 from coc_runner.main import create_app
 from tests.test_investigator_navigation_and_recap import SECRET, SESSION_ID, _seed
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
@@ -71,7 +71,7 @@ def test_network_port_session_and_tls_fail_closed(tmp_path: Path) -> None:
     for args in [("other/sign-in", HOST, 8443), ("other", HOST, 443), ("other", HOST, 65536)]:
         with pytest.raises(ValueError):
             LanInvestigatorAccess(*args)
-    with pytest.raises(ValueError, match="独立的私钥"):
+    with pytest.raises(ValueError, match="两个不同的文件"):
         validate_player_tls(tmp_path / "cert.pem", tmp_path / "key.pem", host=HOST)
     cfg = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
     for database in ("sqlite:///:memory:", f"sqlite:///{tmp_path.as_posix()}/local-data/campaigns.sqlite",
@@ -105,100 +105,92 @@ def test_certificate_must_cover_the_selected_player_ip(lan_certificate_pair: tup
 
     certificate, key = lan_certificate_pair
     validate_player_tls(certificate, key, host=HOST)
-    with pytest.raises(ValueError, match=r"证书对 192\.168\.24\.9 无效"):
+    with pytest.raises(ValueError, match=r"不能用在 192\.168\.24\.9"):
         validate_player_tls(certificate, key, host="192.168.24.9")
 
 
 def test_wrong_player_certificate_blocks_startup_before_app_exists(
-    lan_certificate_pair: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+    lan_certificate_pair: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from coc_runner.lan_player_runtime import run_player_runtime
-
     def unexpected_app(*args: object, **kwargs: object) -> object:
         pytest.fail("An invalid certificate must not start the player app")
 
-    monkeypatch.setattr("coc_runner.lan_player_runtime.require_windows_private_player_network", lambda host: None)
+    monkeypatch.setattr(lan_player_runtime, "require_windows_private_player_network", lambda host: None)
     monkeypatch.setattr("coc_runner.main.create_app", unexpected_app)
-    cfg = LanInvestigatorAccess(SESSION_ID, "192.168.24.9", 8443)
     certificate, key = lan_certificate_pair
-    with pytest.raises(ValueError, match="没有打开玩家入口"):
-        run_player_runtime(cfg, certificate=certificate, key=key)
+    record = RunRecord(tmp_path / "players.json")
+    assert lan_player_runtime.serve_players(
+        LanInvestigatorAccess(SESSION_ID, "192.168.24.9", 8443),
+        certificate=certificate, key=key, record=record, parent=None,
+    ) == 1
+    assert record.read() == {"state": "failed", "message": "这张证书不能用在 192.168.24.9，或者已经过期。"}
 
 
 @pytest.mark.parametrize(("error", "hint"), [
     (None, ""),
-    (errno.EADDRNOTAVAIL, "此地址不在主持机上"),
-    (errno.EADDRINUSE, "端口 8443 已被占用"),
-    (errno.EACCES, "端口 8443 不可用或受系统限制"),
-    (errno.EINVAL, "无法使用这个地址和端口"),
+    (errno.EADDRNOTAVAIL, "不是这台电脑的"),
+    (errno.EADDRINUSE, "端口 8443 有别的程序在用"),
+    (errno.EACCES, "系统不让用端口 8443"),
+    (errno.EINVAL, "这个地址暂时用不了"),
 ])
-def test_player_endpoint_preflight_diagnoses_bind_without_listening(
+def test_taking_the_player_address_explains_what_went_wrong(
     error: int | None, hint: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = MagicMock(spec=socket.socket)
-    connection.__enter__.return_value = connection
-    make_socket = MagicMock(return_value=connection)
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.socket.socket", make_socket)
-    cfg = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
+    monkeypatch.setattr(lan_player_runtime.socket, "socket", MagicMock(return_value=connection))
+    access = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
     if error is None:
-        validate_player_bind(cfg)
+        assert lan_player_runtime.listen_for_players(access) is connection
+        connection.close.assert_not_called()
     else:
         connection.bind.side_effect = OSError(error, "synthetic bind failure")
         with pytest.raises(ValueError, match=hint):
-            validate_player_bind(cfg)
-    make_socket.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
+            lan_player_runtime.listen_for_players(access)
+        connection.close.assert_called_once()
     connection.bind.assert_called_once_with((HOST, 8443))
     connection.listen.assert_not_called()
-    connection.__exit__.assert_called_once()
 
 
-@pytest.mark.parametrize(("issue", "hint"), [
-    ("certificate", "请核对证书的 IP 地址和有效期"),
-    ("public", "Windows 公用网络"),
-    ("port", "端口 8443 已被占用"),
-    ("none", ""),
-])
-def test_launcher_player_form_keeps_invalid_configuration_open_for_correction(
-    issue: str, hint: str, lan_certificate_pair: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+def test_a_real_player_entrance_serves_one_table_and_closes_when_the_network_changes(
+    table, lan_certificate_pair: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Real TLS, real role gate, real process loop. Only the listening address stays on this computer."""
+    keeper, _, database = table
+    trusted = True
+
+    def network(host: str) -> None:
+        assert host == HOST
+        if not trusted:
+            raise ValueError("公用网络")
+
+    monkeypatch.setenv("COC_RUNNER_DB_URL", f"sqlite:///{database.as_posix()}")
+    monkeypatch.setattr(lan_player_runtime, "require_windows_private_player_network", network)
+    monkeypatch.setattr(lan_player_runtime, "listen_for_players", lambda access: listen_locally(0))
     certificate, key = lan_certificate_pair
-    host = "192.168.24.9" if issue == "certificate" else HOST
-    fields = [host, "8443", str(certificate), str(key)]
-    ttk = MagicMock()
-    ttk.Combobox.return_value.current.return_value = 0
-    messagebox = MagicMock()
-    dialog = MagicMock()
-    fake_tk = SimpleNamespace(
-        Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=MagicMock(), messagebox=messagebox,
-        StringVar=MagicMock(side_effect=[SimpleNamespace(get=lambda value=value: value, trace_add=MagicMock()) for value in fields]),
-        BooleanVar=MagicMock(return_value=SimpleNamespace(get=lambda: True)),
-    )
-    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.playable_protected_sessions", lambda _: ((SESSION_ID, "测试团"),))
-    profile = MagicMock(side_effect=ValueError(hint) if issue == "public" else None)
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.require_windows_private_player_network", profile)
-    probe = MagicMock(side_effect=ValueError(hint) if issue == "port" else None)
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.validate_player_bind", probe)
-    root = MagicMock()
-    root.wait_window.side_effect = lambda _: ttk.Button.call_args.kwargs["command"]()
-
-    selected = select_player_gateway(root, certificate.parent / "unused.sqlite")
-
-    if issue == "none":
-        assert selected == PlayerGatewaySelection(LanInvestigatorAccess(SESSION_ID, HOST, 8443), certificate, key)
-        dialog.destroy.assert_called_once()
-        messagebox.showwarning.assert_not_called()
-    else:
-        assert selected is None
-        dialog.destroy.assert_not_called()
-        messagebox.showwarning.assert_called_once()
-        assert messagebox.showwarning.call_args.args[0] == "没有开放玩家入口"
-        assert hint in messagebox.showwarning.call_args.args[1]
-    profile.assert_called_once_with(host)
-    if issue in {"certificate", "public"}:
-        probe.assert_not_called()
-    else:
-        probe.assert_called_once_with(LanInvestigatorAccess(SESSION_ID, HOST, 8443))
+    record, codes = RunRecord(tmp_path / "players.json"), []
+    service = Thread(target=lambda: codes.append(lan_player_runtime.serve_players(
+        LanInvestigatorAccess(SESSION_ID, HOST, 8443), certificate=certificate, key=key, record=record, parent=None)))
+    service.start()
+    try:
+        deadline = time.monotonic() + 20
+        while record.read().get("state") != "ready":
+            assert service.is_alive() and time.monotonic() < deadline, record.read()
+            time.sleep(0.05)
+        address = ("127.0.0.1", record.read()["port"])
+        trust = ssl.create_default_context(cafile=str(certificate))
+        with socket.create_connection(address, timeout=5) as raw, trust.wrap_socket(raw, server_hostname=HOST) as secure:
+            assert secure.version() in {"TLSv1.2", "TLSv1.3"}
+            # This computer is not a player on the network, so the real gate turns it away.
+            secure.sendall(f"GET {JOIN} HTTP/1.1\r\nHost: {HOST}:8443\r\nConnection: close\r\n\r\n".encode())
+            assert secure.recv(200).startswith(b"HTTP/1.1 403")
+        trusted = False
+        service.join(timeout=10)
+        assert not service.is_alive() and codes == [0]
+        with pytest.raises(OSError):
+            socket.create_connection(address, timeout=1)
+    finally:
+        record.ask_to_stop()
+        service.join(timeout=10)
 
 
 def test_default_application_does_not_enable_guest_authority(table) -> None:
@@ -207,86 +199,11 @@ def test_default_application_does_not_enable_guest_authority(table) -> None:
     assert keeper.get(f"{LOCAL_ORIGIN}/app/sessions").status_code == 200
 
 
-def test_launcher_lists_only_on_demand_and_selection_only_fills_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    host = MagicMock()
-    session_combo, address_combo = MagicMock(), MagicMock()
-    ttk = MagicMock()
-    ttk.Combobox.side_effect = [session_combo, address_combo]
-    address_combo.current.return_value = 1
-    dialog = MagicMock()
-    fake_tk = SimpleNamespace(
-        Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=MagicMock(), messagebox=MagicMock(),
-        StringVar=MagicMock(side_effect=[host, MagicMock(), MagicMock(), MagicMock()]), BooleanVar=MagicMock(),
-    )
-    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.playable_protected_sessions", lambda _: ((SESSION_ID, "测试团"),))
-    inventory = MagicMock(return_value=(
-        LocalPlayerAddress("192.168.1.12", "无线网络"), LocalPlayerAddress("10.0.0.9", "以太网"),
-    ))
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.local_player_addresses", inventory)
-    bind = MagicMock()
-    monkeypatch.setattr("coc_runner.launcher_player_gateway.validate_player_bind", bind)
-
-    def ui(_window: object) -> None:
-        inventory.assert_not_called()
-        read = next(call.kwargs["command"] for call in ttk.Button.call_args_list if call.kwargs["text"] == "列出本机地址")
-        read()
-        host.set.assert_not_called()
-        address_combo.configure.assert_called_once_with(values=("无线网络 · 192.168.1.12", "以太网 · 10.0.0.9"), state="readonly")
-        assert address_combo.bind.call_args.args[0] == "<<ComboboxSelected>>"
-        address_combo.bind.call_args.args[1](None)
-        host.set.assert_called_once_with("10.0.0.9")
-        bind.assert_not_called()
-
-    root = MagicMock()
-    root.wait_window.side_effect = ui
-    assert select_player_gateway(root, Path("unused.sqlite")) is None
-    dialog.destroy.assert_not_called()
-
-
-def test_windowed_player_runtime_supplies_streams_before_logging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import uvicorn
-
-    from coc_runner import lan_player_runtime, packaged_runtime
-
-    streams = SimpleNamespace(stdout=None, stderr=None)
-    monkeypatch.setattr(packaged_runtime, "sys", streams)
-    monkeypatch.setattr("coc_runner.main.create_app", lambda *args, **kwargs: object())
-    monkeypatch.setattr(lan_player_runtime, "validate_player_tls", lambda *args, **kwargs: None)
-    monkeypatch.setattr(lan_player_runtime, "require_windows_private_player_network", lambda host: None)
-    monkeypatch.delenv("COC_RUNNER_PLAYER_READY_FILE", raising=False)
-
-    def config(*_: object, **__: object) -> object:
-        assert streams.stdout is not None and streams.stderr is not None
-        assert isinstance(streams.stdout.isatty(), bool)
-        assert isinstance(streams.stderr.isatty(), bool)
-        return object()
-
-    class Server:
-        def __init__(self, _: object) -> None:
-            self.started = False
-
-        def run(self) -> None:
-            self.started = True
-
-    monkeypatch.setattr(uvicorn, "Config", config)
-    monkeypatch.setattr(uvicorn, "Server", Server)
-    try:
-        options = LanInvestigatorAccess(SESSION_ID, HOST, 8443)
-        assert lan_player_runtime.run_player_runtime(
-            options, certificate=tmp_path / "cert.pem", key=tmp_path / "key.pem",
-        ) == 0
-    finally:
-        for stream in (streams.stdout, streams.stderr):
-            if stream is not None:
-                stream.close()
-
-
 def test_guest_never_enters_keeper_or_another_session_even_with_a_valid_role_cookie(table) -> None:
     keeper, guest, path = table
     assert playable_protected_sessions(path) == ((SESSION_ID, "迷雾中的旅店"),)
     initial = guest.get(JOIN)
-    assert initial.status_code == 200 and "此地址只供调查员加入本团" in initial.text
+    assert initial.status_code == 200
     assert '/keeper"' not in initial.text and "Secure" in initial.headers["set-cookie"]
     assert sign_in(keeper, guest, "keeper").status_code == 403
     assert all("keeper." not in cookie.value for cookie in guest.cookies.jar)
@@ -300,8 +217,7 @@ def test_guest_never_enters_keeper_or_another_session_even_with_a_valid_role_coo
     assert result.headers["location"] == SESSION + "/investigator/investigator-1"
     assert all(flag in result.headers["set-cookie"].lower() for flag in ("secure", "httponly", "samesite=strict"))
     for path in (SESSION + "/keeper", SESSION + "/access", SESSION + "/recap", "/docs", "/openapi.json",
-                 "/app/local-ai", "/app/setup", "/app/scenarios/new", "/app/knowledge", "/playtest/sessions",
-                 f"/sessions/{SESSION_ID}/state", SESSION + "/investigator/investigator-2",
+                 "/app/local-ai", "/app/setup", "/app/scenarios/new", "/app/knowledge", f"/sessions/{SESSION_ID}/state", SESSION + "/investigator/investigator-2",
                  "/app/sessions/other/join", "/app/sessions/other/investigator/investigator-1",
                  SESSION + "/investigator/investigator-1/not-a-player-route",
                  SESSION + "/investigator/investigator-1/recap?session_id=other",
@@ -323,12 +239,12 @@ def test_guest_preserves_same_origin_on_native_form_pages_only(table) -> None:
                               headers={"origin": origin}, follow_redirects=False)
         assert rejected.status_code == 403
         assert rejected.headers["referrer-policy"] == "no-referrer"
-        assert "请求来源不受信任" in rejected.text
+        assert "这个请求不是从本程序的页面发来的" in rejected.text
         assert not rejected.headers.get("set-cookie")
     correct_code = code(keeper, "investigator-1")
     wrong_code = ("1" if correct_code.startswith("0") else "0") + correct_code[1:]
     refused_code = guest.post(JOIN, data={"code": wrong_code}, headers={"origin": ORIGIN}, follow_redirects=False)
-    assert refused_code.status_code == 403 and "加入码无效" in refused_code.text
+    assert refused_code.status_code == 403
     assert not refused_code.headers.get("set-cookie")
     assert refused_code.headers["referrer-policy"] == "same-origin"
     accepted = guest.post(JOIN, data={"code": correct_code}, headers={"origin": ORIGIN}, follow_redirects=False)
@@ -368,7 +284,7 @@ def test_four_independent_player_connections_keep_own_secrets_and_write_only_the
         before = service.snapshot_session(SESSION_ID)
         for i, client in enumerate(players, 1):
             root = SESSION + f"/investigator/investigator-{i}"
-            for suffix in ("", "/live", "/case-history", "/recap", "/character-card.json", "/investigation-map.json", "/recap/export?format=json"):
+            for suffix in ("", "/case-history", "/recap", "/character-card.json", "/investigation-map.json", "/recap/export?format=json"):
                 reply = client.get(root + suffix)
                 assert reply.status_code == 200, (suffix, reply.status_code)
                 assert reply.headers["cache-control"] == "no-store" and SECRET not in reply.text
@@ -382,9 +298,8 @@ def test_four_independent_player_connections_keep_own_secrets_and_write_only_the
             assert client.post(root + "/action", data={"action_text": "x" * 35000}, headers={"origin": ORIGIN},
                                follow_redirects=False).status_code == 403
             good = client.post(root + "/action", data=payload,
-                               headers={"origin": ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
-            assert good.status_code == 201, good.text[:800]
-            assert good.json()["viewer_id"] == f"investigator-{i}"
+                               headers={"origin": ORIGIN}, follow_redirects=False)
+            assert good.status_code == 303 and good.headers["location"].startswith(root), good.text[:800]
             assert client.post(root + "/action", data=payload, headers={"origin": ORIGIN},
                                follow_redirects=False).status_code == 409
         after = service.snapshot_session(SESSION_ID)

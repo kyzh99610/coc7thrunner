@@ -18,7 +18,7 @@ from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
 from tests.restore_helpers import restore_form
 from tests.test_original_scenario_follow_up import _completed_source, _create_follow_up, _form
-from tests.test_session_autosave_recovery import ORIGIN, _all_rows, _join, _network, _start
+from tests.test_session_autosave_recovery import _all_rows, _join, _network, _start
 
 
 PRIVATE = '未通过存档核验的私密标记'
@@ -35,7 +35,7 @@ def test_bookmarks_reject_damaged_current_save_before_loading_any_role_data(tmp_
         access = app.state.session_role_access
         access.reserve(sid)
         service = app.state.session_service
-        service.start_session(SessionStartRequest(session_id=sid, keeper_name='测试 Keeper', scenario=make_scenario(),
+        service.start_session(SessionStartRequest(session_id=sid, keeper_name='测试主持人', scenario=make_scenario(),
             participants=[make_participant('investigator-1', '测试调查员')]))
         _join(keeper, sid, 'keeper')
         _join(player, sid, 'investigator-1')
@@ -61,17 +61,16 @@ def test_bookmarks_reject_damaged_current_save_before_loading_any_role_data(tmp_
             assert response.status_code == 409
             assert response.headers['Cache-Control'] == 'no-store'
             assert f'href="{autosaves}"' in response.text
-            assert '不会覆盖或删除原团' in response.text
             assert PRIVATE not in response.text and 'different-private-session' not in response.text
             assert '<form' not in response.text
         assert f'href="{autosaves}"' in keeper.get('/app/sessions').text
         assert keeper.get(autosaves).status_code == 200
         for suffix in ('', '/recap'):
             response = player.get(player_url + suffix)
-            assert response.status_code == 409 and '请联系主持人' in response.text
+            assert response.status_code == 409
             assert '查看历史并安全恢复' not in response.text and autosaves not in response.text
             assert PRIVATE not in response.text
-        for suffix in ('/live', '/recap/export?format=json'):
+        for suffix in ('/recap/export?format=json',):
             response = player.get(player_url + suffix)
             assert response.status_code == 409
             assert response.json()['detail']['code'] == 'stored_session_unreadable'
@@ -79,7 +78,7 @@ def test_bookmarks_reject_damaged_current_save_before_loading_any_role_data(tmp_
         for visitor, route in ((player, autosaves), (unjoined, base + '/keeper'), (unjoined, player_url)):
             denied = visitor.get(route)
             assert denied.status_code == 403
-            assert '存档暂时无法读取' not in denied.text and PRIVATE not in denied.text
+            assert '存档现在读不出来' not in denied.text and PRIVATE not in denied.text
         assert hashlib.sha256(path.read_bytes()).hexdigest() == before
 
 

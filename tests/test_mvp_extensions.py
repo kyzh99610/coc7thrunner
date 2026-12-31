@@ -29,7 +29,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "allow_test_mode_self_review": allow_test_mode_self_review,
             "scenario": make_scenario(),
             "participants": participants
@@ -78,7 +78,7 @@ def test_only_keeper_can_review_by_default(client: TestClient) -> None:
     assert review_response.status_code == 403
     assert review_response.json()["detail"] == {
         "code": "draft_review_reviewer_not_authorized",
-        "message": "只有本局 KP 可以审核该草稿",
+        "message": "只有主持人能处理草稿",
         "session_id": session_id,
         "actor_id": "ai-1",
         "draft_id": draft_id,
@@ -255,7 +255,7 @@ def test_repository_conflict_is_returned_as_http_409(client: TestClient) -> None
             return self._wrapped.get(session_id)
 
         def save(self, session, *, reason: str, expected_version: int) -> None:
-            raise ConflictError("会话状态版本冲突，请重新加载后再试")
+            raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
         def rollback(self, session_id: str, *, target_version: int, event_text: str):
             return self._wrapped.rollback(
@@ -280,7 +280,7 @@ def test_repository_conflict_is_returned_as_http_409(client: TestClient) -> None
     assert response.status_code == 409
     assert response.json()["detail"] == {
         "code": "player_action_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "桌面刚刚变了，这次没有提交。看一眼最新情况，再交一次。",
         "session_id": session_id,
         "actor_id": "investigator-1",
         "scope": "player_action_state",
@@ -402,7 +402,7 @@ def test_kp_draft_path_creates_reviewable_keeper_draft(client: TestClient) -> No
     draft_response = client.post(
         f"/sessions/{session_id}/kp-draft",
         json={
-            "draft_text": "KP 暂定切换到地下室场景。",
+            "draft_text": "主持人暂定切换到地下室场景。",
             "structured_action": {"type": "scene_transition"},
         },
     )
@@ -419,7 +419,7 @@ def test_kp_draft_path_creates_reviewable_keeper_draft(client: TestClient) -> No
         params={"viewer_role": "keeper"},
     ).json()
     assert all(
-        event["text"] != "KP 暂定切换到地下室场景。"
+        event["text"] != "主持人暂定切换到地下室场景。"
         for event in keeper_before_review["visible_events"]
     )
 
@@ -434,7 +434,7 @@ def test_kp_draft_path_creates_reviewable_keeper_draft(client: TestClient) -> No
         params={"viewer_role": "keeper"},
     ).json()
     assert any(
-        event["text"] == "KP 暂定切换到地下室场景。"
+        event["text"] == "主持人暂定切换到地下室场景。"
         for event in keeper_after_review["visible_events"]
     )
 
@@ -445,14 +445,14 @@ def test_kp_draft_missing_session_returns_structured_404_with_language_override(
     zh_response = client.post(
         "/sessions/missing-kp-draft/kp-draft",
         json={
-            "draft_text": "KP 暂定切换到地下室场景。",
+            "draft_text": "主持人暂定切换到地下室场景。",
             "structured_action": {"type": "scene_transition"},
         },
     )
     assert zh_response.status_code == 404
     assert zh_response.json()["detail"] == {
         "code": "kp_draft_session_not_found",
-        "message": "未找到会话 missing-kp-draft",
+        "message": "没有找到这个团",
         "session_id": "missing-kp-draft",
         "scope": "kp_draft_session",
     }
@@ -496,7 +496,7 @@ def test_kp_draft_conflict_returns_structured_409_without_mutating_session(
             return self._wrapped.get(session_id)
 
         def save(self, session, *, reason: str, expected_version: int) -> None:
-            raise ConflictError("会话状态版本冲突，请重新加载后再试")
+            raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
         def rollback(self, session_id: str, *, target_version: int, event_text: str):
             return self._wrapped.rollback(
@@ -510,7 +510,7 @@ def test_kp_draft_conflict_returns_structured_409_without_mutating_session(
         response = client.post(
             f"/sessions/{session_id}/kp-draft",
             json={
-                "draft_text": "KP 暂定切换到地下室场景。",
+                "draft_text": "主持人暂定切换到地下室场景。",
                 "structured_action": {"type": "scene_transition"},
             },
         )
@@ -520,7 +520,7 @@ def test_kp_draft_conflict_returns_structured_409_without_mutating_session(
     assert response.status_code == 409
     assert response.json()["detail"] == {
         "code": "kp_draft_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "桌面刚刚变了，这次没有提交。看一眼最新情况，再交一次。",
         "session_id": session_id,
         "actor_id": "keeper-1",
         "scope": "kp_draft_state",
@@ -543,7 +543,7 @@ def test_review_missing_draft_returns_structured_404_without_mutating_session(
     assert review_response.status_code == 404
     assert review_response.json()["detail"] == {
         "code": "draft_review_not_found",
-        "message": "未找到草稿 draft-missing",
+        "message": "没有找到这份草稿",
         "session_id": session_id,
         "draft_id": "draft-missing",
         "reviewer_id": "keeper-1",
@@ -581,7 +581,7 @@ def test_stale_draft_review_returns_conflict_after_state_advances(client: TestCl
     assert review_response.status_code == 409
     assert review_response.json()["detail"] == {
         "code": "draft_review_conflict",
-        "message": f"草稿 {draft_id} 已过期，当前版本 5 与草稿版本 2 差距过大",
+        "message": "这份草稿写得太早，桌面已经变了很多。请退回后重写。",
         "session_id": session_id,
         "actor_id": "ai-1",
         "draft_id": draft_id,
@@ -620,7 +620,7 @@ def test_regenerated_draft_supersedes_original_canonical_outcome(client: TestCli
     assert original_review_response.status_code == 400
     assert original_review_response.json()["detail"] == {
         "code": "draft_review_invalid",
-        "message": f"草稿 {original_draft_id} 当前不是待审核状态",
+        "message": "这份草稿已经处理过了",
         "session_id": session_id,
         "actor_id": "ai-1",
         "draft_id": original_draft_id,
@@ -654,7 +654,7 @@ def test_session_not_found_uses_request_language_or_default(client: TestClient) 
     assert zh_response.status_code == 404
     assert zh_response.json()["detail"] == {
         "code": "player_action_session_not_found",
-        "message": "未找到会话 missing-session",
+        "message": "没有找到这个团",
         "session_id": "missing-session",
         "actor_id": "investigator-1",
         "scope": "player_action_session",
@@ -709,7 +709,7 @@ def test_state_invalid_viewer_returns_structured_400_without_mutating_session(
     assert state_response.status_code == 400
     assert state_response.json()["detail"] == {
         "code": "session_state_invalid",
-        "message": "调查员视图必须提供 viewer_id",
+        "message": "请从自己的加入链接打开。",
         "session_id": session_id,
         "viewer_role": "investigator",
         "scope": "session_state_request",
@@ -725,7 +725,7 @@ def test_export_missing_session_returns_structured_404_with_language_override(
     assert zh_response.status_code == 404
     assert zh_response.json()["detail"] == {
         "code": "session_export_session_not_found",
-        "message": "未找到会话 missing-export",
+        "message": "没有找到这个团",
         "session_id": "missing-export",
         "scope": "session_export_session",
     }
@@ -750,7 +750,7 @@ def test_snapshot_missing_session_returns_structured_404_with_language_override(
     assert zh_response.status_code == 404
     assert zh_response.json()["detail"] == {
         "code": "session_snapshot_session_not_found",
-        "message": "未找到会话 missing-snapshot",
+        "message": "没有找到这个团",
         "session_id": "missing-snapshot",
         "scope": "session_snapshot_session",
     }

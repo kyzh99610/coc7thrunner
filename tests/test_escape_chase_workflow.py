@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.application.demo_play_loop import FOG_HARBOR_SCENARIO_ID
+FOG_HARBOR_SCENARIO_ID = "scenario.fog_harbor_bells"
 from coc_runner.domain.canonical_state import CanonicalVisibilityScope, FightingManeuverEffectState
 from coc_runner.domain.chase import (
     ChaseDifficulty, ChaseDirection, ChaseOutcomeCandidate, ChaseRulesProfile,
@@ -24,7 +24,7 @@ from coc_runner.domain.models import (
     ParticipantAttendanceState, PendingDamageContext, SessionState, StartChaseRequest,
 )
 from coc_runner.main import create_app
-from tests.helpers import make_participant
+from tests.helpers import make_participant, part
 from tests.test_keeper_supervised_npc_combat import _scenario, _reveal_npc, NPC_ID, NPC_SECRET
 from tests.test_session_import import KEEPER_ID
 from tests.test_supervised_chase_workflow import _fixed_rolls, _roll
@@ -41,12 +41,12 @@ def _prepare(client: TestClient, *, fog_harbor: bool = False) -> str:
         "scene_id": EXIT, "title": "避风处", "summary": "远离追逐的安静地点。", "revealed": True,
     })
     response = client.post("/sessions/start", json={
-        "keeper_name": "Keeper", "keeper_id": KEEPER_ID, "scenario": scenario,
+        "keeper_name": "主持人", "keeper_id": KEEPER_ID, "scenario": scenario,
         "participants": [make_participant(f"investigator-{i}", f"调查员{i}") for i in range(1, 5)],
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER_ID, "target_status": "active",
     }).status_code == 200
     _reveal_npc(client, sid)
@@ -141,8 +141,8 @@ def test_explicit_slower_pursuer_does_not_catch_a_faster_investigator_on_one_fai
 
 
 @pytest.mark.parametrize("outcome,lead,candidate,decision,final_label", [
-    (RollOutcome.SUCCESS, 9, "escaped", "confirm_escaped", "调查员已脱身"),
-    (RollOutcome.FAILURE, 1, "caught", "confirm_caught", "调查员被追上"),
+    (RollOutcome.SUCCESS, 9, "escaped", "confirm_escaped", "跑掉了"),
+    (RollOutcome.FAILURE, 1, "caught", "confirm_caught", "被追上了"),
 ])
 def test_escape_boundaries_wait_for_keeper_without_damage_or_teleport(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, outcome: RollOutcome,
@@ -180,7 +180,6 @@ def test_escape_boundaries_wait_for_keeper_without_damage_or_teleport(
         assert final_label in html
         if page != "keeper":
             assert NPC_SECRET not in html
-            assert "本场脱身追逐已由 Keeper 结束" in html
             assert "你正在摆脱追兵" not in html
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         restored = resumed.app.state.session_service.repository.get(sid)
@@ -202,7 +201,7 @@ def test_round_limit_is_unresolved_and_keeper_can_rule_or_continue(
     assert waiting.outcome_reason == "round_limit"
     assert waiting.status == ChaseStatus.AWAITING_KEEPER_RESOLUTION
     html = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "结局未定" in html and "裁定调查员已脱身" in html and "裁定调查员被追上" in html
+    assert 'value="confirm_escaped"' in html and 'value="confirm_caught"' in html
     result = _decision(client, sid, decision)
     context = ChaseContext.model_validate_json(result.chase_context.model_dump_json())
     if decision == "continue":
@@ -264,7 +263,6 @@ def test_only_selected_on_site_humans_can_act_and_remote_view_stays_private(
     assert _view(client, sid, "investigator-4")["chase_context"] is None
     assert _view(client, sid, "investigator-3")["chase_context"]["direction"] == "escape"
     observer_page = client.get(f"/app/sessions/{sid}/investigator/investigator-3").text
-    assert "你只旁观，不会消耗你的行动" in observer_page
     assert "你正在摆脱追兵" not in observer_page
     before = service.repository.get(sid)
     for actor in ("investigator-3", "investigator-4"):
@@ -308,8 +306,7 @@ def test_duplicate_and_stale_submission_do_not_roll_or_write_twice(
         "skill_name": "侦查", "expected_state_version": before.state_version,
     })
     assert response.status_code == 409
-    assert ("本次追逐检定没有执行" if fog_harbor else "会话状态版本冲突") in response.text
-    assert "demo_play_loop_stale_state" not in response.text
+    assert "桌面刚刚变了" in part(response.text, "main-content")
     assert service.repository.get(sid) == after
 
 
@@ -387,7 +384,7 @@ def test_investigator_cannot_be_used_as_npc_pursuer_or_authorize_start(client: T
     sid = _prepare(client)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match="追兵必须"):
+    with pytest.raises(ValueError, match="chase_invalid"):
         service.start_chase_context(sid, _request(client, sid, quarry_id="investigator-3"))
     with pytest.raises(PermissionError):
         service.start_chase_context(sid, _request(client, sid, operator_id="investigator-1"))
@@ -400,7 +397,7 @@ def test_browser_start_selects_humans_and_preserves_empty_selection(
     sid = _prepare(client)
     service = client.app.state.session_service
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "调查员摆脱 NPC 追兵" in page and 'name="chase_actor_investigator-4"' in page
+    assert 'name="chase_actor_investigator-4"' in page
     form = {**_request(client, sid).model_dump(mode="json"), "participant_selection": "explicit"}
     form.pop("pursuer_actor_ids")
     before = service.repository.get(sid)
@@ -410,7 +407,7 @@ def test_browser_start_selects_humans_and_preserves_empty_selection(
     form["chase_actor_investigator-2"] = "true"
     started = client.post(f"/app/sessions/{sid}/keeper/chase/start", data=form)
     assert started.status_code == 200, started.text
-    assert "追兵：" in started.text and "摆脱追兵" in started.text
+    assert "调查员在逃" in part(started.text, "keeper-chase-control")
     chase = service.repository.get(sid).chase_context
     assert [actor.actor_id for actor in chase.pursuers] == ["investigator-2"]
     _fixed_rolls(monkeypatch, iter([_roll(30, RollOutcome.SUCCESS)]))
@@ -418,4 +415,3 @@ def test_browser_start_selects_humans_and_preserves_empty_selection(
         "skill_name": "侦查", "expected_state_version": service.repository.get(sid).state_version,
     })
     assert response.status_code == 200, response.text
-    assert "成功有助于拉开距离" in response.text

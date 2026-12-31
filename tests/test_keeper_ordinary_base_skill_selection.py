@@ -34,7 +34,6 @@ def test_keeper_ordinary_menu_includes_same_sheet_bases_as_investigator(client: 
     for name, score in (("电气维修", 10), ("攀爬", 20), ("医学", 1)):
         assert f'<option value="skill:{name}">{name} · {score}</option>' in html
     assert '<select name="check_selection" required><option value="" selected disabled>' in html
-    assert "请选择技能或属性" in html
     assert service.snapshot_session(sid) == before
 
 
@@ -131,7 +130,7 @@ def test_driving_menu_card_and_locked_roll_share_trained_score(client: TestClien
     saved.character_states["investigator-1"].skill_baseline["驾驶（汽车）"] = 65
     saved.state_version += 1
     service.repository.save(saved, expected_version=version, reason="synthetic_trained_driving")
-    source = _declare_action(client, sid, text="我开车缓慢驶离码头，等候 Keeper 指定检定。")
+    source = _declare_action(client, sid, text="我开车缓慢驶离码头，等候主持人指定检定。")
     before = service.snapshot_session(sid)
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
     assert '<option value="skill:驾驶（汽车）">驾驶（汽车） · 65</option>' in keeper

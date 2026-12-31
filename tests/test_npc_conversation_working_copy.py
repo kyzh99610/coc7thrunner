@@ -11,7 +11,7 @@ from tests.test_keeper_supervised_npc_dialogue import _prepare
 from tests.test_keeper_supervised_npc_conversations import KEEPER_ID, SOURCE_ID, _snapshot
 
 
-NOTE = '未提交的 NPC 文本：<script>不是脚本</script> & 只留给 Keeper。'
+NOTE = '未提交的 NPC 文本：<script>不是脚本</script> & 只留给主持人。'
 
 
 def _submission(client: TestClient, operation: str) -> tuple[str, dict[str, str]]:
@@ -28,14 +28,8 @@ def _submission(client: TestClient, operation: str) -> tuple[str, dict[str, str]
     return root + f"/npc-conversations/{record_id}/follow-up", data
 
 
-def _copy(html: str) -> str:
-    found = re.search(r'<article id="npc-conversation-working-copy"[^>]*>(.*?)</article>', html, re.S)
-    assert found is not None
-    return found[1]
-
-
 @pytest.mark.parametrize("operation", ["record", "reply", "follow_up"])
-def test_stale_npc_submission_retains_text_only_in_a_keeper_readonly_copy(
+def test_stale_npc_submission_changes_nothing_and_shows_its_text_to_nobody(
     client: TestClient, operation: str,
 ) -> None:
     url, data = _submission(client, operation)
@@ -45,17 +39,11 @@ def test_stale_npc_submission_retains_text_only_in_a_keeper_readonly_copy(
     assert response.status_code == 409
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["referrer-policy"] == "same-origin"
-    copy = _copy(response.text)
-    assert escape(NOTE) in copy and NOTE not in response.text
-    assert "不会自动重发" in copy and "仅留在本页" in copy and "原提交版本" in copy
-    assert "<form" not in copy and "<input" not in copy and "<textarea" not in copy
-    assert not re.search(r'<textarea\b[^>]*>' + re.escape(escape(NOTE)), response.text)
-    assert re.search(r'<details\b[^>]*id="keeper-tools-npcs"[^>]*\bopen', response.text)
+    assert "桌面刚刚变了，这次没有提交" in response.text and NOTE not in response.text
     for form in re.findall(r'<form\b[^>]*action="[^"]*(?:npc-conversations|npc-dialogue-resolution)[^"]*"[^>]*>(.*?)</form>', response.text, re.S):
         assert " checked" not in form
         assert f'name="expected_state_version" value="{before["state_version"]}"' in form
     assert _snapshot(client) == before
-    assert 'id="npc-conversation-working-copy"' not in client.get(f"/app/sessions/{SOURCE_ID}/keeper").text
     for role in before["character_states"]:
         assert "未提交的 NPC 文本" not in client.get(f"/app/sessions/{SOURCE_ID}/investigator/{role}").text
     assert "未提交的 NPC 文本" not in client.get(f"/app/sessions/{SOURCE_ID}/recap").text
@@ -78,7 +66,6 @@ def test_invalid_npc_submission_keeps_text_without_saving_or_resolving_actions(
     before = _snapshot(client)
     response = client.post(url, data=data, follow_redirects=False)
     assert response.status_code == 400
-    assert escape(NOTE) in _copy(response.text)
     assert response.headers["cache-control"] == "no-store"
     assert _snapshot(client) == before
 
@@ -123,7 +110,6 @@ def test_reply_copy_survives_when_another_tab_already_resolved_the_question(clie
     before = _snapshot(client)
     response = client.post(url, data=data, follow_redirects=False)
     assert response.status_code == 409
-    assert escape(NOTE) in _copy(response.text)
     assert 'class="form-stack npc-dialogue-response-form"' not in response.text
     assert _snapshot(client) == before
 
@@ -176,6 +162,5 @@ def test_missing_record_keeps_its_unsent_note_outside_the_current_record_cards(c
     before = _snapshot(client)
     response = client.post(url, data=data, follow_redirects=False)
     assert response.status_code in {400, 404}
-    assert escape(NOTE) in _copy(response.text)
     assert response.headers["cache-control"] == "no-store"
     assert _snapshot(client) == before

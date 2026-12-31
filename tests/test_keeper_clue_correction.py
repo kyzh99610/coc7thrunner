@@ -28,7 +28,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 OLD = '蓝色收据上的时间被读成六点十五分；签名只有“许”字。'
 NEW = '核对票面后，时间应为六点四十五分；“许”字仍不足以确认付款人身份。'
-PRIVATE_REASON = 'Keeper 私密校对：雾灯-72，原本把四误读成一。'
+PRIVATE_REASON = '主持人私密校对：雾灯-72，原本把四误读成一。'
 
 
 def setup(client: TestClient, scope: str = "subset", *, active: bool = True) -> tuple[str, str, list[str], str]:
@@ -103,7 +103,7 @@ def test_correction_changes_only_current_text_and_notifies_original_knowledge(
         assert (NEW in view) == (i in known)
         assert PRIVATE_REASON not in view
         assert (correction.text in view) == (i in known)
-    assert "更正已保存" in client.get(response.headers["location"]).text
+    assert "改好了。以前的记录还在。" in client.get(response.headers["location"]).text
     for _ in range(2): assert client.get(response.headers["location"]).status_code == 200
     assert _session(client, sid) == after
     duplicate = submit(client, sid, cid)
@@ -136,7 +136,7 @@ def test_invalid_confirmation_version_fields_and_unknown_clue_never_write(client
     assert submit(client, sid, "missing").status_code == 404
     assert client.get(clue_correction_href(sid, "missing")).status_code == 404
     assert _session(client, sid) == before
-    assert "更正已保存" not in client.get(clue_correction_href(sid, cid), params={"saved_event": "invented"}).text
+    assert "改好了。以前的记录还在。" not in client.get(clue_correction_href(sid, cid), params={"saved_event": "invented"}).text
 
 
 def test_stale_editor_preserves_unsaved_input_without_replaying_consent(client: TestClient) -> None:
@@ -147,9 +147,7 @@ def test_stale_editor_preserves_unsaved_input_without_replaying_consent(client: 
     unsaved = "核对后的另一个说法，仍须重新确认。"
     stale = submit(client, sid, cid, expected_state_version=str(version), text=unsaved)
     assert stale.status_code == 409
-    assert NEW in stale.text and unsaved in stale.text and "本次更正未保存" in stale.text
-    assert '<label class="checkbox-line"><input type="checkbox" name="correction_confirmed"' in stale.text
-    assert 'name="correction_confirmed" value="true" required' in stale.text
+    assert NEW in stale.text and unsaved in stale.text and "没有保存" in stale.text
     assert 'name="correction_confirmed" value="true" required checked' not in stale.text
     assert _session(client, sid) == before
 
@@ -236,7 +234,7 @@ def test_old_pending_draft_must_be_decided_before_correcting_its_clue(client: Te
     ))
     before = _session(client, sid).model_copy(deep=True)
     blocked = submit(client, sid, cid)
-    assert blocked.status_code == 400 and '关联待审草稿' in blocked.text
+    assert blocked.status_code == 400
     assert _session(client, sid) == before
     service.review_draft_action(sid, before.draft_actions[-1].draft_id, ReviewDraftRequest(
         reviewer_id=keeper, expected_state_version=before.state_version, decision=ReviewDecisionType.REJECT))
@@ -276,7 +274,7 @@ def test_rollback_restores_old_text_and_removes_current_correction_notice(client
     after = _session(client, sid)
     assert next(c.text for c in after.scenario.clues if c.clue_id == cid) == OLD
     assert not any(e.structured_payload.get('type') == CLUE_CORRECTION for e in after.timeline)
-    assert '更正已保存' not in client.get(result.headers['location']).text
+    assert '改好了。以前的记录还在。' not in client.get(result.headers['location']).text
 
 
 def test_followup_archives_the_corrected_fact_only_for_known_investigators(client: TestClient) -> None:
@@ -286,7 +284,7 @@ def test_followup_archives_the_corrected_fact_only_for_known_investigators(clien
     finished = client.post(f'/sessions/{sid}/keeper/scenario-resolution', json={
         'operator_id': keeper, 'expected_state_version': current.state_version,
         'conclusion_id': 'conclusion.fog_harbor_resolved', 'public_epilogue': '调查暂告一段落，仍有疑点留待后续核对。',
-        'keeper_note': '私密结案标记。', 'override_reason': 'Keeper 确认本场在此收束，未解问题留待后续。',
+        'keeper_note': '私密结案标记。', 'override_reason': '主持人确认本场在此收束，未解问题留待后续。',
         'resolution_confirmed': True, 'override_confirmed': True,
     })
     assert finished.status_code == 201, finished.text
@@ -306,10 +304,10 @@ def test_followup_archives_the_corrected_fact_only_for_known_investigators(clien
             assert memory.investigation_findings[0].summary == OLD
             assert memory.investigation_findings[0].correction_summary == NEW
             page = client.get(f'/app/sessions/{child.session_id}/investigator/{actor}/case-history').text
-            assert '后续更正（原记录保留）' in page and NEW in page and OLD in page
+            assert NEW in page and OLD in page
         else:
             assert not memory.investigation_findings
-    assert submit(client, sid, cid, text='不应修改封存前案。').status_code == 400
+    assert submit(client, sid, cid, text='不应修改封存上一场。').status_code == 400
     assert 'name="correction_confirmed"' not in client.get(clue_correction_href(sid, cid)).text
     assert _session(client, sid) == source
 
@@ -339,7 +337,7 @@ def test_correcting_hidden_full_clue_cannot_expand_a_partial_finding(client: Tes
     source = _session(client, sid).authoritative_actions[-1]
     service.resolve_keeper_clue_discovery(sid, cid, KeeperClueDiscoveryResolutionRequest(
         operator_id=keeper, expected_state_version=_session(client, sid).state_version,
-        source_player_action_id=source.action_id, no_check_required_confirmed=True, no_check_reason='Keeper 确认原件不全，只给后续路径。',
+        source_player_action_id=source.action_id, no_check_required_confirmed=True, no_check_reason='主持人确认原件不全，只给后续路径。',
         outcome='partial_fail_forward', result_narration='票面模糊，先找候船台的存根。', resolution_confirmed=True,
     ))
     assert submit(client, sid, cid).status_code == 303

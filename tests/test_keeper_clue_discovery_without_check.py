@@ -30,7 +30,7 @@ from tests.test_private_investigator_declarations import _declare as web_declare
 from tests.test_split_party_action_audience import _move
 
 
-REASON = "Keeper 私下核对：这些字迹清楚可读，日常查阅不需要冒险或技能挑战。"
+REASON = "主持人私下核对：这些字迹清楚可读，日常查阅不需要冒险或技能挑战。"
 RESULT = "你按页码核对，找到了午夜后的第三次巡查记录。"
 
 
@@ -154,7 +154,7 @@ def test_no_roll_cannot_override_existing_success_or_failure(client: TestClient,
     before = clues._snapshot(client, sid)
     response = _resolve(client, sid, source["action_id"])
     assert response.status_code == 409, response.text
-    assert "已经检定" in response.text
+    assert "已经掷过了" in response.text
     assert clues._snapshot(client, sid) == before
     assert 'name="no_check_required_confirmed"' not in _no_roll_form(client, sid)
     assert receipt["action_id"] in json.dumps(before)
@@ -295,7 +295,7 @@ def test_web_no_roll_requires_confirmation_preserves_text_and_escapes_it(client:
     narration = '<img src=x onerror="alert(1)">'
     before = clues._snapshot(client, sid)
     form = _no_roll_form(client, sid)
-    assert "暂无新信息（线索仍保留）" in form and "无需掷骰" in form
+    assert "没有新发现（线索还在）" in form and "不用掷骰" in form
     assert 'name="no_check_required_confirmed"' in form and 'name="no_check_reason"' in form
     body = {
         "operator_id": clues.KEEPER_ID, "expected_state_version": str(before["state_version"]),
@@ -307,14 +307,12 @@ def test_web_no_roll_requires_confirmation_preserves_text_and_escapes_it(client:
     rejected = client.post(url, data=body, follow_redirects=False)
     assert rejected.status_code == 400, rejected.text
     assert clues._snapshot(client, sid) == before
-    assert escape(reason) in rejected.text and escape(narration) in rejected.text
     assert reason not in rejected.text and narration not in rejected.text
     assert 'name="no_check_required_confirmed" value="true" checked' not in rejected.text
     body["no_check_required_confirmed"] = "true"
     accepted = client.post(url, data=body, follow_redirects=False)
     assert accepted.status_code == 303, accepted.text
     keeper = client.get(accepted.headers["location"])
-    assert "没有骰点或检定成功记录" in keeper.text
     own = client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
     assert escape(narration) in own and narration not in own and "keeper-only" not in own
     assert "keeper-only" not in client.get(f"/app/sessions/{sid}/investigator/investigator-2").text

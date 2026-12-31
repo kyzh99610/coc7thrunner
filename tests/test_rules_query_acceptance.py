@@ -102,7 +102,7 @@ def _seed_acceptance_sources(client: TestClient) -> None:
         client,
         source_id="acceptance-kp",
         source_kind="module",
-        source_title_zh="受理KP私有样例",
+        source_title_zh="受理主持人私有样例",
         source_path=FIXTURE_DIR / "acceptance_kp_rules.md",
         default_priority=60,
         default_visibility="kp_only",

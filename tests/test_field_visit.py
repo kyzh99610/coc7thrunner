@@ -10,14 +10,18 @@ import pytest
 from pydantic import ValidationError
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, read_missing_rainfall, render_run_sheet
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
+from coc_runner.api.web_scenario_manual import render_run_sheet
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.config import Settings
 from coc_runner.domain.document_consultation import personal_observations
 from coc_runner.domain.field_visit import field_history
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
+from coc_runner.domain.world_time import shown_stamp
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_document_consultation import A, B, C, D, _join, act, advance, give, move, path, root, seat, state
 from tests.test_handout_recovery import desk
 from tests.test_long_scenario_authoring import EditorForm
@@ -72,16 +76,14 @@ def visit(client: TestClient, s: SessionState, actor: str, choice: str, text: st
 def test_author_field_check_is_optional_safe_and_not_a_discovery_route(client: TestClient) -> None:
     new = client.get("/app/scenarios/new")
     empty = EditorForm(new.text).values
-    assert "添加现场复核点" in new.text and "clue_1_revisit_scene" not in empty
-    added = client.post("/app/scenarios/expand", data=empty | {"add_row": "revisit-1", "clue_1_title": "水洼"})
-    assert added.status_code == 200 and 'id="revisit-1" open' in added.text
-    expanded = EditorForm(added.text).values
-    assert expanded["clue_1_title"] == "水洼" and expanded["clue_1_revisit_prompt"] == ""
-    saved = client.post("/app/scenarios/workcopies/save", data=expanded | {"clue_1_revisit_prompt": "水还热吗？"})
-    assert saved.status_code == 200 and EditorForm(saved.text).values["clue_1_revisit_prompt"] == "水还热吗？"
-    draft = read_missing_rainfall()
+    assert not empty.get("clue_1_revisit_scene")
+    saved = client.post("/app/scenarios/workcopies/save", data=story(
+        empty | {"clue_1_title": "水洼", "clue_1_revisit_prompt": "水还热吗？"}))
+    kept = EditorForm(saved.text).values
+    assert saved.status_code == 200 and kept["clue_1_title"] == "水洼" and kept["clue_1_revisit_prompt"] == "水还热吗？"
+    draft = read_bundled_draft("missing-rainfall.json")
     html = client.get(EXAMPLE).text
-    assert "允许回现场核实" in html
+    assert "让玩家回现场再查一次" in html
     data = EditorForm(html).values
     assert parse_draft(data) == draft
     old = parse_draft({k: v for k, v in data.items() if "_revisit_" not in k})
@@ -96,7 +98,7 @@ def test_author_field_check_is_optional_safe_and_not_a_discovery_route(client: T
     assert escape(prompt) in sheet and prompt not in sheet
     assert all(prompt not in clue.model_dump_json() for clue in compiled.clues)
     for edits in ({"revisit_prompt": " "}, {"revisit_scene": ""}, {"revisit_scene": "20"}, {"revisit_scene": "1.2"}):
-        with pytest.raises(ValueError, match="复核"):
+        with pytest.raises(ValueError, match="回(现场|去的地方|哪里再查”)"):
             parse_draft(copy.fields | {"clue_4_" + k: v for k, v in edits.items()})
 
 
@@ -148,7 +150,7 @@ def test_same_minute_revisits_remain_distinct_after_restart_and_rollback(client:
         with seat(h, sid, A) as p:
             for url in (root(sid, A), root(sid, A) + "/recap", path(sid, A)):
                 html = p.get(url).text
-                assert all(k in html for k in (*times, "墨色很深", "墨迹变浅", "&lt;针孔&gt;"))
+                assert all(k in html for k in (*map(shown_stamp, times), "墨色很深", "墨迹变浅", "&lt;针孔&gt;"))
                 assert "<针孔>" not in html and METHOD not in html
         assert send(h, again, A, "changed", SECOND).status_code == 409
         assert h.post(f"/sessions/{sid}/rollback", json={"target_version": again.state_version}).status_code == 200
@@ -204,7 +206,7 @@ def test_compare_only_approved_fragments_then_cite_privately(client: TestClient)
     shown = advance(client, asked, "keeper", "show")
     with seat(client, sid, B) as p:
         html = p.get(path(sid, B)).text
-        assert "用我在 " + other in html and "针孔" not in html
+        assert "用我在 " + shown_stamp(other) in html and "针孔" not in html
     reply = advance(client, shown, B, "reply", line="墨迹变浅。", quote="", observed_at=other, message="不是一张纸？")
     with seat(client, sid, A) as p:
         assert "墨迹变浅" not in p.get(path(sid, A)).text
@@ -212,8 +214,8 @@ def test_compare_only_approved_fragments_then_cite_privately(client: TestClient)
     with seat(client, sid, A) as p:
         html = p.get(path(sid, A)).text
         assert "依据这组对照发起行动" in html and "墨迹变浅" in html and "蓝线" not in html
-        assert other in html
-        assert cite(p, delivered, A).status_code == 201
+        assert shown_stamp(other) in html
+        assert cite(p, delivered, A).status_code == 303
     for actor in (C, D):
         with seat(client, sid, actor) as p:
             for page in (root(sid, actor), root(sid, actor) + "/recap", path(sid, actor),
@@ -221,7 +223,7 @@ def test_compare_only_approved_fragments_then_cite_privately(client: TestClient)
                 output = p.get(page)
                 assert output.status_code == 200
                 assert not any(i in output.text for i in ("针孔", "墨迹变浅", "墨色很深", "蓝线", PROMPT, when, key))
-    assert "本次依据 · 私下现场对照" in client.get(desk(sid)).text
+    assert "拿什么问的 · 私下现场对照" in client.get(desk(sid)).text
     assert SessionState.model_validate_json(state(client, sid).model_dump_json()).observation_citations
 
 
@@ -235,9 +237,9 @@ def test_duplicate_adjudication_and_edited_save_fail_closed(client: TestClient) 
     for updates in ({"text": HINT}, {"owner": B}, {"clock": None}, {"choice": "changed"}, {"request_id": "1" * 32}):
         raw = done.model_dump(mode="json")
         raw["field_visits"][-1].update(updates)
-        with pytest.raises(ValidationError, match="现场复核"):
+        with pytest.raises(ValidationError, match="回现场"):
             SessionState.model_validate(raw)
-    with pytest.raises(ValueError, match="角色隔离"):
+    with pytest.raises(ValueError, match="备份里有只给个人看的内容"):
         client.app.state.session_service.import_session(done.model_dump(mode="json"))
 
 

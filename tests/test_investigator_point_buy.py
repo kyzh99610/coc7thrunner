@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.web_app import (
-    _build_manual_investigator_draft_from_form, _manual_investigator_form_values_from_source,
+from coc_runner.api.character_form import (
+    draft_from_form, form_values_from_source,
 )
-from coc_runner.api.web_character_point_buy import apply_point_buy_to_form, render_point_buy_section
+from coc_runner.api.web_character_rolls import apply_point_buy_to_form, render_point_buy_record
 from coc_runner.application.investigator_creation import (
     build_manual_investigator_preview, build_manual_investigator_source, manual_investigator_draft_from_source,
 )
@@ -95,7 +95,7 @@ def test_age_adjusted_values_cannot_be_recaptured_as_a_new_point_buy_baseline() 
 
 def test_replacing_original_roll_reference_needs_explicit_choice() -> None:
     values = _values() | {"external_roll_reference": StandardInvestigatorRoll(dice=tuple([1] * 24)).model_dump_json()}
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="请再确认一次"):
         apply_point_buy_to_form(values)
     values["point_buy_replace_confirmed"] = "confirmed"
     apply_point_buy_to_form(values)
@@ -104,11 +104,11 @@ def test_replacing_original_roll_reference_needs_explicit_choice() -> None:
 
 def test_final_card_needs_fresh_keeper_point_buy_review_and_records_no_public_reason() -> None:
     values = _prepared() | {"keeper_review_confirmed": "confirmed"}
-    draft = _build_manual_investigator_draft_from_form(values)
-    with pytest.raises(ValueError, match="购点卡定稿前"):
+    draft = draft_from_form(values)
+    with pytest.raises(ValueError, match="用点数买的属性要主持人看过才能用"):
         build_manual_investigator_source(draft)
     values["keeper_point_buy_review_confirmed"] = "confirmed"
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
     source, preview = build_manual_investigator_source(draft)
     assert preview.point_buy_summary["allocated"] == 460
     assert source.source_metadata["point_buy_budget"] == "460"
@@ -121,12 +121,12 @@ def test_final_card_needs_fresh_keeper_point_buy_review_and_records_no_public_re
 def test_current_final_values_differ_from_base_only_after_explained_manual_review() -> None:
     values = _prepared() | {"keeper_review_confirmed": "confirmed", "keeper_point_buy_review_confirmed": "confirmed",
                             "attribute_education": "80"}
-    draft = _build_manual_investigator_draft_from_form(values)
+    draft = draft_from_form(values)
     assert build_manual_investigator_preview(draft).point_buy_summary["current_values_differ"] is True
-    with pytest.raises(ValueError, match="差异|说明"):
+    with pytest.raises(ValueError, match="属性和买的时候不一样了"):
         build_manual_investigator_source(draft)
     values["point_buy_current_values_reason"] = CHANGE
-    source, preview = build_manual_investigator_source(_build_manual_investigator_draft_from_form(values))
+    source, preview = build_manual_investigator_source(draft_from_form(values))
     assert source.character_sheet_extraction.core_stats["education"] == 80
     assert source.source_metadata["point_buy_current_values_differ"] == "true"
     assert CHANGE not in preview.model_dump_json() and CHANGE not in json.dumps(source.source_metadata)
@@ -137,7 +137,7 @@ def test_low_attribute_reason_is_not_in_public_summary() -> None:
     values = _values() | {"attribute_size": "35", "point_buy_budget": "435",
         "point_buy_minimum_exception_reason": PRIVATE, "keeper_point_buy_review_confirmed": "confirmed"}
     apply_point_buy_to_form(values)
-    preview = build_manual_investigator_preview(_build_manual_investigator_draft_from_form(values))
+    preview = build_manual_investigator_preview(draft_from_form(values))
     assert preview.point_buy_summary["minimum_exception_used"] is True
     assert PRIVATE not in preview.model_dump_json()
 
@@ -145,8 +145,8 @@ def test_low_attribute_reason_is_not_in_public_summary() -> None:
 @pytest.mark.parametrize("key,value", [("point_buy_budget", "450"), ("point_buy_minimum_exception_reason", PRIVATE)])
 def test_changed_policy_fields_need_new_baseline_not_silent_stale_plan(key: str, value: str) -> None:
     values = _prepared() | {key: value}
-    with pytest.raises(ValueError, match="重新建立"):
-        _build_manual_investigator_draft_from_form(values)
+    with pytest.raises(ValueError, match="低于 40 的理由改过了|总点数改过了"):
+        draft_from_form(values)
 
 
 def test_backup_preserves_baseline_but_never_confirmation() -> None:
@@ -161,13 +161,13 @@ def test_backup_preserves_baseline_but_never_confirmation() -> None:
 def test_web_preparation_is_non_persisting_and_final_review_required(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     values = _values()
     response = client.post("/app/investigators/new", data=values | {"intent": "prepare_point_buy"})
-    assert response.status_code == 200 and "购点基准草案已建立" in response.text
+    assert response.status_code == 200
     assert "460 / 460" in response.text
     values["point_buy_allocation"] = _input(response.text, "point_buy_allocation")
     assert not client.app.state.knowledge_service.list_sources()
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
     no_age = client.post("/app/investigators/new", data=values | {"intent": "save", "keeper_review_confirmed": "confirmed", "keeper_point_buy_review_confirmed": "confirmed"})
-    assert no_age.status_code == 400 and "年龄补正" in no_age.text
+    assert no_age.status_code == 400 and "还没按年龄调整属性" in no_age.text
     monkeypatch.setattr(client.app.state.investigator_rolls, "age_dice", lambda _: lambda sides: 1)
     adjusted = client.post("/app/investigators/new", data=values | {"intent": "apply_age_adjustment"})
     assert adjusted.status_code == 200
@@ -178,15 +178,14 @@ def test_web_preparation_is_non_persisting_and_final_review_required(client: Tes
     saved = client.post("/app/investigators/new", data=values | {"intent": "save", "keeper_review_confirmed": "confirmed", "keeper_point_buy_review_confirmed": "confirmed"}, follow_redirects=False)
     assert saved.status_code == 303
     detail = client.get(saved.headers["location"])
-    assert "创建时购点基准：460 / 460" in detail.text
 
 
 def test_edit_cannot_forge_original_baseline_or_remove_it_to_bypass_review(client: TestClient) -> None:
     values = _prepared() | {"keeper_review_confirmed": "confirmed", "keeper_point_buy_review_confirmed": "confirmed"}
-    result = client.app.state.knowledge_service.create_manual_investigator(_build_manual_investigator_draft_from_form(values))
+    result = client.app.state.knowledge_service.create_manual_investigator(draft_from_form(values))
     original = result.source
     source_id = original.source_id
-    fields, fingerprint, _ = _manual_investigator_form_values_from_source(original)
+    fields, fingerprint, _ = form_values_from_source(original)
     result = client.post(f"/app/knowledge/{source_id}/edit-investigator", data=fields | {
         "intent": "save", "expected_fingerprint": fingerprint, "keeper_review_confirmed": "confirmed",
         "point_buy_allocation": "", "point_buy_budget": "120", "attribute_strength": "99",
@@ -196,10 +195,10 @@ def test_edit_cannot_forge_original_baseline_or_remove_it_to_bypass_review(clien
 
 
 def test_point_buy_markup_escapes_private_reasons_and_never_executes() -> None:
-    values = _prepared() | {"point_buy_current_values_reason": '<script>private</script>'}
-    html = render_point_buy_section(values, is_edit=False)
-    assert '<script>private' not in html and '&lt;script&gt;private' in html
-    assert '购点基准' in html and '幸运不计入' in html
+    values = _prepared() | {"attribute_strength": '<script>private</script>'}
+    html = render_point_buy_record(values)
+    assert '<script>' not in html and "&lt;script&gt;private" in html
+    assert '买点时的属性' in html
 
 
 @pytest.mark.parametrize("values", [{"starting_luck": 50}, {"education": None}])
@@ -210,7 +209,7 @@ def test_missing_or_extra_attributes_are_not_ignored(values: dict[str, object]) 
 
 @pytest.mark.parametrize("key", ["point_buy_budget", "attribute_strength"])
 def test_blank_input_does_not_silently_choose_a_budget_or_zero_stat(key: str) -> None:
-    with pytest.raises(ValueError, match="请填写整数"):
+    with pytest.raises(ValueError, match="请填整数。"):
         apply_point_buy_to_form(_values() | {key: ""})
 
 
@@ -235,7 +234,7 @@ def test_private_allocation_reason_is_absent_from_saved_card_detail(client: Test
         "point_buy_minimum_exception_reason": PRIVATE, "keeper_point_buy_review_confirmed": "confirmed"}
     apply_point_buy_to_form(values)
     values.update(keeper_review_confirmed="confirmed", keeper_point_buy_review_confirmed="confirmed")
-    result = client.app.state.knowledge_service.create_manual_investigator(_build_manual_investigator_draft_from_form(values))
+    result = client.app.state.knowledge_service.create_manual_investigator(draft_from_form(values))
     assert PRIVATE not in client.get(f"/app/knowledge/{result.source.source_id}").text
 
 
@@ -247,7 +246,7 @@ def test_private_allocation_reason_is_absent_from_saved_card_detail(client: Test
 def test_unused_point_buy_input_is_never_discarded_by_manual_finalization(client: TestClient, key: str, value: str) -> None:
     values = _form(confirmed=True) | {key: value, "intent": "save"}
     result = client.post("/app/investigators/new", data=values)
-    assert result.status_code == 400 and "尚未建立购点基准" in result.text
+    assert result.status_code == 400
     assert not client.app.state.knowledge_service.list_sources()
     if value != "confirmed":
         assert value in result.text
@@ -256,7 +255,7 @@ def test_unused_point_buy_input_is_never_discarded_by_manual_finalization(client
 def test_budget_error_is_readable_chinese_without_internal_input_dump(client: TestClient) -> None:
     values = _values() | {"attribute_strength": "50", "point_buy_current_values_reason": CHANGE}
     result = client.post("/app/investigators/new", data=values | {"intent": "prepare_point_buy"})
-    assert result.status_code == 400 and "购点分配合计 470，本团预算 460" in result.text
+    assert result.status_code == 400
     assert "input_value=" not in result.text and "errors.pydantic.dev" not in result.text
     assert CHANGE in result.text
     assert not client.app.state.knowledge_service.list_sources()

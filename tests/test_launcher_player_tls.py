@@ -1,18 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from hashlib import sha256
 import os
 from pathlib import Path
 import ssl
-import sys
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from coc_runner.lan_player_runtime import validate_player_tls
-from coc_runner import launcher_player_gateway as gateway, launcher_player_tls as tls
+from coc_runner import launcher_player_tls as tls
 
 
 HOST = "192.168.24.8"
@@ -28,7 +25,7 @@ def test_windows_issues_a_reusable_single_ip_certificate_and_exports_only_public
     assert leaf["subjectAltName"] == (("IP Address", HOST),)
     assert leaf["subject"] == leaf["issuer"]
     assert ssl.cert_time_to_seconds(leaf["notAfter"]) - ssl.cert_time_to_seconds(leaf["notBefore"]) < 31 * 86400
-    with pytest.raises(ValueError, match="证书对 192.168.24.9 无效"):
+    with pytest.raises(ValueError, match="这张证书不能用在"):
         validate_player_tls(identity.certificate, identity.key, host="192.168.24.9")
     target = tmp_path / "给玩家的公开证书.cer"
     identity.export_public(target)
@@ -67,7 +64,7 @@ def test_user_cannot_reuse_a_valid_identity_copied_without_its_private_acl(tmp_p
     validate_player_tls(copied / "cert.pem", copied / "key.pem", host=HOST)
     copied_contents = {p.name: p.read_bytes() for p in copied.iterdir()}
     for confirm in (True, False):
-        with pytest.raises(ValueError, match="当前 Windows 用户独占"):
+        with pytest.raises(ValueError, match="以前的私钥别的账户也能读"):
             tls.prepare_local_player_certificate(tmp_path / "copy", HOST, renew=confirm)
     assert copied_contents == {p.name: p.read_bytes() for p in copied.iterdir()}
     assert identity == tls.prepare_local_player_certificate(original_dir, HOST)
@@ -98,7 +95,7 @@ def test_existing_linked_key_cannot_be_used_or_renewed(tmp_path: Path, monkeypat
     generate = MagicMock()
     monkeypatch.setattr(tls, "_generate", generate)
     for confirm in (True, False):
-        with pytest.raises(ValueError, match="无法安全使用"):
+        with pytest.raises(ValueError, match="证书存不进程序的文件夹"):
             tls.prepare_local_player_certificate(tmp_path, HOST, renew=confirm)
     assert source.read_bytes() == (saved / "key.pem").read_bytes() == b"untouched"
     generate.assert_not_called()
@@ -143,74 +140,3 @@ def test_expired_pair_is_preserved_until_explicit_successful_renewal(tmp_path: P
     retired, = saved.parent.glob("old-*")
     assert (retired / "key.pem").read_bytes() == b"prior key"
     assert current.key.read_bytes() == b"new key"
-
-
-def test_launcher_can_export_public_identity_without_selecting_or_opening_a_player_gateway(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Field:
-        def __init__(self, value: str) -> None:
-            self.value = value
-            self.watchers: list[Callable[..., None]] = []
-
-        def get(self) -> str:
-            return self.value
-
-        def set(self, value: str) -> None:
-            self.value = value
-            for watcher in self.watchers:
-                watcher("field", "", "write")
-
-        def trace_add(self, mode: str, watcher: Callable[..., None]) -> None:
-            assert mode == "write"
-            self.watchers.append(watcher)
-
-    host, port, cert, key = (Field(value) for value in (HOST, "8443", "", ""))
-    ttk, messagebox, dialog, file_dialog, root = (MagicMock() for _ in range(5))
-    fake_tk = SimpleNamespace(Toplevel=MagicMock(return_value=dialog), ttk=ttk, filedialog=file_dialog,
-                              messagebox=messagebox, StringVar=MagicMock(side_effect=[host, port, cert, key]),
-                              BooleanVar=MagicMock(return_value=SimpleNamespace(get=lambda: False)))
-    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
-    monkeypatch.setattr(gateway, "playable_protected_sessions", lambda _: (("session-local-test", "测试团"),))
-    profile, bind = MagicMock(), MagicMock()
-    monkeypatch.setattr(gateway, "require_windows_private_player_network", profile)
-    monkeypatch.setattr(gateway, "validate_player_bind", bind)
-    identity = tls.LocalPlayerCertificate(tmp_path / "cert.pem", tmp_path / "key.pem", b"fixture-public-der")
-    issue = MagicMock(return_value=identity)
-    monkeypatch.setattr(gateway, "prepare_local_player_certificate", issue)
-    path = tmp_path / "public.cer"
-    file_dialog.asksaveasfilename.return_value = str(path)
-    buttons: dict[str, MagicMock] = {}
-
-    def button(_frame: object, *, text: str, command: Callable[[], None]) -> MagicMock:
-        buttons[text] = result = MagicMock()
-        return result
-
-    ttk.Button.side_effect = button
-
-    def use_dialog(_window: object) -> None:
-        commands = {call.kwargs["text"]: call.kwargs["command"] for call in ttk.Button.call_args_list}
-        issue.assert_not_called()
-        ttk.Combobox.return_value.current.assert_called_once_with(0)
-        buttons["导出公开证书"].configure.assert_called_with(state="disabled")
-        commands["准备本机证书"]()
-        assert cert.get() == str(identity.certificate) and key.get() == str(identity.key)
-        assert "尚未开放玩家入口" in messagebox.showinfo.call_args.args[0]
-        buttons["导出公开证书"].configure.assert_called_with(state="normal")
-        buttons["复制证书指纹"].configure.assert_called_with(state="normal")
-        commands["导出公开证书"]()
-        commands["复制证书指纹"]()
-        dialog.clipboard_append.assert_called_once_with(identity.fingerprint)
-        assert path.read_bytes() == identity.public_der
-        host.set("192.168.24.9")
-        buttons["导出公开证书"].configure.assert_called_with(state="disabled")
-        buttons["复制证书指纹"].configure.assert_called_with(state="disabled")
-        commands["导出公开证书"]()
-        file_dialog.asksaveasfilename.assert_called_once()
-        bind.assert_not_called()
-
-    root.wait_window.side_effect = use_dialog
-    assert gateway.select_player_gateway(root, tmp_path / "campaigns.sqlite") is None
-    profile.assert_called_once_with(HOST)
-    issue.assert_called_once_with(tmp_path, HOST)
-    dialog.destroy.assert_not_called()

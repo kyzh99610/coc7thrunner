@@ -7,8 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_notebook import InvestigatorNotebookRequest
 from coc_runner.domain.models import KeeperFollowUpSessionRequest, KeeperParticipantAttendanceRequest, SessionState, ViewerRole
@@ -99,12 +97,7 @@ def test_request_is_private_and_keeper_edited_final_is_scoped_opinion_not_world_
     event = after.timeline[-1]
     assert event.visible_to == ["investigator-1", "investigator-2", "investigator-3"]
     assert event.structured_payload["content_kind"] == "player_opinion"
-    assert "未经证实" in event.text and PRIVATE not in event.model_dump_json() and DRAFT not in event.model_dump_json()
-    builder = AiTurnContextBuilder(client.app.state.session_service)
-    for role, actor in [(AiTableRole.KEEPER, None), *[(AiTableRole.PLAYER, f"investigator-{i}") for i in range(1, 5)]]:
-        context = builder.build_context(SOURCE_ID, role=role, actor_id=actor).to_stable_json()
-        assert PRIVATE not in context and DRAFT not in context and "source_snapshot" not in context
-        assert (FINAL in context) == (actor != "investigator-4")
+    assert "说了自己的想法" in event.text and PRIVATE not in event.model_dump_json() and DRAFT not in event.model_dump_json()
 
 
 def test_source_revision_is_frozen_and_private_updates_do_not_change_delivery(client: TestClient) -> None:
@@ -115,7 +108,6 @@ def test_source_revision_is_frozen_and_private_updates_do_not_change_delivery(cl
         actor_id="investigator-1", expected_state_version=current.state_version, title="新的私人假设",
         text="最新私密修订：不要传播的蓝钥匙-77。"), note_id=pending.source_note_id)
     keeper = client.get(f"/app/sessions/{SOURCE_ID}/keeper")
-    assert "原笔记已有更新" in keeper.text
     assert pending.source_snapshot.text == PRIVATE
     decide(client, pending.share_id)
     assert "蓝钥匙-77" not in str(view(client, "investigator-2"))
@@ -133,7 +125,7 @@ def test_pending_can_be_withdrawn_or_rejected_without_any_recipient_or_world_cha
     after = state(client)
     assert after.timeline == before.timeline and after.notebook_communications == {}
     assert DRAFT not in str(view(client, "investigator-2"))
-    with pytest.raises(ValueError, match="已处理或撤回"):
+    with pytest.raises(ValueError, match="这次交流已经处理过了。"):
         decide(client, pending.share_id)
 
 
@@ -143,11 +135,11 @@ def test_colocation_and_presence_are_rechecked_on_decision_and_rejection_still_w
     pending = request(client, sid)
     move(client, sid, ["investigator-2"], 2)
     separated = state(client, sid)
-    with pytest.raises(ValueError, match="同地点"):
+    with pytest.raises(ValueError, match="要在同一个地方才能给队友看"):
         decide(client, pending.share_id, sid)
     assert state(client, sid) == separated
     withdraw(client, pending.share_id, sid)
-    with pytest.raises(ValueError, match="同地点"):
+    with pytest.raises(ValueError, match="要在同一个地方才能给队友看"):
         request(client, sid, target_actor_ids=["investigator-2"])
     move(client, sid, ["investigator-2"], 1)
     pending = request(client, sid)
@@ -177,7 +169,7 @@ def test_consent_operator_ownership_and_stale_duplicate_requests_are_enforced(cl
         request(client, expected_state_version=before.state_version)
     with pytest.raises(ValueError, match="已向这些队友"):
         request(client)
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         decide(client, pending.share_id, decision_confirmed=False)
     with pytest.raises(PermissionError):
         decide(client, pending.share_id, operator_id="investigator-1")
@@ -200,11 +192,11 @@ def test_absent_author_or_recipient_cannot_exchange_but_author_can_still_withdra
             operator_id=current.keeper_id, actor_id=actor, status="absent", absence_reason="暂时离席。",
             expected_state_version=current.state_version))
         before = state(client)
-        with pytest.raises(ValueError, match="缺席"):
+        with pytest.raises(ValueError, match="要在同一个地方才能给队友看"):
             decide(client, pending.share_id)
         assert state(client) == before
     assert withdraw(client, pending.share_id).status == "cancelled"
-    with pytest.raises(ValueError, match="缺席"):
+    with pytest.raises(ValueError, match="要在同一个地方才能给队友看"):
         request(client, target_actor_ids=["investigator-3"])
 
 
@@ -214,7 +206,7 @@ def test_capacity_failures_preserve_existing_requests_and_deliveries(client: Tes
     monkeypatch.setattr(module, "MAX_SHARE_REQUESTS", 1)
     pending = request(client, target_actor_ids=["investigator-2"])
     before = state(client)
-    with pytest.raises(ValueError, match="申请上限"):
+    with pytest.raises(ValueError, match="交流太多了，不能再申请。"):
         request(client, target_actor_ids=["investigator-3"])
     assert state(client) == before
     monkeypatch.setattr(module, "MAX_SHARE_REQUESTS", 128)

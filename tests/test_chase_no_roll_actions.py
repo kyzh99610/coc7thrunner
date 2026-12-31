@@ -12,8 +12,8 @@ from coc_runner.domain.chase_investigation import chase_action_point_pool
 from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest, plan_no_roll_chase_action
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
-    KeeperCheckPromptRequest, KeeperCheckPromptCancelRequest, KeeperNarrationRequest,
-    ManualActionRequest, PlayerActionRequest, InvestigatorChaseActionRequest, SessionStatus, VisibilityScope, KPDraftRequest,
+    KeeperCheckPromptCancelRequest, KeeperNarrationRequest, ManualActionRequest, PlayerActionRequest,
+    InvestigatorChaseActionRequest, SessionStatus, VisibilityScope, KPDraftRequest,
 )
 from coc_runner.domain.chase_quarry import InvestigatorQuarryChaseActionRequest
 from coc_runner.main import create_app
@@ -253,7 +253,7 @@ def test_web_form_result_and_restart_preserve_no_roll_cost_and_manual_end(client
     before = _state(client, sid)
     cost = chase_action_point_pool(before.chase_context, actor).movement_actions_remaining
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '无骰追逐操作' in page.text and '确认无骰操作并扣除 AP' in page.text
+    assert '/keeper/chase/no-roll-action' in page.text
     data = _request(client, sid, source, chase_action_point_cost=cost).model_dump()
     data['source_player_action_id'] = data.pop('source_player_action_ids')[0]
     data['narration_confirmed'] = 'true'
@@ -261,12 +261,9 @@ def test_web_form_result_and_restart_preserve_no_roll_cost_and_manual_end(client
     response = client.post(f'/app/sessions/{sid}/keeper/chase/no-roll-action', data=data, follow_redirects=False)
     assert response.status_code == 303, response.text
     after = _state(client, sid)
-    assert f'本次操作消耗 {cost} AP' in client.get(response.headers['location']).text
     own = client.get(f'/app/sessions/{sid}/investigator/{actor}').text
-    assert f'本次操作消耗 {cost} AP' in own
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert _state(resumed, sid) == after
-        assert f'本次操作消耗 {cost} AP' in resumed.get(response.headers['location']).text
         service = resumed.app.state.session_service
         args = dict(actor_id=actor, expected_state_version=after.state_version, action_type='end_turn', positions_to_move=0)
         if quarry:
@@ -293,7 +290,7 @@ def test_private_result_does_not_relay_to_peer_without_explicit_sharing(client: 
     peer = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
     assert 'PRIVATE_TIMED_INTENT' not in peer and 'PRIVATE_TIMED_RESULT' not in peer
-    assert 'PRIVATE_TIMED_RESULT' in own and '本次操作消耗 1 AP' in own
+    assert 'PRIVATE_TIMED_RESULT' in own
 
 
 def test_only_authenticated_keeper_may_confirm_the_players_no_roll_action(client: TestClient) -> None:

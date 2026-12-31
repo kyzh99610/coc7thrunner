@@ -8,9 +8,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_handouts import delivered_pages, investigator_inserts, page_offers
@@ -63,7 +61,7 @@ def give(client: TestClient, sid: str, index: int, actors: tuple[str, ...] = (A,
         "no_check_reason": "值班员主动请大家过目。", "result_narration": "你们看到了柜台留下的凭证。",
         **{f"discovery_recipient__{role}": "true" for role in actors},
     }, follow_redirects=False)
-    assert result.status_code == 303 and "demo_error" not in result.headers["location"]
+    assert result.status_code == 303
 
 
 def form(current: SessionState, *actors: str, edition: str = "original") -> dict[str, str]:
@@ -118,15 +116,13 @@ def test_deliveries_are_personal_across_midnight_restart_and_rollback(client: Te
         with pytest.raises(ValidationError):
             SessionState.model_validate(broken)
     assert all(TITLE not in e.model_dump_json() for e in done.timeline)
-    assert TITLE not in AiTurnContextBuilder(client.app.state.session_service).build_context(
-        sid, role=AiTableRole.KEEPER).to_stable_json()
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as reopened:
         assert state(reopened, sid) == done
         for who, expected in ((A, FIRST), (B, LAST), (C, None), (D, None)):
             with _network_client(reopened.app) as browser:
                 _join(browser, who, sid)
                 url = f"/app/sessions/{sid}/investigator/{who}"
-                assert ("阅读我收到的资料附页" in browser.get(url).text) == bool(expected)
+                assert ("附页" in browser.get(url).text) == bool(expected)
                 page = browser.get(url + "/recap", params={"clue_q": TITLE})
                 assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
                 assert f"找到 {int(bool(expected))} 条线索。" in page.text

@@ -188,7 +188,7 @@ def test_late_rescue_needs_actual_remedy_and_unlocks_distinct_ending(client: Tes
     assert not _assessment(client, sid, FULL).clock_outcome_allowed
     assert _assessment(client, sid, LATE).eligible
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "已确认逾时补救" in page and "潮后归来" in page
+    assert "晚了，但补救了" in page and "潮后归来" in page
     view = client.get(f"/sessions/{sid}/state", params={"viewer_id": investigator, "viewer_role": "investigator"})
     assert SECRET not in view.text
     assert "pressure_clock" not in view.text
@@ -294,7 +294,7 @@ def test_rollback_restores_clock_and_revokes_late_rescue(client: TestClient) -> 
 
 def test_four_investigators_never_receive_clock_or_private_remedy_details(client: TestClient) -> None:
     response = client.post("/app/setup", data={
-        "keeper_name": "计时隔离 KP", "scenario_template": "fog_harbor_bells",
+        "keeper_name": "计时隔离主持人", "scenario_template": "fog_harbor_bells",
         **{f"investigator_{i}_name": name for i, name in enumerate(("林舟", "周岚", "许墨", "唐霁"), 1)},
     }, follow_redirects=False)
     assert response.status_code == 303

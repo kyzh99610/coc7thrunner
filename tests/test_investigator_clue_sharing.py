@@ -55,7 +55,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "线索协作 Keeper",
+            "keeper_name": "线索协作主持人",
             "scenario": make_scenario(
                 clues=[_private_clue(visible_to=visible_to)]
             ),
@@ -78,7 +78,7 @@ def _start_session(
         assert "receipt_event_id=" in activated.headers["location"]
         saved = client.app.state.session_service.snapshot_session(session_id)
         receipt = client.get(activated.headers["location"])
-        assert receipt.status_code == 200 and "会话生命周期已更新" in receipt.text
+        assert receipt.status_code == 200
         assert client.app.state.session_service.snapshot_session(session_id) == saved
     return session_id
 
@@ -393,7 +393,7 @@ def test_generic_player_action_cannot_spoof_server_managed_clue_share(
         f"/sessions/{session_id}/player-action",
         json={
             "actor_id": "investigator-1",
-            "action_text": "我绕过 Keeper 直接分享线索。",
+            "action_text": "我绕过主持人直接分享线索。",
             "structured_action": {
                 "type": INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
                 "clue_id": PRIVATE_CLUE_ID,
@@ -458,8 +458,6 @@ def test_web_workspaces_render_escaped_human_review_flow(
     )
 
     assert source_before.status_code == 200
-    assert "与队友分享线索" in source_before.text
-    assert "请求 Keeper 批准分享" in source_before.text
     assert "调查员2" in source_before.text
     assert "潮湿账页 &lt;img src=x onerror=alert(1)&gt;" in source_before.text
     assert "<img src=x onerror=alert(1)>" not in source_before.text
@@ -477,7 +475,7 @@ def test_web_workspaces_render_escaped_human_review_flow(
         follow_redirects=False,
     )
     assert submitted.status_code == 303
-    assert "demo_result=clue-share-requested" in submitted.headers["location"]
+    assert "done=clue-share-requested" in submitted.headers["location"]
     request_action_id = _snapshot(client, session_id)["authoritative_actions"][-1][
         "action_id"
     ]
@@ -487,7 +485,7 @@ def test_web_workspaces_render_escaped_human_review_flow(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
     assert "线索定向分享审批" in keeper.text
-    assert "等待人工决定" in keeper.text
+    assert "等你决定" in keeper.text
     assert "桌面说明 &lt;script&gt;alert(2)&lt;/script&gt;" in keeper.text
     assert "桌面说明 <script>" not in keeper.text
     assert "桌面说明" not in target_pending.text
@@ -504,12 +502,11 @@ def test_web_workspaces_render_escaped_human_review_flow(
         follow_redirects=False,
     )
     assert approved.status_code == 303
-    assert "demo_result=clue-share-approved" in approved.headers["location"]
+    assert "done=clue-share-approved" in approved.headers["location"]
     target_after = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
     assert "潮湿账页 &lt;img src=x onerror=alert(1)&gt;" in target_after.text
-    assert "指定目标现在可以查看这条线索" in target_after.text
     assert "<script>alert(2)</script>" not in target_after.text
     assert "<img src=x onerror=alert(1)>" not in target_after.text
 

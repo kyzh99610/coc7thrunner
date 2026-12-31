@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application import npc_investigation
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.config import Settings
@@ -133,11 +133,10 @@ def test_per_companion_not_per_player_exact_expiry_and_no_automatic_reveal(
         assert record.pending.source == mode and record.pending.total == 96 + i and record.marks == i
         assert record.pending.evidence_id == before.authoritative_actions[-1].action_id
         page = client.get(_keeper(sid)).text
-        assert "核对伤势与休息" in page
         if i + 1 == rule.threshold:
-            assert "再记一次就要休息" in page and "预计 第 6 日 01:30 恢复" in page
+            assert "再记一次就要休息" in page and "预计 第 6 天 01:30 恢复" in page
         else:
-            assert f"记伤后为 {i + 1}/{rule.threshold}，无需休息" in page
+            assert f"记伤后为 {i + 1}/{rule.threshold}，不用休息。" in page
         assert _start(client, before).status_code == 400
         assert _decide(client, before, "mark").status_code == 303
         after = state(client, sid)
@@ -150,7 +149,7 @@ def test_per_companion_not_per_player_exact_expiry_and_no_automatic_reveal(
     source = _declare_action(client, sid, actor_id="investigator-4")
     s = state(client, sid)
     assert s.companion_care.conditions[npc].remaining(0) == 120
-    assert "第 6 日 01:30" in client.get(_keeper(sid)).text
+    assert "第 6 天 01:30" in client.get(_keeper(sid)).text
     assert _start(client, s).status_code == 400
     _advance(client, sid, minutes=119)
     s = state(client, sid)
@@ -160,7 +159,6 @@ def test_per_companion_not_per_player_exact_expiry_and_no_automatic_reveal(
     _advance(client, sid, minutes=1)
     s = state(client, sid)
     assert npc in companion_candidates(s, action)
-    assert "休息已结束" in client.get(_keeper(sid)).text
     assert _start(client, s).status_code == 303
 
 
@@ -244,5 +242,4 @@ def test_resume_preserves_private_pending_and_returning_npc_rest(tmp_path: Path)
         assert "还剩 1 小时 30 分钟" in keeper.get(_keeper(child)).text
     with TestClient(create_app(settings)) as reopened:
         _advance(reopened, child, minutes=90)
-        assert "休息已结束" in reopened.get(_keeper(child)).text
         assert state(reopened, sid).companion_care.conditions[npc].remaining(30) == 90

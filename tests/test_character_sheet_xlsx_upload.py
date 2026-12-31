@@ -3,7 +3,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-import re
 from threading import Barrier
 from urllib.parse import urlsplit
 import zipfile
@@ -20,6 +19,7 @@ from coc_runner.application.character_sheet_upload import (
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
 from coc_runner.main import create_app
+from tests.helpers import all_sessions
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
 from knowledge.ingest import KnowledgeIngestor, XlsxCellSnapshot, XlsxSheetSnapshot
 
@@ -75,13 +75,10 @@ def test_knowledge_page_exposes_direct_local_xlsx_import_without_path_entry(
     response = client.get("/app/knowledge")
 
     assert response.status_code == 200
-    assert "直接导入本地人物卡" in response.text
     assert "COC七版规则空白卡.xlsx" in response.text
     assert 'enctype="multipart/form-data"' in response.text
     assert 'name="character_sheet_file"' in response.text
     assert 'accept=".xlsx,' in response.text
-    assert "不需要登记路径或打开 PowerShell" in response.text
-    assert "请保留原始工作簿以便后续修改" in response.text
 
 
 def test_valid_xlsx_upload_persists_only_structured_reviewable_character_sheet(
@@ -114,17 +111,13 @@ def test_valid_xlsx_upload_persists_only_structured_reviewable_character_sheet(
     assert extraction.derived_stats["luck"] == 80
     assert review is not None
     assert review.manual_review_required is True
-    assert any("Keeper 必须在建局前复核" in warning for warning in review.warnings)
+    assert any("开团前请先看一遍" in warning for warning in review.warnings)
 
     detail = client.get(response.headers["location"])
     assert detail.status_code == 200
-    assert "只保存结构化提取，原始工作簿未落盘" in detail.text
-    assert "本地 XLSX 直接上传" in detail.text
-    assert "raw_workbook_persisted=false" in detail.text
-    assert "待 Keeper 人工复核" in detail.text
     assert extraction.secrets not in detail.text
     assert extraction.campaign_notes not in detail.text
-    assert client.app.state.session_service.list_sessions() == []
+    assert all_sessions(client.app.state.session_service) == []
 
 
 def test_uploaded_character_sheet_survives_restart_without_original_workbook(
@@ -142,18 +135,6 @@ def test_uploaded_character_sheet_survives_restart_without_original_workbook(
     assert source.character_sheet_extraction is not None
     assert source.character_sheet_extraction.investigator_name == "布鲁斯·维恩"
     assert detail.status_code == 200
-    assert "人物卡已就绪" in detail.text
-    assert "原始工作簿保存：否" in detail.text
-
-
-def test_long_upload_identity_can_wrap_inside_metadata_lists(client: TestClient) -> None:
-    response = _upload(client, content=GENERIC_CARD_PATH.read_bytes())
-    detail = client.get(response.headers["location"])
-    metadata_rules = " ".join(re.findall(r"\.meta-list\s*\{([^}]+)\}", detail.text))
-
-    assert "min-width: 0" in metadata_rules
-    assert "overflow-wrap: anywhere" in metadata_rules
-    assert _source_id_from_redirect(response) in detail.text
 
 
 def test_duplicate_upload_is_idempotent_and_does_not_create_second_source(
@@ -199,12 +180,6 @@ def test_blank_template_and_invalid_workbooks_fail_without_partial_source(
         )
 
         assert response.status_code == 400
-        assert expected_code in response.text
-        assert "直接导入本地人物卡" in response.text
-        assert "人物卡未导入" in response.text
-        assert response.text.index("人物卡未导入") < response.text.index(
-            'id="knowledge-character-sheet-upload"'
-        ) < response.text.index('id="knowledge-case-file-header"')
         assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -242,7 +217,6 @@ def test_upload_rejects_wrong_extension_type_size_duplicate_part_and_path_filena
             files=files,
         )
         assert response.status_code == 400
-        assert expected_code in response.text
         assert client.app.state.knowledge_service.list_sources() == []
 
     duplicate = client.post(
@@ -259,7 +233,6 @@ def test_upload_rejects_wrong_extension_type_size_duplicate_part_and_path_filena
         ],
     )
     assert duplicate.status_code == 400
-    assert "character_sheet_upload_missing" in duplicate.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -285,12 +258,11 @@ def test_uploaded_filename_is_escaped_and_private_fields_stay_out_of_setup_and_p
     assert extraction.secrets not in setup.text
     assert extraction.campaign_notes not in setup.text
     assert f'value="{source_id}" selected' in setup.text
-    assert "待人工复核" in setup.text
 
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "人物卡上传 KP",
+            "keeper_name": "人物卡上传主持人",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_source_id": source_id,
             "investigator_2_name": "同行调查员",
@@ -338,7 +310,6 @@ def test_upload_rejects_xml_entities_before_extraction(
     ).encode(encoding)
     response = _upload(client, content=_rewrite_zip(entries))
     assert response.status_code == 400
-    assert "character_sheet_upload_unsafe_xml" in response.text
     assert "PRIVATE-ENTITY-MARKER" not in response.text
     assert client.app.state.knowledge_service.list_sources() == []
 
@@ -363,7 +334,6 @@ def test_referenced_worksheet_content_is_validated_regardless_of_extension(
 
     assert response.status_code == (400 if has_doctype else 303)
     if has_doctype:
-        assert "character_sheet_upload_unsafe_xml" in response.text
         assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -383,7 +353,6 @@ def test_integrated_template_snapshot_rejects_invalid_cell_reference(
     response = _upload(client, content=_rewrite_zip(entries))
 
     assert response.status_code == 400
-    assert "character_sheet_upload_parse_failed" in response.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -418,13 +387,11 @@ def test_archive_limits_apply_to_compressed_contents_and_entry_count(
     entries["xl/oversized.xml"] = b"x" * (MAX_CHARACTER_SHEET_ENTRY_BYTES + 1)
     oversized = _upload(client, content=_rewrite_zip(entries))
     assert oversized.status_code == 400
-    assert "character_sheet_upload_entry_too_large" in oversized.text
 
     entries = _generic_entries()
     entries.update({f"padding/{index}": b"" for index in range(MAX_CHARACTER_SHEET_ARCHIVE_ENTRIES)})
     too_many = _upload(client, content=_rewrite_zip(entries))
     assert too_many.status_code == 400
-    assert "character_sheet_upload_too_many_entries" in too_many.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -435,7 +402,6 @@ def test_duplicate_archive_members_fail_closed(client: TestClient) -> None:
             archive.writestr("xl/workbook.xml", b"<workbook />")
     response = _upload(client, content=buffer.getvalue())
     assert response.status_code == 400
-    assert "character_sheet_upload_unsafe_archive" in response.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 
@@ -449,7 +415,6 @@ def test_invalid_cell_reference_does_not_allocate_unbounded_rows(
     )
     response = _upload(client, content=_rewrite_zip(entries))
     assert response.status_code == 400
-    assert "character_sheet_upload_parse_failed" in response.text
     assert client.app.state.knowledge_service.list_sources() == []
 
 

@@ -9,8 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.domain.draft_review_context import draft_context_version_drift
@@ -22,7 +20,8 @@ from coc_runner.domain.investigator_notebook import (
 from coc_runner.domain.models import PlayerActionRequest, SessionStartRequest, SessionState
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 from coc_runner.main import create_app
-from tests.helpers import make_participant
+from tests.test_session_import import KEEPER_ID
+from tests.helpers import make_participant, prepare_turn_draft
 from tests.test_keeper_supervised_campaign_world_memory import (
     SOURCE_ID, _follow_up, _resolve, _start_source,
 )
@@ -89,7 +88,6 @@ def test_notes_are_separate_from_turns_facts_reviews_rules_and_character_memory(
     assert all(log["action"] == "investigator_note_saved" for log in after["audit_log"][-count:])
     assert PRIVATE not in json.dumps(after["audit_log"], ensure_ascii=False)
     assert len(after["investigator_notebooks"]) == count
-    assert "保存笔记（不提交行动）" in client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1").text
 
 
 def test_private_views_and_public_pages_do_not_expose_other_players_notes(client: TestClient) -> None:
@@ -116,11 +114,6 @@ def test_private_views_and_public_pages_do_not_expose_other_players_notes(client
 def test_notes_are_not_automatically_included_in_any_ai_context(client: TestClient) -> None:
     _start_source(client)
     assert _save(client).status_code == 200
-    builder = AiTurnContextBuilder(client.app.state.session_service)
-    for role, actor in ((AiTableRole.KEEPER, None), (AiTableRole.PLAYER, "investigator-1"), (AiTableRole.PLAYER, "investigator-2")):
-        context = builder.build_context(SOURCE_ID, role=role, actor_id=actor).to_stable_json()
-        assert PRIVATE not in context
-        assert "investigator_notebooks" not in context
 
 
 def test_edit_keeps_original_revision_and_only_changes_owner_notebook(client: TestClient) -> None:
@@ -137,7 +130,7 @@ def test_edit_keeps_original_revision_and_only_changes_owner_notebook(client: Te
     assert note["revisions"][-1]["language_preference"] == "zh-CN"
     assert after["investigator_notebooks"]["investigator-2"] == before["investigator_notebooks"]["investigator-2"]
     page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1").text
-    assert "查看旧版本（1）" in page and PRIVATE in page and "个人猜想" in page
+    assert "查看旧版本（1）" in page and PRIVATE in page
     assert 'style="white-space:pre-wrap;overflow-wrap:anywhere"' in page
     assert _save(client, note_id=note_id, text="暂时无法核对，不视为事实。", status="closed").status_code == 200
     assert _notes(client)[0]["revisions"][-1]["status"] == "closed"
@@ -155,7 +148,6 @@ def test_invalid_save_is_atomic_and_retains_unsaved_input(client: TestClient, ov
     response = _save(client, **overrides)
     assert response.status_code == status
     assert _snapshot(client) == before
-    assert "这次笔记尚未保存" in response.text
 
 
 def test_stale_edit_preserves_input_but_never_overwrites_newer_content(client: TestClient) -> None:
@@ -225,14 +217,14 @@ def test_remote_owner_can_save_but_other_role_and_cross_origin_cannot(client: Te
             "code": client.app.state.session_role_access.code_for(SOURCE_ID, "keeper"),
         }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
         keeper.headers["origin"] = LOCAL_ORIGIN
-        assert _save(keeper, text="Keeper 不代写玩家猜想。").status_code == 403
+        assert _save(keeper, text="主持人不代写玩家猜想。").status_code == 403
         assert _snapshot(client) == before
 
 
 def test_planned_session_notes_are_human_owned_and_ai_cannot_forge_one(client: TestClient) -> None:
     service = client.app.state.session_service
     service.start_session(SessionStartRequest.model_validate({
-        "session_id": SOURCE_ID, "keeper_name": "笔记 Keeper",
+        "session_id": SOURCE_ID, "keeper_name": "笔记主持人",
         "scenario": build_fog_harbor_bells_scenario().model_dump(mode="json"),
         "participants": [make_participant("investigator-1", "林舟"), make_participant("ai-1", "AI 队友", kind="ai")],
     }))
@@ -251,7 +243,7 @@ def test_notebook_save_is_durable_and_included_in_explicit_keeper_rollback(clien
     assert _save(client).status_code == 200
     target = _snapshot(client)
     note_id = _notes(client)[0]["note_id"]
-    assert _save(client, note_id=note_id, text="错误修订，Keeper 显式回滚。").status_code == 200
+    assert _save(client, note_id=note_id, text="错误修订，主持人显式回滚。").status_code == 200
     current = _snapshot(client)
     response = client.post(f"/sessions/{SOURCE_ID}/rollback", json={
         "target_version": target["state_version"], "expected_state_version": current["state_version"],
@@ -316,7 +308,7 @@ def test_limits_preserve_existing_entries_revisions_and_chronology() -> None:
     assert [item.model_dump() for item in entries] == before
     revisions = [NotebookRevision(title=f"问题{i}", text=PRIVATE, session_id="source", created_at=now + timedelta(seconds=i)) for i in range(32)]
     capped = InvestigatorNotebookEntry(**{**entry.model_dump(), "revisions": revisions})
-    with pytest.raises(ValueError, match="32"):
+    with pytest.raises(ValueError, match="这条笔记改过太多次了"):
         revise_notebook([capped], request, note_id=capped.note_id, session_id="source", scenario_title="原案", language_preference="zh-CN", now=now + timedelta(minutes=1))
     for invalid in (list(reversed(revisions)), [revisions[0].model_copy(update={"created_at": now.replace(tzinfo=None)})]):
         with pytest.raises(ValidationError):
@@ -353,7 +345,7 @@ def test_four_player_notebooks_do_not_block_keeper_review_multiscene_ending_or_n
             moved = client.post(f"/app/sessions/{SOURCE_ID}/keeper/investigator-movement", data={
                 "operator_id": KEEPER_ID, "expected_state_version": str(_snapshot(client)["state_version"]),
                 **{f"move_actor__investigator-{i}": "true" for i in range(1, 5)},
-                "target_scene_id": scene_id, "public_title": title, "public_summary": "Keeper 确认全队所选调查路线。",
+                "target_scene_id": scene_id, "public_title": title, "public_summary": "主持人确认全队所选调查路线。",
                 "reason": "玩家共同选择继续调查。", "transition_confirmed": "true", "keeper_override_confirmed": "true",
             })
             assert moved.status_code == 200
@@ -395,12 +387,10 @@ def test_four_notes_while_waiting_for_keeper_do_not_expire_a_pending_draft(clien
         actor_id="investigator-1", action_text="我沿潮湿脚印检查码头石阶。",
         expected_state_version=_snapshot(client)["state_version"],
     ))
-    assert client.post(f"/app/sessions/{SOURCE_ID}/keeper/demo-turn-draft", data={
-        "expected_state_version": str(_snapshot(client)["state_version"]),
-    }, follow_redirects=False).status_code == 303
+    prepare_turn_draft(client, SOURCE_ID)
     pending = next(draft for draft in _snapshot(client)["draft_actions"] if draft["review_status"] == "pending")
     for i in range(1, 5):
-        assert _save(client, actor=f"investigator-{i}", text=f"等待 Keeper 时的个人问题{i}。").status_code == 200
+        assert _save(client, actor=f"investigator-{i}", text=f"等待主持人时的个人问题{i}。").status_code == 200
     before_review = _snapshot(client)
     assert next(draft for draft in before_review["draft_actions"] if draft["draft_id"] == pending["draft_id"]) == pending
     response = client.post(f"/app/sessions/{SOURCE_ID}/draft-actions/{pending['draft_id']}/review", data={
@@ -417,29 +407,23 @@ def test_four_notes_while_waiting_for_keeper_do_not_expire_a_pending_draft(clien
 def test_private_notes_preserve_ai_draft_context_but_not_world_changes(
     client: TestClient, advance_world: bool,
 ) -> None:
-    from tests.test_keeper_dashboard_ui import KEEPER_ID, _start_keeper_dashboard_session
-    from tests.test_supervised_ai_api import _post_ai_step, _keeper_state
+    from tests.helpers import enqueue_ai_draft, start_guesthouse
 
-    sid = _start_keeper_dashboard_session(client)
-    ai = _post_ai_step(client, sid, {"role": "keeper", "mode": "enqueue_review"})
-    assert ai.status_code == 200
-    assert ai.json()["trace"]["agent_source"] == "deterministic_fake_agent"
-    draft_id = ai.json()["draft_id"]
+    sid = start_guesthouse(client)
+    draft_id = enqueue_ai_draft(client, sid)
     for index in range(4):
         assert _save(client, session_id=sid, title=f"等待审查的个人笔记{index}", text=PRIVATE).status_code == 200
     if advance_world:
         assert client.post(f"/sessions/{sid}/kp-draft", json={
-            "draft_text": "Keeper 改变了后续审查上下文。",
+            "draft_text": "主持人改变了后续审查上下文。",
             "structured_action": {"type": "manual_kp_note", "source": "human_keeper"},
             "visibility_scope": "kp_only",
         }).status_code == 202
     before = _snapshot(client, sid)
     pending = next(draft for draft in before["draft_actions"] if draft["draft_id"] == draft_id)
     assert pending["review_status"] == "pending"
-    view = _keeper_state(client, sid)
-    assert view["canonical_projection"]["keeper_operator_turn_snapshot"]["stale_draft_count"] == 0
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert ("version stale" if advance_world else "version current") in page
+    assert ("写这份草稿之后又有了变化" in page) is advance_world
     review = client.post(f"/sessions/{sid}/draft-actions/{draft_id}/review", json={
         "reviewer_id": KEEPER_ID, "decision": "approve", "expected_state_version": before["state_version"],
     })

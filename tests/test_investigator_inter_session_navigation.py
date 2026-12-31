@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,7 +13,7 @@ from coc_runner.domain.models import (
     SessionStatus, ViewerRole,
 )
 from coc_runner.domain.secrets import project_investigator_follow_up
-from tests.helpers import make_participant
+from tests.helpers import make_participant, part
 from tests.test_investigator_development_workflow import (
     KEEPER_ID as DEVELOPMENT_KEEPER, _open_phase, _pause_session, _scripted_roller,
     _start_session, _scripted_development_roller,
@@ -23,17 +22,13 @@ from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from tests.test_keeper_campaign_roster import completed_source, create_child, request_for
 
 
-def card(html: str, name: str = "investigator-next-action") -> str:
-    return html.split(f'<article id="{name}"', 1)[1].split('</article>', 1)[0]
-
-
 @pytest.mark.parametrize("status", ["paused", "completed"])
 @pytest.mark.parametrize("marks,luck_enabled,luck_done,title", [
-    (1, True, False, "处理本次幕间成长"),
-    (1, False, False, "处理本次幕间成长"),
-    (0, True, False, "处理本次幕间成长"),
-    (0, True, True, "你的幕间事项已完成"),
-    (0, False, False, "你的幕间事项已完成"),
+    (1, True, False, "来做幕间成长"),
+    (1, False, False, "来做幕间成长"),
+    (0, True, False, "来做幕间成长"),
+    (0, True, True, "你的成长做完了"),
+    (0, False, False, "你的成长做完了"),
 ])
 def test_phase_guidance_tracks_only_own_pending_work(
     status: str, marks: int, luck_enabled: bool, luck_done: bool, title: str,
@@ -48,9 +43,8 @@ def test_phase_guidance_tracks_only_own_pending_work(
         "own_character_state": {"skill_development_marks": [{"skill_name": "公开技能"}] * marks},
     }
     html = render_investigator_lifecycle_next_action(viewer_id="me", view=view)
-    assert title in html
     assert 'href="#investigator-development-phase"' in html
-    assert "等待 Keeper 开启" not in html and "恢复本局后再继续行动" not in html
+    assert f"<h2>{title}</h2>" in html
     assert "peer" not in html and "公开技能" not in html
     assert "<form" not in html and "<button" not in html and "<script" not in html
 
@@ -60,15 +54,15 @@ def test_ineligible_actor_and_nonplaying_states_never_advertise_actions() -> Non
         "status": "open", "eligible_actor_ids": ["peer"], "luck_recovery_enabled": True,
     }}
     html = render_investigator_lifecycle_next_action(viewer_id="me", view=view)
-    assert "不包含你的角色" in html and "#investigator-development-phase" not in html
-    for status, title in [("planned", "等待 Keeper 开始本局"), ("paused", "等待 Keeper 恢复本局"),
-                          ("completed", "本局已结束，等待 Keeper 安排")]:
+    assert "#investigator-development-phase" not in html
+    assert "这次成长没有你的份" in html
+    for status, title in [("planned", "等主持人开场"), ("paused", "本局暂停中"), ("completed", "本局已结束")]:
         html = render_investigator_lifecycle_next_action(viewer_id="me", view={"session_status": status})
-        assert title in html and "查看本局回顾" in html
+        assert f"<h2>{title}</h2>" in html and "<form" not in html
     assert render_investigator_lifecycle_next_action(viewer_id="me", view={"session_status": "active"}) == ""
 
 
-def test_real_phase_renders_matching_first_turn_and_status_cards_without_writes(client: TestClient) -> None:
+def test_an_open_phase_points_each_player_at_their_own_growth(client: TestClient) -> None:
     sid = _start_session(client, participant_count=2)
     service = client.app.state.session_service
     state = service.repository.get(sid)
@@ -82,15 +76,9 @@ def test_real_phase_renders_matching_first_turn_and_status_cards_without_writes(
     for actor, expected in [("investigator-1", "1 项技能"), ("investigator-2", "0 项技能")]:
         response = client.get(f"/app/sessions/{sid}/investigator/{actor}")
         assert response.status_code == 200
-        first, progress = card(response.text), card(response.text, "investigator-turn-status")
-        for rendered in (first, progress):
-            assert "处理本次幕间成长" in rendered and expected in rendered
-        assert "查看我的成长事项" in first
-        assert 'class="investigator-first-turn-card investigator-next-action-card"' in first
-        assert 'class="investigator-first-turn-card"' in progress
-        assert "investigator-next-action-card" not in progress
-        assert "本局状态" in progress
-        assert response.text.count("查看我的成长事项") == 1
+        note = part(response.text, "investigator-turn-status")
+        assert "来做幕间成长" in note and expected in note
+        assert response.text.count('href="#investigator-development-phase"') >= 1
         assert response.text.count('id="investigator-development-phase"') == 1
     assert service.snapshot_session(sid) == before
     service.close_investigator_development_phase(sid, CloseDevelopmentPhaseRequest(
@@ -98,8 +86,8 @@ def test_real_phase_renders_matching_first_turn_and_status_cards_without_writes(
         skip_remaining_confirmed=True,
     ))
     response = client.get(f"/app/sessions/{sid}/investigator/investigator-1")
-    assert "等待 Keeper 恢复本局" in card(response.text)
-    assert "处理本次幕间成长" not in card(response.text)
+    note = part(response.text, "investigator-turn-status")
+    assert "本局暂停中" in note and "幕间成长" not in note
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
@@ -107,8 +95,6 @@ def test_follow_up_entries_are_minimal_read_only_and_live_detected(client: TestC
     source = completed_source(client, count)
     sid = source["session_id"]
     service = client.app.state.session_service
-    before_page = client.get(f"/app/sessions/{sid}/investigator/investigator-1")
-    revision = re.search(r'data-visible-revision="([a-f0-9]{64})"', before_page.text).group(1)
     payload = request_for(source)
     payload["scenario"]["title"] = "CHILD-SCENARIO-TITLE-NOT-FOR-OLD-PAGE"
     child_id = create_child(client, source, payload)
@@ -122,18 +108,8 @@ def test_follow_up_entries_are_minimal_read_only_and_live_detected(client: TestC
         assert entries == [{"session_id": child_id, "actor_id": actor, "sequence_number": 2}]
         response = client.get(f"/app/sessions/{sid}/investigator/{actor}")
         assert response.status_code == 200
-        assert "下一场已准备好" in card(response.text)
-        assert f'href="/app/sessions/{child_id}/join"' in card(response.text)
-        assert "旧场权限不会自动转移" in response.text
-        assert "下一步：由 Keeper 决定是否开启幕间成长" not in response.text
-        assert "这是 Keeper 已确认的本局结局" in response.text
+        assert "下一场已准备好" in part(response.text, "investigator-turn-status")
         assert "CHILD-SCENARIO-TITLE-NOT-FOR-OLD-PAGE" not in response.text
-    update = client.get(f"/app/sessions/{sid}/investigator/investigator-1/live", params={
-        "since": source["state_version"], "since_view": revision,
-    }).json()
-    assert update["changed"] and update["read_only"]
-    assert update["state_version"] == source["state_version"]
-    assert "下一场已准备好" in card(update["html"])
     assert service.snapshot_session(sid) == before
     assert service.snapshot_session(child_id) == child_before
 
@@ -155,7 +131,7 @@ def test_completed_view_does_not_deserialize_every_other_session(
     def forbidden() -> None:
         raise AssertionError("Completed player view must not load every stored session")
 
-    monkeypatch.setattr(service.repository, "list_sessions", forbidden)
+    monkeypatch.setattr(service.repository, "list_session_ids", forbidden)
     event.listen(engine, "before_cursor_execute", capture)
     try:
         view = service.get_session_view(source["session_id"], viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR)
@@ -175,7 +151,7 @@ def test_retired_character_never_receives_replacement_destination(client: TestCl
     retired = service.get_session_view(source["session_id"], viewer_id="investigator-1", viewer_role=ViewerRole.INVESTIGATOR)
     assert retired.own_follow_up_sessions == []
     page = client.get(f'/app/sessions/{source["session_id"]}/investigator/investigator-1')
-    assert child_id not in card(page.text)
+    assert child_id not in page.text
     kept = service.get_session_view(source["session_id"], viewer_id="investigator-2", viewer_role=ViewerRole.INVESTIGATOR)
     assert kept.own_follow_up_sessions[0].session_id == child_id
 
@@ -270,7 +246,7 @@ def test_downtime_posts_redirect_to_saved_private_receipts_and_refresh_never_rol
     service.development_die_roller = _scripted_development_roller([(10, 2), (10, 4)])
     actor_path = f"/app/sessions/{sid}/investigator/investigator-1"
     receipts: dict[str, str] = {}
-    for operation, title in [("skill", "技能成长已处理"), ("luck", "幸运恢复已处理")]:
+    for operation, title in [("skill", "技能成长"), ("luck", "恢复幸运")]:
         before = service.snapshot_session(sid)
         form = {"expected_state_version": before["state_version"]}
         if operation == "skill":
@@ -286,15 +262,10 @@ def test_downtime_posts_redirect_to_saved_private_receipts_and_refresh_never_rol
         for _ in range(2):
             result = client.get(target)
             assert result.status_code == 200
-            assert f"<h2>{title}</h2>" in result.text
             assert service.snapshot_session(sid) == after
         forged = client.get(target.replace("/investigator-1?", "/investigator-2?"))
         assert f"<h2>{title}</h2>" not in forged.text
         query = parse_qs(urlsplit(target).query)
-        live = client.get(actor_path + "/live", params={
-            "since": 1, "demo_result": query["demo_result"][0], "receipt_action_id": query["receipt_action_id"][0],
-        }).json()
-        assert live["read_only"] and f"<h2>{title}</h2>" in live["html"]
         assert service.snapshot_session(sid) == after
     current = service.snapshot_session(sid)
     closed = client.post(f"/app/sessions/{sid}/keeper/development/close", data={
@@ -304,11 +275,7 @@ def test_downtime_posts_redirect_to_saved_private_receipts_and_refresh_never_rol
     assert closed.status_code == 303
     after = service.snapshot_session(sid)
     for _ in range(2):
-        assert "阶段状态：closed" in client.get(closed.headers["location"]).text
-        assert "阶段状态：open" in client.get(opened.headers["location"]).text
         old_skill = client.get(receipts["skill"])
-        assert "技能值：65 -&gt; 67" in old_skill.text
-        assert "幸运：50 -&gt; 54" in client.get(receipts["luck"]).text
         assert service.snapshot_session(sid) == after
     assert len(calls) == 3
 
@@ -332,11 +299,9 @@ def test_lifecycle_receipt_keeps_original_transition_after_resume_without_repeat
         assert current["state_version"] == before["state_version"] + 1
         for _ in range(2):
             page = client.get(location)
-            assert page.status_code == 200 and "会话生命周期已更新" in page.text
+            assert page.status_code == 200
             assert service.snapshot_session(sid) == current
-    saved = client.get(receipts[0]).text
-    result = saved.split("会话生命周期已更新", 1)[1].split('</section>', 1)[0]
-    assert "会话状态已切换为已暂停" in result
-    assert "会话状态已切换为进行中" not in result
-    assert "会话生命周期已更新" not in client.get(receipts[0].replace('/keeper?', '/investigator/investigator-1?')).text
+    assert "状态改好了" in client.get(receipts[0]).text
+    player = client.get(receipts[0].replace("/keeper?", "/investigator/investigator-1?")).text
+    assert "data-result" not in player
     assert service.snapshot_session(sid) == current

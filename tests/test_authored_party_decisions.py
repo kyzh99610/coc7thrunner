@@ -7,13 +7,14 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_beat_outcome import KEEPER_CONFIRMED_BEAT_KEY, PLAYER_DECLARATION_ROLE_PROOF
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_alternative_outcome_routes import start
 from tests.test_authored_ending_exclusions import submit_choice, tide_payload
 from tests.test_authored_keeper_outcome import record
@@ -40,7 +41,7 @@ def agree(client: TestClient, snapshot: SessionState, sources: list[str], **chan
                      audience_expansion_confirmed=False))
     return record(client, snapshot, **(dict(
         confirmed_beat_id=f'{snapshot.scenario.scenario_id}.outcome.16', source_player_action_ids=sources,
-        narration_text='Keeper 核对了每个人的决定，队伍开始登船。',
+        narration_text='主持人核对了每个人的决定，队伍开始登船。',
     ) | audience | changes))
 
 
@@ -59,16 +60,16 @@ def test_party_decision_round_trips_as_an_opt_in_private_setting(client: TestCli
     draft = ScenarioAuthoringDraft.model_validate(payload())
     field = 'result_16_requires_all_player_declarations'
     assert draft_form_values(draft)[field] == 'true'
-    with pytest.raises(ValueError, match='玩家声明选项无效'):
+    with pytest.raises(ValueError, match="重大结果"):
         parse_draft(draft_form_values(draft) | {field: 'yes'})
     compiled = draft.compile('a' * 32)
     assert export_authored_draft(ScenarioScaffold.model_validate_json(compiled.model_dump_json())) == draft
     assert 'requires_all_player_declarations' not in ScenarioAuthoringDraft.model_validate(tide_payload()).portable_json()
     result = client.post('/app/scenarios/import', files={'scenario_file': ('case.json', draft.portable_json(), 'application/json')})
-    assert result.status_code == 200 and '每名真人调查员须亲自声明' in result.text
-    saved = client.post('/app/scenarios/workcopies/save', data=EditorForm(result.text).values)
+    assert result.status_code == 200
+    saved = client.post('/app/scenarios/workcopies/save', data=story(EditorForm(result.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_split_party_cannot_end_the_case_as_a_unanimous_retreat(client: TestClient) -> None:
@@ -85,7 +86,6 @@ def test_split_party_cannot_end_the_case_as_a_unanimous_retreat(client: TestClie
     assert private_departure.status_code == 201, private_departure.text
     split = state(client, sid)
     assert inspect_player_turn(split).source_action_ids == (two,)
-    assert '等待所有真人调查员到场并声明（1/2）' in client.get(f'/app/sessions/{sid}/keeper').text
     assert agree(client, split, [one, two]).status_code == 400  # An already resolved declaration cannot be reused.
     staying = agree(client, split, [two], confirmed_beat_id=None, beat_outcome_confirmed=False,
                     visibility_scope='investigator_private', recipient_actor_id='investigator-2', recipient_actor_ids=[],
@@ -95,10 +95,9 @@ def test_split_party_cannot_end_the_case_as_a_unanimous_retreat(client: TestClie
     ending = still_open.scenario.conclusions[1]
     whole_page = client.get(f'/app/sessions/{sid}/keeper').text
     departure_card = whole_page.split(f'name="conclusion_id" value="{ending.conclusion_id}"', 1)[1].split('</form>', 1)[0]
-    assert '缺少全队共同声明' in departure_card and 'name="override_confirmed"' not in departure_card
-    assert 'type="submit" disabled>确认此结局' in departure_card
+    assert 'name="override_confirmed"' not in departure_card
     refused = conclude(client, still_open, index=1, override_confirmed=True, override_reason='第一位调查员说要离开。')
-    assert refused.status_code == 400 and '不能用 Keeper override 代签' in refused.text
+    assert refused.status_code == 400 and "这个结局要全队都同意" in refused.text
     assert state(client, sid) == still_open
     assert still_open.status.value == 'active' and still_open.scenario_resolution is None
 

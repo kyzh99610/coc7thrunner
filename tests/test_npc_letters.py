@@ -20,7 +20,7 @@ from tests.test_keeper_npc_investigation import _fields, _fix_roll, _post, _star
 from tests.test_keeper_npc_schedule import _advance
 
 
-MESSAGE = "看回执的背面，钟慢了 <七分钟>。"
+MESSAGE = "看记录的背面，钟慢了 <七分钟>。"
 PRIVATE = "查访底稿：比对笔迹和换班日期。"
 
 
@@ -30,7 +30,7 @@ def ready(client: TestClient, count: int = 4, *, delay: int = 0, private: bool =
     scope = {"visibility_scope": "investigator_private", "recipient_actor_id": A} if private else {}
     result = client.post(f"/sessions/{sid}/keeper/narration", json={
         "operator_id": s.keeper_id, "expected_state_version": s.state_version,
-        "narration_text": "林霜在接报室答应核对旧回执。", "narration_confirmed": True,
+        "narration_text": "林霜在接报室答应核对旧记录。", "narration_confirmed": True,
         "npc_outcome": {"npc_id": s.scenario.npcs[0].npc_id, "stance": "愿意帮忙",
                         "present_in_current_scene": True, "update_confirmed": True}, **scope,
     })
@@ -61,14 +61,12 @@ def test_party_splits_sender_leaves_and_only_recipient_opens_after_restart(
     sid = s.session_id
     move(client, sid, [A, C], 2)
     s = state(client, sid)
-    assert "封好留信" in client.get(desk(sid)).text
     assert seal(client, s, enclose_clue="true").status_code == 303
     waiting = state(client, sid)
     task = waiting.npc_investigations[0]
     assert waiting.scenario == s.scenario and waiting.canonical_state == s.canonical_state
     assert waiting.timeline == s.timeline and waiting.authoritative_actions == s.authoritative_actions
     assert task.status == "rolled" and task.letter.enclosure
-    assert "撤回留信" in client.get(desk(sid)).text
     assert _post(client, waiting, "withhold", reason="不便发送").status_code == 409
     assert _post(client, waiting, "report", delivery="remote", narration="其他说法",
                  **{f"recipient__{B}": "true"}).status_code == 409
@@ -93,7 +91,7 @@ def test_party_splits_sender_leaves_and_only_recipient_opens_after_restart(
         with seat(host, sid, A) as p:
             url = root(sid, A)
             html = p.get(url).text
-            assert "拆开留信" in html and task.letter.letter_id in html
+            assert task.letter.letter_id in html
             assert all(t not in html for t in (task.task_id, PRIVATE, escape(MESSAGE), task.letter.enclosure, "查看随信线索"))
             assert collect(p, waiting).status_code == 409
             assert state(host, sid) == arrived
@@ -134,7 +132,7 @@ def test_delayed_failed_search_only_allows_a_lead_for_known_recipient(
                    {"enclose_clue": "true"}, {"delivery": "remote"}):
         assert seal(client, s, **change).status_code == 400
     assert state(client, sid) == s
-    assert seal(client, s, message="没查到回执，去问问上一班的人。").status_code == 303
+    assert seal(client, s, message="没查到记录，去问问上一班的人。").status_code == 303
     sealed = state(client, sid)
     with seat(client, sid, A) as p:
         assert _post(p, sealed, "recall").status_code == 403
@@ -191,7 +189,7 @@ def test_only_one_open_wins_and_sealed_receipts_resist_edits(
     final = state(client, sid)
     assert final.state_version == pending.state_version + 1
     assert sum(e.structured_payload.get("delivery") == "letter" for e in final.timeline) == 1
-    for edit in ({"text": "伪造回执"}, {"visible_to": [B]}):
+    for edit in ({"text": "伪造记录"}, {"visible_to": [B]}):
         data = final.model_dump()
         data["timeline"][-1].update(edit)
         with pytest.raises(ValidationError):
@@ -239,6 +237,5 @@ def test_guest_collects_only_personal_letter(tmp_path: Path) -> None:
             joined = guest.post(access.join_path, data={"code": code}, follow_redirects=False)
             assert joined.status_code == 303
             assert collect(guest, pending, B).status_code in {403, 404}
-            assert "拆开留信" in guest.get(root(sid, A)).text
             assert collect(guest, pending).status_code == 303
             assert escape(MESSAGE) in guest.get(root(sid, A) + "/recap").text

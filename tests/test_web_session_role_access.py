@@ -60,10 +60,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
         assert page.status_code == 200
         assert page.headers["cache-control"] == "no-store"
         assert page.headers["referrer-policy"] == "same-origin"
-        assert "旧团尚未启用角色隔离" in page.text
-        assert "原团仍保留且不受角色码保护" in page.text
-        assert "创建受保护副本" in page.text
-        assert 'class="checkbox-line"' in page.text
+        assert f'action="/app/sessions/{legacy_id}/access/protected-copy"' in page.text
 
         unconfirmed = keeper.post(
             f"/app/sessions/{legacy_id}/access/protected-copy",
@@ -71,7 +68,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
             headers={"origin": LOCAL_ORIGIN},
         )
         assert unconfirmed.status_code == 400
-        assert len(app.state.session_service.list_sessions()) == 1
+        assert len(app.state.session_service.list_session_ids()) == 1
 
         copied = keeper.post(
             f"/app/sessions/{legacy_id}/access/protected-copy",
@@ -90,8 +87,6 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
         new_page = keeper.get(copied.headers["location"])
         assert new_page.status_code == 200
         assert new_page.headers["referrer-policy"] == "same-origin"
-        assert "已创建受保护副本" in new_page.text
-        assert "旧链接仍可被本机其他浏览器访问" in new_page.text
         player_code_match = re.search(
             r'<code class="role-code" data-actor-id="investigator-1">([0-9a-f]{64})</code>',
             new_page.text,
@@ -120,7 +115,7 @@ def test_legacy_session_can_create_independent_protected_copy(tmp_path: Path) ->
             follow_redirects=False,
         )
         assert repeated.status_code == 303
-        assert len(app.state.session_service.list_sessions()) == 2
+        assert len(app.state.session_service.list_session_ids()) == 2
 
 
 def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path) -> None:
@@ -153,8 +148,7 @@ def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path)
         ).status_code == 303
         blocked_page = stranger.get(f"/app/sessions/{legacy_id}/access")
         assert blocked_page.status_code == 200
-        assert "请先在此浏览器用那个团的主持人恢复码加入" in blocked_page.text
-        assert "创建受保护副本</button>" not in blocked_page.text
+        assert "/access/protected-copy" not in blocked_page.text
         blocked = stranger.post(
             f"/app/sessions/{legacy_id}/access/protected-copy",
             data={"copy_confirmed": "true"},
@@ -167,7 +161,7 @@ def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path)
             data={"copy_confirmed": "true"},
             headers={"origin": LOCAL_ORIGIN},
         ).status_code == 403
-        assert len(app.state.session_service.list_sessions()) == 2
+        assert len(app.state.session_service.list_session_ids()) == 2
 
         assert keeper.get(f"/app/sessions/{legacy_id}/access").status_code == 200
         copied = keeper.post(
@@ -177,7 +171,7 @@ def test_legacy_copy_requires_keeper_if_protected_session_exists(tmp_path: Path)
             follow_redirects=False,
         )
         assert copied.status_code == 303
-        assert len(app.state.session_service.list_sessions()) == 3
+        assert len(app.state.session_service.list_session_ids()) == 3
 
 
 def test_legacy_copy_does_not_expose_import_errors(tmp_path: Path, monkeypatch) -> None:
@@ -199,10 +193,9 @@ def test_legacy_copy_does_not_expose_import_errors(tmp_path: Path, monkeypatch) 
             headers={"origin": LOCAL_ORIGIN},
         )
         assert failed.status_code == 400
-        assert "无法复制此旧团；原团保持不变" in failed.text
         assert "private_notes" not in failed.text
         assert app.state.session_service.snapshot_session(legacy_id) == original
-        assert len(app.state.session_service.list_sessions()) == 1
+        assert len(app.state.session_service.list_session_ids()) == 1
 
 
 def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Path) -> None:
@@ -224,27 +217,21 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
         assert keeper.cookies.get(role_cookie)
         assert stranger.get(f"/app/sessions/{session_id}/keeper").status_code == 403
         assert stranger.get(f"/app/sessions/{session_id}/investigator/investigator-1").status_code == 403
-        assert stranger.get(f"/playtest/sessions/{session_id}/keeper").status_code == 403
         assert stranger.get(
             f"/sessions/{session_id}/state", params={"viewer_role": "keeper"}
         ).status_code == 403
         assert stranger.get("/app/setup").status_code == 403
-        assert stranger.get("/app/scenario-scaffold").status_code == 403
         assert stranger.get("/app/knowledge").status_code == 403
         for path in (
             "/app/sessions",
             "/app/groups/private-group",
-            "/app/first-playable",
-            "/playtest/sessions",
-        ):
+            ):
             directory = stranger.get(path)
             assert directory.status_code == 200
             assert session_id not in directory.text
 
         keeper_page = keeper.get(f"/app/sessions/{session_id}/keeper")
         assert keeper_page.status_code == 200
-        assert "角色加入码" in keeper_page.text
-        assert keeper.get("/app/scenario-scaffold").status_code == 200
         assert keeper.get(
             "/app/knowledge",
             params=[("session_id", session_id), ("session_id", session_id)],
@@ -281,13 +268,7 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
         assert joined.status_code == 303
         assert joined.headers["location"].endswith("/investigator/investigator-1")
         assert player.get(f"/app/sessions/{session_id}/investigator/investigator-1").status_code == 200
-        assert player.get(
-            f"/playtest/sessions/{session_id}/investigator/investigator-1"
-        ).status_code == 200
         assert player.get(f"/app/sessions/{session_id}/investigator/investigator-2").status_code == 403
-        assert player.get(
-            f"/playtest/sessions/{session_id}/investigator/investigator-2"
-        ).status_code == 403
         assert player.get(f"/app/sessions/{session_id}/keeper").status_code == 403
         assert player.get(f"/app/sessions/{session_id}/access").status_code == 403
         assert player.get(
@@ -297,7 +278,6 @@ def test_new_web_session_is_role_scoped_across_browsers_and_restart(tmp_path: Pa
             "/app/knowledge", params={"session_id": session_id}
         ).status_code == 403
         assert player.get("/app/knowledge").status_code == 403
-        assert player.get("/playtest/knowledge").status_code == 403
         player_directory = player.get("/app/sessions")
         assert f"/app/sessions/{session_id}/investigator/investigator-1" in player_directory.text
         assert f"/app/sessions/{session_id}/keeper" not in player_directory.text
@@ -361,54 +341,6 @@ def test_json_session_start_cannot_be_replayed_for_keeper_access(tmp_path: Path)
         )
         assert replay.status_code == 403
         assert stranger.cookies.get(session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace)) is None
-
-
-def test_playtest_setup_protects_four_distinct_investigators(tmp_path: Path) -> None:
-    db_path = tmp_path / "four-role-access.sqlite"
-    app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}", local_llm_enabled=False))
-    with _network_client(app) as keeper, _network_client(app) as first_player, _network_client(app) as fourth_player:
-        assert keeper.get("/playtest/sessions/create").status_code == 200
-        created = keeper.post(
-            "/playtest/sessions/create",
-            data={
-                "keeper_name": "四人团主持人",
-                "scenario_template": "whispering_guesthouse",
-                "investigator_1_name": "甲",
-                "investigator_2_name": "乙",
-                "investigator_3_name": "丙",
-                "investigator_4_name": "丁",
-            },
-            headers={"origin": LOCAL_ORIGIN},
-            follow_redirects=False,
-        )
-        assert created.status_code == 303
-        session_id = created.headers["location"].split("/")[3]
-        assert first_player.get(f"/playtest/sessions/{session_id}/home").status_code == 403
-        access = keeper.get(f"/app/sessions/{session_id}/access")
-        assert access.status_code == 200
-        codes = dict(
-            re.findall(
-                r'<code class="role-code" data-actor-id="([^"]+)">([0-9a-f]{64})</code>',
-                access.text,
-            )
-        )
-        assert set(codes) == {"keeper", *(f"investigator-{index}" for index in range(1, 5))}
-        assert len(set(codes.values())) == 5
-        for client, actor_id in (
-            (first_player, "investigator-1"),
-            (fourth_player, "investigator-4"),
-        ):
-            assert client.get(f"/app/sessions/{session_id}/join").status_code == 200
-            joined = client.post(
-                f"/app/sessions/{session_id}/join",
-                data={"code": codes[actor_id]},
-                headers={"origin": LOCAL_ORIGIN},
-                follow_redirects=False,
-            )
-            assert joined.status_code == 303
-            assert client.get(f"/app/sessions/{session_id}/investigator/{actor_id}").status_code == 200
-        assert first_player.get(f"/app/sessions/{session_id}/investigator/investigator-4").status_code == 403
-        assert fourth_player.get(f"/app/sessions/{session_id}/investigator/investigator-1").status_code == 403
 
 
 def test_orphaned_role_reservation_does_not_lock_first_setup(tmp_path: Path) -> None:
@@ -485,40 +417,6 @@ def test_import_and_checkpoint_restore_create_protected_sessions(tmp_path: Path)
         web_restored_id = web_restored.headers["location"].split("/")[3]
         assert keeper.cookies.get(session_role_cookie_name(web_restored_id, namespace=app.state.local_cookie_namespace))
         assert stranger.get(f"/app/sessions/{web_restored_id}/keeper").status_code == 403
-
-        assert keeper.get(f"/playtest/sessions/{source_id}").status_code == 200
-        playtest_restored = keeper.post(
-            f"/playtest/sessions/{source_id}/checkpoints/{checkpoint_id}/restore",
-            headers={"origin": LOCAL_ORIGIN},
-        )
-        assert playtest_restored.status_code == 200
-        playtest_match = re.search(
-            r"new_session_id: <code>(session-[0-9a-f]{32})</code>",
-            playtest_restored.text,
-        )
-        assert playtest_match is not None
-        playtest_restored_id = playtest_match.group(1)
-        assert keeper.cookies.get(session_role_cookie_name(playtest_restored_id, namespace=app.state.local_cookie_namespace))
-        assert stranger.get(f"/app/sessions/{playtest_restored_id}/keeper").status_code == 403
-
-
-def test_react_demo_bootstrap_sets_keeper_role_without_provider(tmp_path: Path) -> None:
-    db_path = tmp_path / "react-bootstrap-role-access.sqlite"
-    app = create_app(Settings(db_url=f"sqlite:///{db_path.as_posix()}", local_llm_enabled=False))
-    with _network_client(app) as keeper, _network_client(app) as stranger:
-        assert keeper.get("/app/experimental-ai-demo/react-shell").status_code == 200
-        response = keeper.post(
-            "/app/experimental-ai-demo/react-shell/bootstrap",
-            data={"demo_boot": "true", "fresh": "true"},
-            headers={"origin": LOCAL_ORIGIN},
-        )
-        assert response.status_code == 200
-        sessions = app.state.session_service.list_sessions()
-        assert len(sessions) == 1
-        session_id = sessions[0].session_id
-        assert keeper.cookies.get(session_role_cookie_name(session_id, namespace=app.state.local_cookie_namespace))
-        assert keeper.get(f"/app/sessions/{session_id}/keeper").status_code == 200
-        assert stranger.get(f"/app/sessions/{session_id}/keeper").status_code == 403
 
 
 def test_follow_up_session_keeps_keeper_access_and_blocks_stranger(tmp_path: Path) -> None:

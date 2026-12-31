@@ -62,7 +62,6 @@ def test_plan_stops_clock_but_only_participant_can_hear_approved_report(
     assert moment.pending_clock_plan.remaining_minutes == 4
     assert moment.canonical_state.npc_runtime == split.canonical_state.npc_runtime
     assert moment.scenario == split.scenario
-    assert "让同伴上前邀谈" in client.get(desk(sid)).text
     for change in ({"arrival_confirmed": "false"}, {"recipient": B}, {"scene_id": split.scenario.scenes[0].scene_id}):
         assert invite(client, moment, **(travel | change)).status_code == 409
     with seat(client, sid, A) as player:

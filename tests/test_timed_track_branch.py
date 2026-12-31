@@ -6,11 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.web_timed_plot import render_timed_plot_run_sheet
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
+from tests.helpers import story
 from tests.test_authored_investigator_tracks import TRACK, _change, _route
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_investigator_navigation_and_recap import _join
@@ -56,18 +57,18 @@ def test_branch_import_workcopy_and_run_sheet(client: TestClient) -> None:
     opened = client.post("/app/scenarios/import", files={
         "scenario_file": ("branch.json", draft.model_dump_json(), "application/json"),
     })
-    assert opened.status_code == 200 and "按个人计量分支" in opened.text
+    assert opened.status_code == 200
     fields = EditorForm(opened.text).values
     assert fields["timed_3_track_key"] == "1" and fields["timed_3_threshold"] == "3"
     assert parse_draft(fields) == draft
     fields["timed_3_reached_note"] = "第一行\r\n第二行"
     fields["timed_3_threshold"] = ""
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     backup = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"] + "/export")
     copy = ScenarioWorkCopy.model_validate_json(backup.content)
     assert copy.fields["timed_3_reached_note"] == "第一行\n第二行"
-    with pytest.raises(ValueError, match="整数阈值"):
+    with pytest.raises(ValueError, match="定时事件"):
         parse_draft(copy.fields)
     completed = parse_draft(copy.fields | {"timed_3_threshold": "3"})
     assert completed.timed_plot[0].track_branch.reached_note == "第一行\n第二行"
@@ -83,7 +84,7 @@ def test_invalid_branch_rejected(bad: dict[str, Any]) -> None:
 
 
 def test_shared_branch_rejected() -> None:
-    with pytest.raises(ValidationError, match="逐人"):
+    with pytest.raises(ValidationError, match="定时事件"):
         ScenarioAuthoringDraft.model_validate(_data(individual_narration=False))
 
 
@@ -95,8 +96,8 @@ def test_personal_branches_use_delivery_value_and_never_broadcast(client: TestCl
     changed = state(client, sid)
     assert not changed.timed_plot[0].personal_receipts
     panel = client.get(url).text.split('id="keeper-timed-plot"', 1)[1].split("</section>", 1)[0]
-    assert "调查员 1 · 潮引 3（达到阈值 3）" in panel and "潮痕暗记&lt;仅主持&gt;" in panel
-    assert "调查员 2 · 潮引 2（低于阈值 3）" in panel and "岸上核对旧钟声" in panel
+    assert "调查员 1 · 潮引 3（达到 3）" in panel and "潮痕暗记&lt;仅主持&gt;" in panel
+    assert "调查员 2 · 潮引 2（不到 3）" in panel and "岸上核对旧钟声" in panel
     assert panel.count('name="expected_track_value"') == 2 and "<仅主持>" not in panel
     sent = client.post(event_path(changed, 0, web=True), data=request_data(
         changed, confirmed="true", recipient_actor_id=ACTORS[0], text=ENCOUNTERS[0], expected_track_value="3",
@@ -107,7 +108,7 @@ def test_personal_branches_use_delivery_value_and_never_broadcast(client: TestCl
     assert delivered.canonical_state == changed.canonical_state
     assert delivered.investigator_track_values == changed.investigator_track_values
     assert client.post(_route(sid), data=_change(delivered, value="0"), follow_redirects=False).status_code == 303
-    assert "调查员 1 发布时计量 3" in client.get(url).text
+    assert "调查员 1 发布时计数 3" in client.get(url).text
     current = state(client, sid)
     assert client.post(event_path(current, 0), json=request_data(
         current, recipient_actor_id=ACTORS[1], text=ENCOUNTERS[1], expected_track_value=2,
@@ -125,7 +126,7 @@ def test_personal_branches_use_delivery_value_and_never_broadcast(client: TestCl
                          ("track_branch", BRANCH | {"threshold": 4})):
         tampered = final.model_dump(mode="json")
         tampered["timed_plot"][0][field] = value
-        with pytest.raises(ValidationError, match="计量"):
+        with pytest.raises(ValidationError, match="计数"):
             SessionState.model_validate(tampered)
 
 

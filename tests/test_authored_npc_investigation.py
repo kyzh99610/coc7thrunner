@@ -8,13 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.npc_investigation import NpcInvestigationSpec
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_continuity import finish
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_keeper_npc_investigation import _fields, _fix_roll, _introduce, _post
@@ -24,7 +25,7 @@ from tests.test_original_scenario_authoring import create, draft_payload, form_p
 from tests.test_original_scenario_follow_up import _create_follow_up, _form
 
 
-PRIVATE = "仅主持人查访线：按夜班交接暗记核对原件。"
+PRIVATE = "只有主持人看得到查访线：按夜班交接暗记核对原件。"
 TITLE = "老陈进仓库查收据"
 HOLD = "证人需要保护，暂不转述调查结果。"
 
@@ -102,22 +103,22 @@ def test_bad_refs_and_runtime_fields_rejected_on_import(change: dict[str, Any]) 
 def test_direct_scaffold_does_not_allow_wrong_scene_clue() -> None:
     module = draft().compile("c" * 32).model_dump(mode="json")
     module["npc_investigation_plans"][0]["scene_id"] = module["scenes"][2]["scene_id"]
-    with pytest.raises(ValidationError, match="已有查访路径"):
+    with pytest.raises(ValidationError, match="要查的线索在那个地方找不到"):
         ScenarioScaffold.model_validate(module)
 
 
 def test_workcopy_import_and_restart_preserve_preparation_without_creating_session(client: TestClient) -> None:
     uploaded = client.post("/app/scenarios/import", files={"scenario_file": ("prepared.json", draft().model_dump_json().encode(), "application/json")})
-    assert uploaded.status_code == 200 and "模组预备查访 · 仅 Keeper" in uploaded.text
+    assert uploaded.status_code == 200
     fields = EditorForm(uploaded.text).values
     assert parse_draft(fields) == draft()
-    saved = client.post("/app/scenarios/workcopies/save", data=fields | {"search_4_assignment": PRIVATE + "<script>"})
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields | {"search_4_assignment": PRIVATE + "<script>"}))
     assert saved.status_code == 200 and "&lt;script&gt;" in saved.text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         resumed.cookies.set(WRITER_COOKIE, client.cookies.get(WRITER_COOKIE), path="/app")
         opened = resumed.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"])
         assert EditorForm(opened.text).values["search_4_assignment"] == PRIVATE + "<script>"
-        assert not resumed.app.state.session_service.repository.list_sessions()
+        assert not resumed.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("count", [1, 4])
@@ -129,7 +130,7 @@ def test_preparation_never_moves_npc_or_starts_by_clock_and_requires_actual_loca
     _introduce(client, sid)
     initial = state(client, sid)
     handbook = client.get(f"/app/sessions/{sid}/keeper/module").text
-    assert TITLE in handbook and "去主持台核对 NPC 查访" in handbook and PRIVATE in handbook
+    assert TITLE in handbook and PRIVATE in handbook
     assert state(client, sid) == initial
     assert start(client, initial).status_code == 400
     assert clock(client, sid).status_code == 201
@@ -137,7 +138,7 @@ def test_preparation_never_moves_npc_or_starts_by_clock_and_requires_actual_loca
     timed = state(client, sid)
     assert not timed.npc_investigations and calls == []
     refused = start(client, timed)
-    assert refused.status_code == 400 and "尚未到达" in refused.text
+    assert refused.status_code == 400 and "人还没到那里" in refused.text
     assert state(client, sid) == timed
     arrived = arrive(client, sid)
     assert not arrived.npc_investigations
@@ -186,7 +187,7 @@ def test_withhold_keeps_dice_and_scope_and_does_not_carry_run_state_to_follow_up
     assert task.withheld_event_id == final.timeline[-1].event_id and final.timeline[-1].visibility_scope.value == "kp_only"
     assert final.canonical_state == rolled.canonical_state and final.authoritative_actions == rolled.authoritative_actions
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "仅留私档" in page and "项 NPC 调查可结算或回报" not in page
+    assert "只自己留着" in page or "留在你这里" in page
     assert _post(client, final, "withhold", reason=HOLD).status_code == 400
     assert _post(client, final, "report", delivery="remote", narration="不会发出", **{"recipient__investigator-1": "true"}).status_code == 400
     assert start(client, final, index=1).status_code == 400

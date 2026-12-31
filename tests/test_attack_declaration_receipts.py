@@ -16,9 +16,9 @@ from coc_runner.domain.models import (
     KeeperChaseNpcMeleeDefenseRequest, KeeperNpcFightingManeuverDefenseRequest,
     KeeperNpcMeleeDefenseRequest, StartChaseRequest,
 )
-from tests.helpers import make_participant
+from tests.helpers import make_participant, shown_result
 from tests.test_gameplay_submission_navigation import _snapshot
-from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _result, _result_html
+from tests.test_high_risk_gameplay_receipts import _assert_reads_only
 from tests.test_keeper_supervised_npc_combat import KEEPER_ID, NPC_ID, NPC_SECRET, _reveal_npc, _scenario, _start_combat
 from tests.test_positioned_chase_firearm_conflict import WEAPON_ID, _weapon
 
@@ -40,12 +40,12 @@ def _setup(client: TestClient, count: int, kind: str) -> tuple[str, list[int]]:
     scenario = _scenario()
     scenario["npcs"][0]["name"] = '<img src="https://invalid.test/npc"> 合成看守'
     started = client.post("/sessions/start", json={
-        "keeper_name": "合成战斗 Keeper", "keeper_id": KEEPER_ID,
+        "keeper_name": "合成战斗主持人", "keeper_id": KEEPER_ID,
         "scenario": scenario, "participants": participants,
     })
     assert started.status_code == 201, started.text
     sid = started.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER_ID, "target_status": "active",
     }).status_code == 200
     _reveal_npc(client, sid)
@@ -131,7 +131,7 @@ def test_declaration_is_saved_once_and_reads_do_not_repeat_gameplay(
     url, data, response = _submit(client, sid, kind)
     assert response.status_code == 303, response.text
     location = response.headers["location"]
-    assert "demo_result=attack-declared" in location and "receipt_event_id=" in location
+    assert "done=attack-declared" in location and "receipt_event_id=" in location
     assert "invalid.test" not in location and NPC_ID not in location
     saved = _snapshot(client, sid)
     assert saved["state_version"] == before["state_version"] + 1
@@ -139,36 +139,36 @@ def test_declaration_is_saved_once_and_reads_do_not_repeat_gameplay(
     assert saved["character_states"] == before["character_states"]
     assert saved["scenario"] == before["scenario"]
     assert len(calls) == calls_before
-    _assert_reads_only(client, sid, location, "这是已保存的行动声明回执")
-    receipt = _result(client.get(location))
-    assert "合成看守" in receipt and "不表示当前仍待处理" in receipt
+    _assert_reads_only(client, sid, location, "这是已保存的行动声明记录")
+    receipt = shown_result(client.get(location))
+    assert "合成看守" in receipt
     assert NPC_SECRET not in client.get(location).text
     assert '<img src="https://invalid.test/npc">' not in client.get(location).text
     assert '<img src="https://invalid.test/subject">' not in client.get(location).text
     if kind.startswith("chase-"):
         spent = int(kind != "chase-moving-firearm")
         original_ap = before["chase_context"]["pursuers"][0]["movement_actions_remaining"]
-        assert f"追逐 AP：已消耗 {spent} / 剩余 {original_ap - spent}" in receipt
+        assert f"用掉 {spent} 个行动点，还剩 {original_ap - spent} 个" in receipt
     assert client.post(url, data=data, follow_redirects=False).status_code in {400, 409}
     assert _snapshot(client, sid) == saved and len(calls) == calls_before
     selected = urlsplit(location)
     query = parse_qs(selected.query)
     for participant in saved["participants"][1:]:
         peer_path = selected.path.replace("/investigator/investigator-1", f"/investigator/{participant['actor_id']}")
-        assert not _result(client.get(peer_path, params=query))
-        assert not _result_html(client.get(peer_path + "/live", params=query).json()["html"])
-    for forged in (query | {"receipt_event_id": "missing"}, query | {"demo_result": "conflict-control-recorded"}):
-        assert not _result(client.get(selected.path, params=forged))
-        assert not _result_html(client.get(selected.path + "/live", params=forged).json()["html"])
+        assert not shown_result(client.get(peer_path, params=query))
+        assert not shown_result(client.get(peer_path, params=query).text)
+    for forged in (query | {"receipt_event_id": "missing"}, query | {"done": "conflict-control-recorded"}):
+        assert not shown_result(client.get(selected.path, params=forged))
+        assert not shown_result(client.get(selected.path, params=forged).text)
     _resolve(client, sid, kind)
     resolved = _snapshot(client, sid)
     calls_after = len(calls)
-    _assert_reads_only(client, sid, location, "这是已保存的行动声明回执")
-    assert _result(client.get(location)) == receipt
+    _assert_reads_only(client, sid, location, "这是已保存的行动声明记录")
+    assert shown_result(client.get(location)) == receipt
     assert len(calls) == calls_after
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before["state_version"]}).status_code == 200
-    assert not _result(client.get(location))
-    assert not _result_html(client.get(selected.path + "/live", params=query | {"since": resolved["state_version"]}).json()["html"])
+    assert not shown_result(client.get(location))
+    assert not shown_result(client.get(selected.path, params=query | {"since": resolved["state_version"]}).text)
     assert len(calls) == calls_after
 
 
@@ -186,7 +186,7 @@ def test_declaration_save_failure_does_not_expose_a_receipt_or_consume_resources
     monkeypatch.setattr(client.app.state.session_service.repository, "save", fail)
     _, _, response = _submit(client, sid, kind)
     assert response.status_code == 409 and "location" not in response.headers
-    assert not _result(response)
+    assert not shown_result(response)
     assert _snapshot(client, sid) == saved and len(calls) == calls_before
 
 

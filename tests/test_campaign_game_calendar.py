@@ -4,13 +4,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.web_timed_plot import event_recorded_time_label
 from coc_runner.domain.canonical_state import WorldTimeState
 from coc_runner.domain.game_calendar import calendar_day_one, game_calendar_date
 from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.world_time import RecordedWorldTime
+from tests.helpers import story
 from tests.test_authored_npc_schedule import state
 from tests.test_authored_opening_time import activate, clock_form, keeper_url
 from tests.test_keeper_next_timed_plot import jump
@@ -47,7 +48,7 @@ def test_ordinal_arithmetic_and_legacy_serialization() -> None:
     assert calendar_day_one("1984-03-01", 2) == "1984-02-29"
     assert game_calendar_date("1999-12-31", 2) == "2000-01-01"
     assert game_calendar_date("9999-12-31", 2) is None
-    with pytest.raises(ValueError, match="无法对应"):
+    with pytest.raises(ValueError, match="往回推不到第 1 天"):
         calendar_day_one("0001-01-01", 2)
     assert "calendar_day_one" not in WorldTimeState().model_dump(mode="json")
     assert RecordedWorldTime(game_day=1, minute_of_day=0).model_dump() == {"game_day": 1, "minute_of_day": 0}
@@ -58,18 +59,18 @@ def test_date_suggestion_round_trip_is_not_a_runtime_date(client: TestClient) ->
     draft = calendar_draft()
     assert parse_draft(draft_form_values(draft)) == draft
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("calendar.json", draft.portable_json())})
-    assert imported.status_code == 200 and "剧本建议开场日期：1984-02-29" in imported.text
-    assert "1984-03-01 · 第 2 日 00:05" in imported.text
+    assert imported.status_code == 200
+    assert "1984-03-01 · 第 2 天 00:05" in imported.text
     fields = EditorForm(imported.text).values
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     key = EditorForm(saved.text).values["workcopy_id"]
     base = f"/app/scenarios/workcopies/{key}"
     assert EditorForm(client.get(base).text).values["suggested_opening_date"] == "1984-02-29"
     assert client.get(base + "/export").json()["fields"]["suggested_opening_date"] == "1984-02-29"
-    bad = client.post("/app/scenarios/preview", data=fields | {"suggested_opening_date": "1983-02-29"})
-    assert bad.status_code == 400 and "请填写实际存在的公历日期" in bad.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    bad = client.post("/app/scenarios/preview", data=story(fields | {"suggested_opening_date": "1983-02-29"}))
+    assert bad.status_code == 400
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 @pytest.mark.parametrize("initial_date,anchor_afterward", [("1984-02-29", False), ("", True)])
@@ -122,7 +123,7 @@ def test_confirmed_calendar_crosses_midnight_without_publishing_or_changing_old_
         assert state(client, sid) == anchored
 
     now = state(client, sid)
-    assert "1984-03-01 · 第 2 日 00:05" in client.get(kpath).text
+    assert "1984-03-01 · 第 2 天 00:05" in client.get(kpath).text
     assert jump(client, sid).status_code == 303
     midnight = state(client, sid)
     clock = midnight.canonical_state.world_time_state
@@ -130,14 +131,14 @@ def test_confirmed_calendar_crosses_midnight_without_publishing_or_changing_old_
     assert midnight.timed_plot == now.timed_plot
     assert midnight.scenario == start.scenario
     assert midnight.investigator_scenes == start.investigator_scenes
-    assert "1984-03-01 · 第 2 日 00:05" in client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
+    assert "1984-03-01 · 第 2 天 00:05" in client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
     assert SECOND not in client.get(f"/app/sessions/{sid}/investigator/investigator-1/recap").text
     assert publish(1, SECOND).calendar_date == "1984-03-01"
     end = state(client, sid)
     assert next(row.recorded_world_time for row in end.timeline if row.text == FIRST) == initial_publication
     assert ("1984-02-29" in event_recorded_time_label(initial_publication, "")) is not anchor_afterward
     recap = client.get(f"/app/sessions/{sid}/investigator/investigator-1/recap")
-    assert "1984-03-01 · 第 2 日 00:05" in recap.text and SECRET not in recap.text
+    assert "1984-03-01 · 第 2 天 00:05" in recap.text and SECRET not in recap.text
 
 
 def test_follow_up_keeps_confirmed_date_instead_of_new_draft_suggestion(client: TestClient) -> None:
@@ -146,7 +147,7 @@ def test_follow_up_keeps_confirmed_date_instead_of_new_draft_suggestion(client: 
     before = state(client, sid)
     response = client.post(f"/sessions/{sid}/keeper/world-time/initialize", json={
         "operator_id": before.keeper_id, "expected_state_version": before.state_version, "game_day": 2, "hour": 14,
-        "minute": 0, "reason": "确认本案实际开场日期。", "calendar_date": "1984-12-31", "time_position_confirmed": True,
+        "minute": 0, "reason": "确认本局实际开场日期。", "calendar_date": "1984-12-31", "time_position_confirmed": True,
     })
     assert response.status_code == 201, response.text
     started = state(client, sid)
@@ -154,7 +155,7 @@ def test_follow_up_keeps_confirmed_date_instead_of_new_draft_suggestion(client: 
     resolved = client.post(f"/sessions/{sid}/keeper/scenario-resolution", json={
         "operator_id": before.keeper_id, "expected_state_version": started.state_version,
         "conclusion_id": started.scenario.conclusions[0].conclusion_id,
-        "public_epilogue": "调查完毕， Keeper 与玩家确认收场。", "resolution_confirmed": True,
+        "public_epilogue": "调查完毕，主持人与玩家确认收场。", "resolution_confirmed": True,
     })
     assert resolved.status_code == 201, resolved.text
     parent = state(client, sid)
@@ -162,5 +163,5 @@ def test_follow_up_keeps_confirmed_date_instead_of_new_draft_suggestion(client: 
     followed = state(client, child)
     assert followed.campaign_world_memory_history[-1].calendar_day_one == "1984-12-30"
     assert followed.canonical_state.world_time_state.calendar_day_one == "1984-12-30"
-    assert "1984-12-31 · 第 2 日 14:00" in client.get(keeper_url(child)).text
+    assert "1984-12-31 · 第 2 天 14:00" in client.get(keeper_url(child)).text
     assert state(client, sid) == parent

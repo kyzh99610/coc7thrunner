@@ -50,13 +50,13 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
         client,
         source_id="authored-sanity",
         title="理智检定规则",
-        content="# 理智检定\n当低语、怪异符号或重大冲击出现时，KP应人工确认是否立刻要求理智检定。",
+        content="# 理智检定\n当低语、怪异符号或重大冲击出现时，主持人应人工确认是否立刻要求理智检定。",
     )
 
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": whispering_guesthouse_payload(),
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -81,7 +81,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
     assert keeper_initial["current_scene"]["scene_id"] == "scene.guesthouse_lobby"
     assert keeper_scenes_initial["scene.guesthouse_lobby"]["revealed"] is True
     assert keeper_scenes_initial["scene.guesthouse_office"]["revealed"] is False
-    assert keeper_initial["progress_state"]["npc_attitudes"]["npc.innkeeper"] == "guarded"
+    assert keeper_initial["progress_state"]["npc_attitudes"]["npc.innkeeper"] == "戒备"
     assert keeper_initial["keeper_workflow"]["unresolved_objectives"][0]["objective_id"] == "objective.lobby.observe_keeper"
     assert investigator_scene_ids_initial == {"scene.guesthouse_lobby"}
     assert investigator_initial["scenario"]["scenes"][0]["keeper_notes"] == []
@@ -186,7 +186,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
         objective["objective_id"] == "objective.cellar.assess_whispers"
         for objective in before_draft_review["keeper_workflow"]["unresolved_objectives"]
     )
-    assert before_draft_review["progress_state"]["npc_attitudes"]["npc.innkeeper"] == "defensive"
+    assert before_draft_review["progress_state"]["npc_attitudes"]["npc.innkeeper"] == "防备"
 
     draft_response = client.post(
         f"/sessions/{session_id}/player-action",
@@ -254,7 +254,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
     )
     assert any(
         transition["trigger_action_id"] == approved_action["action_id"]
-        and transition["reason"] == "核心线索触发失手前进，避免单点卡死"
+        and transition["reason"] == "核心线索不会因为失败而断掉"
         for transition in keeper_final["progress_state"]["transition_history"]
     )
     assert any(
@@ -278,7 +278,7 @@ def test_midnight_archive_authored_scenario_uses_scene_ids_and_fail_forward_clea
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": midnight_archive_payload(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -376,7 +376,7 @@ def test_blackout_clinic_authored_scenario_supports_prompt_priority_and_workflow
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": blackout_clinic_payload(),
             "participants": [make_participant("investigator-1", "林舟")],
         },

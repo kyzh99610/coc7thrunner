@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.domain.models import ScenarioScaffold, SessionStatus, StartCombatContextRequest
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from tests.conftest import client
@@ -54,7 +54,7 @@ def test_structured_ending_then_next_case_only_carries_elapsed_time(client: Test
     assert 'href="#keeper-clock-plan">继续或放弃剩余时间计划' in page
     assert "disabled" in ending_card(client, held)
     forbidden = conclude(client, held, override_confirmed=True, override_reason="不要绕过待续计划。")
-    assert forbidden.status_code == 409 and "继续或放弃剩余时长" in forbidden.text
+    assert forbidden.status_code == 409 and "上次的时间还没走完" in forbidden.text
     assert state(client, sid) == held
     assert plan(client, sid, "discard").status_code == 303
     cleared = state(client, sid)
@@ -98,7 +98,7 @@ def test_discard_during_combat_keeps_combat_and_clock_unchanged(client: TestClie
     service.start_combat_context(sid, StartCombatContextRequest(operator_id=held.keeper_id))
     combat = state(client, sid)
     resume = plan(client, sid, "resume")
-    assert resume.status_code == 400 and "战斗尚未结束" in resume.text
+    assert resume.status_code == 400
     assert 'name="decision" value="discard"' in resume.text
     assert 'name="decision" value="resume"' not in resume.text
     assert state(client, sid) == combat

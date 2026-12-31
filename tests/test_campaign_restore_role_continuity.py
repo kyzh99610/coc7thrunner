@@ -9,6 +9,7 @@ from typing import Any
 from coc_runner.config import Settings
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
 from coc_runner.main import create_app
+from tests.helpers import all_sessions
 from tests.test_session_role_revocation import _codes, _join, _rotate, _setup
 from tests.test_web_session_role_access import _network_client
 
@@ -46,7 +47,7 @@ def test_restoring_an_older_campaign_cannot_reenable_a_revoked_seat_later(tmp_pa
         assert preview.restore().previous_path is not None
     intermediate = create_app(settings)
     with _network_client(intermediate) as player:
-        assert {s.session_id for s in intermediate.state.session_service.list_sessions()} == {first}
+        assert {s.session_id for s in all_sessions(intermediate.state.session_service)} == {first}
         assert not intermediate.state.session_role_access.is_protected(second)
         assert player.get(f"/app/sessions/{second}/join").status_code == 404
 

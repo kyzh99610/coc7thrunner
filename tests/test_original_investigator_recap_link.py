@@ -3,27 +3,50 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
 from coc_runner.api.local_web_trust import session_role_cookie_name
 from coc_runner.api.web_case_memory import CASE_HISTORY_PAGE_SIZE, render_case_history_archive
+from coc_runner.config import Settings
 from coc_runner.main import create_app
-from tests.test_investigator_action_workcopy import _new_case, _settings
 from tests.test_original_scenario_follow_up import _counts, _create_follow_up, _form
 from tests.test_paused_turn_reentry import _role
-from tests.test_web_session_role_access import _network_client
+from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
 ACTOR = "investigator-1"
 PEER = "investigator-2"
-LABEL = "在新标签页查看该场我的回顾"
+LABEL = "看那场我的回顾"
 PERSONAL = {ACTOR: "离开之前，你把自己的那张无字车票交还给了老朋友。", PEER: "你的旧伞就留在那里。"}
 
 
 def _own(session_id: str, actor: str = ACTOR) -> str:
     return f"/app/sessions/{session_id}/investigator/{actor}"
+
+
+def _settings(root: Path) -> Settings:
+    return Settings(db_url=f"sqlite:///{(root / 'local-data/campaigns.sqlite').as_posix()}", local_llm_enabled=False)
+
+
+def _new_case(app: FastAPI, keeper: TestClient) -> tuple[str, dict[str, str]]:
+    keeper.headers["origin"] = LOCAL_ORIGIN
+    assert keeper.get("/app/setup").status_code == 200
+    response = keeper.post("/app/setup", follow_redirects=False, data={
+        "keeper_name": "行动草稿验证主持", "investigator_1_name": "先到者", "investigator_2_name": "后来者",
+        "scenario_template": "whispering_guesthouse",
+    })
+    assert response.status_code == 303
+    sid = response.headers["location"].split("/")[3]
+    assert keeper.get(f"/app/sessions/{sid}/keeper").status_code == 200
+    current = app.state.session_service.repository.get(sid)
+    assert keeper.post(f"/app/sessions/{sid}/keeper/lifecycle", follow_redirects=False, data={
+        "operator_id": current.keeper_id, "expected_state_version": current.state_version, "target_status": "active",
+    }).status_code == 303
+    return sid, {role: app.state.session_role_access.code_for(sid, role)
+                 for role in ("keeper", "investigator-1", "investigator-2")}
 
 
 @pytest.fixture

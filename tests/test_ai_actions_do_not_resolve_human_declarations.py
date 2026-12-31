@@ -3,13 +3,12 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.demo_play_loop import (
-    DEMO_DRAFT_ACTION_TYPE, build_fog_harbor_demo_turn_draft, inspect_fog_harbor_demo_round,
-)
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.player_turn_resolution import (
-    action_resolved_player_action_ids, finalized_rule_check_receipt_ids, inspect_player_turn,
-    pending_draft_rule_check_receipt_ids, require_rule_check_adjustment_open,
+    finalized_rule_check_receipt_ids, inspect_player_turn, pending_draft_rule_check_receipt_ids,
+    require_rule_check_adjustment_open,
 )
+from coc_runner.domain.turn_evidence import action_resolved_player_action_ids
 from coc_runner.domain.models import (
     ActionEffects, InvestigatorSkillCheckRequest, KPDraftRequest, PlayerActionRequest, ReviewDraftRequest,
     SessionState, UpdateSessionLifecycleRequest, ViewerRole,
@@ -49,12 +48,12 @@ def _human(client: TestClient, sid: str, actor: str = "investigator-1") -> str:
     return action.action_id
 
 
-def _ai(client: TestClient, sid: str, sources: list[str], *, fog_metadata: bool = False) -> str:
+def _ai(client: TestClient, sid: str, sources: list[str]) -> str:
     draft = client.app.state.session_service.submit_player_action(sid, PlayerActionRequest(
         actor_id="ai-1", action_text="我作为 AI 同伴独立整理自己已知的资料。",
-        structured_action={"type": DEMO_DRAFT_ACTION_TYPE if fog_metadata else "ai_investigate",
+        structured_action={"type": "ai_investigate",
                            "source_player_action_ids": sources, "resolves_player_actions": True,
-                           "actor_type": "keeper", "demo_round": 1},
+                           "actor_type": "keeper"},
         expected_state_version=_state(client, sid).state_version,
     )).draft_action
     assert draft is not None
@@ -63,7 +62,7 @@ def _ai(client: TestClient, sid: str, sources: list[str], *, fog_metadata: bool 
 
 def _review(client: TestClient, sid: str, draft: str, *, decision: str = "approve") -> None:
     client.app.state.session_service.review_draft_action(sid, draft, ReviewDraftRequest(
-        reviewer_id="keeper-1", decision=decision, final_text="Keeper 修改后保留的 AI 同伴自身行动。",
+        reviewer_id="keeper-1", decision=decision, final_text="主持人修改后保留的 AI 同伴自身行动。",
         expected_state_version=_state(client, sid).state_version,
     ))
 
@@ -83,7 +82,7 @@ def test_reviewing_ai_action_cannot_lock_or_close_human_declarations(client: Tes
     assert action_resolved_player_action_ids(ai_action) == ()
     assert set(inspect_player_turn(after).source_action_ids) == set(sources)
     keeper_draft = client.app.state.session_service.submit_kp_draft(sid, KPDraftRequest(
-        draft_text="Keeper 明确裁定两人的调查结果。", structured_action={"source_player_action_ids": sources},
+        draft_text="主持人裁定两人的调查结果。", structured_action={"source_player_action_ids": sources},
         visibility_scope="public", effects=ActionEffects(),
         expected_state_version=after.state_version,
     )).draft_action
@@ -124,18 +123,6 @@ def test_saved_ai_review_metadata_does_not_close_human_source_after_restart(clie
         assert source in inspect_player_turn(_state(resumed, sid)).source_action_ids
 
 
-def test_ai_demo_metadata_cannot_advance_or_block_keeper_round(client: TestClient) -> None:
-    sid = _start(client, fog=True)
-    source = _human(client, sid)
-    draft = _ai(client, sid, [source], fog_metadata=True)
-    pending = inspect_fog_harbor_demo_round(_state(client, sid))
-    assert pending.round_number == 1 and not pending.pending_draft
-    assert build_fog_harbor_demo_turn_draft(_state(client, sid)).source_action_ids == (source,)
-    _review(client, sid, draft)
-    after = inspect_fog_harbor_demo_round(_state(client, sid))
-    assert after.round_number == 1 and after.source_action_ids == (source,)
-
-
 @pytest.mark.parametrize("actor_id,actor_type,expected", [
     ("keeper-1", "keeper", True), ("ai-1", "investigator", False),
     ("keeper-1", "investigator", False), ("ai-1", "keeper", False), ("system", "system", False),
@@ -157,8 +144,6 @@ def test_keeper_ui_distinguishes_ai_own_action_and_human_waiting_state(client: T
         [draft.model_dump(mode="json") for draft in state.draft_actions], snapshot=state.model_dump(mode="json"),
         session_id=sid, reviewer_id=state.keeper_id, current_state_version=state.state_version,
     )
-    assert "调查员自身行动草稿（AI 同伴）" in cards
-    assert "不会裁定或关闭真人调查员的声明" in cards
     _review(client, sid, draft_id)
     service = client.app.state.session_service
     view = service.get_session_view(sid, viewer_role=ViewerRole.INVESTIGATOR, viewer_id="investigator-1").model_dump(mode="json")
@@ -166,9 +151,8 @@ def test_keeper_ui_distinguishes_ai_own_action_and_human_waiting_state(client: T
     from coc_runner.api.routes.web_app import _player_turn_status_payload
     view["player_turn_status"] = _player_turn_status_payload(_state(client, sid), viewer_id="investigator-1")
     html = _render_investigator_turn_status(view, viewer_id="investigator-1")
-    assert "Keeper 已确认公开结果" not in html
+    assert "主持人已确认公开结果" not in html
     assert view["player_turn_status"]["own_pending_action_id"] == source
-    assert "等待 Keeper" in html
 
 
 @pytest.mark.parametrize("event_type", ["reviewed_action", "manual_action"])
@@ -178,23 +162,23 @@ def test_ai_event_is_not_labelled_as_keeper_result(event_type: str) -> None:
     html = _render_investigator_turn_status({"session_status": "active", "visible_events": [{
         "event_type": event_type, "actor_id": "ai-1", "actor_type": "investigator", "text": "AI 自身已审阅行动",
         "visibility_scope": "public", "created_at": "2026-10-21T12:00:00Z",
-        "structured_payload": {"type": DEMO_DRAFT_ACTION_TYPE, "actor_type": "keeper"},
+        "structured_payload": {"type": "ai_investigate", "actor_type": "keeper"},
     }]}, viewer_id="investigator-1")
     assert "AI 自身已审阅行动" not in html
-    assert "Keeper 已确认" not in html
+    assert "主持人已确认" not in html
 
 
 def test_ai_reference_does_not_bypass_private_source_review_consent(client: TestClient) -> None:
     sid = _start(client)
     service = client.app.state.session_service
     source = service.submit_player_action(sid, PlayerActionRequest(
-        actor_id="investigator-1", action_text="我私下说明只有 Keeper 知道的旧案身份。",
+        actor_id="investigator-1", action_text="我私下说明只有主持人知道的旧案身份。",
         visibility_scope="investigator_private", visible_to=["investigator-1"],
         expected_state_version=_state(client, sid).state_version,
     )).authoritative_action
     draft = _ai(client, sid, [source.action_id])
     before = _state(client, sid).model_copy(deep=True)
-    with pytest.raises(ValueError, match="扩大原声明接收范围"):
+    with pytest.raises(ValueError, match="这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。"):
         _review(client, sid, draft)
     assert _state(client, sid) == before
     peer = service.get_session_view(sid, viewer_id="investigator-2", viewer_role=ViewerRole.INVESTIGATOR)

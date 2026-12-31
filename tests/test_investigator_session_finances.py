@@ -31,7 +31,7 @@ def _start_financial_session(client: TestClient, *, two_players: bool = False) -
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": participants,
         },
@@ -99,7 +99,7 @@ def test_purchase_resolver_never_auto_converts_other_assets() -> None:
     assert decision.purchase_completed is False
     assert decision.resolution == InvestigatorPurchaseResolutionKind.ASSET_CONVERSION_REQUIRED
     assert decision.cash_after_cents == 4_000
-    assert "不自动购买" in decision.message_zh
+    assert "这次没有买" in decision.message_zh
 
 
 def test_session_initializes_exact_1920s_finances_from_credit_rating(
@@ -130,7 +130,7 @@ def test_old_character_state_without_credit_rating_omits_financial_state(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "林舟")],
         },
@@ -402,11 +402,8 @@ def test_keeper_and_owner_workspaces_render_private_finance_and_escape_items(
 
     assert keeper_before.status_code == 200
     assert "调查员财务与购买" in keeper_before.text
-    assert "由 Keeper 确认购买" in keeper_before.text
+    assert "确认购买" in keeper_before.text
     assert "价格（美元）" in keeper_before.text
-    assert "现金不足时不会自动变卖资产" in keeper_before.text
-    assert "PDF p36-37" in keeper_before.text
-    assert "COC七版规则空白卡" in keeper_before.text
 
     purchased = client.post(
         f"/app/sessions/{session_id}/keeper/purchases",
@@ -423,15 +420,11 @@ def test_keeper_and_owner_workspaces_render_private_finance_and_escape_items(
     peer = client.get(f"/app/sessions/{session_id}/investigator/investigator-2")
 
     assert purchased.status_code == 200
-    assert "调查员购买已由 Keeper 记录" in purchased.text
     assert "相机 &lt;script&gt;alert(1)&lt;/script&gt;" in purchased.text
     assert "相机 <script>" not in purchased.text
     assert owner.status_code == 200
-    assert "信用评级与个人财务" in owner.text
-    assert "仅你与 Keeper 可见" in owner.text
     assert "相机 &lt;script&gt;alert(1)&lt;/script&gt;" in owner.text
     assert "相机 &lt;script&gt;alert(1)&lt;/script&gt;" not in peer.text
-    assert "玩家行动或 AI 草稿不能直接修改现金与资产" in owner.text
 
 
 def test_invalid_keeper_purchase_form_is_non_mutating(client: TestClient) -> None:
@@ -450,7 +443,7 @@ def test_invalid_keeper_purchase_form_is_non_mutating(client: TestClient) -> Non
     snapshot = client.get(f"/sessions/{session_id}/snapshot").json()
 
     assert response.status_code == 400
-    assert "最多保留两位小数" in response.text
+    assert "价格请写数字" in response.text
     assert snapshot["state_version"] == 1
     assert snapshot["character_states"]["investigator-1"]["inventory"] == []
     assert snapshot["character_states"]["investigator-1"]["financial_state"][

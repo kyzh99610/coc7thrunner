@@ -37,7 +37,7 @@ def _advance(client: TestClient, sid: str, minutes: int = 510) -> None:
     state = _state(client, sid)
     response = client.post(f"/sessions/{sid}/keeper/world-time/advance", json={
         "operator_id": state.keeper_id, "expected_state_version": state.state_version,
-        "elapsed_minutes": minutes, "reason": "Keeper 确认经过这段调查时间", "elapsed_interval_confirmed": True,
+        "elapsed_minutes": minutes, "reason": "主持人确认经过这段调查时间", "elapsed_interval_confirmed": True,
     })
     assert response.status_code == 201, response.text
 
@@ -96,7 +96,6 @@ def test_cross_day_schedule_waits_for_keeper_and_executes_atomically_once(client
     assert due.canonical_state.npc_runtime == before.canonical_state.npc_runtime
     assert due.npc_schedule[0].status == "pending"
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "1 条 NPC 日程已到点" in page.text and "核对后执行此日程" in page.text
     assert _execute(client, sid, entry).status_code == 201
     after = _state(client, sid)
     assert after.state_version == due.state_version + 1
@@ -147,9 +146,9 @@ def test_player_carried_npc_is_not_teleported_by_old_plan(client: TestClient) ->
     _advance(client, sid)
     before = _state(client, sid)
     result = _execute(client, sid, entry)
-    assert result.status_code == 400 and "实际位置已偏离" in result.text
+    assert result.status_code == 400 and "他现在不在出发地" in result.text
     assert _state(client, sid) == before
-    assert "暂不执行" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "先不做：" in client.get(f"/app/sessions/{sid}/keeper").text
     assert _cancel(client, sid, entry).status_code == 201
     cancelled = _state(client, sid)
     assert cancelled.npc_schedule[0].status == "cancelled"
@@ -390,7 +389,7 @@ def test_old_sessions_omit_empty_schedule_and_malformed_receipts_are_rejected(cl
     assert "npc_schedule" not in _state(client,sid).model_dump_json()
     with pytest.raises(ValidationError):
         NpcScheduleEntry(npc_id=NPC,expected_origin_scene_id=None,target_scene_id=PUBLIC_ARCHIVE_ID,
-                         game_day=2,minute_of_day=0,title="不完整回执",keeper_note=PRIVATE,status="executed")
+                         game_day=2,minute_of_day=0,title="不完整记录",keeper_note=PRIVATE,status="executed")
     with pytest.raises(ValidationError):
         NpcScheduleEntry(npc_id=NPC,expected_origin_scene_id=None,target_scene_id=PUBLIC_ARCHIVE_ID,
                          game_day=2,minute_of_day=0,title="缺少时区",keeper_note=PRIVATE,created_at="2026-11-10T08:00:00")

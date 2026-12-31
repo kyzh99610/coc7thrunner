@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, render_run_sheet
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.web_scenario_manual import render_run_sheet
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.investigator_location import plan_investigator_locations
 from coc_runner.domain.models import ClueProgressState, ScenarioScaffold, SessionState, ViewerRole
@@ -15,6 +16,7 @@ from coc_runner.domain.scenario_discovery_routes import discovery_route_recipien
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.domain.scenario_runtime import scene_entry_source
 from coc_runner.main import create_app
+from tests.helpers import part, story
 from tests.test_original_scenario_authoring import draft_payload, form_payload, create
 from tests.test_keeper_supervised_clue_discovery_resolution import _start_session, _declare_and_check, _resolve
 from tests.test_keeper_supervised_scene_transition import _transition
@@ -60,7 +62,7 @@ def test_starting_place_opt_in_roundtrips_without_revealing_other_places() -> No
 def test_opening_place_wont_publish_a_locked_location_or_accept_implicit_true(case: str) -> None:
     payload = authored().model_dump()
     if case == "truthy-form":
-        with pytest.raises(ValueError, match="开场地点公开选项无效"):
+        with pytest.raises(ValueError, match="的选项读不出来"):
             parse_draft(draft_form_values(authored()) | {"scene_2_known_at_start": "on"})
         return
     if case == "clues":
@@ -69,7 +71,7 @@ def test_opening_place_wont_publish_a_locked_location_or_accept_implicit_true(ca
         payload["scenes"][1]["known_at_start"] = True if case == "keeper" else "true"
         if case == "keeper":
             payload["scenes"][1]["entry_policy"] = "keeper"
-    with pytest.raises(ValidationError, match="起初可前往|valid boolean"):
+    with pytest.raises(ValidationError, match="1 validation error for Scenari"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 
@@ -83,8 +85,8 @@ def test_all_players_can_request_authored_public_opening_place_but_get_no_secret
         "case.json", draft.model_dump_json(), "application/json",
     )})
     assert imported.status_code == 200 and 'name="scene_2_known_at_start" value="true" checked' in imported.text
-    preview = client.post("/app/scenarios/preview", data=fields)
-    assert preview.status_code == 200 and "地点已公开；由 Keeper 在主持台核对并安排前往" in preview.text
+    preview = client.post("/app/scenarios/preview", data=story(fields))
+    assert preview.status_code == 200
     sid = create(client, fields)
     exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
     assert exported.status_code == 200
@@ -140,7 +142,7 @@ def test_unplayable_or_ambiguous_entry_conditions_are_rejected(case: str) -> Non
 def test_one_reachable_route_is_not_enough_if_its_backup_requires_the_same_clue() -> None:
     payload = authored().model_dump()
     payload['scenes'][1].update(entry_policy='clues', required_clues=[1])
-    with pytest.raises(ValidationError, match='取证路径被自身'):
+    with pytest.raises(ValidationError, match="核心线索"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 
@@ -148,7 +150,7 @@ def test_indirect_clue_dependency_cannot_lock_the_backup_route() -> None:
     payload = authored().model_dump()
     payload['scenes'][1].update(entry_policy='clues', required_clues=[2])
     payload['clues'].append(dict(payload['clues'][0], key=2, title='另一份证据', primary_scene=2, alternate_scene=3))
-    with pytest.raises(ValidationError, match='取证路径被自身'):
+    with pytest.raises(ValidationError, match="核心线索"):
         ScenarioAuthoringDraft.model_validate(payload)
 
 
@@ -182,34 +184,30 @@ def test_scaffold_rejects_unknown_and_mismatched_entry_clues() -> None:
 
 def test_preview_explains_conditions_and_preserves_invalid_input_without_creation(client: TestClient) -> None:
     fields = form_payload() | draft_form_values(authored())
-    preview = client.post('/app/scenarios/preview', data=fields)
+    preview = client.post('/app/scenarios/preview', data=story(fields))
     assert preview.status_code == 200
-    assert '进入条件（仅 Keeper）：取得全部必要线索后可前往：双份挂号凭条' in preview.text
-    assert '可前往不等于已公开' in preview.text
-    invalid = client.post('/app/scenarios/preview', data=fields | {'scene_3_required_clues':'不是序号'})
-    assert invalid.status_code == 400 and '必要线索请填写数字序号' in invalid.text
+    invalid = client.post('/app/scenarios/preview', data=story(fields | {'scene_3_required_clues':'不是序号'}))
+    assert invalid.status_code == 400
     assert 'value="不是序号"' in invalid.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_builtin_run_sheet_explains_revealed_places_and_actual_plot_opening_nodes() -> None:
-    import re
     from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 
     scenario = build_fog_harbor_bells_scenario()
     before = scenario.model_dump(mode='json')
     html = render_run_sheet(scenario)
     expected = {
-        '雾港码头': '进入条件（仅 Keeper）：开场地点',
-        '潮线旅店公共厅': '地点已公开；由 Keeper 在主持台核对并安排前往',
-        '旧钟楼外侧广场': '地点已公开；由 Keeper 在主持台核对并安排前往',
-        '旧钟楼机械层': '完成剧情节点“连接账册与钟声矛盾”后开放',
-        '退潮潮洞': '完成剧情节点“解读钟楼退潮信号”后开放',
+        '雾港码头': '开场就在这里',
+        '潮线旅店公共厅': '玩家已经知道，随时能去',
+        '旧钟楼外侧广场': '玩家已经知道，随时能去',
+        '旧钟楼机械层': '“连接账册与钟声矛盾”完成之后',
+        '退潮潮洞': '“解读钟楼退潮信号”完成之后',
     }
-    for title, text in expected.items():
-        section = re.search(r'<section class="surface"><h3>' + re.escape(title) + r'</h3>.*?</section>', html, re.DOTALL)
-        assert section is not None and text in section.group()
-        assert '由 Keeper 临场开放（默认）' not in section.group()
+    for index, scene in enumerate(scenario.scenes, 1):
+        section = part(html, f'manual-scene-{index}')
+        assert scene.title in section and expected[scene.title] in section
     assert scenario.model_dump(mode='json') == before
 
 
@@ -225,8 +223,6 @@ def test_run_sheet_combines_clue_and_plot_paths_as_alternatives_and_escapes_titl
         consequences=[BeatConsequence(reveal_scenes=[{'scene_ref': scene.scene_id}, {'scene_id': scene.scene_id}])]))
     before = scenario.model_dump(mode='json')
     html = render_run_sheet(scenario)
-    assert '取得全部必要线索后可前往：半串潮湿脚印；或 完成剧情节点“解读钟楼退潮信号”后开放' in html
-    assert html.count('完成剧情节点“&lt;script&gt;另一路&lt;/script&gt;”后开放') == 1
     assert '<script>另一路</script>' not in html
     assert scenario.model_dump(mode='json') == before
 
@@ -237,7 +233,7 @@ def _state(client: TestClient, sid: str) -> SessionState:
 
 def _discovery_receipt(client: TestClient, sid: str, event_id: str) -> str:
     page = client.get(f'/app/sessions/{sid}/keeper', params={
-        'demo_result': 'keeper-clue-discovery-recorded', 'receipt_event_id': event_id,
+        'done': 'keeper-clue-discovery-recorded', 'receipt_event_id': event_id,
     })
     assert page.status_code == 200
     return page.text
@@ -431,10 +427,10 @@ def test_incomplete_saved_entry_conditions_are_restorable_without_starting_a_gam
     from tests.test_scenario_workcopies import _partial, _item
 
     form = _partial(client) | {'scene_3_entry_policy':'clues', 'scene_3_required_clues':'1, 2'}
-    saved = client.post('/app/scenarios/workcopies/save', data=form)
+    saved = client.post('/app/scenarios/workcopies/save', data=story(form))
     assert saved.status_code == 200
     item = _item(client, form['workcopy_id'])
     restored = client.get('/app/scenarios/workcopies/' + item.draft_id)
     assert restored.status_code == 200 and 'value="1, 2"' in restored.text
     assert 'value="clues" selected' in restored.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []

@@ -73,7 +73,7 @@ def test_late_visit_does_not_move_the_keeper_or_include_bystanders(client: TestC
     if n > 2:
         departure = page.split("出发地目击说明（可空）", 1)[1].split("</span>", 1)[0]
         assert "工友3" in departure and "工友1" not in departure
-    assert "核对已到点的人物日程" in page and "只移动，不搭话" in choices
+    assert "只移动，不搭话" in choices
     assert all(TITLE not in scoped(client, sid, actor) for actor in SEATS[:n])
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restored:
         saved = arrive(restored, now, entry, arrival_note=PUBLIC, witness_notes_confirmed="true")
@@ -102,7 +102,7 @@ def test_late_visit_does_not_move_the_keeper_or_include_bystanders(client: TestC
         end = state(restored, sid)
         assert end.pending_clock_plan is None and end.canonical_state.world_time_state.minute_of_day == 90
         assert end.npc_conversations == [record]
-    assert offer(client, sid, entry.npc_id, record=record.record_id, text="是那件藏在柜底的衣服吗？").status_code == 201
+    assert offer(client, sid, entry.npc_id, record=record.record_id, text="是那件藏在柜底的衣服吗？").status_code == 303
     assert answer(client, state(client, sid), entry.npc_id, "statement", text="对，别惊动值班员。").status_code == 303
     result = state(client, sid)
     assert result.npc_conversations[-1].reply_to_record_id == record.record_id

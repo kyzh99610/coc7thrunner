@@ -84,15 +84,15 @@ def test_keeper_brings_improvised_npc_back_without_auto_placement_or_broadening_
     assert memory["known_to_actor_ids"] == known_ids
     assert memory["keeper_npc_definition"]["keeper_notes"] == [f"动机：{MOTIVE}", f"顾虑：{FEAR}"]
     assert npc_id not in child["canonical_state"]["npc_runtime"]
-    assert 'type="submit">带回前案人物' not in client.get(f"/app/sessions/{child['session_id']}/keeper").text
+    assert 'type="submit">带回上一场人物' not in client.get(f"/app/sessions/{child['session_id']}/keeper").text
     child = _activate(client, child)
     keeper = client.get(f"/app/sessions/{child['session_id']}/keeper")
-    assert "带回前案人物" in keeper.text
-    assert "原知情调查员" in keeper.text
+    card = keeper.text.split(f"/keeper/npcs/{npc_id}/recall", 1)[0].rsplit("<article", 1)[-1]
+    everyone = len(known_ids) == len(child["participants"])
+    assert ("玩家都认识他" in card) is everyone
     for actor_id in known_ids:
         participant = next(actor for actor in child["participants"] if actor["actor_id"] == actor_id)
-        assert participant["display_name"] in keeper.text.split("原知情调查员：", 1)[1].split("</li>", 1)[0]
-    assert "不自动登场" in keeper.text
+        assert everyone or participant["display_name"] in card
     before_source = _snapshot(client, SOURCE_ID)
     result = _recall(client, child, npc_id)
     assert result.status_code == 200, result.text
@@ -143,7 +143,7 @@ def test_hidden_recalled_npc_stays_private_until_keeper_introduces_it(client: Te
         KeeperNpcStateRequest(
             operator_id=KEEPER_ID, expected_state_version=after["state_version"],
             stance="谨慎合作", known_to_investigators=True, present_in_current_scene=True,
-            public_note="值班员在本案再次与调查员碰面。", update_confirmed=True,
+            public_note="值班员在本局再次与调查员碰面。", update_confirmed=True,
         ),
     )
     assert response.npc_state.present_in_scene is True
@@ -154,7 +154,6 @@ def test_hidden_recalled_npc_stays_private_until_keeper_introduces_it(client: Te
     before = _snapshot(client, third["session_id"])
     stale_memory = _recall(client, third, npc_id)
     assert stale_memory.status_code == 400
-    assert "最新一场前案交接" in stale_memory.text
     assert _snapshot(client, third["session_id"]) == before
     latest = _recall(client, third, npc_id, source_session_id=child["session_id"])
     assert latest.status_code == 200, latest.text
@@ -191,7 +190,6 @@ def test_recall_refuses_wounded_npc_instead_of_restoring_full_health(client: Tes
     child = _activate(client, _follow_up(client, _snapshot(client, SOURCE_ID)))
     response = _recall(client, child, npc_id)
     assert response.status_code == 400
-    assert "战斗遗留" in response.text
     assert _snapshot(client, child["session_id"]) == child
 
 
@@ -231,7 +229,7 @@ def test_existing_returning_npc_adoption_preserves_archived_subset(client: TestC
         KeeperNpcStateRequest(
             operator_id=KEEPER_ID, expected_state_version=child["state_version"],
             stance="谨慎合作", known_to_investigators=True, present_in_current_scene=False,
-            public_note="仍由认识阿岚的调查员掌握前案关系。", update_confirmed=True,
+            public_note="仍由认识阿岚的调查员掌握上一场关系。", update_confirmed=True,
             campaign_memory_source_session_id=SOURCE_ID, campaign_reentry_confirmed=True,
         ),
     )
@@ -251,7 +249,6 @@ def test_recall_rejects_name_collision_without_overwriting_current_npc(client: T
     before = _snapshot(client, child["session_id"])
     rejected = _recall(client, before, npc_id)
     assert rejected.status_code == 400
-    assert "同 ID 或同名" in rejected.text
     assert _snapshot(client, child["session_id"]) == before
 
 
@@ -307,12 +304,12 @@ def test_missing_archive_definition_fails_closed_without_guessing(client: TestCl
     before = _snapshot(client, child["session_id"])
     response = _recall(client, before, npc_id)
     assert response.status_code == 400
-    assert "缺少完整" in response.text
+    assert "没有留下他的完整资料" in response.text
     assert _snapshot(client, child["session_id"]) == before
 
 
 def test_latest_incomplete_memory_does_not_offer_an_older_importable_definition() -> None:
-    from coc_runner.api.routes.web_app import _render_keeper_campaign_npc_reentry
+    from coc_runner.api.web_keeper_campaign import render_keeper_campaign_reference
 
     npc_id = "npc.keeper-radio"
     older = CampaignNpcMemory(
@@ -330,4 +327,4 @@ def test_latest_incomplete_memory_does_not_offer_an_older_importable_definition(
             {"source_session_id": "session-second", "npc_memories": [latest.model_dump(mode="json")]},
         ],
     }
-    assert _render_keeper_campaign_npc_reentry(snapshot) == ""
+    assert "/recall" not in render_keeper_campaign_reference(snapshot)

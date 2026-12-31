@@ -21,7 +21,7 @@ CONTINUING = "唯我听见檐下那声道别 <只给旧调查员>。"
 ANOTHER = "你把拾得的灯递给岸上的人。"
 MANUAL_EPILOGUE = "台阶上的那封短笺只给第二席。"
 RETIRING = "已经留在对岸，不会把这段决定送给替补。"
-RETIREMENT_REASON = "Keeper 与当事人确认了换角，原因不对外公开。"
+RETIREMENT_REASON = "主持人与当事人确认了换角，原因不对外公开。"
 UNDONE = "被回滚撤销的选择不得进入往期案件。"
 
 
@@ -82,19 +82,19 @@ def test_follow_up_keeps_approved_personal_endings_for_retained_owners_only(clie
                 assert archive.status_code == 200
                 for marker in all_private:
                     assert (escape(marker) in archive.text) is (marker == private_copy.get(actor))
-                assert ("当时的个人结局" in archive.text) is (actor in private_copy)
+                assert ("个人结局" in archive.text) is (actor in private_copy)
                 search = player.get(base + "/case-history", params={"q": "檐下那声道别"})
-                assert ("没有找到匹配的往期案件" in search.text) is (actor != "investigator-1")
+                assert ("没有找到" in search.text) is (actor != "investigator-1")
                 other = newcomer if actor == "investigator-1" else "investigator-1"
                 assert player.get(base.replace(actor, other) + "/case-history").status_code == 403
         common = service.export_readable_session_record(child_id).model_dump_json()
         assert all(marker not in common for marker in all_private)
         backup = state(reopened, child_id).model_dump(mode="json")
-        with pytest.raises(ValueError, match="个人结局，只能恢复到已启用角色隔离"):
+        with pytest.raises(ValueError, match="只给个人看的内容"):
             service.import_session(backup)
         assert reopened.post("/sessions/import", json=backup).status_code == 201
 
     keeper_form = client.get(_prefix(sid))
-    assert keeper_form.status_code == 200 and "个人结局仅供决定下场安排" in keeper_form.text
+    assert keeper_form.status_code == 200
     assert all(escape(marker) in keeper_form.text for marker in (CONTINUING, ANOTHER, RETIRING))
     assert GROUP not in keeper_form.text and RETIREMENT_REASON not in keeper_form.text

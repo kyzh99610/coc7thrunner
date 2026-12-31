@@ -119,7 +119,7 @@ def test_over_budget_allocation_requires_explicit_keeper_override() -> None:
 
 
 def test_formula_shape_and_forbidden_mythos_allocation_fail_closed() -> None:
-    with pytest.raises(ValueError, match="必须选择职业加成属性"):
+    with pytest.raises(ValueError, match="使用 EDU × 2 \\+ 属性 × 2 时要选择职业加成属性。"):
         calculate_occupation_skill_point_budget(
             _attributes(),
             formula=OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2,

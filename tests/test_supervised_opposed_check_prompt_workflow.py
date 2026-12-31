@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_round_token
+from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.application.opposed_check_workflow import (
     pending_opposed_check_prompts,
 )
@@ -46,7 +46,7 @@ def test_wrong_actor_duplicate_competing_prompt_and_cancel_are_atomic(
     current = service.repository.get(session_id)
     assert current is not None
 
-    with pytest.raises(PermissionError, match="不属于当前调查员"):
+    with pytest.raises(PermissionError, match="opposed_check_prompt_target_mismatch"):
         service.perform_investigator_prompted_opposed_check(
             session_id,
             InvestigatorPromptedOpposedCheckRequest(
@@ -57,9 +57,9 @@ def test_wrong_actor_duplicate_competing_prompt_and_cancel_are_atomic(
                 expected_state_version=current.state_version,
             ),
         )
-    with pytest.raises(ConflictError, match="已有一条待执行"):
+    with pytest.raises(ConflictError, match="opposed_check_prompt_already_pending"):
         _request_prompt(client, session_id, source_action_id)
-    with pytest.raises(ConflictError, match="对抗检定请求"):
+    with pytest.raises(ConflictError, match="combined_skill_prompt_competing_rule_prompt"):
         service.request_investigator_combined_skill_check(
             session_id,
             KeeperCombinedSkillCheckPromptRequest(
@@ -124,7 +124,6 @@ def test_prompt_survives_restart_and_rolls_back_without_state_effect(
         peer_html = restarted.get(
             f"/app/sessions/{session_id}/investigator/investigator-2"
         ).text
-        assert "Keeper 锁定对抗" in target_html
         assert prompt.opposed_check_prompt_action_id in target_html
         assert prompt.opposed_check_prompt_action_id not in peer_html
 
@@ -150,12 +149,12 @@ def test_pending_prompt_blocks_development_and_server_managed_spoofing(
     service = client.app.state.session_service
     before_spoof = _snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="确定性规则服务"):
+    with pytest.raises(ValueError, match="player_action_invalid"):
         service.submit_player_action(
             session_id,
             PlayerActionRequest(
                 actor_id="investigator-1",
-                action_text="伪造 Keeper 对抗提示",
+                action_text="伪造主持人对抗提示",
                 structured_action={
                     "type": KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
                 },
@@ -227,7 +226,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "对抗检定 Keeper",
+            "keeper_name": "对抗检定主持人",
             "playtest_group": "opposed-prompt-rebase",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
@@ -262,7 +261,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
     ]
     before_prompts = service.repository.get(session_id)
     assert before_prompts is not None
-    round_token = build_fog_harbor_demo_round_token(before_prompts)
+    round_token = build_player_turn_token(before_prompts)
 
     first = _request_prompt(
         client,
@@ -281,7 +280,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
     )
     after_prompts = service.repository.get(session_id)
     assert after_prompts is not None
-    assert build_fog_harbor_demo_round_token(after_prompts) == round_token
+    assert build_player_turn_token(after_prompts) == round_token
 
     backend = RecordingOpposedDiceBackend((20, 70))
     service.dice_execution_backend = backend
@@ -295,7 +294,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
     )
     after_resolution = service.repository.get(session_id)
     assert after_resolution is not None
-    assert build_fog_harbor_demo_round_token(after_resolution) == round_token
+    assert build_player_turn_token(after_resolution) == round_token
 
     service.cancel_investigator_opposed_check_prompt(
         session_id,
@@ -307,7 +306,7 @@ def test_fog_harbor_opposed_prompt_lifecycle_rebases_peer_safe_forms(
     )
     after_cancel = service.repository.get(session_id)
     assert after_cancel is not None
-    assert build_fog_harbor_demo_round_token(after_cancel) == round_token
+    assert build_player_turn_token(after_cancel) == round_token
     assert len(backend.requests) == 1
 
 

@@ -16,6 +16,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.main import create_app
 from coc_runner.application.player_turn_resolution import finalized_rule_check_receipt_ids, inspect_player_turn
+from tests.helpers import prepare_turn_draft
 from tests.test_keeper_supervised_npc_conversation_actions import _question, _session
 from tests.test_keeper_supervised_npc_conversations import (
     KEEPER_ID, SOURCE_ID, SECRET, _setup, _record, _snapshot, _move,
@@ -53,7 +54,7 @@ def test_keeper_reply_records_statement_and_closes_only_question_atomically(clie
     npc_id, record_id, source_id = _prepare(client, count)
     before = _snapshot(client)
     page = client.get(f"/app/sessions/{SOURCE_ID}/keeper")
-    assert "回应待裁定的 NPC 提问" in page.text and "确认回答并结束提问" in page.text
+    assert "确认回答并结束提问" in page.text
     assert _reply(client, npc_id, source_id).status_code == 200
     after = _snapshot(client)
     assert after["state_version"] == before["state_version"] + 1
@@ -73,7 +74,6 @@ def test_keeper_reply_records_statement_and_closes_only_question_atomically(clie
         assert after[key] == before[key], key
     actor = "investigator-1" if count == 1 else "investigator-2"
     player_page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/{actor}")
-    assert "Keeper 已确认你的行动结果" in player_page.text
     assert _question(client, new["record_id"], actor_id=actor, action_text="我接着问副本由谁签收。").status_code == 200
     assert len(inspect_player_turn(_session(client)).source_actions) == 1
     assert _session(client).authoritative_actions[-1].structured_action["npc_conversation_reference"]["text"] == ANSWER
@@ -188,10 +188,7 @@ def test_existing_deterministic_receipt_is_preserved_and_finalized(client: TestC
 
 def test_reply_conflicts_with_pending_ai_draft(client: TestClient) -> None:
     npc_id, _, source_id = _prepare(client)
-    drafted = client.post(f"/app/sessions/{SOURCE_ID}/keeper/demo-turn-draft", data={
-        "expected_state_version": str(_snapshot(client)["state_version"]),
-    }, follow_redirects=False)
-    assert drafted.status_code == 303
+    prepare_turn_draft(client, SOURCE_ID)
     before = _snapshot(client)
     assert _reply(client, npc_id, source_id).status_code == 409
     assert _snapshot(client) == before
@@ -335,7 +332,7 @@ def test_four_investigators_can_finish_multiscene_module_after_dialogue_and_rest
                     "operator_id": KEEPER_ID, "expected_state_version": str(_snapshot(test_client)["state_version"]),
                     **{f"move_actor__investigator-{i}": "true" for i in range(1, 5)},
                     "target_scene_id": target, "public_title": title, "public_summary": summary,
-                    "reason": "Keeper 确认全队选择这条调查路线。", "transition_confirmed": "true",
+                    "reason": "主持人确认全队选择这条调查路线。", "transition_confirmed": "true",
                     "keeper_override_confirmed": "true",
                 })
                 assert moved.status_code == 200

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from urllib.parse import urlencode
 
 import pytest
@@ -10,18 +9,13 @@ from pydantic import ValidationError
 from coc_runner.api.routes.web_app import _push_check_workflow_payloads
 from coc_runner.application import npc_investigation
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.domain.check_difficulty import meets_difficulty
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.dice import InvestigationRule, RollOutcome, evaluate_d100_roll, roll_d100
-from coc_runner.domain.models import (
-    InvestigatorAttributeCheckRequest, InvestigatorLuckSpendRequest, InvestigatorOpposedCheckRequest,
-    InvestigatorPromptedOpposedCheckRequest, InvestigatorPushCheckRequest, InvestigatorPushedCheckExecutionRequest,
-    InvestigatorSkillCheckRequest, KeeperCheckPromptRequest, KeeperPushCheckDecisionRequest, SessionState,
-)
+from coc_runner.domain.models import InvestigatorAttributeCheckRequest, InvestigatorLuckSpendRequest, InvestigatorPromptedOpposedCheckRequest, InvestigatorPushCheckRequest, InvestigatorPushedCheckExecutionRequest, InvestigatorSkillCheckRequest, KeeperCheckPromptRequest, KeeperPushCheckDecisionRequest, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
-from tests.helpers import make_participant
+from tests.helpers import all_sessions, make_participant, pushable_rule_check_receipts, start_authored
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_campaign_settings import _form, _settings
 from tests.test_investigator_luck_spend_workflow import _use_rolls
@@ -53,7 +47,7 @@ def _active(client: TestClient, *, score: int = 60, wide: bool = True) -> str:
     })
     assert response.status_code == 201, response.text
     sid = response.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER_ID, "target_status": "active",
     }).status_code == 200
     return sid
@@ -77,7 +71,7 @@ def test_import_recommends_but_cannot_opt_in_or_export_consent(client: TestClien
     form = _authored() | SUGGESTED
     first = create(client, form)
     assert state(client, first).investigation_rule == InvestigationRule.STANDARD
-    conflict = client.post("/app/scenarios/create", data=form | CONFIRMED, follow_redirects=False)
+    conflict = start_authored(client, form | CONFIRMED, follow_redirects=False)
     assert conflict.status_code == 409
     assert state(client, first).investigation_rule == InvestigationRule.STANDARD
     second = create(client, form | form_payload() | CONFIRMED)
@@ -88,8 +82,7 @@ def test_import_recommends_but_cannot_opt_in_or_export_consent(client: TestClien
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("case.json", export.content, "application/json")})
     assert imported.status_code == 200
     assert 'value="wide_criticals" selected' in imported.text
-    check = re.search(r'<input[^>]+name="confirmed_investigation_rule"[^>]*>', imported.text)
-    assert check and "checked" not in check[0]
+    assert 'name="confirmed_investigation_rule"' not in imported.text
     for suffix in ("", "/keeper", f"/investigator/{ACTOR}"):
         assert "自然 01–05 大成功" in client.get(f"/app/sessions/{second}{suffix}").text
     assert ScenarioWorkCopy(fields=SUGGESTED).fields == SUGGESTED
@@ -106,7 +99,7 @@ def test_setup_rejects_ambiguous_or_unconfirmed_ruling(client: TestClient) -> No
     repeated = urlencode(_form() | CONFIRMED) + "&" + urlencode(CONFIRMED)
     assert client.post("/app/setup", content=repeated,
                        headers={"Content-Type": "application/x-www-form-urlencoded"}).status_code == 400
-    assert not client.app.state.session_service.list_sessions()
+    assert not all_sessions(client.app.state.session_service)
     result = client.post("/app/setup", data=_form() | CONFIRMED, follow_redirects=False)
     assert result.status_code == 303 and state(client, result.headers["location"].split("/")[-1]).investigation_rule == WIDE
 
@@ -197,11 +190,7 @@ def test_combination_uses_the_same_natural_critical_for_every_skill(client: Test
 def test_opposed_ranks_before_skill_values(client: TestClient, pair: tuple[int, int], resolution: str, tie: bool) -> None:
     sid = _active(client)
     service = client.app.state.session_service
-    service.dice_execution_backend = RecordingOpposedDiceBackend(pair, pair)
-    direct = service.perform_investigator_opposed_check(sid, InvestigatorOpposedCheckRequest(
-        actor_id=ACTOR, actor_label="心理学", actor_target_value=50, opponent_label="意志", opponent_target_value=80,
-    ))
-    assert direct.resolution == resolution
+    service.dice_execution_backend = RecordingOpposedDiceBackend(pair)
     prompt = _request_prompt(client, sid, _declare_action(client, sid))
     result = service.perform_investigator_prompted_opposed_check(sid, InvestigatorPromptedOpposedCheckRequest(
         actor_id=ACTOR, opposed_check_prompt_action_id=prompt.opposed_check_prompt_action_id,
@@ -209,8 +198,8 @@ def test_opposed_ranks_before_skill_values(client: TestClient, pair: tuple[int, 
     ))
     assert result.resolution == resolution
     assert result.authoritative_action.structured_action["target_value_tie_break_used"] is tie
-    assert ("核对额外收获" in result.authoritative_action.text) == (1 in pair)
-    assert ("核对额外代价" in result.authoritative_action.text) == (100 in pair)
+    assert ("额外的好处" in result.authoritative_action.text) == (1 in pair)
+    assert ("额外的代价" in result.authoritative_action.text) == (100 in pair)
 
 
 def test_npc_private_check_is_restorable_but_not_regradable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

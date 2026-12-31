@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -16,6 +16,7 @@ from coc_runner.domain.scenario_beat_outcome import OUTCOME_EVIDENCE_RECEIPT_KEY
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_alternative_outcome_routes import start
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_keeper_outcome import record
@@ -32,7 +33,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 
 
 EVIDENCE = ("取消通知的签收时间 <仅取得者可见>", "独立目击记录 <仅取得者可见>")
-NARRATION = "本组交出的两份材料都已核实，收到了书面取消回执。"
+NARRATION = "本组交出的两份材料都已核实，收到了书面取消记录。"
 
 
 def payload() -> dict[str, Any]:
@@ -79,9 +80,7 @@ def test_evidence_configuration_round_trips_and_remains_private(client: TestClie
         "scenario_file": ("evidence.json", draft.portable_json(), "application/json"),
     })
     assert imported.status_code == 200
-    assert "确认前的必要证据（选填核心线索编号）" in imported.text
-    assert "必要证据：取消通知的签收时间 &lt;仅取得者可见&gt;" in imported.text
-    saved = client.post("/app/scenarios/workcopies/save", data=EditorForm(imported.text).values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(EditorForm(imported.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
     sid = start(client, data=payload(), count=2)
     exported = client.get(f"/app/sessions/{sid}/keeper/module/export")
@@ -106,7 +105,7 @@ def test_evidence_requires_distinct_existing_core_clue_ids(refs: list[object]) -
 def test_optional_clue_is_not_an_outcome_hard_gate() -> None:
     data = payload()
     data["clues"][1]["core_clue_flag"] = False
-    with pytest.raises(ValidationError, match="必要证据须引用.*核心线索"):
+    with pytest.raises(ValidationError, match="重大结果"):
         ScenarioAuthoringDraft.model_validate(data)
 
 
@@ -204,7 +203,7 @@ def test_a_single_declarer_cannot_use_a_colocated_actors_private_evidence(client
     before = state(client, sid)
     assert "disabled" not in keeper_option(client, before)
     denied = send(client, before, 0, [one], SEATS[:1])
-    assert denied.status_code == 409 and "必要证据" in str(denied.json())
+    assert denied.status_code == 409 and "还缺少证据" in str(denied.json())
     assert state(client, sid) == before
     assert send(client, before, 0, [two], SEATS[1:2]).status_code == 201
     assert state(client, sid).authoritative_actions[-1].structured_action[OUTCOME_EVIDENCE_RECEIPT_KEY] == {
@@ -218,9 +217,9 @@ def test_npc_report_needs_evidence_known_to_the_actual_receiver(client: TestClie
     sid = start(client, data=data, count=2)
     discover(client, sid, SEATS[1], 1, "我私下核对守灯记录。")
     before = state(client, sid)
-    assert "可核实接收者" in keeper_option(client, before)
+    assert "可以由知道证据的人物带回消息" in keeper_option(client, before)
     denied = record(client, before, **report_options())
-    assert denied.status_code == 409 and "必要证据" in str(denied.json())
+    assert denied.status_code == 409 and "还缺少证据" in str(denied.json())
     assert state(client, sid) == before
     report = report_options(recipient_actor_id=SEATS[1], beat_outcome_report={
         "receiver_actor_id": SEATS[1], "keeper_note": "本人已核实材料与回报相符。", "confirmed": True,

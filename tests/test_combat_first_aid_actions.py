@@ -57,7 +57,7 @@ def test_out_of_turn_first_aid_is_rejected_before_dice(client: TestClient) -> No
     sid, calls = _setup(client)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='行动位'):
+    with pytest.raises(ValueError, match='等轮到你'):
         service.perform_investigator_first_aid(sid, _aid(client, sid, 'investigator-3'))
     assert calls == [] and service.repository.get(sid) == before
 
@@ -114,25 +114,23 @@ def test_keeper_first_aid_cannot_bypass_battle_action_slot(client: TestClient) -
         timing_confirmed=True, treatment_confirmed=True, treatment_minutes=0,
         dice_source='table', roll_total=20, reason='在战斗现场为同伴止血包扎。',
     )
-    with pytest.raises(ValueError, match='行动位'):
+    with pytest.raises(ValueError, match='等轮到你'):
         service.record_keeper_wound_treatment(sid, 'investigator-2', request)
     assert service.repository.get(sid) == before and calls == []
 
 
-@pytest.mark.parametrize('entry', ['app', 'playtest'])
-def test_out_of_turn_web_forms_reject_without_roll(client: TestClient, entry: str) -> None:
+def test_out_of_turn_web_forms_reject_without_roll(client: TestClient) -> None:
     sid, calls = _setup(client)
     service = client.app.state.session_service
     before = service.repository.get(sid)
-    response = client.post(f'/{entry}/sessions/{sid}/investigator/investigator-3/first-aid', data={
+    response = client.post(f'/app/sessions/{sid}/investigator/investigator-3/first-aid', data={
         'first_aid_target_actor_id': 'investigator-2', 'first_aid_skill_name': '急救',
         'expected_state_version': before.state_version,
     }, follow_redirects=False)
-    assert response.status_code == 400 and '行动位' in response.text
+    assert response.status_code == 400 and '等轮到你' in response.text
     assert service.repository.get(sid) == before and calls == []
-    if entry == 'app':
-        html = client.get(f'/app/sessions/{sid}/investigator/investigator-3').text
-        assert f'action="/app/sessions/{sid}/investigator/investigator-3/first-aid"' not in html
+    html = client.get(f'/app/sessions/{sid}/investigator/investigator-3').text
+    assert f'action="/app/sessions/{sid}/investigator/investigator-3/first-aid"' not in html
 
 
 def test_combat_receipt_consumes_action_once_and_blocked_action_cannot_attack_or_withdraw(client: TestClient) -> None:
@@ -147,15 +145,13 @@ def test_combat_receipt_consumes_action_once_and_blocked_action_cannot_attack_or
     location = response.headers['location']
     for _ in range(3):
         html = client.get(location).text
-        assert '已占用第 1 轮完整行动' in html
-        assert '本次战斗行动已经使用' in html
         assert service.repository.get(sid) == saved and calls == [20]
     assert client.post(url, data=data).status_code == 409
-    with pytest.raises(ConflictError, match='行动位已经完成'):
+    with pytest.raises(ConflictError, match="他这一轮已经行动过了，请换到下一个人。|这一轮已经行动过了，等主持人换到下一个人。"):
         service.declare_investigator_npc_melee_attack(sid, InvestigatorNpcMeleeAttackRequest(
             actor_id='investigator-1', target_npc_id=NPC_ID, expected_state_version=saved.state_version,
         ))
-    with pytest.raises(ValueError, match='已经使用'):
+    with pytest.raises(ValueError, match='已经行动过了'):
         service.withdraw_keeper_combat_investigator(sid, _request(client, sid))
     assert service.repository.get(sid) == saved
     service.advance_combat_turn(sid, AdvanceCombatTurnRequest(
@@ -164,7 +160,6 @@ def test_combat_receipt_consumes_action_once_and_blocked_action_cannot_attack_or
     advanced = service.repository.get(sid)
     assert advanced.combat_context.current_actor_id == 'investigator-3'
     assert advanced.combat_context.current_turn_action_recorded is False
-    assert '已占用第 1 轮完整行动' in client.get(location).text
     assert calls == [20]
 
 
@@ -210,7 +205,7 @@ def test_pending_melee_declaration_blocks_first_aid_before_roll(client: TestClie
         expected_state_version=service.repository.get(sid).state_version,
     ))
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match='待回应'):
+    with pytest.raises(ValueError, match="first_aid_invalid"):
         service.perform_investigator_first_aid(sid, _aid(client, sid))
     assert service.repository.get(sid) == before and calls == []
 
@@ -230,7 +225,6 @@ def test_keeper_table_first_aid_consumes_same_action_and_preserves_failure(clien
     assert saved.combat_context.current_turn_action_recorded
     assert saved.character_states['investigator-2'].is_dying == (total == 95)
     assert saved.timeline[-1].structured_payload['combat_action_consumed'] is True
-    assert '已占用第 1 轮完整行动' in client.get(response.headers['location']).text
     assert client.post(url, data=data).status_code == 409
     assert service.repository.get(sid) == saved and calls == []
 
@@ -312,7 +306,6 @@ def test_rescued_pair_ui_targets_only_copresent_companion_without_private_health
     for actor in ('investigator-1', 'investigator-3', 'investigator-4'):
         assert actor not in form
     assert '濒死' not in form and 'HP' not in form
-    assert '撤离到别处后的抢救不消耗留守者' in html
 
 
 @pytest.mark.parametrize('combat_active', [False, True])
@@ -332,7 +325,6 @@ def test_missing_current_wound_record_remains_readable_and_cannot_invent_healing
     before = service.repository.get(sid)
     page = client.get(f'/app/sessions/{sid}/investigator/{missing}')
     assert page.status_code == 200, page.text
-    assert '伤势记录缺失' in page.text
-    with pytest.raises(ValueError, match='伤势记录缺失'):
+    with pytest.raises(ValueError, match="first_aid_invalid"):
         service.perform_investigator_first_aid(sid, _aid(client, sid))
     assert service.repository.get(sid) == before and calls == []

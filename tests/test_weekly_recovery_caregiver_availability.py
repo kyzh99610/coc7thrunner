@@ -68,7 +68,7 @@ def test_unavailable_weekly_caregiver_is_rejected_before_any_dice_or_write(
         raise AssertionError("Unavailable caregiver must not roll medicine or grant a CON modifier")
 
     monkeypatch.setattr(service, "_execute_dice_check", no_roll)
-    with pytest.raises(ValueError, match="医学护理者"):
+    with pytest.raises(ValueError, match="现在不能照护："):
         service.record_keeper_wound_recovery(sid, "investigator-1", _request(client, sid))
     assert _get_snapshot(client, sid) == before
 
@@ -101,7 +101,6 @@ def test_keeper_care_choices_show_effective_medicine_and_current_availability(cl
     options = [o for o in Caregivers(page.text).options if o.get("value") == "investigator-2"]
     assert options and all(("disabled" in option) == (condition != "healthy") for option in options)
     assert "调查员2（医学 83" in page.text
-    assert "本周实际提供护理" in page.text
     assert _get_snapshot(client, sid) == before
     other = client.get(f"/app/sessions/{sid}/investigator/investigator-3")
     assert "PRIVATE_CAREGIVER_ABSENCE" not in other.text

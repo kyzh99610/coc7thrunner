@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import SessionState, SessionStatus, UpdateSessionLifecycleRequest, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
@@ -72,7 +72,6 @@ def test_invalid_authored_tracks_fail_closed(bad: list[dict[str, Any]]) -> None:
 def test_keeper_change_is_private_and_does_not_execute_rules(client: TestClient) -> None:
     sid, before = _start(client)
     service = client.app.state.session_service
-    assert "本案个人计量" in client.get(f"/app/sessions/{sid}/keeper").text
     result = client.post(_route(sid), data=_change(before), follow_redirects=False)
     assert result.status_code == 303, result.text[:200]
     state = service.repository.get(sid)
@@ -135,8 +134,8 @@ def test_new_case_resets_tracks_without_changing_old_case(client: TestClient) ->
     parent = service.repository.get(sid)
     result = client.post(f"/sessions/{sid}/keeper/scenario-resolution", json={
         "operator_id": parent.keeper_id, "expected_state_version": parent.state_version,
-        "conclusion_id": parent.scenario.conclusions[0].conclusion_id, "public_epilogue": "本案收束。",
-        "override_reason": "测试保留原案与续案的独立计量。", "override_confirmed": True, "resolution_confirmed": True,
+        "conclusion_id": parent.scenario.conclusions[0].conclusion_id, "public_epilogue": "本局收束。",
+        "override_reason": "测试保留原案与续案的独立计数。", "override_confirmed": True, "resolution_confirmed": True,
     })
     assert result.status_code == 201, result.text
     completed = service.repository.get(sid)

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.web_app import _manual_investigator_form_values_from_source
+from coc_runner.api.character_form import form_values_from_source
 from coc_runner.application.investigator_creation import (
     build_manual_investigator_preview, build_manual_investigator_source,
     manual_investigator_draft_from_source,
@@ -16,8 +16,6 @@ from coc_runner.domain.character_background import (
     BACKGROUND_LABELS, CREATION_BACKGROUND_REQUIRED_FIELDS, missing_creation_background,
 )
 from coc_runner.domain.investigator_workcopy import CHARACTER_CONFIRMATIONS, InvestigatorWorkCopy
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.application.investigator_card_export import build_investigator_card_export
 from coc_runner.domain.models import CharacterImportSyncPolicy, ViewerRole
 from coc_runner.domain.session_record import build_session_record
@@ -61,7 +59,7 @@ def test_explicit_campaign_ruling_roundtrip_keeps_reason_private_and_needs_recon
     source, preview = build_manual_investigator_source(draft)
     assert REASON not in preview.model_dump_json()
     assert REASON not in json.dumps(source.source_metadata)
-    assert any("背景例外" in text for text in source.character_sheet_review.warnings)
+    assert any("背景可以不填全" in text for text in source.character_sheet_review.warnings)
     restored = manual_investigator_draft_from_source(source)
     assert restored.keeper_background_override_reason == REASON
     assert restored.keeper_background_override is False
@@ -85,18 +83,18 @@ def test_private_weakness_roundtrips_without_public_notes_or_preview_exposure() 
 def test_web_rejection_preserves_input_and_never_writes_or_hides_behind_skill_override(client: TestClient) -> None:
     values = _form(confirmed=True) | {"fears_and_weaknesses": "", "intent": "save"}
     result = client.post("/app/investigators/new", data=values)
-    assert result.status_code == 400 and "人物背景尚缺" in result.text
+    assert result.status_code == 400 and "背景还有 1 项没写" in result.text
     assert values["core_motivation"] in result.text
     assert not client.app.state.knowledge_service.list_sources()
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
     saved = client.post("/app/investigators/new", data=values | {
         "keeper_background_override_confirmed": "confirmed", "keeper_background_override_reason": REASON,
     }, follow_redirects=False)
     assert saved.status_code == 303
     detail = client.get(saved.headers["location"])
-    assert REASON not in detail.text and "背景例外" in detail.text
+    assert REASON not in detail.text
     source = client.app.state.knowledge_service.list_sources()[0]
-    restored, _, _ = _manual_investigator_form_values_from_source(source)
+    restored, _, _ = form_values_from_source(source)
     assert restored["keeper_background_override_confirmed"] == ""
     assert restored["keeper_background_override_reason"] == REASON
 
@@ -114,10 +112,10 @@ def test_background_fields_survive_private_workcopy_archive_without_confirmation
 
 def test_creation_page_has_private_escaped_fields_and_explains_missing_requirements(client: TestClient) -> None:
     page = client.get("/app/investigators/new")
-    assert "定稿前还需填写" in page.text and "保存未完成人物卡" in page.text
+    assert "背景还有 " in page.text and "没填完也会自动存成草稿" in page.text
     values = _form() | {"fears_and_weaknesses": '<script>private</script>',
         "keeper_background_override_reason": '<img src="https://invalid.example">'}
-    result = client.post("/app/investigators/new", data=values | {"intent": "preview"})
+    result = client.post("/app/investigators/new", data=values | {"intent": "recount"})
     assert result.status_code == 200
     assert "<script>private" not in result.text and "&lt;script&gt;private" in result.text
     assert '<img src="https://invalid.example">' not in result.text
@@ -163,9 +161,6 @@ def test_creation_weakness_reaches_only_owner_dossier_and_survives_restart(clien
     assert FEAR not in build_session_record(session).model_dump_json()
     for path in [f"/app/sessions/{SOURCE_ID}", f"/app/sessions/{SOURCE_ID}/recap"]:
         assert FEAR not in client.get(path).text
-    context = AiTurnContextBuilder(service)
-    for role, actor in [(AiTableRole.KEEPER, None), (AiTableRole.PLAYER, "investigator-1")]:
-        assert FEAR not in context.build_context(SOURCE_ID, role=role, actor_id=actor).to_stable_json()
     with TestClient(create_app(client.app.state.settings)) as restarted:
         restored = restarted.app.state.session_service.repository.get(SOURCE_ID)
         assert restored.character_states["investigator-1"].background_dossier.current.fears_and_weaknesses == FEAR

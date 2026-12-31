@@ -128,25 +128,6 @@ def test_player_form_cannot_override_split_party_audience(client: TestClient) ->
     assert marker not in _view(client, session_id, "investigator-2")
 
 
-def test_legacy_playtest_form_cannot_broadcast_split_party_action(client: TestClient) -> None:
-    session_id = _start_session(client, participant_count=2)
-    service = client.app.state.session_service
-    _move(client, session_id, ["investigator-1"], PUBLIC_ARCHIVE_ID)
-    marker = "旧版表单中的秘密调查行动"
-    submitted = client.post(
-        f"/playtest/sessions/{session_id}/investigator/investigator-1/actions",
-        data={"action_text": marker, "visibility_scope": "public"},
-    )
-    assert submitted.status_code == 200, submitted.text
-    source = inspect_player_turn(service.repository.get(session_id)).source_actions[0]
-    assert source.visibility_scope.value == "shared_subset"
-    assert source.visible_to == ["investigator-1"]
-    assert marker not in _view(client, session_id, "investigator-2")
-    assert marker not in client.get(
-        f"/playtest/sessions/{session_id}/investigator/investigator-2"
-    ).text
-
-
 def test_local_action_cannot_drive_public_scene_transition(client: TestClient) -> None:
     session_id = _start_session(client, participant_count=2)
     service = client.app.state.session_service
@@ -156,14 +137,14 @@ def test_local_action_cannot_drive_public_scene_transition(client: TestClient) -
         client, session_id, "investigator-1",
         expected_state_version=before.state_version,
         turn_token=build_player_turn_token(before),
-        action_text="我只在档案室向 Keeper 提议继续探索。",
+        action_text="我只在档案室向主持人提议继续探索。",
     )
     assert submitted.status_code == 200, submitted.text
     source = inspect_player_turn(service.repository.get(session_id)).source_actions[0]
     current = service.repository.get(session_id)
     page = client.get(f"/app/sessions/{session_id}/keeper")
     assert page.status_code == 200
-    transition_controls = page.text.split('<article id="keeper-scene-transition"', 1)[1].split('<section id="keeper-split-movement"', 1)[0]
+    transition_controls = page.text.split('<article id="keeper-scene-transition"', 1)[1].split('<details id="keeper-split-movement"', 1)[0]
     assert source.action_id not in transition_controls
     rejected = _transition(
         client, session_id,
@@ -268,7 +249,6 @@ def test_split_party_npc_reply_stays_local_and_closes_action(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
     assert f'data-source-action-id="{source.action_id}"' in keeper_page.text
-    assert "确认 NPC 社交裁定" in keeper_page.text
 
     reply = "林巡官只对码头这组说明了夜班巡查的时间。"
     resolved = social._resolve(
@@ -324,8 +304,8 @@ def test_split_party_clue_ruling_keeps_non_share_result_local(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
     assert f'data-source-action-id="{source.action_id}"' in keeper_page.text
-    assert "确认线索发现裁定" in keeper_page.text
-    assert '<option value="">请选择结果与可见范围</option>' in keeper_page.text
+    assert ">给出线索</button>" in keeper_page.text
+    assert '<option value="">请选择结果，以及谁能看到</option>' in keeper_page.text
 
     local_text = "只在档案室这一组看到页角有污痕，尚无新信息。"
     resolved = clues._resolve(
@@ -361,7 +341,7 @@ def test_split_party_clue_ruling_keeps_non_share_result_local(
             source_player_action_id=next_source.action_id,
         ),
     )
-    shared_text = "Keeper 确认将登记簿的关键页码公开给全队。"
+    shared_text = "主持人确认将登记簿的关键页码公开给全队。"
     shared = clues._resolve(
         client, session_id,
         source_action_id=next_source.action_id,

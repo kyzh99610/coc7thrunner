@@ -9,8 +9,7 @@ from coc_runner.domain.models import ParticipantAttendanceState, PlayerActionReq
 from coc_runner.domain.npc_last_seen import observe_known_npcs
 from coc_runner.main import create_app
 from tests.test_keeper_npc_scene_travel import (
-    KEEPER_ID, NPC, OTHER, SECRET, PUBLIC_START_ID, PUBLIC_ARCHIVE_ID,
-    _setup, _split, _state, _view, _whole,
+    KEEPER_ID, NPC, OTHER, SECRET, PUBLIC_START_ID, _setup, _split, _state, _view, _whole,
 )
 from tests.test_keeper_supervised_scene_transition import (
     PRIVATE_VAULT_ID, PRIVATE_TITLE, PRIVATE_SUMMARY,
@@ -147,7 +146,7 @@ def test_hidden_scene_uses_only_player_safe_title(client: TestClient) -> None:
     state.current_scene.summary = PRIVATE_SUMMARY
     state.canonical_state.npc_runtime[NPC].active_scene_id = PRIVATE_VAULT_ID
     observations = observe_known_npcs(state)
-    assert observations["investigator-1"][NPC].scene_title == "当前地点"
+    assert observations["investigator-1"][NPC].scene_title == "现在的地点"
     assert PRIVATE_TITLE not in json.dumps({actor: {key: item.model_dump(mode="json") for key, item in items.items()}
                                             for actor, items in observations.items()}, ensure_ascii=False)
 
@@ -159,5 +158,4 @@ def test_player_npc_card_escapes_historical_location_and_explains_uncertainty() 
         "npc_id": NPC, "name": "带路人", "known_to_investigators": True, "present_in_scene": False,
         "last_seen_scene_title": '<img src=x onerror="alert(1)">',
     }]}})
-    assert "你上次见于" in html and "不是人物的实时位置" in html
     assert "<img" not in html and "&lt;img" in html

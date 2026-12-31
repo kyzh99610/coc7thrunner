@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.web_app import _render_keeper_campaign_reference
-from tests.helpers import make_participant
+from coc_runner.api.web_keeper_campaign import render_keeper_campaign_reference
+from tests.helpers import all_sessions, make_participant
 from tests.test_investigation_findings_continuity import _finding, _finish, _follow_up, _source
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 from tests.test_keeper_supervised_campaign_thread_continuation import (
@@ -57,15 +57,14 @@ def _snapshot(players: int) -> dict[str, Any]:
 def test_campaign_reference_and_each_investigator_start_closed(players: int) -> None:
     snapshot = _snapshot(players)
     before = deepcopy(snapshot)
-    html = _render_keeper_campaign_reference(snapshot)
+    html = render_keeper_campaign_reference(snapshot)
     parsed = Disclosures(html)
     outer = next(d for d in parsed.details if d.get("id") == "keeper-tools-campaign-history")
-    assert "open" not in outer and "data-keeper-tool" in outer
+    assert "open" not in outer
     people = [d for d in parsed.details if "keeper-case-memory-actor" in str(d.get("class"))]
     assert len(people) == players and all("open" not in p for p in people)
-    assert "前案与跨场交接" in html and "按调查员核对" in html
     for i in range(1, players + 1):
-        assert f"调查员{i} 的案件记忆" in html
+        assert f"<strong>调查员{i}</strong>" in html
         assert f"只有调查员{i}当时知道的证言。" in html
         assert f"/keeper/case-history?actor_id=investigator-{i}" in html
     assert 'href="/app/sessions/session-prior/recap"' in html
@@ -75,20 +74,20 @@ def test_campaign_reference_and_each_investigator_start_closed(players: int) -> 
 def test_new_campaign_does_not_gain_an_empty_history_group() -> None:
     snapshot = _snapshot(4)
     snapshot["character_states"] = {actor: {} for actor in snapshot["character_states"]}
-    assert _render_keeper_campaign_reference(snapshot) == ""
+    assert render_keeper_campaign_reference(snapshot) == ""
 
 
 def test_archived_names_and_memory_are_still_escaped() -> None:
     snapshot = _snapshot(1)
     snapshot["participants"][0]["display_name"] = '<img src="x" onerror="bad()">'
     snapshot["character_states"]["investigator-1"]["case_memory_history"][0]["public_epilogue"] = "<script>bad()</script>"
-    html = _render_keeper_campaign_reference(snapshot)
+    html = render_keeper_campaign_reference(snapshot)
     assert "<img" not in html and "<script>" not in html
     assert "&lt;img" in html and "&lt;script&gt;bad()&lt;/script&gt;" in html
 
 
 def test_cross_case_feedback_expands_only_the_reference_group() -> None:
-    parsed = Disclosures(_render_keeper_campaign_reference(_snapshot(4), expanded=True))
+    parsed = Disclosures(render_keeper_campaign_reference(_snapshot(4), expanded=True))
     outer = next(d for d in parsed.details if d.get("id") == "keeper-tools-campaign-history")
     assert "open" in outer
     assert all("open" not in d for d in parsed.details if "keeper-case-memory-actor" in str(d.get("class")))
@@ -125,7 +124,7 @@ def test_confirmed_thread_feedback_stays_visible_without_a_second_write(client: 
     })
     assert response.status_code == 200
     outer = next(d for d in Disclosures(response.text).details if d.get("id") == "keeper-tools-campaign-history")
-    assert "open" in outer and "本案正在追踪" in response.text
+    assert "open" in outer
     saved = client.app.state.session_service.snapshot_session(child["session_id"])
     assert saved["state_version"] == active["state_version"] + 1
     assert client.get(f"/app/sessions/{child['session_id']}/keeper").status_code == 200
@@ -134,10 +133,10 @@ def test_confirmed_thread_feedback_stays_visible_without_a_second_write(client: 
 
 def test_live_follow_up_keeps_current_controls_outside_history_and_views_scoped(client: TestClient) -> None:
     sid = _source(client, 4)
-    _finding(client, sid, private=True, narration="仅调查员一获知的前案证言。")
+    _finding(client, sid, private=True, narration="仅调查员一获知的上一场证言。")
     child = _follow_up(client, sid, _finish(client, sid))
     service = client.app.state.session_service
-    before = {s.session_id: service.snapshot_session(s.session_id) for s in service.list_sessions()}
+    before = {s.session_id: service.snapshot_session(s.session_id) for s in all_sessions(service)}
     with _network_client(client.app) as keeper:
         keeper.get("/app/sessions")
         assert keeper.post("/app/join", data={"code": client.app.state.session_role_access.code_for(child, "keeper")},
@@ -151,7 +150,7 @@ def test_live_follow_up_keeps_current_controls_outside_history_and_views_scoped(
             current_forms = [(action, parents) for action, parents in parsed.forms
                              if action.endswith(("/keeper/narration", "/keeper/lifecycle"))]
             assert current_forms and all("keeper-tools-campaign-history" not in parents for _, parents in current_forms)
-            assert "仅调查员一获知的前案证言。" in page.text
+            assert "仅调查员一获知的上一场证言。" in page.text
             assert page.headers["cache-control"] == "no-store"
     for i in range(1, 5):
         with _network_client(client.app) as player:
@@ -161,7 +160,7 @@ def test_live_follow_up_keeps_current_controls_outside_history_and_views_scoped(
             assert player.get(f"/app/sessions/{child}/keeper").status_code == 403
             page = player.get(f"/app/sessions/{child}/investigator/investigator-{i}")
             assert page.status_code == 200
-            assert ("仅调查员一获知的前案证言。" in page.text) == (i == 1)
+            assert ("仅调查员一获知的上一场证言。" in page.text) == (i == 1)
             assert "keeper-tools-campaign-history" not in page.text
-            assert "仅供 Keeper 的未揭示真相" not in page.text
+            assert "仅供主持人的未揭示真相" not in page.text
     assert before == {key: service.snapshot_session(key) for key in before}

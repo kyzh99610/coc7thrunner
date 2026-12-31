@@ -7,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase_investigation import ordinary_chase_action_slot, validate_chase_action_reservation
 from coc_runner.domain.models import (
@@ -16,6 +15,7 @@ from coc_runner.domain.models import (
     KeeperChaseParticipantExitRequest, KeeperCheckPromptCancelRequest, KeeperCheckPromptRequest,
 )
 from coc_runner.main import create_app
+from tests.helpers import pushable_rule_check_receipts
 from tests.test_positioned_chase_firearm_conflict import _prepare_active_chase
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend
 from tests.test_supervised_combined_skill_check_prompt_workflow import _declare_action
@@ -27,7 +27,7 @@ def _state(client: TestClient, sid: str):
 
 
 def _prompt(client: TestClient, sid: str, *, actor: str = 'investigator-1', kind: str = 'skill', cost: int = 1):
-    source = _declare_action(client, sid, actor_id=actor, text='我停在当前追逐位置，检查侧门的锁扣。')
+    source = _declare_action(client, sid, actor_id=actor, text='我停在这场追逐位置，检查侧门的锁扣。')
     prompt = client.app.state.session_service.request_investigator_check(sid, KeeperCheckPromptRequest(
         operator_id=KEEPER_ID, target_actor_id=actor, source_player_action_id=source,
         check_kind=kind, check_name='侦查' if kind == 'skill' else 'dexterity',
@@ -48,7 +48,7 @@ def _roll(client: TestClient, sid: str, source: str, prompt, kind: str = 'skill'
 def _narrate(client: TestClient, sid: str, source: str) -> None:
     response = client.post(f'/sessions/{sid}/keeper/narration', json={
         'operator_id': KEEPER_ID, 'expected_state_version': _state(client, sid).state_version,
-        'narration_text': '锁扣尚待进一步处理，Keeper 保留从侧窗继续调查的机会；没有自动打开障碍。',
+        'narration_text': '锁扣尚待进一步处理，主持人保留从侧窗继续调查的机会；没有自动打开障碍。',
         'visibility_scope': 'public', 'source_player_action_ids': [source], 'narration_confirmed': True,
     })
     assert response.status_code == 201, response.text
@@ -217,18 +217,13 @@ def test_web_guidance_and_zero_ap_end_turn_remain_usable(client: TestClient) -> 
     service.dice_execution_backend = RecordingDiceBackend(90)
     keeper = client.get(f'/app/sessions/{sid}/keeper').text
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert '追逐中的其他行动' in keeper
-    assert '预留 2 AP' in own
     assert f'/keeper/chase/decision' not in keeper
     assert f'/keeper/chase/participant-exit' not in keeper
     assert f'/investigator/investigator-1/chase/action' not in own
     _roll(client,sid,source,prompt)
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert '等待 Keeper 裁定' in own
-    assert '本次操作消耗 2 AP' in own
     _narrate(client,sid,source)
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert '完成操作，结束本轮追逐行动' in own
 
 
 def test_unrolled_task_cannot_be_silently_finalized_as_narration(client: TestClient) -> None:

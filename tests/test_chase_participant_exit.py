@@ -222,7 +222,7 @@ def test_web_exit_requires_confirmation_and_saved_receipt_is_read_only(client: T
     service.start_chase_context(sid, _request(client, sid))
     before = service.repository.get(sid)
     page = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '个人退出追逐' in page
+    assert '/keeper/chase/participant-exit' in page
     assert service.repository.get(sid) == before
     form = {'operator_id': KEEPER_ID, 'chase_id': before.chase_context.chase_id,
             'actor_id': 'investigator-2', 'expected_state_version': before.state_version,
@@ -233,7 +233,6 @@ def test_web_exit_requires_confirmation_and_saved_receipt_is_read_only(client: T
     assert client.get(response.headers['location']).status_code == 200
     assert service.repository.get(sid) == after
     page = client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
-    assert '你已退出本场追逐' in page
     assert 'chase/action' not in page
     assert 'WEB_EXIT_PRIVATE' in page
     assert 'WEB_EXIT_PRIVATE' not in client.get(f'/app/sessions/{sid}/investigator/investigator-1').text

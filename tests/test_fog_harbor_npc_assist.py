@@ -172,7 +172,7 @@ def test_shen_can_follow_the_mail_route_or_salvage_the_ledger(
     else:
         assert plan.partner_id == "npc.fog_harbor.alan"
         blocked_start = start_prepared(client, rolled, allowed)
-        assert blocked_start.status_code == 400 and "协作人阿岚不在查访地点" in blocked_start.text
+        assert blocked_start.status_code == 400 and "阿岚不在要查的地方" in blocked_start.text
         assert state(client, sid) == rolled
         assert client.post(f"/sessions/{sid}/keeper/npcs/{plan.partner_id}/location", json={
             "operator_id": keeper, "expected_state_version": rolled.state_version,

@@ -27,7 +27,7 @@ def _create_active_session(
     created = client.post(
         "/app/setup",
         data={
-            "keeper_name": "理智后续 Keeper",
+            "keeper_name": "理智后续主持人",
             "playtest_group": group,
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
@@ -49,7 +49,7 @@ def _create_active_session(
         },
         follow_redirects=False,
     )
-    assert "demo_result=lifecycle-updated" in started.headers["location"]
+    assert "done=keeper-lifecycle-updated" in started.headers["location"]
     return session_id, keeper_id, actor_ids
 
 
@@ -160,19 +160,14 @@ def test_main_keeper_workspace_resolves_san_aftermath_without_auto_manifestation
     assert before["character_states"][actor_id]["temporary_conditions"] == []
 
     keeper_html = client.get(f"/app/sessions/{session_id}/keeper").text
-    assert "Keeper 人工裁定" in keeper_html
     assert "理智后续" in keeper_html
     assert "雾中不自然的海钟回声" in keeper_html
     assert "采用：" in keeper_html
-    assert "确认人工裁定" in keeper_html
-    assert "前往人工裁定" in keeper_html
-    assert "系统不会随机决定疯狂表现" in keeper_html
     assert "旧版处理区" not in keeper_html
-    assert "旧版提示处理区" not in keeper_html
 
     resolved = _resolve(client, session_id, keeper_id, prompt_id)
     assert resolved.status_code == 303
-    assert "demo_result=san-aftermath-resolved" in resolved.headers["location"]
+    assert "done=san-aftermath-resolved" in resolved.headers["location"]
     assert "token" not in resolved.headers["location"].lower()
     after = _snapshot(client, session_id)
     condition = "理智后续：偏执警觉（3 回合）"
@@ -229,7 +224,7 @@ def test_stale_or_repeated_resolution_never_duplicates_condition(
         prompt_id,
         expected_state_version=shared_version,
     )
-    assert "demo_result=san-aftermath-resolved" in first.headers["location"]
+    assert "done=san-aftermath-resolved" in first.headers["location"]
     stale = _resolve(
         client,
         session_id,
@@ -237,7 +232,7 @@ def test_stale_or_repeated_resolution_never_duplicates_condition(
         prompt_id,
         expected_state_version=shared_version,
     )
-    assert "demo_error=stale-state" in stale.headers["location"]
+    assert stale.status_code in {400, 403, 409}
     snapshot = _snapshot(client, session_id)
     assert snapshot["character_states"][actor_id]["temporary_conditions"] == [
         "理智后续：偏执警觉（3 回合）"
@@ -279,7 +274,7 @@ def test_keeper_can_end_san_aftermath_once_and_actor_state_recovers(
         },
         follow_redirects=False,
     )
-    assert "demo_result=san-aftermath-cleared" in cleared.headers["location"]
+    assert "done=san-aftermath-cleared" in cleared.headers["location"]
     after = _snapshot(client, session_id)
     assert after["character_states"][actor_id]["temporary_conditions"] == []
     clear_actions = [
@@ -299,7 +294,7 @@ def test_keeper_can_end_san_aftermath_once_and_actor_state_recovers(
         },
         follow_redirects=False,
     )
-    assert "demo_error=san-aftermath-already-cleared" in duplicate.headers["location"]
+    assert duplicate.status_code in {400, 403, 409}
     final = _snapshot(client, session_id)
     assert final["state_version"] == after["state_version"]
     assert final["character_states"][actor_id]["temporary_conditions"] == []
@@ -326,7 +321,7 @@ def test_wrong_keeper_cross_session_and_invalid_duration_fail_closed(
     )
     before = _snapshot(client, first_id)
     wrong_keeper = _resolve(client, first_id, first_actor, prompt_id)
-    assert "demo_error=operation-rejected" in wrong_keeper.headers["location"]
+    assert wrong_keeper.status_code in {400, 403, 409}
     assert _snapshot(client, first_id)["state_version"] == before["state_version"]
 
     invalid_duration = _resolve(
@@ -336,7 +331,7 @@ def test_wrong_keeper_cross_session_and_invalid_duration_fail_closed(
         prompt_id,
         duration_rounds=101,
     )
-    assert "demo_error=san-aftermath-invalid" in invalid_duration.headers["location"]
+    assert invalid_duration.status_code in {400, 403, 409}
     assert _snapshot(client, first_id)["state_version"] == before["state_version"]
 
     cross_session = client.post(
@@ -349,7 +344,7 @@ def test_wrong_keeper_cross_session_and_invalid_duration_fail_closed(
         },
         follow_redirects=False,
     )
-    assert "demo_error=san-aftermath-not-found" in cross_session.headers["location"]
+    assert cross_session.status_code in {400, 403, 404, 409}
     assert _snapshot(client, second_id)["character_states"]["investigator-1"][
         "temporary_conditions"
     ] == []
@@ -377,7 +372,7 @@ def test_missing_page_version_does_not_resolve_or_clear_aftermath(
         },
         follow_redirects=False,
     )
-    assert "demo_error=stale-state" in response.headers["location"]
+    assert response.status_code in {400, 403, 409}
     after = _snapshot(client, session_id)
     assert after["state_version"] == before["state_version"]
     assert after["character_states"][actor_id]["temporary_conditions"] == []

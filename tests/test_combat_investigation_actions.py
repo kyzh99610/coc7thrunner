@@ -6,15 +6,10 @@ from threading import Barrier
 from fastapi.testclient import TestClient
 
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
-from coc_runner.application.push_check_workflow import pushable_rule_check_receipts
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import (
-    AdvanceCombatTurnRequest, EndCombatContextRequest, InvestigatorAttributeCheckRequest,
-    InvestigatorSkillCheckRequest, KeeperCheckPromptCancelRequest, KeeperCheckPromptRequest,
-    InvestigatorCombinedSkillCheckRequest, InvestigatorOpposedCheckRequest,
-    ParticipantAttendanceState,
-)
+from coc_runner.domain.models import AdvanceCombatTurnRequest, EndCombatContextRequest, InvestigatorAttributeCheckRequest, InvestigatorSkillCheckRequest, KeeperCheckPromptCancelRequest, KeeperCheckPromptRequest, InvestigatorCombinedSkillCheckRequest, ParticipantAttendanceState
 from coc_runner.main import create_app
+from tests.helpers import pushable_rule_check_receipts
 from tests.test_combat_individual_withdrawal import _start, _request as _withdrawal_request
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend
 from tests.test_supervised_combined_skill_check_prompt_workflow import _declare_action
@@ -166,7 +161,7 @@ def test_web_explains_reserved_action_and_hides_advance_before_adjudication(clie
     source, prompt = _prompt(client, sid)
     keeper = client.get(f'/app/sessions/{sid}/keeper').text
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert '战斗中的其他行动' in keeper and '预留本次完整行动' in own
+    assert '战斗中的其他行动' in keeper
     assert f'/keeper/combat/advance' not in keeper
     assert f'/keeper/combat/end' not in keeper
     assert prompt.action_id not in client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
@@ -174,29 +169,21 @@ def test_web_explains_reserved_action_and_hides_advance_before_adjudication(clie
     service.dice_execution_backend = RecordingDiceBackend(90)
     receipt = _roll(client, sid, source, prompt).authoritative_action
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert '本次完整行动已使用' in own
     assert f'/keeper/combat/advance' not in client.get(f'/app/sessions/{sid}/keeper').text
     assert receipt.action_id not in {a.action_id for a in pushable_rule_check_receipts(_state(client, sid).authoritative_actions)}
 
 
-@pytest.mark.parametrize('kind', ['combined', 'opposed'])
-def test_alternate_ordinary_entrypoints_do_not_bypass_the_slot(client: TestClient, kind: str) -> None:
+def test_a_combined_check_does_not_bypass_the_slot(client: TestClient) -> None:
     sid = _start(client)
     service = client.app.state.session_service
     backend = RecordingDiceBackend(20)
     service.dice_execution_backend = backend
     before = _state(client, sid)
     with pytest.raises((ValueError, PermissionError, ConflictError)):
-        if kind == 'combined':
-            service.perform_investigator_combined_skill_check(sid, InvestigatorCombinedSkillCheckRequest(
-                actor_id='investigator-2', skill_names=['侦查', '心理学'], resolution_mode='all_succeed',
-                keeper_instruction_confirmed=True, expected_state_version=before.state_version,
-            ))
-        else:
-            service.perform_investigator_opposed_check(sid, InvestigatorOpposedCheckRequest(
-                actor_id='investigator-2', actor_label='争取机会', actor_target_value=60,
-                opponent_label='对手', opponent_target_value=40,
-            ))
+        service.perform_investigator_combined_skill_check(sid, InvestigatorCombinedSkillCheckRequest(
+            actor_id='investigator-2', skill_names=['侦查', '心理学'], resolution_mode='all_succeed',
+            keeper_instruction_confirmed=True, expected_state_version=before.state_version,
+        ))
     assert not backend.requests and _state(client, sid) == before
 
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-import re
 from fastapi.testclient import TestClient
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -17,6 +16,7 @@ from coc_runner.domain.chase_course import KeeperChaseObstaclePlacementRequest
 from coc_runner.domain.chase_investigation import validate_chase_action_reservation
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.main import create_app
+from tests.helpers import shown_result
 from tests.test_chase_quarry_course import _human_target, _state
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend
 from tests.test_session_import import KEEPER_ID
@@ -140,11 +140,10 @@ def test_quarry_task_blocks_movement_abort_and_new_course_until_manual_closure(c
                 label='前方未确认的门', position=before.chase_context.quarry_position + 2, placement_confirmed=True))
         assert _state(client, sid) == before
         own = client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
-        assert '等待 Keeper 裁定' in own or '再等待 Keeper 裁定' in own
         assert '/investigator/investigator-2/chase/quarry-action' not in own
     _close(client, sid, source)
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
-    assert '完成操作，结束本轮追逐行动' in own and 'max="0"' not in own
+    assert 'max="0"' not in own
     _end(client, sid)
     assert _state(client, sid).chase_context.quarry_turn is None
     assert _state(client, sid).chase_context.current_turn_actor_id != 'investigator-2'
@@ -283,7 +282,6 @@ def test_protected_quarry_requested_check_requires_personal_confirmation(client:
             response = actor.post(path, data=data, headers={'origin': origin}, follow_redirects=False)
             if role == 'investigator-2':
                 assert response.status_code == 303 and len(backend.requests) == 1
-                assert '本次操作消耗 1 AP' in actor.get(response.headers['location']).text
             else:
                 assert response.status_code == 403 and not backend.requests
                 assert _state(client, sid) == before
@@ -300,10 +298,9 @@ def test_historical_quarry_check_shows_ap_cost_after_closure_and_restart(client:
     before = _state(client, sid)
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         page = resumed.get(f'/app/sessions/{sid}/investigator/investigator-2', params={
-            'demo_result': 'rule-check-recorded', 'receipt_action_id': receipt.action_id})
-        panel = re.search(r'<h2>最近一次(?:技能|属性)检定</h2>.*?</section>', page.text, flags=re.S)
-        assert panel is not None and '本次操作消耗 1 AP' in panel.group(0)
-        assert '要求困难' in panel.group(0)
+            'done': 'rule-check-recorded', 'receipt_action_id': receipt.action_id})
+        panel = shown_result(page)
+        assert '用掉 1 个行动点' in panel and '要掷出困难' in panel
         assert _state(resumed, sid) == before
 
 

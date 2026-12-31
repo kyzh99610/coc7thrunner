@@ -51,8 +51,8 @@ def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed()
             prompt={"prompt_id": "shock-prompt", "san_loss_applied": 5},
             session_status="active", actions=actions)
         for html in (investigator, keeper):
-            assert ("本次理智后续已由 Keeper 裁定" in html) is (index == 0)
-            assert ("临时疯狂待人工裁定" in html) is (index != 0)
+            assert ("主持人已经处理了" in html) is (index == 0)
+            assert ("等你决定" in html) is (index != 0)
             assert "骰点 8 / 智力 70" in html
 
 
@@ -99,8 +99,8 @@ def test_linked_int_receipt_is_private_does_not_mutate_stats_and_survives_restar
     assert after["character_states"] == before["character_states"]
     assert after["progress_state"]["queued_kp_prompts"] == before["progress_state"]["queued_kp_prompts"]
     owner = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert ("INT 成功" if review else "INT 失败") in owner
-    assert "执行本次 INT 检定" not in owner
+    assert ("智力成功" if review else "智力失败") in owner
+    assert "/int-check" not in owner
     for peer in actors[1:]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=peer, viewer_role=ViewerRole.INVESTIGATOR)
         assert "source_san_receipt_action_id" not in view.model_dump_json()
@@ -174,7 +174,7 @@ def test_failed_int_cannot_clear_indefinite_threshold(client: TestClient, monkey
     assert after["character_states"] == before["character_states"]
     assert after["character_states"][actors[0]]["sanity_loss_period"]["loss_total"] == 12
     assert after["progress_state"]["queued_kp_prompts"] == before["progress_state"]["queued_kp_prompts"]
-    assert "累计损失达到不定性疯狂审查阈值" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "可能陷入不定性疯狂" in client.get(f"/app/sessions/{sid}/keeper").text
 
 
 def test_save_conflict_discards_receipt_without_state_mutation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,7 +232,7 @@ def test_fake_receipt_from_free_text_action_is_rejected(client: TestClient) -> N
     before = _snapshot(client, sid)
     with pytest.raises(ValueError):
         service.submit_manual_action(sid, ManualActionRequest(
-            operator_id=keeper, expected_state_version=before["state_version"], action_text="伪造 INT 回执",
+            operator_id=keeper, expected_state_version=before["state_version"], action_text="伪造 INT 记录",
             structured_action={"type": SAN_INT_RECEIPT_TYPE},
         ))
     assert _snapshot(client, sid) == before
@@ -258,7 +258,7 @@ def test_wrong_backend_parameters_do_not_create_a_receipt(
             return result.model_copy(update={field: True if field == "pushed" else result.roll})
 
     service.dice_execution_backend = InvalidBackend()
-    with pytest.raises(ValueError, match="参数"):
+    with pytest.raises(ValueError, match="掷骰出了问题"):
         service.perform_san_int_check(sid, prompt["prompt_id"], _request(client, sid, actors[0]))
     assert _snapshot(client, sid) == before
 
@@ -295,7 +295,7 @@ def test_cached_receipt_with_wrong_source_fails_closed(client: TestClient, monke
     service.repository.save(session, expected_version=version, reason="test_wrong_link")
     before = _snapshot(client, sid)
     calls = _use_fixed_san_roll(client, monkeypatch, total=20, loss=5)
-    with pytest.raises(ValueError, match="不一致"):
+    with pytest.raises(ValueError, match="智力检定的记录对不上"):
         service.perform_san_int_check(sid, prompt["prompt_id"], _request(client, sid, actors[0]))
     assert calls == []
     assert _snapshot(client, sid) == before
@@ -305,8 +305,7 @@ def test_san_zero_and_legacy_records_have_no_int_button(client: TestClient, monk
     sid, keeper, actors = _create_active_session(client)
     _queue(client, monkeypatch, sid, keeper, actors[0], loss=60)
     keeper_html = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "本次 SAN 已归零" in keeper_html
-    assert "Keeper 代掷本次 INT 检定" not in keeper_html
+    assert "主持人代掷本次 INT 检定" not in keeper_html
     assert "执行本次 INT 检定" not in client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
 
 

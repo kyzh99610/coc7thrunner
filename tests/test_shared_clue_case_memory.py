@@ -23,7 +23,7 @@ from tests.test_investigation_findings_continuity import CLUE_ID, _finish, _foll
 from tests.test_keeper_clue_discovery_without_check import REASON, _declare, _resolve
 
 
-SHARE_NOTE = "仅供 Keeper 核对的分享理由，不属于线索正文。"
+SHARE_NOTE = "仅供主持人核对的分享理由，不属于线索正文。"
 
 
 def _discover(client: TestClient, sid: str) -> dict[str, Any]:
@@ -131,7 +131,7 @@ def test_transitive_sharing_survives_two_archives_without_transfer_to_replacemen
         "expected_state_version": clues._snapshot(client, second)["state_version"],
         "conclusion_id": scenario["conclusions"][0]["conclusion_id"],
         "public_epilogue": "队伍核对了新一场的公开记录。",
-        "override_reason": "Keeper 在此收束本场，原案线索仅作为旧记忆保留。",
+        "override_reason": "主持人在此收束本场，原案线索仅作为旧记忆保留。",
         "resolution_confirmed": True, "override_confirmed": True,
     })
     assert response.status_code == 201, response.text
@@ -217,8 +217,8 @@ def test_shared_memory_escapes_text_and_archives_no_keeper_metadata(client: Test
         title='<img src=x onerror="alert(1)">', text=text,
         status=ClueProgressState.PRIVATE_TO_ACTOR,
         visibility_scope=VisibilityScope.SHARED_SUBSET, visible_to=["investigator-2"],
-        core_clue_flag=True, alternate_paths=["Keeper 未公开的获取路径"],
-        fail_forward_text="未获知的局部提示", discovered_via="仅供 Keeper 的来源",
+        core_clue_flag=True, alternate_paths=["主持人未公开的获取路径"],
+        fail_forward_text="未获知的局部提示", discovered_via="仅供主持人的来源",
     )]
     memory = build_investigator_case_memory(session, actor_id="investigator-2")
     assert len(memory.known_clues[0].summary) <= 600

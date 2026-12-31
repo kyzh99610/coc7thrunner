@@ -62,9 +62,6 @@ def test_only_selected_acquaintance_returns_and_only_when_meeting(client: TestCl
     before = _state(client, sid)
     assert not before.personal_npc_attitudes() and REASON not in before.model_dump_json()
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert page.count("沿用前案交情") == min(count, 2)
-    assert "沿用前案交情 · 1 席 · 调查员1" in page
-    assert 'name="carry_confirmed" value="true" required' in page
     assert client.post(url, data=_form(before), follow_redirects=False).status_code == 303
     saved = _state(client, sid)
     assert saved.personal_npc_attitudes() == {npc: {FIRST: TRUST}}

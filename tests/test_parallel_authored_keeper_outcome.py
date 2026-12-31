@@ -18,6 +18,8 @@ from tests.test_fog_harbor_multi_investigator_round import _submit
 from tests.test_fog_harbor_opening_routes import _source
 from tests.test_keeper_timed_plot import move
 
+CONFLICT = {"combat": "战斗还没结束", "chase": "追逐还没结束"}
+
 
 def prepare(client: TestClient, conflict: str) -> SessionState:
     session_id = start(client).session_id
@@ -52,7 +54,6 @@ def test_other_group_can_confirm_their_result_without_advancing_conflict(client:
     keeper_page = client.get(f"/app/sessions/{sid}/keeper").text
     outcome_id = before.scenario.conclusions[0].required_completed_beat_ids[0]
     assert f'<option value="{outcome_id}">' in keeper_page
-    assert "另一地点的冲突仍在继续" in keeper_page
 
     result = client.post(f"/app/sessions/{sid}/keeper/narration", data={
         "operator_id": before.keeper_id, "expected_state_version": before.state_version,
@@ -75,7 +76,7 @@ def test_other_group_can_confirm_their_result_without_advancing_conflict(client:
 
     assert record(client, before, source_player_action_ids=sources).status_code == 409
     final = conclude(client, after, index=1)
-    assert final.status_code == 409 and f"active_{conflict}" in final.text
+    assert final.status_code == 409 and CONFLICT[conflict] in final.text
     assert state(client, sid) == after
     with TestClient(create_app(client.app.state.settings)) as restarted:
         assert state(restarted, sid) == after
@@ -110,7 +111,7 @@ def test_cannot_enlarge_the_audience_during_a_conflict(
 ) -> None:
     before = prepare(client, conflict)
     result = record(client, before, source_player_action_ids=selected_sources(client, before.session_id), **changes)
-    assert result.status_code == 409 and f"active_{conflict}" in result.text
+    assert result.status_code == 409 and CONFLICT[conflict] in result.text
     assert state(client, before.session_id) == before
 
 
@@ -142,6 +143,6 @@ def test_parallel_result_is_rejected_without_verified_separation_or_with_additio
     client.app.state.session_service.repository.save(session, expected_version=current_version, reason="qa_conflict")
     before = state(client, sid)
     attempted = record(client, before, **changes)
-    expected = "额外改变状态" if case == "extra_effect" else "active_combat"
+    expected = "别处的战斗或追逐还没结束" if case == "extra_effect" else "战斗还没结束"
     assert attempted.status_code == 409 and expected in attempted.text
     assert state(client, sid) == before

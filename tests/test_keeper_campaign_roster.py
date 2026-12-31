@@ -23,7 +23,7 @@ from coc_runner.domain.models import KeeperFollowUpSessionRequest, SessionPartic
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario, midnight_archive_payload
 from coc_runner.main import create_app
 from coc_runner.infrastructure.models import SessionRecord, SessionSnapshotRecord
-from tests.helpers import make_participant
+from tests.helpers import all_sessions, make_participant
 from tests.test_character_import_session_integration import _import_integrated_workbook
 from tests.test_keeper_supervised_follow_up_session import KEEPER_ID, _resolve_source
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
@@ -53,7 +53,7 @@ def request_for(source: dict, *, retire: list[str] | None = None, new: list[dict
     return {
         'operator_id': KEEPER_ID, 'expected_state_version': source['state_version'],
         'scenario': midnight_archive_payload(), 'carryover_confirmed': True,
-        'retirements': [{'actor_id': actor, 'keeper_reason': f'Keeper私密退场依据:{actor}'} for actor in retire or []],
+        'retirements': [{'actor_id': actor, 'keeper_reason': f'主持人私密退场依据:{actor}'} for actor in retire or []],
         'new_participants': new or [], 'roster_change_confirmed': bool(retire or new),
     }
 
@@ -104,9 +104,9 @@ def test_replace_one_in_1_to_4_party_preserves_source_and_survivors(client: Test
              for i in range(2, count + 1)]
     for view in (own, *peers):
         text = view.model_dump_json()
-        assert 'Keeper私密退场依据' not in text and '旧角色医疗秘密' not in text
+        assert '主持人私密退场依据' not in text and '旧角色医疗秘密' not in text
         assert '绝不可继承的旧角色笔记1' not in text and '旧角色1 的私有线索' not in text
-    assert 'Keeper私密退场依据' not in json.dumps(child.timeline, default=str, ensure_ascii=False)
+    assert '主持人私密退场依据' not in json.dumps(child.timeline, default=str, ensure_ascii=False)
     assert '替补记者 的私有线索' in own.model_dump_json()
     for i in range(2, count + 1):
         assert child.character_states[f'investigator-{i}'].private_notes == before['character_states'][f'investigator-{i}']['private_notes']
@@ -123,7 +123,7 @@ def test_unreviewed_retirement_is_not_automatic(client: TestClient, updates: dic
     assert f'{code}:investigator-1' in collect_follow_up_session_blockers(session)
     response = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=request_for(source))
     assert response.status_code == 409
-    assert len(client.app.state.session_service.list_sessions()) == 1
+    assert len(all_sessions(client.app.state.session_service)) == 1
 
 
 @pytest.mark.parametrize('variant', ['missing_confirm', 'missing_reason', 'unknown_retire', 'zero_party',
@@ -153,7 +153,7 @@ def test_invalid_rosters_fail_before_any_creation(client: TestClient, variant: s
     response = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=request)
     assert response.status_code in {400, 422}, response.text
     service = client.app.state.session_service
-    assert service.snapshot_session(source['session_id']) == source and len(service.list_sessions()) == 1
+    assert service.snapshot_session(source['session_id']) == source and len(all_sessions(service)) == 1
 
 
 def test_identical_retry_is_idempotent_changed_roster_or_reason_conflicts(client: TestClient) -> None:
@@ -175,7 +175,7 @@ def test_identical_retry_is_idempotent_changed_roster_or_reason_conflicts(client
             changed = request_for(source)
         response = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=changed)
         assert response.status_code == 409, response.text
-    assert len(client.app.state.session_service.list_sessions()) == 2
+    assert len(all_sessions(client.app.state.session_service)) == 2
 
 
 def test_digest_excludes_generated_card_id_and_includes_private_roster_inputs() -> None:
@@ -206,17 +206,16 @@ def test_retirement_does_not_bypass_global_pending_draft(client: TestClient) -> 
     response = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=request_for(
         source, retire=['investigator-1', 'investigator-2'], new=[make_participant('investigator-new', '新人')],
     ))
-    assert response.status_code == 409 and 'pending_draft' in response.text
+    assert response.status_code == 409 and '还有草稿没审' in response.text
 
 
 def test_form_has_explicit_roster_choices_and_safe_new_identity(client: TestClient) -> None:
     source = completed_source(client)
     html = client.get(f"/app/sessions/{source['session_id']}/keeper").text
-    assert '下一场队伍与替补' in html and '确认退场，旧档案保留' in html
-    assert 'replacement_1_name' in html and 'replacement_4_source_id' in html
-    assert 'roster_change_confirmed' in html
+    assert 'name="replacement_1_name"' in html and 'name="replacement_4_name"' in html
+    assert 'name="roster_investigator-1"' in html
     form = {'scenario_template': 'midnight_archive', 'roster_investigator-1': 'retire',
-            'retirement_reason_investigator-1': '仅主持人可知的手工退场', 'replacement_1_name': '新人',
+            'retirement_reason_investigator-1': '只有主持人看得到可知的手工退场', 'replacement_1_name': '新人',
             'replacement_1_profile': 'field_investigator'}
     service = client.app.state.session_service
     session = service.repository.get(source['session_id'])
@@ -229,7 +228,7 @@ def test_form_has_explicit_roster_choices_and_safe_new_identity(client: TestClie
         'carryover_confirmed': 'true', 'roster_change_confirmed': 'true',
     })
     assert response.status_code == 200, response.text
-    child = next(s for s in service.repository.list_sessions() if s.session_id != source['session_id'])
+    child = next(s for s in all_sessions(service.repository) if s.session_id != source['session_id'])
     assert response.url.path == f'/app/sessions/{child.session_id}/keeper'
     assert client.get(str(response.url)).status_code == 200
     assert child.continuity.new_actor_ids == [new[0].actor_id]
@@ -248,7 +247,7 @@ def test_failed_atomic_create_and_stale_request_leave_source_unchanged(client: T
         patch.setattr(service.repository, 'create', fail)
         with pytest.raises(RuntimeError, match='injected'):
             service.start_follow_up_session(source['session_id'], KeeperFollowUpSessionRequest.model_validate(payload))
-    assert service.snapshot_session(source['session_id']) == source and len(service.list_sessions()) == 1
+    assert service.snapshot_session(source['session_id']) == source and len(all_sessions(service)) == 1
     create_child(client, source, payload)
 
 
@@ -277,7 +276,7 @@ def test_concurrent_rosters_create_one_child(client: TestClient, monkeypatch: py
         assert results[0] == results[1] and results[0] != 'conflict'
     else:
         assert results.count('conflict') == 1
-    assert len(service.list_sessions()) == 2
+    assert len(all_sessions(service)) == 2
     assert service.snapshot_session(source['session_id']) == source
 
 
@@ -289,11 +288,11 @@ def test_permanent_insanity_requires_explicit_retirement(client: TestClient) -> 
         origin_session_id=source['session_id'], source_prompt_id='original-san-prompt', source_action_id='original-san-receipt',
         latest_trigger_session_id=source['session_id'], latest_trigger_action_id='original-san-receipt',
         confirmed_by=KEEPER_ID, confirmed_at=now, updated_at=now,
-        manifestation='仅 Keeper 与本人知悉的病情', reason='已有人工确认的永久性疯狂',
+        manifestation='只有主持人看得到与本人知悉的病情', reason='已有人工确认的永久性疯狂',
     )
     source = seed_state(client, source, sanity_condition=condition)
     rejected = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=request_for(source))
-    assert rejected.status_code == 409 and 'investigator_permanent_insanity' in rejected.text
+    assert rejected.status_code == 409 and '永久疯狂，只能退场' in rejected.text
     child_id = create_child(client, source, request_for(source, retire=['investigator-1']))
     assert client.app.state.session_service.snapshot_session(child_id)['continuity']['carried_actor_ids'] == ['investigator-2']
     assert client.app.state.session_service.snapshot_session(source['session_id']) == source
@@ -328,7 +327,7 @@ def test_all_retired_new_party_works_after_restart_without_private_npc_inheritan
             view = restored.get_session_view(child_id, viewer_id=f'investigator-new-{i}', viewer_role=ViewerRole.INVESTIGATOR)
             assert '旧角色独自听到的私密证词' not in view.model_dump_json()
             assert '绝不可继承的旧角色笔记' not in view.model_dump_json()
-            assert 'Keeper私密退场依据' not in view.model_dump_json()
+            assert '主持人私密退场依据' not in view.model_dump_json()
 
 
 def test_ancestral_identity_cannot_return_after_retirement_and_missing_ancestor_fails_closed(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -349,8 +348,8 @@ def test_ancestral_identity_cannot_return_after_retirement_and_missing_ancestor_
     with monkeypatch.context() as patch:
         patch.setattr(service.repository, 'get', lambda sid: None if sid == source['session_id'] else get(sid))
         missing = client.post(f'/sessions/{child_id}/keeper/follow-up', json=payload)
-        assert missing.status_code == 409 and '历史场次缺失' in missing.text
-    assert len(service.list_sessions()) == 2 and service.snapshot_session(child_id) == child
+        assert missing.status_code == 409 and "上一场的存档不见了" in missing.text
+    assert len(all_sessions(service)) == 2 and service.snapshot_session(child_id) == child
 
 
 def test_imported_new_card_initialized_but_survivor_never_resynced(client: TestClient) -> None:
@@ -390,7 +389,7 @@ def test_new_card_failure_creates_nothing_and_form_errors_escape_html(client: Te
     bad = client.post(f"/app/sessions/{source['session_id']}/keeper/follow-up", data=form)
     assert bad.status_code == 400 and '<script>alert(1)</script>' not in bad.text
     assert client.app.state.session_service.snapshot_session(source['session_id']) == source
-    assert len(client.app.state.session_service.list_sessions()) == 1
+    assert len(all_sessions(client.app.state.session_service)) == 1
 
 
 def test_role_codes_do_not_grant_replacement_access_to_source_or_retired_identity(client: TestClient) -> None:
@@ -406,14 +405,14 @@ def test_role_codes_do_not_grant_replacement_access_to_source_or_retired_identit
             assert joined.status_code == 303
         form = {'operator_id': KEEPER_ID, 'expected_state_version': source['state_version'], 'scenario_template': 'midnight_archive',
                 'carryover_confirmed': 'true', 'roster_change_confirmed': 'true', 'roster_investigator-1': 'retire',
-                'retirement_reason_investigator-1': '仅 Keeper 的秘密退场理由', 'replacement_1_name': '独立替补'}
+                'retirement_reason_investigator-1': '只有主持人看得到的秘密退场理由', 'replacement_1_name': '独立替补'}
         denied = old_player.post(f"/app/sessions/{source['session_id']}/keeper/follow-up", data=form,
                                  headers={'Origin': LOCAL_ORIGIN})
         assert denied.status_code == 403
         created = keeper.post(f"/app/sessions/{source['session_id']}/keeper/follow-up", data=form,
                               headers={'Origin': LOCAL_ORIGIN}, follow_redirects=False)
         assert created.status_code == 303, created.text
-        child = next(s for s in app.state.session_service.repository.list_sessions() if s.session_id != source['session_id'])
+        child = next(s for s in all_sessions(app.state.session_service.repository) if s.session_id != source['session_id'])
         assert created.headers['location'].startswith(f'/app/sessions/{child.session_id}/keeper?')
         assert keeper.get(created.headers['location']).status_code == 200
         actor = child.continuity.new_actor_ids[0]
@@ -423,7 +422,7 @@ def test_role_codes_do_not_grant_replacement_access_to_source_or_retired_identit
                              headers={'Origin': LOCAL_ORIGIN}, follow_redirects=False).status_code == 303
         page = newcomer.get(f'/app/sessions/{child.session_id}/investigator/{actor}')
         assert page.status_code == 200 and '独立替补' in page.text
-        assert '仅 Keeper 的秘密退场理由' not in page.text and '绝不可继承的旧角色笔记1' not in page.text
+        assert '只有主持人看得到的秘密退场理由' not in page.text and '绝不可继承的旧角色笔记1' not in page.text
         assert newcomer.get(f"/app/sessions/{source['session_id']}/investigator/investigator-1").status_code == 403
         assert newcomer.get(f'/app/sessions/{child.session_id}/keeper').status_code == 403
         assert newcomer.get(f'/app/sessions/{child.session_id}/investigator/investigator-1').status_code in {403, 404}
@@ -440,8 +439,8 @@ def test_source_changed_after_service_validation_is_rejected_inside_create_trans
         return create(*args, **kwargs)
     monkeypatch.setattr(service.repository, 'create', change_source_then_create)
     response = client.post(f"/sessions/{source['session_id']}/keeper/follow-up", json=request_for(source))
-    assert response.status_code == 409 and '来源场次已变化' in response.text
-    assert len(service.list_sessions()) == 1
+    assert response.status_code == 409 and "上一场的记录变了" in response.text
+    assert len(all_sessions(service)) == 1
     assert service.snapshot_session(source['session_id']) == expected_parent
 
 

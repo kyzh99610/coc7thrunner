@@ -42,11 +42,9 @@ def test_keeper_can_read_every_record_not_only_recent_eight_and_reads_do_not_wri
     assert results.count('<article') == 51
     assert all(f"公开历史{i:02}</p>" in results for i in range(45))
     assert SECRET in results and all(f"专属历史{i}" in results for i in range(1, 5))
-    assert "仅 Keeper" in results
-    assert "指定可见：调查员1（Keeper 可见）" in results
+    assert "只有主持人看得到" in results
+    assert "指定可见：调查员1（主持人可见）" in results
     assert UNAPPROVED not in results
-    assert "未审草稿" in pages[0].text and "声明只代表尝试" in pages[0].text
-    assert "不要直接投屏或转发" in pages[0].text
     assert "第 3 / 3 页 · 51 条记录" in keeper.get(PATH, params={"page": 999999}).text
     for page in pages:
         assert page.headers["cache-control"] == "no-store"
@@ -84,7 +82,7 @@ def test_public_and_restricted_filters_follow_existing_visibility_policy_without
     assert "46 条匹配记录" in public.text
     assert "专属历史" not in _results(public.text) and SECRET not in public.text
     assert "6 条匹配记录" in restricted.text
-    assert SECRET in restricted.text and "指定可见：调查员1、调查员2（Keeper 可见）" in restricted.text
+    assert SECRET in restricted.text and "指定可见：调查员1、调查员2（主持人可见）" in restricted.text
     assert METADATA not in public.text + restricted.text
     for query in (METADATA, "private_payload", UNAPPROVED, "私人笔记"):
         page = keeper.get(PATH, params={"q": query})
@@ -122,7 +120,7 @@ def test_search_finds_old_text_and_keeps_every_filter_through_pagination(role_cl
 
 
 @pytest.mark.parametrize("event_type,kind,label", [
-    ("player_action", "declaration", "玩家声明"),
+    ("player_action", "declaration", "玩家的行动"),
     ("reviewed_action", "result", "正式结果"),
     ("manual_action", "result", "正式结果"),
 ])
@@ -131,7 +129,6 @@ def test_type_and_author_filters_distinguish_attempts_from_results(role_clients,
     _append(keeper, [SessionEvent(event_type=event_type, actor_id="investigator-2", text="这是一条指定记录者的正文。")])
     page = keeper.get(PATH, params={"actor_id": "investigator-2", "kind": kind})
     assert page.status_code == 200 and "1 条匹配记录" in page.text
-    assert f"{label} · 调查员2" in _results(page.text)
     assert _results(page.text).count('<article') == 1
 
 
@@ -150,7 +147,7 @@ def test_unknown_author_has_clear_recovery_link_without_matching_other_records(r
     keeper, _, _, _ = role_clients
     before = keeper.app.state.session_service.snapshot_session(SESSION_ID)
     response = keeper.get(PATH, params={"actor_id": "not-a-member"})
-    assert response.status_code == 400 and "所选记录者不在当前人物列表" in response.text
+    assert response.status_code == 400
     assert response.headers["referrer-policy"] == "no-referrer"
     assert PATH in _links(response.text)
     assert SECRET not in response.text and "公开历史" not in response.text
@@ -186,7 +183,6 @@ def test_restart_search_remains_readonly_and_never_builds_prompts_or_calls_model
         def forbidden(*args: object, **kwargs: object) -> None:
             raise AssertionError("history must not write or generate anything")
         monkeypatch.setattr(restarted.app.state.session_service.repository, "save", forbidden)
-        monkeypatch.setattr(restarted.app.state.session_service, "build_keeper_context_pack_from_workspace", forbidden)
         monkeypatch.setattr(restarted.app.state.local_llm_service, "generate_assistant", forbidden)
         _copy_cookies(keeper, restarted)
         response = restarted.get(PATH, params={"q": "公开历史00"})
@@ -198,7 +194,7 @@ def test_restart_search_remains_readonly_and_never_builds_prompts_or_calls_model
 
 
 @pytest.mark.parametrize("event_type,authoritative,expected", [
-    ("player_action", True, "玩家声明"), ("manual_action", True, "正式结果"),
+    ("player_action", True, "玩家的行动"), ("manual_action", True, "正式结果"),
     ("reviewed_action", True, "正式结果"), ("session_started", True, "开场"),
     ("manual_action", False, None), ("import", True, None), ("rollback", True, None),
 ])

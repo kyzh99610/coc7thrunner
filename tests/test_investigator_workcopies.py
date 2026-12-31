@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.web_app import _default_manual_investigator_form_values
+from coc_runner.api.character_form import default_form_values
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.api.web_character_rolls import apply_standard_roll_to_form
 from coc_runner.config import Settings
@@ -23,6 +23,7 @@ from coc_runner.infrastructure.models import InvestigatorRollKeyRecord, Investig
 from coc_runner.infrastructure.database import Database
 from coc_runner.infrastructure.local_campaign_archive import CampaignArchiveError
 from coc_runner.main import create_app
+from tests.helpers import start_authored
 from tests.test_standard_investigator_rolls import _input
 
 
@@ -31,7 +32,7 @@ ROOT = "/app/investigators/workcopies"
 
 def _partial(client: TestClient) -> dict[str, str]:
     page = client.get("/app/investigators/new")
-    values = _default_manual_investigator_form_values()
+    values = default_form_values()
     for key in ("creation_request_id", "character_workcopy_id", "character_workcopy_revision"):
         values[key] = _input(page.text, key)
     return values | {"age": "", "attribute_strength": "", "investigator_name": "  未完记者  ",
@@ -53,7 +54,7 @@ def test_incomplete_card_is_private_draft_not_final_source_or_game(client: TestC
     monkeypatch.setattr(client.app.state.knowledge_service, "create_manual_investigator", lambda *args: pytest.fail("draft is not final"))
     monkeypatch.setattr(client.app.state.session_service, "start_session", lambda *args: pytest.fail("draft is not a game"))
     response = client.post(ROOT + "/save", data=form)
-    assert response.status_code == 200 and "已打开未完成人物卡" in response.text
+    assert response.status_code == 200 and "草稿已保存" in response.text
     item = _item(client, form)
     assert item.revision == 1 and item.content.fields["investigator_name"] == "  未完记者  "
     assert item.content.fields["attribute_strength"] == ""
@@ -66,7 +67,7 @@ def test_incomplete_card_is_private_draft_not_final_source_or_game(client: TestC
     for key in CHARACTER_CONFIRMATIONS:
         assert not re.search(rf'name="{key}"[^>]*checked', response.text)
     assert client.app.state.knowledge_service.list_sources() == []
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
     assert response.history[0].status_code == 303
     assert response.headers["cache-control"] == "no-store"
 
@@ -177,7 +178,7 @@ def test_investigator_role_cannot_read_drafts_even_with_copied_owner_cookie(tmp_
         form = _partial(keeper)
         assert keeper.post(ROOT + "/save", data=form, headers={"origin": origin}).status_code == 200
         keeper.get("/app/setup")
-        started = keeper.post("/app/scenarios/create", data=form_payload(), headers={"origin": origin}, follow_redirects=False)
+        started = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
         assert started.status_code == 303
         sid = started.headers["location"].split("/")[3]
         with TestClient(app, base_url=origin, client=("127.0.0.1", 42001)) as player:

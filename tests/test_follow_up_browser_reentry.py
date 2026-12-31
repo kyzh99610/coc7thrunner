@@ -77,7 +77,7 @@ def test_retired_seat_and_keeper_cannot_inherit_a_linked_investigator_role(clien
     previous = _completed_source(client, 4)
     form = _form(client, previous) | {
         "previous_browser_join_allowed": "true", f"roster_{RETIRED}": "retire",
-        f"retirement_reason_{RETIRED}": "Keeper 与当事人确认旧案到此结束。", "roster_change_confirmed": "true",
+        f"retirement_reason_{RETIRED}": "主持人与当事人确认旧案到此结束。", "roster_change_confirmed": "true",
         "replacement_1_name": "候补调查员",
     }
     child = _create_follow_up(client, previous, form)

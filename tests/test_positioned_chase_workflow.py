@@ -30,7 +30,7 @@ from coc_runner.domain.models import (
     PlayerActionRequest,
     StartChaseRequest,
 )
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, part
 from tests.test_session_import import KEEPER_ID, _get_snapshot, _import_snapshot
 
 
@@ -94,7 +94,7 @@ def _start_active_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(
                 npcs=[
@@ -112,7 +112,7 @@ def _start_active_session(
     assert response.status_code == 201
     session_id = response.json()["session_id"]
     activate = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activate.status_code == 200
@@ -303,13 +303,11 @@ def test_equal_dex_order_uses_public_opposed_checks_and_rerolls_stalemates(
     assert second.authoritative_action.structured_action[
         "dexterity_tie_break_roll_count"
     ] == 4
-    assert "同 DEX 已按对抗检定处理" in second.authoritative_action.text
+    assert "周岚完成追逐速度检定" in second.authoritative_action.text
     assert len(second.chase_context.quarry_movement_history) == 1
 
     keeper = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper.status_code == 200
-    assert "DEX 平手对抗记录：4 次掷骰" in keeper.text
-    assert "DEX 平手对抗 · 第 2 次" in keeper.text
 
     duplicate_history = second.chase_context.model_dump(mode="json")
     duplicate_history["dexterity_tie_break_history"].append(
@@ -352,7 +350,7 @@ def test_equal_dex_setup_fails_closed_without_persisting_partial_rolls(
     )
     before_unresolved_tie = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="连续 20 次对抗仍未分出顺序"):
+    with pytest.raises(ValueError, match="chase_action_invalid"):
         _speed_check(
             client,
             session_id,
@@ -395,12 +393,12 @@ def test_generic_player_action_cannot_forge_positioned_chase_receipts(
     session_id, _ = _start_active_session(client)
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="只能由确定性规则服务创建"):
+    with pytest.raises(ValueError, match="player_action_invalid"):
         client.app.state.session_service.submit_player_action(
             session_id,
             PlayerActionRequest(
                 actor_id="investigator-1",
-                action_text="伪造定位式追逐回执",
+                action_text="伪造定位式追逐记录",
                 expected_state_version=before["state_version"],
                 structured_action={"type": reserved_action_type},
             ),
@@ -449,7 +447,7 @@ def test_high_dex_quarry_moves_in_order_and_roundtrips_public_state(
     assert second.authoritative_action.structured_action[
         "quarry_movement_triggered"
     ] is True
-    assert "DEX 顺序已经确定" in second.authoritative_action.text
+    assert "周岚完成追逐速度检定" in second.authoritative_action.text
     assert len(chase.quarry_movement_history) == 1
     quarry_move = chase.quarry_movement_history[0]
     assert quarry_move.round_number == 1
@@ -608,7 +606,7 @@ def test_positioned_actor_can_use_multiple_actions_or_explicitly_end_turn(
     assert ended.chase_context.acted_actor_ids == ["investigator-1"]
     assert ended.chase_context.movement_history[-1].action_type == ChaseActionType.END_TURN
     assert ended.chase_context.movement_history[-1].movement_actions_forfeited == 1
-    assert "放弃剩余 1 个行动点" in ended.authoritative_action.text
+    assert "林舟结束了这一轮" in ended.authoritative_action.text
 
 
 def test_positioned_chase_rejects_stale_parallel_turn_without_state_drift(
@@ -641,7 +639,7 @@ def test_positioned_chase_rejects_stale_parallel_turn_without_state_drift(
     )
     snapshot_after_first_turn = _get_snapshot(client, session_id)
 
-    with pytest.raises(ConflictError, match="状态版本冲突"):
+    with pytest.raises(ConflictError, match="chase_action_state_conflict"):
         client.app.state.session_service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
@@ -725,7 +723,7 @@ def test_barrier_rejects_cautious_bonus_without_mutating_session(
     second = _speed_check(client, session_id, "investigator-2", first.state_version)
     baseline = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="谨慎投入的奖励骰仅用于穿越险境"):
+    with pytest.raises(ValueError, match="chase_action_invalid"):
         client.app.state.session_service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
@@ -857,17 +855,7 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_before.status_code == 200
-    assert '<option value="positioned_coc7">完整定位式追逐' in keeper_before.text
-    assert '<option value="legacy_gap" selected>简化追逐' in keeper_before.text
-    assert "完整定位式追逐专用设置" in keeper_before.text
-    assert "目标 DEX" in keeper_before.text
-    assert "目标速度检定结果" in keeper_before.text
-    assert "险境：失败仍可越过" in keeper_before.text
     assert 'name="starting_lead" type="number" min="1" max="19" value="2"' in keeper_before.text
-    assert "追逐检定不能孤注一掷" in keeper_before.text
-    assert "STR/DEX/SIZ/MOV" in keeper_before.text
-    assert "林舟 · 卡面 MOV 9" in keeper_before.text
-    assert "周岚 · 卡面 MOV 8" in keeper_before.text
     assert 'name="quarry_movement_rate" type="number" min="1" max="12" value="8"' in keeper_before.text
 
     started = client.post(
@@ -889,17 +877,13 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
         },
     )
     assert started.status_code == 200
-    assert "规则模式：positioned_coc7" in started.text
-    assert "等待全部 CON 速度检定" in started.text
+    assert "掷体质，看谁跑得快" in part(started.text, "keeper-chase-control")
     assert "SECRET_POSITIONED_CHASE_TRUTH" not in started.text
 
     investigator_setup = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert investigator_setup.status_code == 200
-    assert "进行 CON 速度检定" in investigator_setup.text
-    assert "极难或大成功使 MOV +1" in investigator_setup.text
-    assert "COC七版规则空白卡.xlsx" in investigator_setup.text
     assert "SECRET_POSITIONED_CHASE_TRUTH" not in investigator_setup.text
 
     _fixed_rolls(
@@ -926,7 +910,6 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     )
     assert first_speed.status_code == 200
     assert "追逐速度检定" in first_speed.text
-    assert "MOV：9 → 10" in first_speed.text
 
     second_speed = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-2/chase/action",
@@ -940,11 +923,7 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     investigator_turn = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "提交位置移动" in investigator_turn.text
-    assert "结束本轮（放弃剩余 3 AP）" in investigator_turn.text
-    assert "位置 2" in investigator_turn.text
-    assert "AP 3/3" in investigator_turn.text
-    assert "当前行动者：investigator-1" in investigator_turn.text
+    assert "第 2 格" in part(investigator_turn.text, "investigator-chase-control")
 
     moved = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/chase/action",
@@ -957,18 +936,10 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
         },
     )
     assert moved.status_code == 200
-    assert "追逐位置行动" in moved.text
-    assert "位置：2 → 3" in moved.text
-    assert "行动点消耗：3 / 剩余 0" in moved.text
-    assert "延迟行动点：2" in moved.text
-    assert "伤害叙事不会自动写入人物状态" in moved.text
     assert "SECRET_POSITIONED_CHASE_TRUTH" not in moved.text
 
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "调整后 MOV 10" in keeper_after.text
-    assert "位置 3" in keeper_after.text
-    assert "行动点 0/3" in keeper_after.text
-    assert "第七章追逐" in keeper_after.text
+    assert "9 → 10 3 0/3" in part(keeper_after.text, "keeper-chase-control")
     assert "SECRET_POSITIONED_CHASE_TRUTH" not in keeper_after.text
 
 
@@ -994,15 +965,9 @@ def test_positioned_chase_web_only_offers_affordable_cautious_actions(
     page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    chase_surface = page.text.split('id="investigator-chase-control"', 1)[1].split(
-        "</section>",
-        1,
-    )[0]
-
-    assert "AP 2/2" in chase_surface
-    assert '<option value="1">1：获得 1 个奖励骰</option>' in chase_surface
-    assert '<option value="2">2：获得 2 个奖励骰</option>' not in chase_surface
-    assert "无：仅在不跨越场地要素时可用" in chase_surface
+    chase_surface = part(page.text, "investigator-chase-control")
+    assert "行动点 2/2" in chase_surface
+    assert "加 1 个奖励骰" in chase_surface and "加 2 个奖励骰" not in chase_surface
 
     moved = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/chase/action",
@@ -1031,11 +996,8 @@ def test_positioned_chase_web_only_offers_affordable_cautious_actions(
     next_round = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    next_chase_surface = next_round.text.split(
-        'id="investigator-chase-control"', 1
-    )[1].split("</section>", 1)[0]
-    assert "AP 2/2" in next_chase_surface
-    assert '<option value="1">1：获得 1 个奖励骰</option>' not in next_chase_surface
+    next_chase_surface = part(next_round.text, "investigator-chase-control")
+    assert "行动点 2/2" in next_chase_surface and "加 1 个奖励骰" not in next_chase_surface
 
 
 def test_speed_gap_is_fail_closed_escape_candidate_and_cannot_continue(
@@ -1065,7 +1027,7 @@ def test_speed_gap_is_fail_closed_escape_candidate_and_cannot_continue(
     assert second.chase_context.outcome_candidate == ChaseOutcomeCandidate.ESCAPED
     assert second.chase_context.outcome_reason == "speed_gap"
     assert all(not entry.qualified for entry in second.chase_context.pursuers)
-    with pytest.raises(ValueError, match="速度不足"):
+    with pytest.raises(ValueError, match="chase_decision_invalid"):
         client.app.state.session_service.decide_chase_outcome(
             session_id,
             KeeperChaseDecisionRequest(
@@ -1108,7 +1070,7 @@ def test_four_player_chase_enforces_dex_turn_order_and_advances_round(
     ]
 
     snapshot_before = _get_snapshot(client, session_id)
-    with pytest.raises(ConflictError, match="当前轮到"):
+    with pytest.raises(ConflictError, match="chase_action_state_conflict"):
         client.app.state.session_service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(

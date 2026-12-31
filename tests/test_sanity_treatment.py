@@ -89,7 +89,7 @@ def _record(method="private_care", month="1987-12", **kwargs):
         resolution=_resolve(method=method, therapist_skill=50 if method == "psychoanalysis" else None,
                             effect_roll=3 if method != "private_care" else None,
                             recovery_roll=62 if method != "psychoanalysis" else None, **kwargs),
-        operator_id="keeper", reason="明确确认一个完整游戏月的疗程", created_at=datetime.now(timezone.utc), dice_source="table",
+        operator_id="keeper", reason="确认一个完整游戏月的疗程", created_at=datetime.now(timezone.utc), dice_source="table",
     )
 
 

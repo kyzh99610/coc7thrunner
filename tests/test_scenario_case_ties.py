@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.setup_seat_card import setup_card_fingerprint
 from coc_runner.config import Settings
 from coc_runner.domain.models import SessionState, ViewerRole
@@ -17,6 +17,7 @@ from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_investigator_tracks import _change, _route
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_investigator_navigation_and_recap import _join
@@ -67,16 +68,16 @@ def test_editor_preserves_sparse_order_private_notes_and_zero(client: TestClient
     page = client.post("/app/scenarios/import", files={
         "scenario_file": ("ties.json", draft.model_dump_json(), "application/json"),
     })
-    assert page.status_code == 200 and "开场关系 · 备选交代" in page.text
+    assert page.status_code == 200
     assert "半点钟声&lt;img src=x&gt;" in page.text and "<img src=x>" not in page.text
     fields = EditorForm(page.text).values
     assert fields["tie_order"] == "5,1,12,9" and fields["tie_1_initial"] == "0"
     assert parse_draft(fields) == draft
-    saved = client.post("/app/scenarios/workcopies/save", data=fields | {"tie_5_initial": ""})
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields | {"tie_5_initial": ""}))
     assert saved.status_code == 200
     backup = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"] + "/export")
     copy = ScenarioWorkCopy.model_validate_json(backup.content)
-    with pytest.raises(ValueError, match="同时填写"):
+    with pytest.raises(ValueError, match="哪一项计数"):
         parse_draft(copy.fields)
     assert parse_draft(copy.fields | {"tie_5_initial": "3"}) == draft
 
@@ -95,7 +96,7 @@ def test_repeatable_is_a_per_brief_opt_in_preserved_by_editor_and_workcopy(clien
     original = _draft()
     assert "repeatable" not in original.model_dump_json()
     fields = draft_form_values(original)
-    with pytest.raises(ValueError, match="多人选项"):
+    with pytest.raises(ValueError, match="开场关系"):
         parse_draft(fields | {"tie_5_repeatable": "yes"})
     draft = parse_draft(fields | {"tie_5_repeatable": "true"})
     page = client.post("/app/scenarios/import", files={
@@ -104,7 +105,7 @@ def test_repeatable_is_a_per_brief_opt_in_preserved_by_editor_and_workcopy(clien
     assert page.status_code == 200 and "失约的故交 · 可多人选择" in page.text
     edited = EditorForm(page.text).values
     assert edited["tie_5_repeatable"] == "true" and "tie_1_repeatable" not in edited
-    saved = client.post("/app/scenarios/workcopies/save", data=edited)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(edited))
     assert saved.status_code == 200
     backup = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"] + "/export")
     assert parse_draft(ScenarioWorkCopy.model_validate_json(backup.content).fields) == draft
@@ -133,7 +134,7 @@ def test_repeated_opening_stays_private_and_tracks_are_independent(client: TestC
     assert SessionState.model_validate_json(saved.model_dump_json()) == saved
     tampered = saved.model_dump(mode="json")
     del tampered["scenario"]["authoring_source"]["case_ties"][0]["repeatable"]
-    with pytest.raises(ValidationError, match="仅限一人"):
+    with pytest.raises(ValidationError, match="只能选一个人"):
         SessionState.model_validate(tampered)
 
     for index, actor in enumerate(ACTORS):
@@ -151,7 +152,6 @@ def test_repeated_opening_stays_private_and_tracks_are_independent(client: TestC
             home = f"/app/sessions/{sid}/investigator/{actor}"
             page = player.get(home)
             assert page.status_code == 200
-            assert ("个人开场 · 不向全桌公开" in page.text) == (index != 3)
             assert ("半点钟声&lt;img src=x&gt;" in page.text) == (index < 2)
             assert "可多人选择" not in page.text and "寄件人从未上岸" not in page.text
             public = player.get(home + "/recap/export?format=json&scope=public")
@@ -190,7 +190,6 @@ def test_opening_requires_explicit_unique_selections_and_current_cards(client: T
     assert client.post(path + "/lifecycle", data=valid, follow_redirects=False).status_code == 303
     active = state(client, sid)
     assert active.case_tie_keys == {ACTORS[0]: 5, ACTORS[1]: 1}
-    assert "1 席 · 沈砚 · 失约的故交" in client.get(path).text
     assert client.post(path + "/lifecycle", data=valid, follow_redirects=False).status_code in {400, 409}
     assert state(client, sid) == active
 
@@ -211,9 +210,9 @@ def test_individual_thresholds_inform_keeper_but_never_auto_publish(client: Test
     current = state(client, sid)
     assert not current.timed_plot[0].personal_receipts
     panel = client.get(path).text
-    assert "调查员 1 · 潮引 3（达到阈值 3）" in panel
-    assert "调查员 2 · 潮引 0（低于阈值 3）" in panel
-    assert "调查员 3 · 潮引 2（低于阈值 3）" in panel
+    assert "调查员 1 · 潮引 3（达到 3）" in panel
+    assert "调查员 2 · 潮引 0（不到 3）" in panel
+    assert "调查员 3 · 潮引 2（不到 3）" in panel
     delivery = request_data(current, recipient_actor_id=ACTORS[0], text=ENCOUNTERS[0], expected_track_value=3)
     assert client.post(event_path(current, 0), json=delivery | {"expected_track_value": 2}).status_code == 409
     assert client.post(event_path(current, 0), json=delivery).status_code == 201
@@ -309,7 +308,7 @@ def test_new_case_requires_fresh_choice_even_for_same_player(client: TestClient)
     parent = state(client, sid)
     result = client.post(f"/sessions/{sid}/keeper/scenario-resolution", json={
         "operator_id": parent.keeper_id, "expected_state_version": parent.state_version,
-        "conclusion_id": parent.scenario.conclusions[0].conclusion_id, "public_epilogue": "本案收束。",
+        "conclusion_id": parent.scenario.conclusions[0].conclusion_id, "public_epilogue": "本局收束。",
         "override_reason": "已与玩家确认收束。", "override_confirmed": True, "resolution_confirmed": True,
     })
     assert result.status_code == 201

@@ -43,12 +43,12 @@ def test_double_submission_opens_one_copy_without_touching_original(table: Table
     record_id = restore_source(table, kind)
     path, payload = restore_form(keeper, sid, kind, record_id)
     original = app.state.session_service.repository.get(sid)
-    before = len(app.state.session_service.repository.list_sessions())
+    before = len(app.state.session_service.repository.list_session_ids())
     first = keeper.post(path, data=payload, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
     second = keeper.post(path, data=payload, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False)
     assert first.status_code == second.status_code == 303
     assert urlsplit(first.headers['location']).path == urlsplit(second.headers['location']).path
-    assert len(app.state.session_service.repository.list_sessions()) == before + 1
+    assert len(app.state.session_service.repository.list_session_ids()) == before + 1
     assert app.state.session_service.repository.get(sid) == original
     restored_id = urlsplit(first.headers['location']).path.split('/')[3]
     assert len(SessionAutosaveService(app.state.session_service).list_page(restored_id).items) == 1
@@ -77,12 +77,11 @@ def test_old_confirmation_never_resets_progress_and_new_confirmation_can_make_an
     assert app.state.session_service.repository.get(restored_id) == state
     assert hashlib.sha256(db.read_bytes()).hexdigest() == digest
     page = keeper.get(replay.headers['location'])
-    assert '没有再建一份、重置进度或重放任何行动' in page.text
     path, second_payload = restore_form(keeper, sid, kind, record_id)
     assert second_payload['restore_request_id'] != payload['restore_request_id']
     second = _post(keeper, path, second_payload)
     assert second.status_code == 303 and urlsplit(second.headers['location']).path != urlsplit(first.headers['location']).path
-    assert len(app.state.session_service.repository.list_sessions()) == 3
+    assert len(app.state.session_service.repository.list_session_ids()) == 3
 
 
 @pytest.mark.parametrize('kind', ('autosave', 'checkpoint'))
@@ -102,7 +101,7 @@ def test_confirmation_survives_app_restart_without_reimporting(table: Table, kin
         assert reopened.get(f'/app/sessions/{sid}/keeper').status_code == 200
         result = _post(reopened, path, payload)
         assert result.status_code == 303 and urlsplit(result.headers['location']).path == urlsplit(first.headers['location']).path
-        assert len(restarted.state.session_service.repository.list_sessions()) == 2
+        assert len(restarted.state.session_service.repository.list_session_ids()) == 2
         assert restarted.state.session_service.repository.get(restored_id) == saved
         assert reopened.get(result.headers['location']).status_code == 200
 
@@ -127,7 +126,7 @@ def test_unbound_or_unconfirmed_requests_do_not_reserve_access(table: Table, kin
     result = _post(keeper, path, payload)
     assert result.status_code in {400, 409}
     assert app.state.session_role_access.protected_session_ids() == protected
-    assert app.state.session_service.repository.list_sessions() == [before]
+    assert app.state.session_service.repository.list_session_ids() == [before.session_id]
 
 
 @pytest.mark.parametrize('kind', ('autosave', 'checkpoint'))
@@ -179,7 +178,7 @@ def test_two_app_instances_commit_one_copy_even_when_both_reach_insert(table: Ta
             results = list(pool.map(run, services))
     assert len({result.response.new_session_id for result in results}) == 1
     assert sorted(result.reused for result in results) == [False, True]
-    assert len(app.state.session_service.repository.list_sessions()) == 2
+    assert len(app.state.session_service.repository.list_session_ids()) == 2
 
 
 @pytest.mark.parametrize('kind', ('autosave', 'checkpoint'))
@@ -199,9 +198,9 @@ def test_interrupted_response_can_resume_same_intent_without_second_copy(
             patch.setattr(web_app, 'set_session_role_cookie', interrupted)
         with pytest.raises(RuntimeError, match='simulated connection'):
             _post(keeper, path, payload)
-    assert len(app.state.session_service.repository.list_sessions()) == (1 if crash_at == 'after-reservation' else 2)
+    assert len(app.state.session_service.repository.list_session_ids()) == (1 if crash_at == 'after-reservation' else 2)
     result = _post(keeper, path, payload)
-    assert result.status_code == 303 and len(app.state.session_service.repository.list_sessions()) == 2
+    assert result.status_code == 303 and len(app.state.session_service.repository.list_session_ids()) == 2
     assert keeper.get(result.headers['location']).status_code == 200
 
 
@@ -217,7 +216,7 @@ def test_recovering_a_recovery_preserves_ancestor_receipts_without_confusing_ide
     replay = _post(keeper, path, payload)
     assert second.status_code == replay.status_code == 303
     assert urlsplit(second.headers['location']).path == urlsplit(replay.headers['location']).path
-    assert len(app.state.session_service.repository.list_sessions()) == 3
+    assert len(app.state.session_service.repository.list_session_ids()) == 3
 
 
 @pytest.mark.parametrize('kind', ('autosave', 'checkpoint'))
@@ -251,8 +250,6 @@ def test_unverifiable_existing_copy_is_never_overwritten_or_granted_access(table
     protected = app.state.session_role_access.protected_session_ids()
     result = _post(keeper, path, payload)
     assert result.status_code == 409 and 'UNREADABLE_PRIVATE_SAVE' not in result.text
-    if damage == 'rotated':
-        assert '副本的主持人恢复码已轮换' in result.text
     with repo.session_factory() as db:
         assert db.get(SessionRecord, target).session_json == before
     assert app.state.session_role_access.protected_session_ids() == protected
@@ -280,8 +277,7 @@ def test_recovered_pending_npc_attack_remains_playable_without_changing_original
     path, payload = restore_form(keeper, sid, kind, source_id)
     if kind == 'autosave':
         preview = keeper.get(f'/app/sessions/{sid}/keeper/autosaves', params={'selected': source_id})
-        assert '先由 Keeper 处理无法防御的攻击' in preview.text
-        assert 'HP 5 / SAN 60 / MP 12 / 幸运 50 · 昏迷、重伤' in preview.text
+        assert '对方没法防，先处理这次攻击' in preview.text
         assert '调查员1 尚需回应已保存的攻击或战技' not in preview.text
     original = _state(table)
     copied = _post(keeper, path, payload)

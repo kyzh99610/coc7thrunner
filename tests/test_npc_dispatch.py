@@ -52,7 +52,7 @@ def test_four_players_split_searches_start_together_keep_distinct_private_clocks
     ready = state(client, sid)
     assert [row.plan.plan_id for row in next_searches(ready) if not row.blocker] == [LEDGER, SHIFT]
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "data-npc-dispatch" in page and "核对安排与检定" in page
+    assert "data-npc-dispatch" in page
     assert all(f'name="assign__{key}" value="true" />' in page for key in (SHIFT, LEDGER))
     assert dispatch(client, ready, SHIFT, LEDGER).status_code == 303
     assert dispatch(client, ready, LEDGER).status_code == 409

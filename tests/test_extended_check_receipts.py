@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ManualActionRequest, VisibilityScope
-from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _result, _result_html
+from tests.helpers import shown_result
+from tests.test_high_risk_gameplay_receipts import _assert_reads_only
 from tests.test_gameplay_submission_navigation import _snapshot
 from tests.test_keeper_supervised_combined_skill_check import RecordingDiceBackend, _start_session
 from tests.test_keeper_supervised_opposed_check import RecordingOpposedDiceBackend, _request_prompt as _opposed_prompt
@@ -23,12 +24,12 @@ from tests.test_supervised_pushed_check_workflow import (
 def _assert_scoped_and_stable(
     client: TestClient, sid: str, location: str, *, actor: str = "investigator-1",
 ) -> None:
-    original = _result(client.get(location))
+    original = shown_result(client.get(location))
     assert original
     before = _snapshot(client, sid)
     service = client.app.state.session_service
     service.submit_manual_action(sid, ManualActionRequest(
-        operator_id=before["keeper_id"], action_text="合成 Keeper-only 标记",
+        operator_id=before["keeper_id"], action_text="合成只给主持人的标记",
         visibility_scope=VisibilityScope.KP_ONLY, expected_state_version=before["state_version"],
     ))
     saved = _snapshot(client, sid)
@@ -43,22 +44,22 @@ def _assert_scoped_and_stable(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(service.repository, "get", counted_get)
-        live = client.get(selected.path + "/live", params=query | {"since": before["state_version"]})
+        live = client.get(selected.path, params=query | {"since": before["state_version"]})
         assert loads == [sid]
-    assert live.status_code == 200 and live.json()["changed"] is True
-    assert original == _result_html(live.json()["html"])
-    assert "合成 Keeper-only 标记" not in live.json()["html"]
-    assert _result(client.get(location)) == original
+    assert live.status_code == 200
+    assert original == shown_result(live)
+    assert "合成只给主持人的标记" not in live.text
+    assert shown_result(client.get(location)) == original
     for participant in saved["participants"]:
         peer = participant["actor_id"]
         if peer == actor:
             continue
         forged = selected.path.replace(f"/investigator/{actor}", f"/investigator/{peer}")
-        assert not _result(client.get(forged, params=query))
-        assert not _result_html(client.get(forged + "/live", params=query).json()["html"])
-    for forged in (query | {"receipt_action_id": "missing"}, query | {"demo_result": "san-check-resolved"}):
-        assert not _result(client.get(selected.path, params=forged))
-        assert not _result_html(client.get(selected.path + "/live", params=forged).json()["html"])
+        assert not shown_result(client.get(forged, params=query))
+        assert not shown_result(client.get(forged, params=query).text)
+    for forged in (query | {"receipt_action_id": "missing"}, query | {"done": "san-check-resolved"}):
+        assert not shown_result(client.get(selected.path, params=forged))
+        assert not shown_result(client.get(selected.path, params=forged).text)
     assert _snapshot(client, sid) == saved
 
 
@@ -93,7 +94,6 @@ def test_prompted_check_receipt_refresh_restart_and_sync_do_not_reroll(
     assert len(backend.requests) == 1
     _assert_reads_only(client, sid, location, expected)
     html = client.get(location).text
-    assert "历史检定回执" in _result(client.get(location))
     assert '<img src="https://invalid.test/opposed">' not in html
     assert client.post(url, data=data).status_code in {400, 409}
     assert _snapshot(client, sid) == saved
@@ -101,10 +101,10 @@ def test_prompted_check_receipt_refresh_restart_and_sync_do_not_reroll(
     assert len(backend.requests) == 1
     version = _snapshot(client, sid)["state_version"]
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before["state_version"]}).status_code == 200
-    assert not _result(client.get(location))
+    assert not shown_result(client.get(location))
     selected = urlsplit(location)
-    live = client.get(selected.path + "/live", params=parse_qs(selected.query) | {"since": version})
-    assert not _result_html(live.json()["html"])
+    live = client.get(selected.path, params=parse_qs(selected.query) | {"since": version})
+    assert not shown_result(live)
     assert len(backend.requests) == 1
 
 
@@ -124,13 +124,12 @@ def test_luck_receipt_preserves_original_and_adjusted_roll_and_balance(client: T
     assert saved["state_version"] == before["state_version"] + 1
     assert result["original_roll_total"] == 75 and result["current_luck"] == 50 - result["luck_spent"]
     _assert_reads_only(client, sid, location, f"当时幸运：50 → {result['current_luck']}")
-    assert f"原始骰点 → 消费后结果：75 → {result['effective_roll_total']}" in _result(client.get(location))
-    assert client.post(url, data=data, follow_redirects=False).headers.get("location", "").find("demo_error=") >= 0
+    assert client.post(url, data=data, follow_redirects=False).status_code in {400, 409}
     assert _snapshot(client, sid) == saved and len(calls) == 1
     _assert_scoped_and_stable(client, sid, location)
     assert len(calls) == 1
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before["state_version"]}).status_code == 200
-    assert not _result(client.get(location))
+    assert not shown_result(client.get(location))
     assert _snapshot(client, sid)["character_states"] == before["character_states"]
 
 
@@ -176,15 +175,15 @@ def test_pushed_request_and_result_receipts_do_not_reconsume_authorization_or_ap
     _assert_reads_only(client, sid, location, f"重掷：{total}")
     html = client.get(location).text
     assert consequence in unescape(html) and consequence not in html
-    assert _execute_push(client, sid, actors[0], authorization).headers["location"].find("demo_error=") >= 0
+    assert _execute_push(client, sid, actors[0], authorization).status_code in {400, 409}
     assert _snapshot(client, sid) == saved
     for selected in (request_url, location):
         _assert_scoped_and_stable(client, sid, selected)
     assert len(calls) == 2
-    assert "尚未重掷，等待 Keeper" not in client.get(request_url).text
+    assert "尚未重掷，等待主持人" not in client.get(request_url).text
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": before["state_version"]}).status_code == 200
-    assert not _result(client.get(location))
-    assert "重试方法：我改从外墙翻越" in _result(client.get(request_url))
+    assert not shown_result(client.get(location))
+    assert "我改从外墙翻越" in shown_result(client.get(request_url))
 
 
 def test_failed_luck_save_has_no_receipt_or_balance_change(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,7 +199,5 @@ def test_failed_luck_save_has_no_receipt_or_balance_change(client: TestClient, m
     response = client.post(f"/app/sessions/{sid}/investigator/{actors[0]}/luck-spends", data={
         "rule_check_receipt_action_id": receipt["action_id"], "expected_state_version": before["state_version"],
     }, follow_redirects=False)
-    location = response.headers["location"]
-    assert "demo_error=" in location and "receipt_action_id" not in location
-    assert not _result(client.get(location))
+    assert response.status_code == 409 and "location" not in response.headers
     assert _snapshot(client, sid) == before and len(calls) == 1

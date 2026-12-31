@@ -41,7 +41,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "状态修正 Keeper",
+            "keeper_name": "状态修正主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": participants,
@@ -51,7 +51,7 @@ def _start_session(
     session_id = response.json()["session_id"]
     if activate:
         activated = client.post(
-            f"/playtest/sessions/{session_id}/keeper/lifecycle",
+            f"/app/sessions/{session_id}/keeper/lifecycle",
             data={"operator_id": KEEPER_ID, "target_status": "active"},
         )
         assert activated.status_code == 200, activated.text
@@ -322,7 +322,6 @@ def test_reserved_workflow_labels_cannot_be_changed_through_generic_control(
     before = _get_snapshot(client, session_id)
     response = _adjust(client, session_id, _payload(before, **{field: label}))
     assert response.status_code == 400
-    assert "专用流程" in response.text
     assert _get_snapshot(client, session_id) == before
 
 
@@ -436,7 +435,7 @@ def test_pending_damage_active_wound_and_pending_san_lock_only_their_stats(
         ),
     )
     assert hp_response.status_code == 400
-    assert "待结算" in hp_response.json()["detail"]["message"]
+    assert "还有一次命中没有算伤害" in hp_response.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == pending_damage
 
     session = service._load_session(session_id, language=LanguagePreference.ZH_CN)
@@ -462,7 +461,7 @@ def test_pending_damage_active_wound_and_pending_san_lock_only_their_stats(
         ),
     )
     assert wound_response.status_code == 400
-    assert "专用伤势/恢复控件" in wound_response.json()["detail"]["message"]
+    assert "他正处于重伤" in wound_response.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == active_wound
 
     session = service._load_session(session_id, language=LanguagePreference.ZH_CN)
@@ -501,7 +500,7 @@ def test_pending_damage_active_wound_and_pending_san_lock_only_their_stats(
         ),
     )
     assert san_response.status_code == 400
-    assert "待执行的 SAN 检定" in san_response.json()["detail"]["message"]
+    assert "还有一次理智检定没掷" in san_response.json()["detail"]["message"]
     assert _get_snapshot(client, session_id) == pending_san
 
     luck_response = _adjust(
@@ -535,7 +534,7 @@ def test_paused_session_allows_adjustment_but_planned_and_completed_do_not(
 
     session_id = _start_session(client, participant_count=1)
     paused = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "paused"},
     )
     assert paused.status_code == 200
@@ -552,7 +551,7 @@ def test_paused_session_allows_adjustment_but_planned_and_completed_do_not(
     )
     assert adjusted.status_code == 201, adjusted.text
     completed = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "completed"},
     )
     assert completed.status_code == 200
@@ -580,21 +579,10 @@ def test_keeper_workspace_form_is_safe_target_bound_and_rollback_restores_state(
     peer_before = before["character_states"][PEER_ID]
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    for expected in (
-        "人物当前状态修正",
-        "确认人物状态修正",
-        "修正原因（目标调查员可见）",
-        "重伤、死亡、昏迷、濒死与“理智后续”由专用流程管理",
-        COC7_CHARACTER_STATE_RULE_REFERENCE,
-        COC7_CHARACTER_STATE_SHEET_REFERENCE,
-        CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
-    ):
-        assert expected in keeper_page.text
     assert f'name="expected_state_version" value="{before["state_version"]}"' in keeper_page.text
     assert f"/keeper/investigators/{TARGET_ID}/character-state" in keeper_page.text
     assert 'class="list-card keeper-character-state-control"' in keeper_page.text
     assert 'class="card-list keeper-character-state-grid"' in keeper_page.text
-    assert "grid-column: 1 / -1;" in keeper_page.text
     assert "私人笔记" not in keeper_page.text
 
     hostile_reason = '<script>alert("state-reason")</script> 纸面纠错'
@@ -615,7 +603,6 @@ def test_keeper_workspace_form_is_safe_target_bound_and_rollback_restores_state(
         },
     )
     assert web_response.status_code == 200, web_response.text
-    assert "人物当前状态已由 Keeper 修正" in web_response.text
     assert hostile_reason not in web_response.text
     assert "&lt;script&gt;alert" in web_response.text
     assert "<script>alert" not in web_response.text

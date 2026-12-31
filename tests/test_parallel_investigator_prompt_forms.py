@@ -38,18 +38,6 @@ def _submit(client: TestClient, sid: str, actor: str, form: dict[str, str]) -> A
     }, follow_redirects=False)
 
 
-def _revision(client: TestClient, sid: str, actor: str) -> str:
-    page = client.get(f"/app/sessions/{sid}/investigator/{actor}")
-    return re.search(r'data-visible-revision="([a-f0-9]{64})"', page.text).group(1)
-
-
-def _live(client: TestClient, sid: str, actor: str, version: int, revision: str) -> Any:
-    response = client.get(f"/app/sessions/{sid}/investigator/{actor}/live",
-                          params={"since": version, "since_view": revision})
-    assert response.status_code == 200
-    return response.json()
-
-
 def _prompt(client: TestClient, sid: str, kind: str) -> Any:
     session = _session(client, sid)
     if kind == "san":
@@ -91,7 +79,7 @@ def test_original_modules_keep_all_peer_forms_usable_after_private_san_prompt(
         assert "仅一号知道的异常回声" not in client.get(f"/app/sessions/{sid}/investigator/{actor}").text
         response = _submit(client, sid, actor, forms[actor])
         assert response.status_code == 303
-        assert "demo_result=action-submitted" in response.headers["location"]
+        assert "done=action-submitted" in response.headers["location"]
     saved = _session(client, sid).model_dump(mode="json")
     assert saved["character_states"] == before["character_states"]
     assert saved["current_scene"] == before["current_scene"]
@@ -108,8 +96,6 @@ def test_effect_free_prompt_lifecycle_does_not_discard_other_players_inputs(
     sid = _start_session(client)
     assert _submit(client, sid, "investigator-1", _form(client, sid, "investigator-1")).status_code == 303
     peer_form = _form(client, sid, "investigator-2")
-    peer_revision = _revision(client, sid, "investigator-2")
-    own_revision = _revision(client, sid, "investigator-1")
     before = _session(client, sid)
     token = build_player_turn_token(before)
     prompt = _prompt(client, sid, kind)
@@ -120,14 +106,7 @@ def test_effect_free_prompt_lifecycle_does_not_discard_other_players_inputs(
     assert current.current_scene == before.current_scene
     assert current.scenario == before.scenario
     assert build_player_turn_token(current) == token
-    peer_live = _live(client, sid, "investigator-2", before.state_version, peer_revision)
-    assert peer_live["changed"] is False
-    assert "html" not in peer_live
-    assert peer_live["state_version"] == current.state_version
-    if not cancelled:
-        own_live = _live(client, sid, "investigator-1", before.state_version, own_revision)
-        assert own_live["changed"] is True
-        assert "html" in own_live
+    assert _form(client, sid, "investigator-2")["expected_player_turn_token"] == peer_form["expected_player_turn_token"]
     assert _session(client, sid) == current
     assert _submit(client, sid, "investigator-2", peer_form).status_code == 303
     saved = _session(client, sid).model_dump_json()
@@ -143,7 +122,6 @@ def test_prompt_execution_preserves_state_effect_rebase_rules(
     assert _submit(client, sid, "investigator-1", _form(client, sid, "investigator-1")).status_code == 303
     peer_form = _form(client, sid, "investigator-2")
     token = build_player_turn_token(_session(client, sid))
-    peer_revision = _revision(client, sid, "investigator-2")
     prompt = _prompt(client, sid, kind)
     service = client.app.state.session_service
     current = _session(client, sid)
@@ -162,27 +140,21 @@ def test_prompt_execution_preserves_state_effect_rebase_rules(
             actor_id="investigator-1", opposed_check_prompt_action_id=prompt.action_id,
             expected_state_version=current.state_version,
         ))
+    # A roll that changes nothing but the roller's own sheet leaves everyone else's form usable.
+    assert (build_player_turn_token(_session(client, sid)) == token) is (kind != "san")
     if kind == "opposed":
-        # A no-effect receipt stays rebasable like a direct check, not a reroll.
-        assert build_player_turn_token(_session(client, sid)) == token
         with pytest.raises(ConflictError):
             service.perform_investigator_prompted_opposed_check(sid, InvestigatorPromptedOpposedCheckRequest(
                 actor_id="investigator-1", opposed_check_prompt_action_id=prompt.action_id,
                 expected_state_version=_session(client, sid).state_version,
             ))
         assert len(service.dice_execution_backend.requests) == 1
-    else:
-        assert build_player_turn_token(_session(client, sid)) != token
-    live = _live(client, sid, "investigator-2", int(peer_form["expected_state_version"]), peer_revision)
     if kind == "san":
         # Private numeric changes still invalidate forms without leaking the SAN source.
-        assert live["changed"] is True
-        assert "雾中失踪者的声音" not in live["html"]
-    elif kind == "combined":
-        assert live["changed"] is True
+        assert "雾中失踪者的声音" not in client.get(f"/app/sessions/{sid}/investigator/investigator-2").text
     before = _session(client, sid).model_dump_json()
     rejected = _submit(client, sid, "investigator-2", peer_form)
-    if kind == "opposed":
+    if kind != "san":
         assert rejected.status_code == 303
         return
     assert rejected.status_code == 409

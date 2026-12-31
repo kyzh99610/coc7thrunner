@@ -194,10 +194,9 @@ def test_remote_browser_form_keeps_location_without_legacy_presence_checkbox(cli
     sid = _setup(client)
     assert _relocate(client, sid).status_code == 201
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    card = page.split(f'data-npc-id="{NPC}"', 1)[1].split("</article>", 1)[0]
+    card = page.split(f'data-npc-id="{NPC}"', 1)[1].split("</details>", 1)[0]
     assert f'action="/app/sessions/{sid}/keeper/npcs/{NPC}/attitude"' in card
     assert 'name="present_in_current_scene"' not in card
-    assert "保留所在地" in card
     result = client.post(f"/app/sessions/{sid}/keeper/npcs/{NPC}/attitude", data={
         "operator_id": KEEPER_ID, "expected_state_version": _state(client, sid).state_version,
         "stance": STANCE, "reason": REASON, "adjustment_confirmed": "true",
@@ -239,7 +238,7 @@ def test_domain_plan_is_pure_and_cannot_heal_introduce_or_relocate(client: TestC
     plan.runtime.state_tags.append("不恢复健康")
     assert state.model_dump(mode="json") == before
     npc.active_scene_id = "scene.removed"
-    with pytest.raises(ValueError, match="所在地点无效"):
+    with pytest.raises(ValueError, match="在哪里读不出来"):
         plan_npc_attitude(state, npc_id=NPC, stance=STANCE, public_note=None)
     with pytest.raises(LookupError):
         plan_npc_attitude(state, npc_id="npc.unknown", stance=STANCE, public_note=None)

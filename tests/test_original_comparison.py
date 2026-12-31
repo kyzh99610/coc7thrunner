@@ -6,8 +6,6 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
-from coc_runner.application.ai_provider_contracts import AiTableRole
-from coc_runner.application.ai_turn_context import AiTurnContextBuilder
 from coc_runner.domain.document_consultation import consultation_history, may_pass
 from coc_runner.domain.investigation_map import map_node_id
 from coc_runner.domain.models import SessionState
@@ -63,7 +61,7 @@ def test_exchange_only_two_lines_then_pursue_private_discovery(client: TestClien
     thread = now.document_consultations[0].step_id
     with seat(client, sid, B) as player:
         page = player.get(path(sid, B)).text
-        assert "提交原件对照" in page and SIGN in page and "我会写自己的名字" not in page
+        assert "请他对照" in page and SIGN in page and "我会写自己的名字" not in page
     draft = advance(client, now, B, "reply", **answer_fields(now))
     with seat(client, sid, A) as player:
         assert cite(player, draft, A).status_code == 400
@@ -102,15 +100,13 @@ def test_exchange_only_two_lines_then_pursue_private_discovery(client: TestClien
             assert f'id="{pair["node_id"]}"' in page.text
     with seat(client, sid, A) as player:
         assert cite(player, sent, A, private_action="false").status_code == 400
-        assert cite(player, sent, A, action_text=INTENT).status_code == 201
+        assert cite(player, sent, A, action_text=INTENT).status_code == 303
     pending = state(client, sid)
     assert pending.scenario == sent.scenario and pending.canonical_state == sent.canonical_state
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    panel = keeper.split("本次依据 · 私下原件对照", 1)[1].split("</aside>", 1)[0]
+    panel = keeper.split("拿什么问的 · 私下原件对照", 1)[1].split("</aside>", 1)[0]
     assert all(x in panel for x in (SIGN, BELL, QUESTION, ANSWER))
-    context = AiTurnContextBuilder(client.app.state.session_service).build_context(
-        sid, role=AiTableRole.KEEPER).to_stable_json()
-    for text in (context, pending.timeline[-1].model_dump_json()):
+    for text in (pending.timeline[-1].model_dump_json()):
         assert not any(x in text for x in (SIGN, BELL, QUESTION, ANSWER, thread))
     with seat(client, sid, B) as player:
         assert INTENT not in player.get(root(sid, B)).text
@@ -163,7 +159,7 @@ def test_observation_cannot_be_answered_with_an_original(client: TestClient) -> 
     assert act(client, now, B, "reply", message=ANSWER, reply_clue_id=clue,
                line=original[:2], quote="").status_code == 400
     with seat(client, now.session_id, B) as player:
-        assert "提交原件对照" not in player.get(path(now.session_id, B)).text
+        assert "请他对照" not in player.get(path(now.session_id, B)).text
 
 
 def test_review_rechecks_presence_possession_and_one_delivery_across_restart(client: TestClient) -> None:
@@ -193,7 +189,7 @@ def test_review_rechecks_presence_possession_and_one_delivery_across_restart(cli
         with seat(reopened, sid, B) as player:
             page = player.get(root(sid, B) + "/investigation-map").text
             assert answer not in page and escape(answer) in page
-            assert cite(player, sent, B, action_text=INTENT).status_code == 201
+            assert cite(player, sent, B, action_text=INTENT).status_code == 303
     data = sent.model_dump(mode="json")
     data["document_consultations"][2]["counterquote"]["quote"] = "一头响"
     with pytest.raises(ValidationError):

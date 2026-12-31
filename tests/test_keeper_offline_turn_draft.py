@@ -17,7 +17,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 PLAYER_TEXT = "我暂时只向主持人说明，看见标记但没认出完整路线。"
 OTHER_TEXT = "我询问前台职员是否愿意出示登记记录。"
 FINAL_TEXT = "你辨认出一处模糊的标记，首先需要核对它的位置。"
-REVIEW_NOTES = "此审阅理由仅供 Keeper 保存。"
+REVIEW_NOTES = "此审阅理由仅供主持人保存。"
 
 
 def _start(client: TestClient) -> str:
@@ -37,8 +37,12 @@ def _start(client: TestClient) -> str:
 def _payload(client: TestClient, sid: str) -> dict[str, str]:
     current = state(client, sid)
     source = next(item for item in inspect_player_turn(current).source_actions if item.actor_id == "investigator-1")
-    return {"operator_id": current.keeper_id, "source_player_action_id": source.action_id,
+    return {"operator_id": current.keeper_id, f"resolve_player_action__{source.action_id}": "true",
             "expected_state_version": str(current.state_version), "prepare_confirmed": "true"}
+
+
+def _source(body: dict[str, str]) -> str:
+    return next(key.removeprefix("resolve_player_action__") for key in body if key.startswith("resolve_player_action__"))
 
 
 def _review(client: TestClient, sid: str, draft_id: str, decision: str, final_text: str):
@@ -46,7 +50,7 @@ def _review(client: TestClient, sid: str, draft_id: str, decision: str, final_te
     return client.post(f"/app/sessions/{sid}/draft-actions/{draft_id}/review", data={
         "reviewer_id": current.keeper_id, "expected_state_version": current.state_version,
         "decision": decision, "final_text": final_text, "editor_notes": REVIEW_NOTES,
-        "review_context_confirmed": "true", "keep_review_draft": "true",
+
     }, follow_redirects=False)
 
 
@@ -56,7 +60,7 @@ def test_authored_offline_review_reject_edit_and_reload(client: TestClient) -> N
     client.app.state.local_llm_service = LocalLLMService(provider, enabled=True)
     route = f"/app/sessions/{sid}/keeper/offline-turn-draft"
     body = _payload(client, sid)
-    src = body["source_player_action_id"]
+    src = _source(body)
     _use_rolls(client, [95])
     check = client.app.state.session_service.perform_investigator_skill_check(sid, InvestigatorSkillCheckRequest(
         actor_id="investigator-1", skill_name="侦查", source_player_action_id=src,
@@ -64,8 +68,8 @@ def test_authored_offline_review_reject_edit_and_reload(client: TestClient) -> N
     before = state(client, sid)
     assert check.authoritative_action.structured_action["roll"]["outcome"] == "failure"
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'href="#keeper-offline-turn-draft"' in page and route in page
-    refused = client.post(route, data=_payload(client, sid) | {"prepare_confirmed": "false"})
+    assert route in page
+    refused = client.post(route, data={key: value for key, value in _payload(client, sid).items() if "__" not in key})
     assert refused.status_code == 400 and state(client, sid) == before
 
     def prepare():
@@ -75,8 +79,7 @@ def test_authored_offline_review_reject_edit_and_reload(client: TestClient) -> N
 
     first = prepare()
     pending = state(client, sid)
-    card = client.get(f"/app/sessions/{sid}/keeper").text.split('class="list-card ai-draft-review-card"', 1)[1].split('</article>', 1)[0]
-    assert "离线待审草稿" in card and "AI 生成草稿" not in card and "主持人审阅提示（不交付玩家）" in card
+    card = client.get(f"/app/sessions/{sid}/keeper").text.split('id="keeper-draft-review"', 1)[1].split('</section>', 1)[0]
     assert first.review_status.value == "pending" and first.visible_to == ["investigator-1"]
     assert PLAYER_TEXT in first.draft_text and "95/" in first.draft_text and "失败" in first.draft_text
     assert OTHER_TEXT not in first.draft_text and not any(first.effects.model_dump().values())
@@ -129,7 +132,7 @@ def test_offline_form_rejects_player_role_and_keeps_pending_check(client: TestCl
     body = _payload(client, sid)
     result = client.post(f"/app/sessions/{sid}/keeper/check-prompts", data={
         "operator_id": before.keeper_id, "expected_state_version": before.state_version,
-        "target_actor_id": "investigator-1", "source_player_action_id": body["source_player_action_id"],
+        "target_actor_id": "investigator-1", "source_player_action_id": _source(body),
         "check_selection": "skill:侦查",
     }, follow_redirects=False)
     assert result.status_code == 303 and "check-requested" in result.headers["location"]

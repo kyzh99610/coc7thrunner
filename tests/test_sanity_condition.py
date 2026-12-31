@@ -18,7 +18,7 @@ def _condition(kind: str = "temporary") -> SanityCondition:
         previous=None, kind=kind, actor_id="investigator-1", condition_id="condition-1",
         session_id="session-1", prompt_id="prompt-1", source_action_id="receipt-1",
         operator_id="keeper-1", current_time=NOW, manifestation="害怕镜中倒影",
-        reason="人工核对原始回执并确认表现", temporary_hours=7 if kind == "temporary" else None,
+        reason="人工核对原始记录并确认表现", temporary_hours=7 if kind == "temporary" else None,
         game_day_confirmed=True,
     )
 
@@ -66,7 +66,7 @@ def test_indefinite_is_not_cured_by_time_or_sleep(basis: str) -> None:
     with pytest.raises(ValueError):
         recover_sanity_condition(condition, basis=basis, reason="夜间已经充分安全休息", current_time=NOW,
                                   elapsed_hours=100, safe_rest_confirmed=True)
-    recovered = recover_sanity_condition(condition, basis="keeper_ruling", reason="本模组结束，Keeper 明确裁定康复",
+    recovered = recover_sanity_condition(condition, basis="keeper_ruling", reason="本模组结束，主持人裁定康复",
                                          current_time=NOW, elapsed_hours=0, safe_rest_confirmed=False)
     assert recovered.recovery_basis == "keeper_ruling"
 

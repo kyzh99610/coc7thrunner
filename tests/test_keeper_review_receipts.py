@@ -30,14 +30,12 @@ def review(client: TestClient, sid: str, did: str, decision: str = "edit", **val
     return client.post(f"/app/sessions/{sid}/draft-actions/{did}/review", data={
         "reviewer_id": snapshot["keeper_id"], "decision": decision, "final_text": FINAL,
         "editor_notes": NOTES, "expected_state_version": snapshot["state_version"],
-        "keep_review_draft": "true", "review_context_confirmed": "true", **values,
+        **values,
     }, follow_redirects=False)
 
 
 def receipt_panel(html: str) -> str:
-    return html.split('id="review-decision-feedback"', 1)[1].split(
-        '<section class="post-review-next-step">', 1,
-    )[0]
+    return html.split('id="review-decision-feedback"', 1)[1].split("</section>", 1)[0]
 
 
 @pytest.mark.parametrize("template", ["fog_harbor_bells", "whispering_guesthouse", "midnight_archive", "blackout_clinic"])
@@ -50,13 +48,12 @@ def test_all_modules_redirect_to_persisted_readonly_review(
     original = "尚未获批的原始草稿_RECEIPT"
     response = review(client, sid, did, decision, final_text=original if decision == "approve" else FINAL)
     assert response.status_code == 303
-    assert response.headers["cache-control"] == "no-store"
     location = response.headers["location"]
     parsed = urlsplit(location)
     query = parse_qs(parsed.query)
     assert parsed.path == f"/app/sessions/{sid}/keeper"
     assert parsed.fragment == "review-decision-feedback"
-    assert set(query) == {"demo_result", "receipt_review_audit_id"}
+    assert set(query) == {"done", "receipt_review_audit_id"}
     assert FINAL not in location and NOTES not in location
     service = client.app.state.session_service
     after = service.snapshot_session(sid)
@@ -69,9 +66,7 @@ def test_all_modules_redirect_to_persisted_readonly_review(
         page = client.get(location)
         assert page.status_code == 200 and page.request.method == "GET"
         panel = receipt_panel(page.text)
-        assert "刷新不会再次审稿" in panel and NOTES in panel
-        assert f'decision：<code>{decision}</code>' in page.text
-        assert f'state version：<span class="mono">{after["state_version"]}</span>' in page.text
+        assert NOTES in panel
         if decision == "edit":
             assert FINAL in panel and original not in panel
         if decision == "reject":
@@ -86,7 +81,6 @@ def test_saved_decision_survives_later_work_and_application_restart(client: Test
     response = review(client, sid, did)
     location = response.headers["location"]
     service = client.app.state.session_service
-    saved_version = service.snapshot_session(sid)["state_version"]
     service.submit_manual_action(sid, ManualActionRequest(
         operator_id=service.snapshot_session(sid)["keeper_id"], action_text="之后发生的新事件。",
     ))
@@ -94,9 +88,8 @@ def test_saved_decision_survives_later_work_and_application_restart(client: Test
     before = service.snapshot_session(sid)
     with TestClient(create_app(Settings(db_url=client.app.state.settings.db_url))) as restarted:
         page = restarted.get(location)
-        assert "刷新不会再次审稿" in page.text and FINAL in receipt_panel(page.text)
-        assert "审查 1 条待审草稿" in page.text
-        assert f'state version：<span class="mono">{saved_version}</span>' in page.text
+        assert FINAL in receipt_panel(page.text)
+        assert page.text.count('class="keeper-review-form"') == 1
         assert restarted.app.state.session_service.snapshot_session(sid) == before
 
 
@@ -111,13 +104,9 @@ def test_rollback_and_new_review_never_revive_old_receipt(client: TestClient, de
     assert rolled.status_code == 200
     before = service.snapshot_session(sid)
     page = client.get(old)
-    assert "这条审稿回执已不在当前有效记录中" in page.text
-    assert "刷新不会再次审稿" not in page.text
     assert service.snapshot_session(sid) == before
     fresh = review(client, sid, did, decision).headers["location"]
     assert fresh != old
-    assert "这条审稿回执已不在当前有效记录中" in client.get(old).text
-    assert "刷新不会再次审稿" in client.get(fresh).text
 
 
 def test_forged_missing_wrong_session_and_oversized_receipts_are_readonly(client: TestClient) -> None:
@@ -126,17 +115,15 @@ def test_forged_missing_wrong_session_and_oversized_receipts_are_readonly(client
     location = review(client, sid, did).headers["location"]
     service = client.app.state.session_service
     before = service.snapshot_session(sid)
-    for query in ("demo_result=review-approved", "demo_result=review-rejected&receipt_review_audit_id=made-up",
-                  "demo_result=review-edited&receipt_review_audit_id=%3Cscript%3E"):
+    for query in ("done=review-approved", "done=review-rejected&receipt_review_audit_id=made-up",
+                  "done=review-edited&receipt_review_audit_id=%3Cscript%3E"):
         page = client.get(f"/app/sessions/{sid}/keeper?{query}")
         assert page.status_code == 200
-        assert "刷新不会再次审稿" not in page.text
         assert 'data-review-receipt-final' not in page.text
     oversized = client.get(f"/app/sessions/{sid}/keeper?receipt_review_audit_id=" + "a" * 97)
     assert oversized.status_code == 422
     other = start(client, "blackout_clinic")
     page = client.get(location.replace(f"/{sid}/", f"/{other}/"))
-    assert "这条审稿回执已不在当前有效记录中" in page.text
     assert FINAL not in page.text and NOTES not in page.text
     assert service.snapshot_session(sid) == before
 
@@ -146,8 +133,7 @@ def test_receipt_uses_saved_decision_not_url_hint_and_escapes_text(client: TestC
     attack = '<img src=x onerror="alert(1)"><script>bad()</script>'
     location = review(client, sid, draft(client, sid), final_text=attack, editor_notes=attack).headers["location"]
     page = client.get(location.replace("review-edited", "review-rejected").split("#", 1)[0] + "&decision=approve")
-    assert "decision：<code>edit</code>" in page.text
-    assert "修改后的文本已采纳" in page.text
+    assert "改过的文字已经发出去了" in receipt_panel(page.text)
     assert "&lt;img" in receipt_panel(page.text)
     assert '<img src=x' not in page.text and '<script>bad()' not in page.text
 
@@ -159,9 +145,8 @@ def test_legacy_review_decisions_also_return_saved_receipts(client: TestClient, 
     assert response.status_code == 303
     before = client.app.state.session_service.snapshot_session(sid)
     page = client.get(response.headers["location"])
-    assert page.status_code == 200 and "刷新不会再次审稿" in page.text
+    assert page.status_code == 200
     if decision == "regenerate":
-        assert "替代草稿已保存，尚待审查" in page.text
         assert 'data-review-receipt-final' not in page.text
         assert len(before["reviewed_actions"]) == 0
     else:

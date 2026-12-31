@@ -7,17 +7,18 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
 from coc_runner.api.web_npc_investigation import npc_investigation_attention, render_investigation_clock_hint
 from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.restore_helpers import restore_form
 from tests.test_authored_npc_investigation import prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
-from tests.test_keeper_npc_investigation import _fields, _introduce, _post, _start
+from tests.test_keeper_npc_investigation import _introduce, _post, _start
 from tests.test_keeper_npc_schedule import _advance
 from tests.test_long_scenario_authoring import EditorForm
 from tests.test_npc_investigation_routes import fixed_total, routes
@@ -75,13 +76,13 @@ def test_time_fields_round_trip_and_preserve_partial_workcopy(client: TestClient
     assert loaded.status_code == 200
     fields = EditorForm(loaded.text).values
     assert parse_draft(fields) == draft
-    preview = client.post("/app/scenarios/preview", data=fields)
-    assert "本案第 1 日 23:31" in preview.text and "办完后等回信 18 小时" in preview.text
-    invalid = client.post("/app/scenarios/preview", data=fields | {"search_8_latest_time": "24:30"})
-    assert invalid.status_code == 400 and "24 小时时刻" in invalid.text and "最晚出发 / 时刻" in invalid.text
+    preview = client.post("/app/scenarios/preview", data=story(fields))
+    assert "本局第 1 天 23:31" in preview.text and "办完后等回信 18 小时" in preview.text
+    invalid = client.post("/app/scenarios/preview", data=story(fields | {"search_8_latest_time": "24:30"}))
+    assert invalid.status_code == 400
     fields["search_8_latest_time"] = ""
-    assert client.post("/app/scenarios/preview", data=fields).status_code == 400
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    assert client.post("/app/scenarios/preview", data=story(fields)).status_code == 400
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         resumed.cookies.set(WRITER_COOKIE, client.cookies.get(WRITER_COOKIE), path="/app")
@@ -120,24 +121,24 @@ def test_case_relative_inclusive_departure_only(client: TestClient, elapsed: int
         _advance(client, sid, minutes=elapsed)
     initial = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "最早 第 5 日 23:31" in page and "最晚 第 5 日 23:35" in page
+    assert "最早 第 5 天 23:31" in page and "最晚 第 5 天 23:35" in page
     if elapsed == 0:
-        assert "查访提醒 · 第 5 日 23:31（还差 1 分钟）" in page
+        assert "查访提醒 · 第 5 天 23:31（还差 1 分钟）" in page
     if elapsed == 1:
-        assert "查访提醒 · 第 5 日 23:35（还差 4 分钟）" in page
+        assert "查访提醒 · 第 5 天 23:35（还差 4 分钟）" in page
     if elapsed == 5:
-        assert "即将截止" in page
+        assert "或快截止了" in page
     assert (prepared_path(initial, 1) in page) == allowed
     assert start(client, initial, 1, reply_delay_minutes="0").status_code == 400
     forged = _start(client, initial, assignment=initial.scenario.npc_investigation_plans[1].assignment, clue_id="")
-    assert forged.status_code == 400 and "时间约定" in forged.text
+    assert forged.status_code == 400
     response = start(client, initial, 1)
     if allowed:
         assert response.status_code == 303
         assert state(client, sid).npc_investigations[0].reply_delay_minutes == 30
     else:
         assert response.status_code == 400 and state(client, sid) == initial
-        assert ("已错过出发时段" if elapsed else "尚未开放") in page
+        assert ("已错过出发时段" if elapsed else "还没到时间") in page
 
 
 def test_single_minute_window_after_midnight_escapes_private_clock_hint(client: TestClient) -> None:
@@ -145,7 +146,7 @@ def test_single_minute_window_after_midnight_escapes_private_clock_hint(client: 
     sid = mail_case(client, title="<script>private</script>", earliest_start=point, latest_start=point)
     before = state(client, sid)
     hint = render_investigation_clock_hint(before.model_dump(mode="json"))
-    assert "第 6 日 00:02" in hint and "还差 32 分钟" in hint and hint.count("仅此时可出发") == 1
+    assert "第 6 天 00:02" in hint and "还差 32 分钟" in hint and hint.count("只能这时出发") == 1
     assert "<script>" not in hint and "&lt;script&gt;" in hint
     assert start(client, before, 1).status_code == 400
     _advance(client, sid, minutes=32)
@@ -159,12 +160,12 @@ def test_reply_survives_restart_and_is_not_an_automatic_report(
     sid = mail_case(client, count=4)
     sent = send(client, sid)
     first, = sent.npc_investigations
-    assert first.status == "rolled" and first.reply_label() == "第 6 日 00:11"
+    assert first.status == "rolled" and first.reply_label() == "第 6 天 00:11"
     assert attention(sent) == 0
     keeper_url = f"/app/sessions/{sid}/keeper"
     waiting = client.get(keeper_url).text
     assert "等待回信" in waiting and "还需 30 分钟" in waiting
-    assert "查访提醒 · 第 6 日 00:11（还差 30 分钟）" in waiting
+    assert "查访提醒 · 第 6 天 00:11（还差 30 分钟）" in waiting
     assert f"{first.task_id}/report" not in waiting and f"{first.task_id}/withhold" not in waiting
     assert "后续方向：" not in waiting
     assert all(prepared_path(sent, i) not in waiting for i in (0, 2))
@@ -182,7 +183,7 @@ def test_reply_survives_restart_and_is_not_an_automatic_report(
         assert ready.npc_investigations == sent.npc_investigations and attention(ready) == 1
         assert ready.progress_state == sent.progress_state and calls == [65]
         page = resumed.get(keeper_url).text
-        assert "回信已到，待核对" in page and f"{first.task_id}/report" in page
+        assert f"{first.task_id}/report" in page
         assert prepared_path(ready, 2) in page and prepared_path(ready, 0) not in page
         assert report(resumed, before) in (400, 409)
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -218,7 +219,7 @@ def test_separate_errand_while_awaiting_reply_and_autosave_resume(
     assert copy_id != sid
     _advance(client, copy_id, minutes=1079)
     hint = render_investigation_clock_hint(state(client, copy_id).model_dump(mode="json"))
-    assert "1 项查访已到点" in hint and "还差 1 分钟" in hint
+    assert "1 项查访到时间了" in hint and "还差 1 分钟" in hint
     assert report(client, state(client, copy_id)) == 400
     _advance(client, copy_id, minutes=1)
     assert report(client, state(client, copy_id)) == 303

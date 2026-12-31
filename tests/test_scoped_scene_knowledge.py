@@ -127,7 +127,7 @@ def test_explicit_table_wide_result_preserves_public_reveal(client: TestClient) 
     response = client.post(f"/app/sessions/{case.sid}/keeper/clues/{LEDGER}/discovery-resolution", data={
         "operator_id": case.keeper, "expected_state_version": _snapshot(client, case.sid)["state_version"],
         "source_player_action_id": _source(client, case.sid, case.actors[1]),
-        "no_check_required_confirmed": "true", "no_check_reason": "Keeper 已同意公开传达清楚可读的账册记录。",
+        "no_check_required_confirmed": "true", "no_check_reason": "主持人已同意公开传达清楚可读的账册记录。",
         "outcome": "shared_with_party", "audience_expansion_confirmed": "true",
         "result_narration": "账册缺页与短信时间的核对结果已传给全桌。", "resolution_confirmed": "true",
     }, follow_redirects=False)
@@ -291,9 +291,7 @@ def test_intro_form_previews_only_shareable_registry_description_and_requires_co
 ) -> None:
     case = private_discovery
     html = client.get(f"/app/sessions/{case.sid}/keeper").text
-    assert "地点信息介绍" in html and "确认介绍地点" in html
-    assert 'name="introduction_confirmed" value="true" required' in html
-    assert "不移动人物、不解锁入口、不传递线索正文" in html
+    assert "确认介绍地点" in html
     assert _scene(_snapshot(client, case.sid))["summary"] in html
 
 
@@ -303,5 +301,4 @@ def test_completed_session_cannot_advertise_new_introduction_forms(
     state = _snapshot(client, private_discovery.sid)
     state["status"] = "completed"
     html = render_keeper_scene_introductions(private_discovery.sid, state)
-    assert "地点资料只读" in html
     assert "<form" not in html and "确认介绍地点" not in html

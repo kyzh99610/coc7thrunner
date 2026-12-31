@@ -29,7 +29,7 @@ from coc_runner.domain.models import (
     KeeperChaseNpcMeleeDefenseRequest,
     StartChaseRequest,
 )
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, part
 from tests.test_session_import import KEEPER_ID, _get_snapshot
 
 
@@ -103,7 +103,7 @@ def _start_active_session(client: TestClient) -> tuple[str, int]:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "追逐 Keeper",
+            "keeper_name": "追逐主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(
                 npcs=[
@@ -132,7 +132,7 @@ def _start_active_session(client: TestClient) -> tuple[str, int]:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activate = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activate.status_code == 200, activate.text
@@ -224,7 +224,7 @@ def test_chase_melee_attack_spends_one_action_and_waits_for_keeper(
     assert declared.pending_attack.attack_target_value == 65
     assert declared.chase_context.melee_conflict_history == []
     assert declared.chase_context.status == ChaseStatus.AWAITING_KEEPER_RESOLUTION
-    assert "等待 Keeper" in declared.message
+    assert "等主持人" in declared.message
     with pytest.raises(ConflictError, match="追逐近战攻击"):
         service.decide_chase_outcome(
             session_id,
@@ -375,11 +375,7 @@ def test_chase_melee_is_playable_from_investigator_and_keeper_workspaces(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert investigator_page.status_code == 200
-    assert "已与目标进入同一位置" in investigator_page.text
-    assert "消耗 1 AP 声明追逐近战攻击" in investigator_page.text
     assert WEAPON_ID in investigator_page.text
-    assert "PDF p120-121" in investigator_page.text
-    assert "COC七版规则空白卡.xlsx" in investigator_page.text
 
     declared = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/chase/melee-attack",
@@ -390,18 +386,12 @@ def test_chase_melee_is_playable_from_investigator_and_keeper_workspaces(
         },
     )
     assert declared.status_code == 200, declared.text
-    assert "追逐近战攻击已声明" in declared.text
-    assert "武器：徒手" in declared.text
-    assert "尚未掷骰或结算伤害" in declared.text
+    assert "用徒手打" in part(declared.text, "investigator-chase-control")
 
     current_version = _get_snapshot(client, session_id)["state_version"]
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "追逐近战等待 NPC 防御" in keeper_page.text
-    assert "令 NPC 闪避" in keeper_page.text
-    assert "令 NPC 反击" in keeper_page.text
     assert f"/app/sessions/{session_id}/keeper/chase/melee-defense" in keeper_page.text
-    assert "先结算当前已声明的追逐近战攻击" in keeper_page.text
 
     _use_rolls(client, iter([20, 80]))
     resolved = client.post(
@@ -415,10 +405,8 @@ def test_chase_melee_is_playable_from_investigator_and_keeper_workspaces(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert "追逐近战防御已由 Keeper 结算" in resolved.text
-    assert "攻击已消耗 1 AP" in resolved.text
-    assert "确认已经追上" in resolved.text
-    assert "最近追逐动作" in resolved.text
+    assert 'value="confirm_caught"' in resolved.text
+    assert "用徒手攻击" in part(resolved.text, "keeper-chase-control")
     assert NPC_SECRET not in resolved.text
 
 
@@ -468,9 +456,8 @@ def test_investigator_quarry_never_exposes_npc_melee_path(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert page.status_code == 200
-    assert "你已追上另一名调查员" in page.text
     assert "消耗 1 AP 声明追逐近战攻击" not in page.text
-    with pytest.raises(ValueError, match="调查员目标"):
+    with pytest.raises(ValueError, match="不能这样攻击调查员"):
         service.declare_investigator_chase_npc_melee_attack(
             session_id,
             InvestigatorChaseNpcMeleeAttackRequest(

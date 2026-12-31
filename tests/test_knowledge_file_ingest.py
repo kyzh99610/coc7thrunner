@@ -354,10 +354,10 @@ def test_import_integrated_character_workbook_template_successfully(client: Test
     assert "skills" in review["reliably_extracted_fields"]
     assert "starting_inventory" in review["reliably_extracted_fields"]
     assert "skill_placeholder:技艺①" in review["ambiguous_fields"]
-    assert any("模板占位技能" in warning for warning in review["warnings"])
-    assert any("辅助表当前仅作补充参考" in warning for warning in review["warnings"])
+    assert any("还没写具体是什么" in warning for warning in review["warnings"])
+    assert any("简化卡只读到一部分" in warning for warning in review["warnings"])
     assert any("职业序号 207" in warning for warning in review["warnings"])
-    assert any("本职技能可能包括" in warning for warning in review["warnings"])
+    assert any("本职技能可能还包括" in warning for warning in review["warnings"])
 
 
 def test_integrated_character_workbook_provenance_is_present_for_key_fields(

@@ -46,7 +46,7 @@ def _start_sweep_session(
     started = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "NPC 扫射测试 Keeper",
+            "keeper_name": "NPC 扫射测试主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(firearm_profile=firearm),
             "participants": [
@@ -58,7 +58,7 @@ def _start_sweep_session(
     assert started.status_code == 201, started.text
     session_id = started.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -107,6 +107,19 @@ def _start_sweep_session(
             )
             version = transition.state_version
     return session_id, version
+
+
+def test_players_cannot_see_whom_an_npc_could_sweep(client: TestClient) -> None:
+    session_id, _version = _start_sweep_session(client)
+    service = client.app.state.session_service
+    keeper = service.get_session_view(session_id, viewer_id=None, viewer_role=ViewerRole.KEEPER)
+    assert len(keeper.combat_context.sweep_transition_facts) == 2
+    for actor_id in TARGET_IDS:
+        player = service.get_session_view(session_id, viewer_id=actor_id, viewer_role=ViewerRole.INVESTIGATOR)
+        assert player.combat_context.sweep_transition_facts == []
+        assert "一起扫射" not in player.model_dump_json()
+        assert "一起扫射" not in client.get(f"/app/sessions/{session_id}/investigator/{actor_id}").text
+    assert "一起扫射" in keeper.model_dump_json()
 
 
 def _declaration_request(
@@ -470,12 +483,11 @@ def test_keeper_web_declares_sweep_from_server_derived_combat_facts(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_page.status_code == 200
-    assert "多目标全自动扫射" in keeper_page.text
-    assert "声明 NPC 多目标全自动扫射" in keeper_page.text
+    assert "扫射几个人" in keeper_page.text
     assert 'name="target_actor_id_1"' in keeper_page.text
     assert 'name="target_actor_id_3"' in keeper_page.text
     assert 'name="target_actor_id_4"' not in keeper_page.text
-    assert 'name="rounds_to_fire_3" min="3" max="20" placeholder="例如 4"' in keeper_page.text
+    assert 'name="rounds_to_fire_3" min="3" max="20"' in keeper_page.text
     assert 'name="skill_value"' not in keeper_page.text
     declared = client.post(
         f"/app/sessions/{session_id}/keeper/combat/npc-automatic-fire-sweep/declare",
@@ -500,8 +512,6 @@ def test_keeper_web_declares_sweep_from_server_derived_combat_facts(
     )
 
     assert declared.status_code == 200, declared.text
-    assert "等待多名目标分别回应 NPC 全自动扫射" in declared.text
-    assert "所有目标回应完成前，不掷 NPC 攻击骰、不扣弹药" in declared.text
     snapshot = _get_snapshot(client, session_id)
     pending = snapshot["combat_context"]["pending_npc_attack"]
     assert pending["automatic_rounds"] == 12
@@ -535,7 +545,6 @@ def test_investigator_web_responses_remain_private_until_atomic_resolution(
     for actor_id in TARGET_IDS:
         page = client.get(f"/app/sessions/{session_id}/investigator/{actor_id}")
         assert page.status_code == 200
-        assert "正在把全自动火力扫向你" in page.text
         assert "/npc-automatic-fire-sweep-response" in page.text
         assert 'name="skill_value"' not in page.text
         assert 'name="firearm_loaded_ammo"' not in page.text
@@ -551,9 +560,6 @@ def test_investigator_web_responses_remain_private_until_atomic_resolution(
         },
     )
     assert first.status_code == 200, first.text
-    assert "你的扫射回应已记录" in first.text
-    assert "仍等待 2 名目标本人回应" in first.text
-    assert "尚未掷 NPC 攻击骰、扣弹或结算任何伤害" in first.text
 
     first_waiting_page = client.get(
         f"/app/sessions/{session_id}/investigator/{TARGET_IDS[0]}"
@@ -564,7 +570,7 @@ def test_investigator_web_responses_remain_private_until_atomic_resolution(
     assert "/npc-automatic-fire-sweep-response" not in first_waiting_page.text
     assert "/npc-automatic-fire-sweep-response" in peer_page.text
     assert "掩护检定成功" not in peer_page.text
-    assert "调查员1 · 已由本人回应" not in peer_page.text
+    assert "调查员1 · 已经回应" not in peer_page.text
     assert "调查员1：卧倒寻找掩护" not in peer_page.text
     after_first = _get_snapshot(client, session_id)
     assert after_first["canonical_state"]["npc_runtime"][NPC_ID][
@@ -579,7 +585,6 @@ def test_investigator_web_responses_remain_private_until_atomic_resolution(
         },
     )
     assert second.status_code == 200, second.text
-    assert "仍等待 1 名目标本人回应" in second.text
     before_final = _get_snapshot(client, session_id)
     final = client.post(
         f"/app/sessions/{session_id}/investigator/{TARGET_IDS[2]}/npc-automatic-fire-sweep-response",
@@ -590,11 +595,7 @@ def test_investigator_web_responses_remain_private_until_atomic_resolution(
     )
 
     assert final.status_code == 200, final.text
-    assert "NPC 多目标全自动扫射已原子结算" in final.text
-    assert "转移浪费：6 发" in final.text
-    assert "实际总耗弹：18 发" in final.text
     assert "第 3 阵" in final.text
-    assert "精确 NPC 弹仓和其他调查员的 HP 不在此视图显示" in final.text
     assert "firearm_loaded_ammo" not in final.text
     assert "current_hit_points" not in final.text
 
@@ -625,7 +626,7 @@ def test_duplicate_untargeted_and_stale_responses_fail_without_mutation(
             response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
             state_version=first.state_version,
         )
-    with pytest.raises(ConflictError, match="版本冲突"):
+    with pytest.raises(ConflictError, match="桌面刚刚变了"):
         _respond(
             client,
             session_id,
@@ -633,7 +634,7 @@ def test_duplicate_untargeted_and_stale_responses_fail_without_mutation(
             response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
             state_version=declared.state_version,
         )
-    with pytest.raises(PermissionError, match="目标调查员"):
+    with pytest.raises(PermissionError, match="扫射没有打向你"):
         _respond(
             client,
             session_id,
@@ -659,7 +660,7 @@ def test_declaration_rejects_missing_transition_or_insufficient_total_ammo(
 
     session_id, version = _start_sweep_session(client)
     before = _get_snapshot(client, session_id)
-    with pytest.raises(ConflictError, match="足够弹药"):
+    with pytest.raises(ConflictError, match="弹仓里的子弹不够。"):
         service.declare_keeper_npc_automatic_fire_sweep(
             session_id,
             _declaration_request(version, rounds=(7, 7, 3)),

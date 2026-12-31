@@ -73,8 +73,7 @@ def test_private_help_on_a_split_search_survives_restart_and_only_affects_its_ro
         assert pending.npc_investigations[0].effective_modifier == 1 and not calls
         html = client.get(keeper).text
         assert escape(WORDS) in html and WORDS not in html and "data-review-midway" in html
-        assert "还有调查员的回信待裁定" in html and "净奖惩 +1 → +2" in html
-        assert "等待守秘人裁定" in p.get(root(sid, FIRST)).text
+        assert "还有调查员的回信没处理" in html and "净奖惩 +1 → +2" in html
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as host:
         assert state(host, sid) == pending
         assert decide(host, pending).status_code == 403
@@ -87,7 +86,7 @@ def test_private_help_on_a_split_search_survives_restart_and_only_affects_its_ro
         assert judged.npc_investigations[0].effective_modifier == 2
         shown = host.get(keeper).text
         assert f'id="{judged.npc_investigations[0].task_id}" open' in shown
-        assert "采纳回信，奖励一骰" in shown and "还有调查员的回信待裁定" not in shown
+        assert "用上回信，多 1 个奖励骰" in shown and "还有调查员的回信没处理" not in shown
         assert decide(host, judged).status_code == 409
         for i in range(1, count + 1):
             actor = f"investigator-{i}"

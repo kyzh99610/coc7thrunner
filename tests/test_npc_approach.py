@@ -6,11 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.npc_approach import approach_cues
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import payload, start
 from tests.test_authored_npc_schedule import state
 from tests.test_fog_harbor_npc_assist import LEDGER, MESSAGE
@@ -158,10 +159,10 @@ def test_author_preserves_private_opening_and_zero_wait_but_not_half_rules(clien
     assert page.status_code == 200 and line not in page.text and escape(line) in page.text
     values = EditorForm(page.text).values
     assert parse_draft(values) == authored
-    assert client.post("/app/scenarios/workcopies/save", data=values).status_code == 200
+    assert client.post("/app/scenarios/workcopies/save", data=story(values)).status_code == 200
     raw = draft_form_values(authored)
     assert parse_draft(raw) == authored
     for field, value in (("approach_line", ""), ("approach_wait_minutes", ""), ("approach_wait_minutes", "10081"),
                          ("briefing_clue", ""), ("requires_witnessed_promise", "")):
-        with pytest.raises(ValueError, match="主动搭话"):
+        with pytest.raises(ValueError, match="他要主动来找玩家|托人查访"):
             parse_draft(raw | {f"search_8_{field}": value})

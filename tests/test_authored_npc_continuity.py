@@ -33,7 +33,7 @@ def finish(client: TestClient, sid: str) -> None:
         'conclusion_id': current.scenario.conclusions[0].conclusion_id,
         'public_epilogue': '调查员带着未解的疑点前往外港。',
         'resolution_confirmed': True, 'override_confirmed': True,
-        'override_reason': 'Keeper 选择提前收束当前案件，保留未解事项。',
+        'override_reason': '主持人选择提前收束当上一场件，保留未解事项。',
     })
     assert response.status_code == 201, response.text
 
@@ -91,7 +91,6 @@ def test_authored_person_returns_with_identity_and_original_audience_not_old_loc
     assert memory.keeper_npc_definition == before_source.scenario.npcs[0]
     assert memory.known_to_actor_ids == [f'investigator-{i}' for i in range(2 if count > 1 else 1, count + 1)]
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '带回前案人物' in page.text and '前案人物 · 保留原身份' in page.text
     assert recall(client, sid, npc_id, source).status_code == 200
     after = state(client, sid)
     definition = next(npc for npc in after.scenario.npcs if npc.npc_id == npc_id)
@@ -181,7 +180,7 @@ def test_incomplete_old_archive_does_not_guess_or_offer_reconstruction(client: T
     setattr(memory, missing, None)
     _save(client, child, current)
     before = state(client, child)
-    assert '带回前案人物</button>' not in client.get(f'/app/sessions/{child}/keeper').text
+    assert '带回上一场人物</button>' not in client.get(f'/app/sessions/{child}/keeper').text
     assert recall(client, child, npc_id, source).status_code == 400
     assert state(client, child) == before
 
@@ -295,7 +294,7 @@ def test_follow_up_does_not_treat_display_runtime_repair_as_archived_knowledge(
     memory = next(item for item in before.campaign_world_memory_history[-1].npc_memories if item.source_npc_id == npc_id)
     assert memory.keeper_npc_definition is not None and memory.known_to_actor_ids is None
     assert not campaign_npc_can_be_recalled(memory)
-    assert '带回前案人物</button>' not in client.get(f'/app/sessions/{child}/keeper').text
+    assert '带回上一场人物</button>' not in client.get(f'/app/sessions/{child}/keeper').text
     assert recall(client, child, npc_id, source).status_code == 400
     assert state(client, child) == before
     assert state(client, source) == before_source

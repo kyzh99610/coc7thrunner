@@ -34,14 +34,14 @@ def test_structured_error_helper_builds_expected_business_detail_shape() -> None
     }
     assert build_session_action_error_detail(
         code="manual_action_state_conflict",
-        message="会话状态版本冲突，请重新加载后再试",
+        message="本局状态版本冲突，请重新加载后再试",
         scope="manual_action_state",
         session_id="session-123",
         actor_id="keeper-1",
         operator_id="keeper-1",
     ) == {
         "code": "manual_action_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "本局状态版本冲突，请重新加载后再试",
         "scope": "manual_action_state",
         "session_id": "session-123",
         "actor_id": "keeper-1",
@@ -49,13 +49,13 @@ def test_structured_error_helper_builds_expected_business_detail_shape() -> None
     }
     assert build_session_action_error_detail(
         code="player_action_invalid",
-        message="actor_id investigator-missing 不属于当前会话",
+        message="actor_id investigator-missing 不属于本局",
         scope="player_action_request",
         session_id="session-456",
         actor_id="investigator-missing",
     ) == {
         "code": "player_action_invalid",
-        "message": "actor_id investigator-missing 不属于当前会话",
+        "message": "actor_id investigator-missing 不属于本局",
         "scope": "player_action_request",
         "session_id": "session-456",
         "actor_id": "investigator-missing",
@@ -79,14 +79,14 @@ def test_structured_error_helper_builds_expected_business_detail_shape() -> None
     }
     assert build_session_action_error_detail(
         code="keeper_prompt_not_found",
-        message="未找到 KP 提示 prompt-123",
+        message="未找到主持人提示 prompt-123",
         scope="keeper_prompt_prompt",
         session_id="session-321",
         operator_id="keeper-1",
         prompt_id="prompt-123",
     ) == {
         "code": "keeper_prompt_not_found",
-        "message": "未找到 KP 提示 prompt-123",
+        "message": "未找到主持人提示 prompt-123",
         "scope": "keeper_prompt_prompt",
         "session_id": "session-321",
         "operator_id": "keeper-1",
@@ -94,13 +94,13 @@ def test_structured_error_helper_builds_expected_business_detail_shape() -> None
     }
     assert build_session_action_error_detail(
         code="rollback_snapshot_not_found",
-        message="未找到版本 9 的会话快照",
+        message="未找到版本 9 的团存档",
         scope="rollback_target",
         session_id="session-654",
         target_version=9,
     ) == {
         "code": "rollback_snapshot_not_found",
-        "message": "未找到版本 9 的会话快照",
+        "message": "未找到版本 9 的团存档",
         "scope": "rollback_target",
         "session_id": "session-654",
         "target_version": 9,
@@ -266,7 +266,7 @@ def test_request_validation_body_type_errors_preserve_loc_message_type_and_input
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": "oops",
             "participants": "oops",
         },
@@ -366,7 +366,7 @@ def test_request_validation_body_errors_use_structured_422_detail_for_checkpoint
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -397,7 +397,7 @@ def test_request_validation_body_errors_use_structured_422_detail_for_checkpoint
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -523,7 +523,7 @@ def test_structured_business_errors_are_not_changed_by_global_422_handler(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -544,7 +544,7 @@ def test_structured_business_errors_are_not_changed_by_global_422_handler(
     assert apply_response.status_code == 404
     assert apply_response.json()["detail"] == {
         "code": "character_import_source_not_found",
-        "message": "未找到角色导入源 missing-character-import-source",
+        "message": "没有找到这张人物卡",
         "source_id": "missing-character-import-source",
         "session_id": session_id,
         "actor_id": "investigator-1",

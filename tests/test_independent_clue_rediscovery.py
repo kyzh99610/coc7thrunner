@@ -57,7 +57,7 @@ def _assert_histories(client: TestClient, sid: str, second_audience: set[str]) -
         assert (FIRST_RESULT in visible) == (actor in {"investigator-1", "investigator-3"})
         assert (SECOND_RESULT in visible) == (actor in second_audience)
         assert (clues.CORE_CLUE_TEXT in visible) == (actor != "investigator-4" or actor in second_audience)
-        for suffix in ("", "/live", "/recap"):
+        for suffix in ("", "/recap"):
             page = client.get(f"/app/sessions/{sid}/investigator/{actor}{suffix}")
             assert page.status_code == 200
             if actor not in second_audience:
@@ -73,7 +73,6 @@ def test_unknown_investigator_can_independently_discover_without_replacing_prior
     source, receipt = _investigate(client, sid, "investigator-2")
     before = clues._snapshot(client, sid)
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "独立查证 · 本人尚未知晓" in keeper
     response = _resolve(client, sid, source, receipt)
     assert response.status_code == 201, response.text
     after = clues._snapshot(client, sid)

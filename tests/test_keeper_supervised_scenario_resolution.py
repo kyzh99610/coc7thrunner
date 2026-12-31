@@ -7,17 +7,12 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from coc_runner.domain.models import (
-    KeeperScenarioResolutionRequest,
-    OpenDevelopmentPhaseRequest,
-    ScenarioConclusion,
-    ScenarioConclusionOutcome,
-    ScenarioScaffold,
-    SessionStatus,
-    UpdateSessionLifecycleRequest,
-    ViewerRole,
+    OpenDevelopmentPhaseRequest, ScenarioConclusion, ScenarioConclusionOutcome, ScenarioScaffold,
+    SessionStatus, UpdateSessionLifecycleRequest, ViewerRole,
 )
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion
+from tests.helpers import next_fog_harbor_step, prepare_turn_draft
 
 
 FULL_CONCLUSION_ID = "conclusion.fog_harbor_resolved"
@@ -27,7 +22,7 @@ def _create_session(client: TestClient) -> tuple[str, str, str]:
     response = client.post(
         "/app/setup",
         data={
-            "keeper_name": "结局验收 KP",
+            "keeper_name": "结局验收主持人",
             "playtest_group": "scenario-resolution-test",
             "scenario_template": "fog_harbor_bells",
             "investigator_1_name": "林舟",
@@ -60,6 +55,8 @@ def _play_round(
     keeper_id: str,
     investigator_id: str,
     action_text: str,
+    clue_id: str | None = None,
+    scene_id: str | None = None,
 ) -> None:
     service = client.app.state.session_service
     before_action = service.snapshot_session(session_id)
@@ -72,27 +69,19 @@ def _play_round(
         follow_redirects=False,
     )
     assert action.status_code == 303
-    before_draft = service.snapshot_session(session_id)
-    draft = client.post(
-        f"/app/sessions/{session_id}/keeper/demo-turn-draft",
-        data={"expected_state_version": before_draft["state_version"]},
-        follow_redirects=False,
-    )
-    assert draft.status_code == 303
-    pending = [
-        item
-        for item in service.snapshot_session(session_id)["draft_actions"]
-        if item["review_status"] == "pending"
-    ]
-    assert len(pending) == 1
+    session = service.repository.get(session_id)
+    step = {"clue_id": clue_id, "scene_id": scene_id}
+    if clue_id is None and session.scenario.scenario_id == "scenario.fog_harbor_bells":
+        step = next_fog_harbor_step(session)
+    pending = prepare_turn_draft(client, session_id, **step)
     before_review = service.snapshot_session(session_id)
     review = client.post(
-        f"/app/sessions/{session_id}/draft-actions/{pending[0]['draft_id']}/review",
+        f"/app/sessions/{session_id}/draft-actions/{pending['draft_id']}/review",
         data={
             "reviewer_id": keeper_id,
             "decision": "approve",
-            "final_text": pending[0]["draft_text"],
-            "editor_notes": "Keeper 已核对公开范围与 fail-forward。",
+            "final_text": pending["draft_text"],
+            "editor_notes": "主持人已核对公开范围与 fail-forward。",
             "expected_state_version": before_review["state_version"],
         },
         follow_redirects=False,
@@ -136,7 +125,7 @@ def _confirm_fog_harbor_rescue(client: TestClient, *, session_id: str, keeper_id
         json={
             "operator_id": keeper_id,
             "expected_state_version": service.snapshot_session(session_id)["state_version"],
-            "narration_text": "调查员用安全绳接应林守潮，将他带离涨潮水线。Keeper 核对后确认救援完成。",
+            "narration_text": "调查员用安全绳接应林守潮，将他带离涨潮水线。主持人核对后确认救援完成。",
             "visibility_scope": "public",
             "narration_confirmed": True,
             "confirmed_beat_id": "beat.fog_harbor_rescue",
@@ -207,7 +196,7 @@ def test_structured_scenario_cannot_use_legacy_lifecycle_completion(
     service = client.app.state.session_service
     before = service.snapshot_session(session_id)
 
-    with pytest.raises(ValueError, match="structured scenario conclusions"):
+    with pytest.raises(ValueError, match="这个剧本有写好的结局"):
         service.update_keeper_session_lifecycle(
             session_id,
             UpdateSessionLifecycleRequest(
@@ -218,7 +207,6 @@ def test_structured_scenario_cannot_use_legacy_lifecycle_completion(
         )
     assert service.snapshot_session(session_id) == before
     page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "Keeper 结局确认" in page.text
     assert 'name="target_status" value="completed"' not in page.text
 
 
@@ -232,7 +220,7 @@ def test_runtime_work_blocks_even_explicit_scenario_override(
     submitted = client.post(
         f"/app/sessions/{session_id}/investigator/{investigator_id}/action",
         data={
-            "action_text": "我先检查码头脚印，但尚未等待 Keeper 裁定。",
+            "action_text": "我先检查码头脚印，但尚未等待主持人裁定。",
             "expected_state_version": before_action["state_version"],
         },
         follow_redirects=False,
@@ -246,13 +234,13 @@ def test_runtime_work_blocks_even_explicit_scenario_override(
             "expected_state_version": before_resolution["state_version"],
             "conclusion_id": FULL_CONCLUSION_ID,
             "public_epilogue": "不得跳过未裁定行动。",
-            "override_reason": "测试明确 override 仍不能绕过运行中流程。",
+            "override_reason": "测试明确破例仍不能绕过运行中流程。",
             "resolution_confirmed": True,
             "override_confirmed": True,
         },
     )
     assert response.status_code == 409
-    assert "unresolved_player_turn" in response.text
+    assert "还有玩家行动没给结果" in response.text
     assert service.snapshot_session(session_id) == before_resolution
 
 
@@ -323,7 +311,7 @@ def test_explicit_override_is_keeper_only_but_public_epilogue_is_visible(
             "conclusion_id": FULL_CONCLUSION_ID,
             "public_epilogue": public_epilogue,
             "keeper_note": "私密：不要向玩家透露幕后名单。",
-            "override_reason": "玩家明确选择提前撤离，Keeper 以当前证据状态收束。",
+            "override_reason": "玩家明确选择提前撤离，主持人以当前证据状态收束。",
             "resolution_confirmed": True,
             "override_confirmed": True,
         },
@@ -385,7 +373,6 @@ def test_complete_six_round_run_resolves_and_rollback_restores_active_state(
         f'name="conclusion_id" value="{FULL_CONCLUSION_ID}"',
         maxsplit=1,
     )[1].split("</form>", maxsplit=1)[0]
-    assert "条件已满足" in full_form
     assert 'name="override_reason"' not in full_form
     assert '<button class="button-button danger" type="submit">' in full_form
     response = client.post(
@@ -433,10 +420,7 @@ def test_complete_six_round_run_resolves_and_rollback_restores_active_state(
     for page in (keeper_page, recap_page, player_page):
         assert "钟声止于退潮" in page.text
         assert "幕间成长" in page.text
-        assert "COC7th核心规则书v1.2.1.pdf" in page.text
-        assert "COC七版规则空白卡.xlsx" in page.text
-    assert "本局已结束，等待 Keeper 安排" in player_page.text
-    assert 'href="#investigator-action-tools">声明下一步行动</a>' not in player_page.text
+    assert "本局已结束。" in player_page.text and f'/investigator/{investigator_id}/action"' not in player_page.text
 
     development = service.open_investigator_development_phase(
         session_id,

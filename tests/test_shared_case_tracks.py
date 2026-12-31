@@ -6,10 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.api.web_timed_plot import render_timed_plot_run_sheet
 from coc_runner.domain.models import SessionState, ViewerRole, VisibilityScope
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
+from tests.helpers import story
 from tests.test_authored_investigator_tracks import _change, _route
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_investigator_navigation_and_recap import _join
@@ -62,25 +63,22 @@ def test_dual_track_editor_import_copy_and_export(client: TestClient) -> None:
     compiled = draft.compile("a" * 32)
     assert export_authored_draft(compiled) == draft
     guide = render_timed_plot_run_sheet(compiled)
-    assert "首次发布时的全桌计量「雾后余烛」" in guide and "私发时的个人计量「潮引」" in guide
+    assert "第一次发布时的全桌计数「雾后余烛」" in guide and "私发时的个人计数「潮引」" in guide
     assert "检查暗号&lt;勿发&gt;" in guide and "<勿发>" not in guide
     form = client.post("/app/scenarios/import", files={
         "scenario_file": ("shared.json", draft.model_dump_json(), "application/json"),
     })
-    assert form.status_code == 200 and "按全桌计量分支" in form.text
-    assert '每人初始值<input type="number" name="track_1_initial"' in form.text
-    for key in (1, 2):
-        assert f'全桌共用初始值<input type="number" name="shared_{key}_initial"' in form.text
+    assert form.status_code == 200
     fields = EditorForm(form.text).values
     assert fields["shared_2_public"] == "true" and not fields.get("shared_1_public")
     assert parse_draft(fields) == draft
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     loaded = client.get("/app/scenarios/workcopies/" + EditorForm(saved.text).values["workcopy_id"])
     assert parse_draft(EditorForm(loaded.text).values) == draft
-    with pytest.raises(ValueError, match="公开选项"):
+    with pytest.raises(ValueError, match="全桌计数"):
         parse_draft(fields | {"shared_1_public": "yes"})
-    with pytest.raises(ValueError, match="全桌计量"):
+    with pytest.raises(ValueError, match="全桌计数"):
         parse_draft(fields | {"timed_3_shared_threshold": ""})
 
 
@@ -109,7 +107,7 @@ def test_keeper_sets_one_value_with_explicit_visibility_and_audit(client: TestCl
     assert current.canonical_state == before.canonical_state and current.character_states == before.character_states
     assert current.timed_plot == before.timed_plot
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "雾后余烛 · 34 / 100" in keeper and "上次登记：67 → 34" in keeper
+    assert "雾后余烛 · 34 / 100" in keeper
     assert "检查暗号&lt;勿发&gt;" in keeper and REASON in keeper
     for actor in ACTORS[:2]:
         view = client.app.state.session_service.get_session_view(sid, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
@@ -161,7 +159,7 @@ def test_one_shared_reading_across_seats_and_live_individual_values(client: Test
     assert client.post(_route(sid), data=personal, follow_redirects=False).status_code == 303
     next_seat = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "首次发布时全桌计量「雾后余烛」0" in page and "调查员 2 · 潮引 3" in page
+    assert "首次发布时全桌计数「雾后余烛」0" in page and "调查员 2 · 潮引 3" in page
     assert 'name="expected_shared_value" value="0"' in page
     second = request_data(next_seat, recipient_actor_id=ACTORS[1], text=ENCOUNTERS[1], expected_track_value=3)
     assert client.post(path, json=second | {"expected_shared_value": 35}).status_code == 409
@@ -177,7 +175,7 @@ def test_one_shared_reading_across_seats_and_live_individual_values(client: Test
     for field, value in (("shared_at_delivery", None), ("shared_at_delivery", 101), ("shared_branch", BRANCH | {"threshold": 2})):
         tampered = final.model_dump(mode="json")
         tampered["timed_plot"][0][field] = value
-        with pytest.raises(ValidationError, match="计量"):
+        with pytest.raises(ValidationError, match="计数"):
             SessionState.model_validate(tampered)
 
 
@@ -186,7 +184,7 @@ def test_shared_branch_can_go_to_table_without_revealing_hidden_counter(client: 
     assert _record(client, state(client, sid), 35) == 303
     game = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "当前全桌计量「雾后余烛」35（达到阈值 35）" in page and BRANCH["reached_note"] in page
+    assert "现在全桌计数「雾后余烛」35（达到 35）" in page and BRANCH["reached_note"] in page
     path = event_path(game, 0)
     assert client.post(path, json=request_data(game, decision="skip", expected_shared_value=35)).status_code == 400
     assert client.post(path, json=request_data(game, expected_shared_value=35, text="走廊传来钟声。")).status_code == 201
@@ -199,12 +197,12 @@ def test_shared_branch_can_go_to_table_without_revealing_hidden_counter(client: 
     saved = state(client, sid)
     result = client.post(f"/sessions/{sid}/keeper/scenario-resolution", json={
         "operator_id": saved.keeper_id, "expected_state_version": saved.state_version,
-        "conclusion_id": saved.scenario.conclusions[0].conclusion_id, "public_epilogue": "本案收束。",
+        "conclusion_id": saved.scenario.conclusions[0].conclusion_id, "public_epilogue": "本局收束。",
         "override_reason": "核对阶段结果，转入下一案。", "override_confirmed": True, "resolution_confirmed": True,
     })
     assert result.status_code == 201
     completed = state(client, sid)
-    new = _draft().model_copy(update={"title": "次案不继承旧计量"})
+    new = _draft().model_copy(update={"title": "次案不继承旧计数"})
     child_id = _create_follow_up(client, sid, _form(client, sid) | draft_form_values(new))
     assert not state(client, child_id).shared_track_values
     assert state(client, sid) == completed and completed.shared_track_values == {1: 100}

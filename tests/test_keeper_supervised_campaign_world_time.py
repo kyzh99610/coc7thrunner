@@ -121,7 +121,7 @@ def _adopt_payload(
         "operator_id": operator_id,
         "expected_state_version": snapshot["state_version"],
         "source_session_id": source_session_id,
-        "reason": "沿用前案结案时间",
+        "reason": "沿用上一场结案时间",
         "adoption_confirmed": confirmed,
     }
 
@@ -225,10 +225,8 @@ def test_legacy_configured_closing_time_requires_keeper_adoption_and_is_public_s
     active = _activate(client, child_id)
     keeper_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "沿用前案结案时间" in keeper_page.text
-    assert "第 3 日 01:15" in keeper_page.text
-    assert "只采纳结案时钟位置" in keeper_page.text
-    assert "手动设置当前时间" in keeper_page.text
+    assert "第 3 天 01:15" in keeper_page.text
+    assert "自己填现在的时间" in keeper_page.text
     assert "/keeper/world-time/adopt-campaign" in keeper_page.text
 
     before_character_states = {
@@ -248,13 +246,13 @@ def test_legacy_configured_closing_time_requires_keeper_adoption_and_is_public_s
     assert clock["minute_of_day"] == 75
     assert clock["elapsed_minutes_total"] == 0
     assert clock["last_advance_minutes"] == 0
-    assert clock["last_advance_reason"] == "沿用前案结案时间"
-    assert "本场恢复计时从 0 重新开始" in payload["message"]
+    assert clock["last_advance_reason"] == "沿用上一场结案时间"
+    assert "接着上一场的时间：第 3 天 01:15" in payload["message"]
     event_serialized = json.dumps(payload["authoritative_event"], ensure_ascii=False)
     assert source_id not in event_serialized
     assert payload["authoritative_event"]["structured_payload"] == {
         "control_type": "keeper_campaign_world_time_adopted",
-        "reason": "沿用前案结案时间",
+        "reason": "沿用上一场结案时间",
         "game_day": 3,
         "minute_of_day": 75,
         "elapsed_minutes_total": 0,
@@ -302,13 +300,12 @@ def test_keeper_html_form_adopts_latest_campaign_time(client: TestClient) -> Non
             "operator_id": KEEPER_ID,
             "expected_state_version": str(active["state_version"]),
             "source_session_id": source_id,
-            "reason": "沿用前案清晨时间",
+            "reason": "沿用上一场清晨时间",
             "adoption_confirmed": "true",
         },
     )
 
     assert response.status_code == 200
-    assert "Keeper 采纳前案结案时间为第 7 日 09:20" in response.text
     after = _snapshot(client, child_id)
     assert after["canonical_state"]["world_time_state"]["clock_configured"] is True
     assert after["canonical_state"]["world_time_state"]["game_day"] == 7
@@ -328,8 +325,7 @@ def test_unconfigured_archive_does_not_offer_or_allow_time_adoption(
     active = _activate(client, child_id)
     keeper_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert keeper_page.status_code == 200
-    assert "最新前案未设置游戏内时钟" in keeper_page.text
-    assert "世界时间：时钟未设置（未自动推断）" in keeper_page.text
+    assert "没有设剧情时间" in keeper_page.text
     assert "/keeper/world-time/adopt-campaign" not in keeper_page.text
 
     before = _snapshot(client, child_id)
@@ -338,9 +334,9 @@ def test_unconfigured_archive_does_not_offer_or_allow_time_adoption(
         json=_adopt_payload(active, source_session_id=source_id),
     )
     assert response.status_code == 400
-    assert "没有设置游戏内时钟" in json.dumps(
+    assert ("上一场没有设剧情时间" in json.dumps(
         response.json(), ensure_ascii=False
-    )
+    ))
     assert _snapshot(client, child_id) == before
 
 
@@ -423,7 +419,7 @@ def test_campaign_time_adoption_is_blocked_during_active_combat(
         },
     )
     assert response.status_code == 400
-    assert "战斗尚未结束" in json.dumps(response.json(), ensure_ascii=False)
+    assert "战斗还没结束" in json.dumps(response.json(), ensure_ascii=False)
     assert _snapshot(client, child_id) == before
 
 

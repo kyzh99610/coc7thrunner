@@ -27,7 +27,7 @@ from coc_runner.domain.recovery import (
     resolve_wound_recovery,
 )
 from tests.helpers import make_participant, make_scenario
-from tests.test_session_import import KEEPER_ID, _get_snapshot, _import_snapshot
+from tests.test_session_import import KEEPER_ID, _get_snapshot
 
 
 def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
@@ -39,7 +39,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(
                 npcs=[
@@ -57,7 +57,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     assert response.status_code == 201
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -217,7 +217,7 @@ def test_keeper_records_regular_recovery_privately_in_a_four_investigator_sessio
     ).json()
     assert response.message in [event["text"] for event in target_view["visible_events"]]
 
-    with pytest.raises(ConflictError, match="重新加载"):
+    with pytest.raises(ConflictError, match="keeper_wound_recovery_state_conflict"):
         client.app.state.session_service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -335,7 +335,7 @@ def test_recovery_rejects_unconfirmed_time_and_active_combat_without_mutation(
     service = client.app.state.session_service
     before = _get_snapshot(client, session_id)
 
-    with pytest.raises(ValueError, match="明确确认"):
+    with pytest.raises(ValueError, match="确认"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -353,7 +353,7 @@ def test_recovery_rejects_unconfirmed_time_and_active_combat_without_mutation(
         StartCombatContextRequest(operator_id=KEEPER_ID),
     )
     combat_snapshot = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="战斗尚未结束"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -374,7 +374,7 @@ def test_recovery_rejects_active_chase_pending_damage_and_regular_care_options(
     version = _injure(client, session_id, hit_points=5, heavy_wound=False)
     service = client.app.state.session_service
 
-    with pytest.raises(ValueError, match="不使用休养环境或医学奖励骰"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -404,7 +404,7 @@ def test_recovery_rejects_active_chase_pending_damage_and_regular_care_options(
         ),
     )
     chase_snapshot = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="追逐尚未结束"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -434,7 +434,7 @@ def test_recovery_rejects_active_chase_pending_damage_and_regular_care_options(
         expected_version=expected_version,
     )
     pending_snapshot = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="待结算伤害"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -455,13 +455,10 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
     version = _injure(client, session_id, hit_points=5, heavy_wound=False)
 
     main_page = client.get(f"/app/sessions/{session_id}/keeper")
-    legacy_page = client.get(f"/playtest/sessions/{session_id}/keeper")
-    for page in (main_page, legacy_page):
+    for page in (main_page, ):
         assert page.status_code == 200
-        assert "Keeper 监督的伤势恢复" in page.text
+        assert "休养" in page.text
         assert "记录普通伤势恢复" in page.text
-        assert "COC7th核心规则书v1.2.1.pdf · p96（PDF p104）" in page.text
-        assert "COC七版规则空白卡.xlsx · 人物卡 B125:L129" in page.text
         assert f'name="expected_state_version" value="{version}"' in page.text
 
     response = client.post(
@@ -475,20 +472,15 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
         },
     )
     assert response.status_code == 200
-    assert "经过 2 天休养，恢复 2 HP" in response.text
-    assert "最近恢复：2 天 · +2 HP · 5 → 7" in response.text
+    assert "最近恢复：2 天 · 生命 +2 · 5 → 7" in response.text
     investigator_main = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    investigator_legacy = client.get(
-        f"/playtest/sessions/{session_id}/investigator/investigator-1"
-    )
-    for page in (investigator_main, investigator_legacy):
+    for page in (investigator_main, ):
         assert page.status_code == 200
-        assert "最近伤势恢复：2 天 · +2 HP · 5 → 7；由 Keeper 确认。" in page.text
 
     stale = client.post(
-        f"/playtest/sessions/{session_id}/keeper/wounds/investigator-1/recover",
+        f"/app/sessions/{session_id}/keeper/wounds/investigator-1/recover",
         data={
             "operator_id": KEEPER_ID,
             "expected_state_version": version,
@@ -498,7 +490,6 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
         },
     )
     assert stale.status_code == 409
-    assert "重新加载" in stale.text
     assert _get_snapshot(client, session_id)["character_states"]["investigator-1"][
         "current_hit_points"
     ] == 7

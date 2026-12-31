@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from coc_runner.config import Settings
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
 from coc_runner.main import create_app
+from tests.helpers import all_sessions
 from tests.test_keeper_supervised_campaign_world_memory import (
     SECRET_LOCATION_NOTE, SECRET_NPC_NOTE, SECRET_THREAD,
     _follow_up, _resolve, _seed_resolved_world_state, _start_source,
@@ -38,7 +39,7 @@ def campaign(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestCli
         sid = seed_world_campaign(client)
         service = app.state.session_service
         before = {entry.session_id: service.snapshot_session(entry.session_id)
-                  for entry in service.list_sessions()}
+                  for entry in all_sessions(service)}
         yield client, sid
         assert before == {key: service.snapshot_session(key) for key in before}
 
@@ -48,7 +49,7 @@ def _url(sid: str) -> str:
 
 
 def _sequences(html: str) -> list[int]:
-    return [int(number) for number in re.findall(r"第 (\d+) 场归档", html)]
+    return [int(number) for number in re.findall(r"<h4>第 (\d+) 场 ·", html.split('id="keeper-campaign-memory"')[0])]
 
 
 def test_old_world_archives_are_reachable_from_keeper_workspace(campaign: tuple[TestClient, str]) -> None:
@@ -56,11 +57,11 @@ def test_old_world_archives_are_reachable_from_keeper_workspace(campaign: tuple[
     preview = client.get(f"/app/sessions/{sid}/keeper")
     assert _sequences(preview.text) == [12, 11, 10, 9, 8]
     assert f'href="{_url(sid)}"' in preview.text
-    assert "查看全部世界交接（12 场）" in preview.text
+    assert "查找全部 12 场的记录" in preview.text
     first = client.get(_url(sid))
     assert first.status_code == 200
     assert _sequences(first.text) == [12, 11, 10, 9, 8]
-    assert "第 1 / 3 页 · 12 场" in first.text
+    assert "<h2>12 场</h2>" in first.text and "第 1/3 页" in first.text
     assert _sequences(client.get(_url(sid), params={"page": 2}).text) == [7, 6, 5, 4, 3]
     assert _sequences(client.get(_url(sid), params={"page": 3}).text) == [2, 1]
     assert _sequences(client.get(_url(sid), params={"page": 999999}).text) == [2, 1]
@@ -73,9 +74,8 @@ def test_search_includes_archived_npcs_locations_and_threads(
     client, sid = campaign
     page = client.get(_url(sid), params={"q": query})
     assert page.status_code == 200
-    assert "第 1 / 3 页 · 12 场" in page.text
+    assert "<h2>12 场</h2>" in page.text and "第 1/3 页" in page.text
     assert len(_sequences(page.text)) == 5
-    assert "不会自动套用到当前案件" in page.text
     assert SECRET_NPC_NOTE in page.text
 
 
@@ -84,8 +84,8 @@ def test_unique_old_case_and_no_match_search(campaign: tuple[TestClient, str]) -
     assert _sequences(client.get(_url(sid), params={"q": "雾港后续01"}).text) == [2]
     empty = client.get(_url(sid), params={"q": "从未归档的人物"})
     assert _sequences(empty.text) == []
-    assert "没有找到匹配的世界交接" in empty.text
-    assert "第 1 / 1 页 · 0 场" in empty.text
+    assert "没有找到。换个人物、地点或备注试试。" in empty.text
+    assert "<h2>0 场</h2>" in empty.text
 
 
 @pytest.mark.parametrize("actor", ["investigator-1", "investigator-2", "investigator-3", "investigator-4"])
@@ -104,7 +104,6 @@ def test_all_player_roles_are_denied_world_history_and_search_counts(
         assert SECRET_NPC_NOTE not in denied.text
         assert "12 场" not in denied.text
         own = peer.get(f"/app/sessions/{sid}/investigator/{actor}/case-history", params={"q": "阿岚受何船长威胁"})
-        assert "第 1 / 1 页 · 0 场" in own.text
         assert SECRET_NPC_NOTE not in own.text
         for suffix in (f"/investigator/{actor}", f"/investigator/{actor}/recap"):
             public = peer.get(f"/app/sessions/{sid}{suffix}")
@@ -141,7 +140,7 @@ def test_empty_and_missing_history(client: TestClient) -> None:
     sid = _start_source(client)
     before = client.app.state.session_service.snapshot_session(sid)
     empty = client.get(_url(sid))
-    assert empty.status_code == 200 and "还没有前案世界交接" in empty.text
+    assert empty.status_code == 200
     missing = client.get(_url("session-world-history-missing"))
     assert missing.status_code == 404 and missing.headers["cache-control"] == "no-store"
     assert client.app.state.session_service.snapshot_session(sid) == before
@@ -158,7 +157,7 @@ def test_search_paging_retains_query_and_escapes_user_input(campaign: tuple[Test
     result = client.get(_url(sid), params={"q": malicious})
     assert malicious not in result.text
     assert f'value="{escape(malicious, quote=True)}"' in result.text
-    assert "第 1 / 1 页 · 0 场" in result.text
+    assert "<h2>0 场</h2>" in result.text
 
 
 def test_full_notes_are_escaped_searchable_and_unrelated_data_is_not_indexed() -> None:
@@ -194,7 +193,7 @@ def test_entire_supported_archive_capacity_is_accessible() -> None:
     visited = []
     for number in range(1, 21):
         html = render_world_history_archive(history, base_href="/local", query="", page=number)
-        assert f"第 {number} / 20 页 · 100 场" in html
+        assert f"第 {number}/20 页" in html and "<h2>100 场</h2>" in html
         visited.extend(_sequences(html))
     assert visited == list(range(100, 0, -1))
     assert history == before

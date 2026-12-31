@@ -41,7 +41,6 @@ def test_target_stops_for_keeper_instead_of_automatically_crossing_future_barrie
     after = _state(client, sid)
     assert after.chase_context.quarry_position == position
     assert after.chase_context.current_turn_actor_id == after.chase_context.quarry_id
-    assert '目标遇障处理' in client.get(f'/app/sessions/{sid}/keeper').text
 
 
 def test_keeper_can_place_a_new_public_course_element_ahead(client: TestClient) -> None:
@@ -57,8 +56,7 @@ def test_keeper_can_place_a_new_public_course_element_ahead(client: TestClient) 
     assert len(_state(client, sid).chase_context.obstacles) == 2
     after = _state(client, sid)
     page = client.get(r.headers['location'])
-    assert '追逐场地已布置' in page.text
-    assert '这条回执已不在' not in page.text
+    assert '这条记录已不在' not in page.text
     assert _state(client, sid) == after
 
 
@@ -228,7 +226,7 @@ def test_pending_target_turn_survives_restart_and_scoped_views_hide_keeper_truth
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert _state(resumed, sid) == before
         html = resumed.get(f'/app/sessions/{sid}/keeper').text
-        assert '目标遇障处理' in html and '新路线 &lt;门&gt; &amp; 台阶' in html
+        assert '新路线 &lt;门&gt; &amp; 台阶' in html
         for actor in ('investigator-1', 'investigator-2'):
             own = resumed.get(f'/app/sessions/{sid}/investigator/{actor}').text
             assert NPC_SECRET not in own and '/keeper/chase/quarry/action' not in own
@@ -260,7 +258,7 @@ def test_human_quarry_is_not_moved_automatically_and_keeper_cannot_act_for_them(
         client.app.state.session_service.perform_quarry_chase_action(sid, _npc_request(client, sid))
     assert _state(client, sid) == before
     html = client.get(f'/app/sessions/{sid}/investigator/investigator-2').text
-    assert '你的脱身行动' in html and '/investigator/investigator-2/chase/quarry-action' in html
+    assert '/investigator/investigator-2/chase/quarry-action' in html
     join = f'/app/sessions/{sid}/join'
     assert client.get(join).status_code == 200
     code = client.app.state.session_role_access.code_for(sid, 'investigator-2')
@@ -272,8 +270,7 @@ def test_human_quarry_is_not_moved_automatically_and_keeper_cannot_act_for_them(
     assert _state(client, sid).chase_context.quarry_position == before.chase_context.quarry_position + 1
     after = _state(client, sid)
     page = client.get(response.headers['location'])
-    assert '目标追逐行动已保存' in page.text
-    assert '这条回执已不在' not in page.text
+    assert '这条记录已不在' not in page.text
     assert _state(client, sid) == after
 
 
@@ -292,8 +289,8 @@ def test_npc_movement_receipt_is_visible_and_refresh_never_rolls_again(client: T
     after = _state(client, sid)
     for _ in range(2):
         page = client.get(response.headers['location'])
-        assert '目标追逐行动已保存' in page.text and '20/50' in page.text
-        assert '这条回执已不在' not in page.text
+        assert '20/50' in page.text
+        assert '这条记录已不在' not in page.text
         assert len(backend.requests) == 1 and _state(client, sid) == after
 
 

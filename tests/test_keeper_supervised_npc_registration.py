@@ -66,7 +66,6 @@ def test_keeper_registers_hidden_npc_then_introduces_existing_state(
     session_id = _start_session(client, participant_count=2)
     before = _get_snapshot(client, session_id)
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "登记即兴 NPC" in keeper_page.text
 
     registered = _register(
         client, session_id, expected_state_version=before["state_version"]
@@ -92,7 +91,6 @@ def test_keeper_registers_hidden_npc_then_introduces_existing_state(
 
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
     assert "旧电台值班员" in keeper_after.text
-    assert "确认 NPC 状态" in keeper_after.text
     assert "他想找回失踪同事" not in keeper_after.text
     introduced = _update(
         client,
@@ -268,8 +266,6 @@ def test_split_party_can_introduce_off_script_npc_only_to_local_witness(
     )[0]
     assert "旧电台值班员" not in public_recap
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "仅 1 名调查员已知" in keeper_page.text
-    assert "已知调查员：" in keeper_page.text
 
     access = client.app.state.session_role_access
     assert access.is_protected(session_id)
@@ -512,7 +508,7 @@ def test_npc_effect_rejects_nonparticipant_known_actor_ids(
     action.effects.npc_state_effects[0].known_to_actor_ids = [
         "investigator-1", "not-a-participant"
     ]
-    with pytest.raises(ValueError, match="NPC 已知调查员必须属于当前会话"):
+    with pytest.raises(ValueError, match="人物已知调查员要属于本局。"):
         EffectResolutionService().resolve_authoritative_action(
             session=session,
             authoritative_action=action,
@@ -567,7 +563,7 @@ def test_off_script_npc_in_private_scene_keeps_scene_ref_private(
     scenario["scenes"].append(
         {
             "scene_id": "scene.keeper-private-switchboard",
-            "title": "仅 Keeper 知道的旧电话间",
+            "title": "只有主持人看得到知道的旧电话间",
             "summary": "门后的线索尚不能公开。",
             "phase": "investigation",
             "visibility_scope": "kp_only",
@@ -631,7 +627,7 @@ def test_off_script_npc_in_private_scene_keeps_scene_ref_private(
         state = _investigator_state(client, session_id, actor_id)
         serialized = json.dumps(state, ensure_ascii=False)
         assert "scene.keeper-private-switchboard" not in serialized
-        assert "仅 Keeper 知道的旧电话间" not in serialized
+        assert "只有主持人看得到知道的旧电话间" not in serialized
         assert "他想找回失踪同事" not in serialized
         assert "担心调查员发现" not in serialized
         assert "接线员递出一张公开的时刻表" in json.dumps(

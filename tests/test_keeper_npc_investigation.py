@@ -90,7 +90,7 @@ def test_npc_cross_day_check_and_report_are_separate_and_scoped(client: TestClie
     _advance(client, sid, minutes=30)
     due = state(client, sid)
     assert due.npc_investigations[0].roll is None
-    assert "已到点，待结算" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "到时间了，等你处理" in client.get(f"/app/sessions/{sid}/keeper").text
     assert _post(client, due, "roll").status_code == 303
     rolled = state(client, sid)
     assert calls == [60] and rolled.npc_investigations[0].succeeded
@@ -121,7 +121,7 @@ def test_npc_cross_day_check_and_report_are_separate_and_scoped(client: TestClie
         for output in (view.model_dump_json(), client.get(f"/app/sessions/{sid}/investigator/{actor}/recap").text):
             assert (REPORT in output) is (index == 1)
             assert (final.scenario.clues[0].text in output) is (index == 1)
-            assert all(secret not in output for secret in (SECRET, task.task_id, "npc_investigations", "骰点仅 Keeper"))
+            assert all(secret not in output for secret in (SECRET, task.task_id, "npc_investigations", "骰点只有主持人看得到"))
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         assert state(restarted, sid) == final
         exported = restarted.get(f"/app/sessions/{sid}/keeper/module/export")
@@ -163,7 +163,7 @@ def test_changed_npc_location_blocks_roll_and_cancel_does_not_roll(client: TestC
     _advance(client, sid, minutes=30)
     due = state(client, sid)
     rejected = _post(client, due, "roll")
-    assert rejected.status_code == 400 and "实际地点" in rejected.text
+    assert rejected.status_code == 400 and "这次查访暂停了，请先继续" in rejected.text
     assert state(client, sid) == due and calls == []
     assert _post(client, due, "cancel", reason="临时改去灯塔").status_code == 303
     cancelled = state(client, sid)

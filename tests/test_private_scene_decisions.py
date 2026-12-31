@@ -12,13 +12,15 @@ from pydantic import ValidationError
 import pytest
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, read_last_goodnight
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.config import Settings
 from coc_runner.domain.models import ScenarioScaffold, SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_beat_outcome import investigator_personal_ending_choices, keeper_confirmed_beat_ids
 from coc_runner.domain.scenario_resolution import keeper_afterword_suggestions
 from coc_runner.main import create_app
+from tests.helpers import story, submitted_action_id
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_keeper_outcome import record
 from tests.test_authored_npc_schedule import clock
@@ -54,11 +56,11 @@ def test_decisions_follow_the_case_opening_day_across_midnight_and_follow_up(cli
     assert today.timed_plot[0].game_day == 5
     tampered = today.model_dump(mode="json")
     tampered["timed_plot"][0]["game_day"] = 6
-    with pytest.raises(ValidationError, match="个人抉择"):
+    with pytest.raises(ValidationError, match="个人抉择或私人伏笔"):
         SessionState.model_validate(tampered)
     assert conclude(client, today, 2).status_code == 201
-    fields = draft_form_values(read_last_goodnight()) | {
-        "authoring_confirmed": "true", "carryover_confirmed": "true",
+    fields = draft_form_values(read_bundled_draft("last-goodnight.json")) | {
+        "carryover_confirmed": "true",
         "expected_state_version": str(state(client, sid).state_version),
     }
     child = state(client, _create_follow_up(client, sid, fields))
@@ -78,14 +80,14 @@ def form(current: SessionState, actor: str, text: str) -> dict[str, str]:
 
 def send(player: TestClient, current: SessionState, actor: str, **fields: str) -> Response:
     return player.post(root(current.session_id, actor) + "/action", data=fields,
-                       headers={"X-CoC-Action-Receipt": "1"}, follow_redirects=False)
+                       follow_redirects=False)
 
 
 def answer(client: TestClient, current: SessionState, actor: str, text: str) -> str:
     with seat(client, current.session_id, actor) as player:
         response = send(player, current, actor, **form(current, actor, text))
-        assert response.status_code == 201, response.text[:180]
-        return response.json()["receipt_action_id"]
+        assert response.status_code == 303, response.text[:180]
+        return submitted_action_id(response)
 
 
 def settle(client: TestClient, now: SessionState, actor: str, source: str, key: int, **edits: Any) -> Response:
@@ -98,31 +100,31 @@ def settle(client: TestClient, now: SessionState, actor: str, source: str, key: 
 
 
 def test_authoring_binds_real_scene_private_delivery_and_keeps_existing_modules_optional(client: TestClient) -> None:
-    draft = read_last_goodnight()
+    draft = read_bundled_draft("last-goodnight.json")
     assert draft.timed_plot[0].decision_group == GROUP
     assert parse_draft(draft_form_values(draft)) == draft
     restored = client.post("/app/scenarios/import", files={"scenario_file": ("private.json", draft.portable_json())})
-    assert restored.status_code == 200 and "请本人抉择" in restored.text
+    assert restored.status_code == 200
     fields = EditorForm(restored.text).values
     assert fields["timed_1_decision_group"] == GROUP
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert parse_draft(EditorForm(saved.text).values) == draft
     for edits in ({"decision_group": "未登记"}, {"individual_narration": False}, {"scene": 3}, {"scene": None}):
         data = draft.model_dump(mode="json")
         data["timed_plot"][0].update(edits)
-        with pytest.raises(ValidationError, match="个人抉择"):
+        with pytest.raises(ValidationError, match="抉择|分头行动的地点有重复"):
             ScenarioAuthoringDraft.model_validate(data)
     data = draft.model_dump(mode="json")
-    data["timed_plot"].append(data["timed_plot"][0] | {"key": 2})
-    with pytest.raises(ValidationError, match="只能关联一次"):
+    data["timed_plot"].append(data["timed_plot"][0] | {"key": 2, "memory_question": ""})
+    with pytest.raises(ValidationError, match="同一组个人结局只能问一次"):
         ScenarioAuthoringDraft.model_validate(data)
     data["timed_plot"].pop()
     data["keeper_outcomes"][-1]["deadline_timed_event"] = 1
-    with pytest.raises(ValidationError, match="截止时间之前"):
+    with pytest.raises(ValidationError, match="早于那组结局的期限"):
         ScenarioAuthoringDraft.model_validate(data)
     compiled = draft.compile("b" * 32).model_dump(mode="json")
     compiled["timed_plot"][0]["decision_group"] = "其他组"
-    with pytest.raises(ValidationError, match="个人抉择"):
+    with pytest.raises(ValidationError, match="私下问的抉择"):
         ScenarioScaffold.model_validate(compiled)
 
 
@@ -130,13 +132,13 @@ def test_only_private_events_offer_a_choice_and_unchecking_keeps_written_text(cl
     fields = EditorForm(client.get("/app/scenarios/new").text).values
     assert "timed_1_decision_group" not in fields
     fields.update(timed_1_individual_narration="true", timed_1_title="等待回答")
-    saved = client.post("/app/scenarios/workcopies/save", data=fields)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(fields))
     assert saved.status_code == 200
     private = EditorForm(saved.text).values
     assert private["timed_1_decision_group"] == ""
     private.pop("timed_1_individual_narration")
     private["timed_1_decision_group"] = GROUP
-    edited = client.post("/app/scenarios/workcopies/save", data=private)
+    edited = client.post("/app/scenarios/workcopies/save", data=story(private))
     assert edited.status_code == 200
     assert EditorForm(edited.text).values["timed_1_decision_group"] == GROUP
 
@@ -144,7 +146,7 @@ def test_only_private_events_offer_a_choice_and_unchecking_keeps_written_text(cl
 def test_different_answers_survive_reopening_without_closing_the_group(client: TestClient) -> None:
     first = ask(client, open_desk(client, 4), A, QUESTIONS[0])
     sid = first.session_id
-    with pytest.raises(ValueError, match="角色隔离"):
+    with pytest.raises(ValueError, match="只给个人看的内容"):
         client.app.state.session_service.import_session(first.model_dump(mode="json"))
     with seat(client, sid, B) as player:
         assert "personal-decisions" not in player.get(root(sid, B)).text
@@ -235,7 +237,7 @@ def test_stale_multi_tab_withdrawal_and_rollback_reopen_only_own_question(client
                           headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 400
         with ThreadPoolExecutor(max_workers=2) as pool:
             codes = list(pool.map(lambda p: send(p, now, A, **fields).status_code, (first, second)))
-        assert sorted(codes) == [201, 409]
+        assert sorted(codes) == [303, 409]
         stale = send(first, now, A, **fields)
         assert stale.status_code == 409 and text not in stale.text and escape(text) in stale.text
         current = state(client, sid)
@@ -281,7 +283,7 @@ def test_guest_can_use_only_their_own_question_and_cannot_issue_results(tmp_path
             assert guest.get(root(sid, A) + "/personal-decisions").status_code in (403, 404)
             assert guest.post(url, data={}).status_code in (403, 404)
             assert guest.post(event_path(both, 0, web=True), data={}).status_code in (403, 404)
-            assert send(guest, both, B, **form(both, B, REPLIES[1])).status_code == 201
+            assert send(guest, both, B, **form(both, B, REPLIES[1])).status_code == 303
         assert not investigator_personal_ending_choices(state(host, sid))
 
 

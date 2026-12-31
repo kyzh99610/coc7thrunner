@@ -8,14 +8,15 @@ from httpx import Response
 import pytest
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import (
-    draft_form_values, parse_draft, read_last_empty_car, read_missing_rainfall, render_run_sheet,
-)
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
+from coc_runner.api.web_scenario_manual import render_run_sheet
 from coc_runner.application.player_turn_resolution import build_player_turn_token
 from coc_runner.domain.document_consultation import comparison_sources
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scene_moments import moment_offers
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_opening_time import activate, clock_form
 from tests.test_document_consultation import A, B, C, D, _join, act, advance, move, path, root, seat, state
 from tests.test_field_visit import start
@@ -65,25 +66,25 @@ def test_authoring_scene_clock_is_optional_and_uses_case_days(client: TestClient
     new = client.get("/app/scenarios/new").text
     empty = EditorForm(new).values
     key = "scene_1_moments"
-    assert key not in empty and "添加随时间变化的现场描写" in new
+    assert not empty.get(key)
     fields = empty | {"add_row": "moments-1", "scene_1_title": "月台"}
-    expanded = EditorForm(client.post("/app/scenarios/expand", data=fields).text).values
+    expanded = EditorForm(client.post("/app/scenarios/expand", data=story(fields)).text).values
     assert expanded[key] == "" and expanded["scene_1_title"] == "月台"
     lines = "1｜23:59｜灯亮了\n2|00:00|<远处>只剩一盏灯。"
-    saved = client.post("/app/scenarios/workcopies/save", data=expanded | {key: lines})
+    saved = client.post("/app/scenarios/workcopies/save", data=story(expanded | {key: lines}))
     assert saved.status_code == 200 and EditorForm(saved.text).values[key] == lines
     data = EditorForm(client.get(EXAMPLE).text).values
-    assert parse_draft(data) == read_missing_rainfall()
+    assert parse_draft(data) == read_bundled_draft("missing-rainfall.json")
     old = parse_draft({k: v for k, v in data.items() if not k.endswith("_moments")})
     assert "moments" not in old.model_dump_json()
     draft = parse_draft(data | {key: lines})
-    for case in (draft, read_last_empty_car(), old):
+    for case in (draft, read_bundled_draft("last-empty-car.json"), old):
         assert parse_draft(draft_form_values(case)) == case
     sheet = render_run_sheet(draft.compile("c" * 32))
-    assert "第 2 日 00:00 起" in sheet and "&lt;远处&gt;" in sheet and "<远处>" not in sheet
+    assert "第 2 天 00:00 起" in sheet and "&lt;远处&gt;" in sheet and "<远处>" not in sheet
     for bad in ("0|16:02|天黑", "1|24:00|天黑", "1|16:20| ", "1|12:00|天黑\n1|11:00|积水",
                 lines + "\n2|00:00|重复", "1|16:20|" + "雨"*241, "16:30|天气有变"):
-        with pytest.raises(ValueError, match="现场变化"):
+        with pytest.raises(ValueError, match="随时间的变化|按时间先后写"):
             parse_draft(data | {key: bad})
 
 
@@ -96,7 +97,7 @@ def test_current_window_requires_confirmation_and_is_not_broadcast(client: TestC
     s = state(client, sid)
     assert moment_offers(s)[0].eligible == (A, B)
     html = client.get(desk(sid)).text
-    assert "核对现场变化" in html and ORIGINAL in html
+    assert 'id="keeper-sightings"' in html and ORIGINAL in html
     with seat(client, sid, A) as p:
         assert send(p, s, packet(s, A)).status_code == 403
         assert ORIGINAL not in p.get(root(sid, A)).text
@@ -175,7 +176,7 @@ def test_sighting_race_and_tampered_restore(client: TestClient) -> None:
         raw["sightings"][0].update(change)
         with pytest.raises(ValidationError, match="现场见闻"):
             SessionState.model_validate(raw)
-    with pytest.raises(ValueError, match="角色隔离"):
+    with pytest.raises(ValueError, match="加入码"):
         client.app.state.session_service.import_session(done.model_dump(mode="json"))
 
 
@@ -216,7 +217,7 @@ def test_scene_observations_can_be_compared_without_granting_any_clue(client: Te
                 ref, = comparison_sources(delivered, actor).values()
                 assert (ref.source_kind, ref.source_id) == ("scene", scene)
     with seat(client, sid, A) as p:
-        assert cite(p, delivered, A).status_code == 201
+        assert cite(p, delivered, A).status_code == 303
     assert SessionState.model_validate_json(state(client, sid).model_dump_json()).observation_citations
 
 
@@ -224,7 +225,7 @@ def test_no_clock_no_offer_skip_intervening_windows_and_cross_midnight(client: T
     fields = EditorForm(client.get(EXAMPLE).text).values
     sid = create(client, fields | {
         "keeper_name": "守夜人", "investigator_1_name": "店员", "financial_reference": "1920s",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "campaign_era_review_confirmed": "true",
         "scene_1_moments": "1|16:40|桌面有一片叶子。\n1|16:43|叶子干了。\n2|00:00|窗格上多了半张脸。",
     })
     activate(client, sid)
@@ -246,4 +247,4 @@ def test_no_clock_no_offer_skip_intervening_windows_and_cross_midnight(client: T
     assert send(client, midnight, data).status_code == 303
     with seat(client, sid, A) as p:
         page = p.get(root(sid, A) + "/recap").text
-        assert "窗格上多了半张脸" in page and "第 2 日 00:00" in page and "叶子" not in page
+        assert "窗格上多了半张脸" in page and "第 2 天 00:00" in page and "叶子" not in page

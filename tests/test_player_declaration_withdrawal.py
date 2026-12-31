@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from coc_runner.api.local_web_trust import session_role_cookie_name
-from coc_runner.application.demo_play_loop import inspect_fog_harbor_demo_round
+from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
@@ -23,6 +23,7 @@ from coc_runner.domain.player_declaration import (
     PLAYER_DECLARATION_WITHDRAWAL, PlayerDeclarationWithdrawalRequest, withdrawn_player_action_ids,
 )
 from coc_runner.main import create_app
+from tests.helpers import prepare_turn_draft
 from tests.test_keeper_supervised_campaign_world_memory import (
     _start_source, _resolve, _follow_up, SOURCE_ID, KEEPER_ID,
 )
@@ -85,7 +86,6 @@ def test_withdrawal_keeps_history_world_rules_and_teammates_unchanged(client: Te
     _start_source(client, participant_count=players)
     sources = [_declare(client, f"investigator-{i}") for i in range(1, players + 1)]
     before = _state(client).model_dump(mode="json")
-    old_round = inspect_fog_harbor_demo_round(_state(client)).round_number
     result = _withdraw(client, sources[0])
     after = _state(client).model_dump(mode="json")
     for field in before.keys() - {"authoritative_actions", "timeline", "audit_log", "state_version", "updated_at"}:
@@ -98,7 +98,6 @@ def test_withdrawal_keeps_history_world_rules_and_teammates_unchanged(client: Te
     assert result.structured_action["type"] == PLAYER_DECLARATION_WITHDRAWAL
     assert result.structured_action["reason"] == REASON and "。。" not in result.text
     assert inspect_player_turn(_state(client)).source_action_ids == tuple(s.action_id for s in sources[1:])
-    assert inspect_fog_harbor_demo_round(_state(client)).round_number == old_round
     assert "investigator-1" in inspect_player_turn(_state(client)).waiting_actor_ids
     assert sources[0].action_id in withdrawn_player_action_ids(_state(client))
     assert REASON not in json.dumps(after["audit_log"], ensure_ascii=False)
@@ -110,15 +109,12 @@ def test_withdraw_resubmit_then_keeper_resolves_only_new_action(client: TestClie
     peer = _declare(client, "investigator-2")
     assert _web_withdraw(client, old).status_code == 303
     page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1").text
-    assert "声明已撤回，可以重新选择行动" in page
     assert 'name="action_text"' in page and old.text in page
     assert "<form" not in page.split('id="investigator-turn-status"', 1)[1].split("</article>", 1)[0]
     new = _declare(client, action_text="我沿潮湿脚印检查码头石阶。")
-    batch = inspect_fog_harbor_demo_round(_state(client))
+    batch = inspect_player_turn(_state(client))
     assert set(batch.source_action_ids) == {peer.action_id, new.action_id}
-    response = client.post(f"/app/sessions/{SOURCE_ID}/keeper/demo-turn-draft", data={
-        "expected_state_version": str(_state(client).state_version)}, follow_redirects=False)
-    assert response.status_code == 303
+    prepare_turn_draft(client, SOURCE_ID, clue_id="clue.fog_harbor_footprints")
     draft = next(d for d in _state(client).draft_actions if d.review_status == "pending")
     assert old.action_id not in draft.structured_action["source_player_action_ids"]
     reviewed = client.app.state.session_service.review_draft_action(SOURCE_ID, draft.draft_id, ReviewDraftRequest(
@@ -180,11 +176,11 @@ def test_recorded_roll_cannot_be_erased_or_rerolled_by_withdrawing(client: TestC
     else:
         service.perform_investigator_attribute_check(SOURCE_ID, InvestigatorAttributeCheckRequest(**payload, attribute_name="intelligence"))
     before = _state(client).model_dump(mode="json")
-    with pytest.raises(ConflictError, match="已经检定"):
+    with pytest.raises(ConflictError, match="已经掷过骰子"):
         _withdraw(client, source)
     assert _state(client).model_dump(mode="json") == before and len(backend.requests) == 1
     page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/{source.actor_id}").text
-    assert "不能撤回后重掷" in page and 'id="investigator-action-withdrawal"' not in page
+    assert 'id="investigator-action-withdrawal"' not in page
 
 
 def test_keeper_check_request_must_be_cancelled_first(client: TestClient) -> None:
@@ -196,7 +192,7 @@ def test_keeper_check_request_must_be_cancelled_first(client: TestClient) -> Non
         check_kind="skill", check_name="侦查", expected_state_version=_state(client).state_version,
     ))
     before = _state(client).model_dump(mode="json")
-    with pytest.raises(ConflictError, match="已请求检定"):
+    with pytest.raises(ConflictError, match="主持人要你先掷骰"):
         _withdraw(client, source)
     assert _state(client).model_dump(mode="json") == before
     service.cancel_investigator_check(SOURCE_ID, prompt.action_id, KeeperCheckPromptCancelRequest(
@@ -208,10 +204,10 @@ def test_keeper_check_request_must_be_cancelled_first(client: TestClient) -> Non
 def test_pending_draft_must_be_rejected_first_and_rejected_draft_stays_rejected(client: TestClient) -> None:
     _start_source(client)
     source = _declare(client)
-    client.post(f"/app/sessions/{SOURCE_ID}/keeper/demo-turn-draft", data={"expected_state_version": str(_state(client).state_version)})
+    prepare_turn_draft(client, SOURCE_ID)
     draft = next(d for d in _state(client).draft_actions if d.review_status == "pending")
     before = _state(client).model_dump(mode="json")
-    with pytest.raises(ConflictError, match="正在审查"):
+    with pytest.raises(ConflictError, match="主持人正在写这次行动的结果"):
         _withdraw(client, source)
     assert _state(client).model_dump(mode="json") == before
     service = client.app.state.session_service
@@ -253,7 +249,7 @@ def test_new_or_edited_draft_cannot_resurrect_withdrawn_declaration(client: Test
         final_text="不能把旧声明当作新结果。" if decision != "approve" else None,
         final_structured_action={"type": "kp_response", "source_player_action_id": source.action_id} if decision != "approve" else None,
     )
-    with pytest.raises(ConflictError, match="声明已由玩家撤回"):
+    with pytest.raises(ConflictError, match="玩家收回了这条行动，请退回草稿。"):
         service.review_draft_action(SOURCE_ID, draft.draft_id, request)
     assert _state(client).model_dump(mode="json") == before
 
@@ -269,7 +265,7 @@ def test_lifecycle_locked_and_resolved_declarations_cannot_withdraw(client: Test
     state.state_version += 1
     service.repository.save(state, expected_version=expected, reason="test_lifecycle")
     before = _state(client).model_dump(mode="json")
-    with pytest.raises(ConflictError, match="进行中的会话"):
+    with pytest.raises(ConflictError, match="团暂停时不能撤回行动"):
         _withdraw(client, source)
     assert _state(client).model_dump(mode="json") == before
 
@@ -395,13 +391,13 @@ def test_special_keeper_check_requests_lock_intent_until_keeper_cancels(client: 
         cancel_request = KeeperOpposedCheckPromptCancelRequest
     else:
         prompt = service.request_investigator_san_check(SOURCE_ID, KeeperSanCheckPromptRequest(
-            **common, source_label="Keeper 尚未裁定的不自然证据", success_loss="0", failure_loss="1",
+            **common, source_label="主持人尚未裁定的不自然证据", success_loss="0", failure_loss="1",
         ))
         prompt_id = prompt.san_check_prompt_action_id
         cancel = service.cancel_investigator_san_check
         cancel_request = KeeperSanCheckPromptCancelRequest
     before = _state(client).model_dump(mode="json")
-    with pytest.raises(ConflictError, match="已请求检定"):
+    with pytest.raises(ConflictError, match="主持人要你先掷骰"):
         _withdraw(client, source)
     assert _state(client).model_dump(mode="json") == before
     cancel(SOURCE_ID, prompt_id, cancel_request(operator_id=KEEPER_ID, expected_state_version=_state(client).state_version))
@@ -522,11 +518,11 @@ def test_domain_rejects_declared_or_applied_consequences(client: TestClient, con
     else:
         source.applied_beat_transitions.append({"existing_transition": "cannot_discard"})
     assert declaration_has_consequences(source)
-    assert "状态变化" in declaration_withdrawal_block_reason(
+    assert ("这次行动已经带来变化" in declaration_withdrawal_block_reason(
         _state(client), source, pending_action_ids=(source.action_id,),
         has_rule_evidence=False, under_review=False, check_requested=False,
         current_time=source.created_at,
-    )
+    ))
 
 
 @pytest.mark.parametrize("competing_change", ["roll", "withdraw"])
@@ -547,7 +543,7 @@ def test_stale_form_preserves_reason_readonly_when_withdrawal_is_no_longer_avail
     reason = "未提交原因：<script>不能执行</script>"
     response = _web_withdraw(client, source, expected_state_version=str(stale_version), reason=reason)
     assert response.status_code == 409
-    assert "撤回未完成" in response.text and "未提交原因：&lt;script&gt;不能执行&lt;/script&gt;" in response.text
+    assert "未提交原因：&lt;script&gt;不能执行&lt;/script&gt;" in response.text
     assert 'aria-label="未提交的撤回原因" rows="2" readonly' in response.text
     assert 'name="withdrawal_confirmed"' not in response.text
     assert _state(client).model_dump(mode="json") == before

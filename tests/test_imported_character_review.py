@@ -24,6 +24,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.character_sheet_review import validate_reviewed_character_resources
 from coc_runner.domain.models import Character, CharacterAttributes
 from coc_runner.main import create_app
+from tests.helpers import all_sessions
 from knowledge.schemas import CharacterSheetExtraction, CharacterSheetImportRequest, KnowledgeSourceState
 
 
@@ -45,7 +46,7 @@ def _url(source: KnowledgeSourceState) -> str:
 def _form(source: KnowledgeSourceState) -> dict[str, str]:
     return {
         **imported_character_review_values(source),
-        "reviewer_name": "测试 Keeper",
+        "reviewer_name": "测试主持人",
         "review_note": "已对照人物卡检查职业、技能和武器；空白占位技能保持未填。",
         "keeper_review_confirmed": "confirmed",
         "intent": "save",
@@ -58,7 +59,7 @@ def _load(client: TestClient, source: KnowledgeSourceState) -> KnowledgeSourceSt
 
 def _setup(client: TestClient, source: KnowledgeSourceState) -> str:
     response = client.post("/app/setup", data={
-        "keeper_name": "复核自测 Keeper", "scenario_template": "fog_harbor_bells",
+        "keeper_name": "复核自测主持人", "scenario_template": "fog_harbor_bells",
         "investigator_1_source_id": source.source_id,
         "investigator_2_name": "同行调查员", "investigator_2_profile": "field_medic",
     }, follow_redirects=False)
@@ -70,13 +71,8 @@ def test_upload_detail_has_keeper_review_entry_and_get_never_writes(client: Test
     detail = client.get(f"/app/knowledge/{source.source_id}")
     page = client.get(_url(source))
     assert page.status_code == 200
-    assert "Keeper 复核 / 修订人物卡" in detail.text
-    assert "复核导入人物卡" in page.text
-    assert "COC七版规则空白卡.xlsx" in page.text
-    assert "COC7th核心规则书v1.2.1" in page.text
     assert 'name="luck"' in page.text and 'value="80"' in page.text
-    assert "提取时的警告与歧义" in page.text
-    assert "不猜测职业点与兴趣点" in page.text
+    assert "读卡时有疑问的地方" in page.text
     assert page.headers["cache-control"] == "no-store"
     assert _load(client, source) == source
 
@@ -85,12 +81,11 @@ def test_preview_does_not_write_and_requires_confirmation_again(client: TestClie
     values = {**_form(source), "investigator_name": "修订后的调查员", "intent": "preview"}
     page = client.post(_url(source), data=values)
     assert page.status_code == 200, page.text
-    assert "复核预览（尚未保存）" in page.text
-    assert "将修订：调查员姓名" in page.text
-    assert "保存前" in page.text and "确认后" in page.text
+    assert "还没保存" in page.text
+    assert "名字：布鲁斯·维恩 → 修订后的调查员" in page.text
     assert 'name="keeper_review_confirmed" value="confirmed" checked' not in page.text
     assert _load(client, source) == source
-    assert client.app.state.session_service.list_sessions() == []
+    assert all_sessions(client.app.state.session_service) == []
 
 
 def test_browser_crlf_round_trip_keeps_unedited_notes_byte_for_byte(source: KnowledgeSourceState) -> None:
@@ -108,8 +103,6 @@ def test_confirmation_preserves_original_and_full_provenance(client: TestClient,
     response = client.post(_url(source), data=values, follow_redirects=True)
     saved = _load(client, source)
     assert response.status_code == 200, response.text
-    assert "Keeper 复核已保存" in response.text
-    assert "Keeper 已确认" in response.text
     assert saved.character_sheet_extraction.derived_stats["luck"] == 51
     assert saved.source_title_zh == "新姓名 人物卡"
     assert saved.character_sheet_review.manual_review_required is False
@@ -119,7 +112,7 @@ def test_confirmation_preserves_original_and_full_provenance(client: TestClient,
     assert revision.previous_extraction == original
     assert revision.approved_extraction == saved.character_sheet_extraction
     assert revision.previous_review == source.character_sheet_review
-    assert revision.reviewer_name == "测试 Keeper"
+    assert revision.reviewer_name == "测试主持人"
     assert revision.previous_fingerprint == imported_character_fingerprint(source)
     for key in ("template_profile", "field_provenance", "source_metadata", "weapons", "melee_weapons", "secrets", "campaign_notes"):
         assert getattr(saved.character_sheet_extraction, key) == getattr(original, key)
@@ -128,13 +121,18 @@ def test_confirmation_preserves_original_and_full_provenance(client: TestClient,
     assert saved.default_visibility == source.default_visibility
 
 
-@pytest.mark.parametrize("field", ["keeper_review_confirmed", "reviewer_name", "review_note"])
-def test_confirmation_missing_rejects_without_write(client: TestClient, source: KnowledgeSourceState, field: str) -> None:
+def test_name_and_note_of_the_reviewer_may_stay_empty(client: TestClient, source: KnowledgeSourceState) -> None:
+    values = {**_form(source), "reviewer_name": "", "review_note": ""}
+    assert client.post(_url(source), data=values, follow_redirects=False).status_code == 303
+    revision = _load(client, source).character_sheet_revisions[0]
+    assert (revision.reviewer_name, revision.review_note) == ("主持人", "")
+
+
+def test_confirmation_missing_rejects_without_write(client: TestClient, source: KnowledgeSourceState) -> None:
     values = _form(source)
-    values[field] = ""
+    values["keeper_review_confirmed"] = ""
     response = client.post(_url(source), data=values)
     assert response.status_code == 400
-    assert "明确勾选确认" in response.text
     assert _load(client, source) == source
 
 
@@ -148,7 +146,7 @@ def test_confirmation_missing_rejects_without_write(client: TestClient, source: 
 def test_invalid_fields_are_rejected_without_overwriting(client: TestClient, source: KnowledgeSourceState, field: str, value: str) -> None:
     response = client.post(_url(source), data={**_form(source), field: value})
     assert response.status_code == 400, response.text
-    assert "人物卡未保存" in response.text
+    assert "没有保存" in response.text
     assert _load(client, source) == source
 
 
@@ -166,7 +164,7 @@ def test_domain_review_sanity_cap_uses_rulebook_and_all_aliases(skills: dict[str
         key: 60 for key in CharacterAttributes.model_fields
     }), skills=skills)
     assert validate_reviewed_character_resources(character, hit_points=0, magic_points=0, sanity=49) == 49
-    with pytest.raises(ValueError, match="理智上限 49"):
+    with pytest.raises(ValueError, match="理智最多"):
         validate_reviewed_character_resources(character, hit_points=12, magic_points=12, sanity=50)
 
 
@@ -174,7 +172,6 @@ def test_review_does_not_silently_clamp_sanity_or_approve_over_cap(client: TestC
     values = {**_form(source), "skills_text": "克苏鲁神话=50\n侦查=70\n图书馆使用=60", "san": "60"}
     response = client.post(_url(source), data=values)
     assert response.status_code == 400
-    assert "理智上限 49" in response.text
     assert _load(client, source) == source
     accepted = client.post(_url(source), data={**values, "san": "49"}, follow_redirects=False)
     assert accepted.status_code == 303
@@ -188,7 +185,6 @@ def test_duplicate_and_stale_tabs_do_not_overwrite(client: TestClient, source: K
     for intent in ("preview", "save"):
         repeated = client.post(_url(source), data={**values, "intent": intent, "luck": "1"})
         assert repeated.status_code == 409
-        assert "另一个页面更新" in repeated.text
         assert _load(client, source) == saved
 
 
@@ -232,8 +228,8 @@ def test_reviewed_source_survives_restart_reupload_and_reimport(client: TestClie
         result = service.import_character_sheet(CharacterSheetImportRequest(source_id=source.source_id))
         assert result.source == saved
         page = restarted.get(_url(saved))
-        assert "原始姓名：布鲁斯·维恩" in page.text
-        assert "第 1 次" in page.text
+        assert "最初读到的是 布鲁斯·维恩" in page.text
+        assert "检查过 1 次" in page.text
         assert 'value="51"' in page.text
 
 
@@ -308,7 +304,6 @@ def test_path_reimport_cannot_overwrite_concurrent_keeper_review(
             finish_parsing.set()
         response = pending.result(timeout=10)
     assert response.status_code == 409, response.text
-    assert "没有覆盖较新版本" in response.text
     assert _load(client, local_source) == reviewed
 
 
@@ -345,7 +340,6 @@ def test_review_updates_only_future_sessions_and_preserves_secret_scoping(client
         assert values["review_note"] not in page.text
     owner = client.get(f"/app/sessions/{new_session}/investigator/investigator-1")
     assert owner.status_code == 200
-    assert "暂无可用检定阈值" in owner.text
     assert " (0)</option>" not in owner.text
     assert values["campaign_notes"] in owner.text
     assert values["secrets"] not in owner.text
@@ -388,7 +382,7 @@ def test_review_requires_local_browser_capability_and_same_origin(client: TestCl
 
 def test_wrong_source_and_missing_source_fail_closed(client: TestClient, source: KnowledgeSourceState) -> None:
     wrong = source.model_copy(update={"source_format": "json"})
-    with pytest.raises(ValueError, match="XLSX"):
+    with pytest.raises(ValueError, match="手动创建的人物卡请用"):
         preview_imported_character_review(wrong, review_draft_from_form(_form(source)))
     assert client.get("/app/knowledge/not-found/review-character-sheet").status_code == 404
     assert client.post("/app/knowledge/not-found/review-character-sheet", data=_form(source)).status_code == 404

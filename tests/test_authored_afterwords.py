@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from html import escape
 from typing import Any
 
@@ -7,14 +8,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import (
-    draft_form_values, parse_draft, read_last_goodnight, read_three_minute_tide, render_run_sheet,
-)
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
+from coc_runner.api.setup_scenarios import read_bundled_draft
+from coc_runner.api.web_scenario_manual import render_run_sheet
 from coc_runner.domain.models import ScenarioScaffold, SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROOF
 from coc_runner.domain.scenario_resolution import keeper_afterword_suggestions, keeper_ending_options
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_ending_exclusions import submit_choice
 from tests.test_authored_keeper_outcome import record
 from tests.test_authored_npc_schedule import state
@@ -31,8 +33,13 @@ from tests.test_simultaneous_narration import SEATS, editor, path, preview
 from tests.test_web_session_role_access import _network_client
 
 
+def recommended(page: str) -> list[str]:
+    """Titles of the endings the desk opens for the Keeper."""
+    return re.findall(r'<details class="keeper-tool" open>\s*<summary>\s*<strong>([^<]+)', page)
+
+
 def draft_data() -> dict[str, Any]:
-    return read_last_goodnight().model_dump()
+    return read_bundled_draft("last-goodnight.json").model_dump()
 
 
 def start(client: TestClient, *, data: dict[str, Any], count: int) -> str:
@@ -42,8 +49,8 @@ def start(client: TestClient, *, data: dict[str, Any], count: int) -> str:
     })
     assert response.status_code == 200
     sid = create(client, EditorForm(response.text).values | {
-        "keeper_name": "守秘人", "financial_reference": "modern",
-        "campaign_era_review_confirmed": "true", "authoring_confirmed": "true",
+        "keeper_name": "主持人", "financial_reference": "modern",
+        "campaign_era_review_confirmed": "true",
         **{f"investigator_{i}_name": f"工友{i}" for i in range(1, count + 1)},
     })
     activate(client, sid)
@@ -64,7 +71,7 @@ def publish(client: TestClient, sid: str) -> SessionState:
 
 
 def test_form_round_trip_including_literal_separators_html_and_legacy_cases(client: TestClient) -> None:
-    values = draft_form_values(read_last_goodnight())
+    values = draft_form_values(read_bundled_draft("last-goodnight.json"))
     text = '灯下｜一段回信。</textarea><script>私下的记录</script>'
     values["ending_1_personal_afterwords"] = f"1|{text}\r\n2｜另一条路。"
     draft = parse_draft(values)
@@ -73,15 +80,15 @@ def test_form_round_trip_including_literal_separators_html_and_legacy_cases(clie
         "scenario_file": ("original.json", draft.portable_json().encode(), "application/json"),
     })
     assert result.status_code == 200 and escape(text) in result.text and text not in result.text
-    saved = client.post("/app/scenarios/workcopies/save", data=EditorForm(result.text).values)
+    saved = client.post("/app/scenarios/workcopies/save", data=story(EditorForm(result.text).values))
     assert saved.status_code == 200 and parse_draft(EditorForm(saved.text).values) == draft
     compiled = draft.compile("c" * 32)
     assert compiled == ScenarioScaffold.model_validate_json(compiled.model_dump_json())
-    assert "顺位靠后的结局" not in render_run_sheet(compiled)
+    assert "排在它后面的结局永远轮不到推荐" not in render_run_sheet(compiled)
     values["ending_3_recommendation_priority"] = "1"
     values["ending_1_recommendation_priority"] = "3"
-    assert "顺位靠后的结局" in render_run_sheet(parse_draft(values).compile("b" * 32))
-    old = read_three_minute_tide()
+    assert "排在它后面的结局永远轮不到推荐" in render_run_sheet(parse_draft(values).compile("b" * 32))
+    old = read_bundled_draft("three-minute-tide.json")
     assert parse_draft(draft_form_values(old)) == old
     for legacy in (old.model_dump_json(), old.compile("a" * 32).model_dump_json()):
         assert all(k not in legacy for k in ("recommendation_priority", "personal_afterwords", "afterword_by_beat_id"))
@@ -93,7 +100,7 @@ def test_invalid_or_repeated_priority_in_source_and_compiled_case(value: object)
     data["endings"][1]["recommendation_priority"] = value
     with pytest.raises(ValidationError):
         ScenarioAuthoringDraft.model_validate(data)
-    compiled = read_last_goodnight().compile("a" * 32).model_dump()
+    compiled = read_bundled_draft("last-goodnight.json").compile("a" * 32).model_dump()
     compiled["conclusions"][1]["recommendation_priority"] = value
     with pytest.raises(ValidationError):
         ScenarioScaffold.model_validate(compiled)
@@ -102,7 +109,7 @@ def test_invalid_or_repeated_priority_in_source_and_compiled_case(value: object)
 @pytest.mark.parametrize("value", ["0｜错号", "4｜未定义", "1｜", "1｜重复\n1｜重复", "1｜一行\n多余", "1｜" + "长"*401])
 def test_invalid_editor_lines_cannot_silently_reassign_an_afterword(value: str) -> None:
     with pytest.raises(ValueError):
-        parse_draft(draft_form_values(read_last_goodnight()) | {"ending_1_personal_afterwords": value})
+        parse_draft(draft_form_values(read_bundled_draft("last-goodnight.json")) | {"ending_1_personal_afterwords": value})
 
 
 def test_no_draft_for_npc_party_wide_unwitnessed_or_excluded_events() -> None:
@@ -111,7 +118,7 @@ def test_no_draft_for_npc_party_wide_unwitnessed_or_excluded_events() -> None:
         data["keeper_outcomes"][2] = {"key": 3, "scene": 1, "title": "另一条路", "keeper_note": "核实。", **fields}
         with pytest.raises(ValidationError, match="个人后日谈"):
             ScenarioAuthoringDraft.model_validate(data)
-    compiled = read_last_goodnight().compile("a" * 32).model_dump()
+    compiled = read_bundled_draft("last-goodnight.json").compile("a" * 32).model_dump()
     compiled["conclusions"][1]["excluded_keeper_outcome_ids"] = [compiled["conclusions"][0]["simultaneous_beat_ids"][0]]
     with pytest.raises(ValidationError, match="已排除"):
         ScenarioScaffold.model_validate(compiled)
@@ -121,13 +128,11 @@ def test_authored_order_is_advice_not_a_barrier_or_a_preselected_decision(client
     data = draft_data()
     data["endings"][0]["recommendation_priority"] = 3
     sid = start(client, data=data, count=2)
-    assert "按剧本顺位，先看" not in desk(client, sid)
     split_gates(client, sid, 2)
     current = publish(client, sid)
-    assert "按剧本顺位，先看「一声铃响」" in desk(client, sid)
+    assert recommended(desk(client, sid)) == ["一声铃响"]
     move(client, current, SEATS[0], 0)
     source = submit_choice(client, sid, SEATS[0], "再给她递笔。")
-    assert "按剧本顺位，先看" not in desk(client, sid)
     pending = state(client, sid)
     assert record(client, pending, confirmed_beat_id=pending.scenario.conclusions[1].required_completed_beat_ids[0],
                   source_player_action_ids=[source], visibility_scope="investigator_private",
@@ -136,8 +141,7 @@ def test_authored_order_is_advice_not_a_barrier_or_a_preselected_decision(client
     options = keeper_ending_options(ready)
     assert [e.title for e, a in options if a.eligible] == ["她自己的字", "一声铃响", "留一扇门"]
     page = desk(client, sid)
-    assert "按剧本顺位，先看「她自己的字」" in page
-    assert page.index("<h4>她自己的字") < page.index("<h4>一声铃响")
+    assert recommended(page) == ["她自己的字"]
     assert 'name="resolution_confirmed" value="true" checked' not in page
     assert state(client, sid) == ready
     assert conclude(client, ready, 0).status_code == 201
@@ -157,7 +161,7 @@ def test_approved_original_seats_not_current_location_or_unverified_evidence(cli
     choices = keeper_afterword_suggestions(moved, ending)
     for index, actor in enumerate(SEATS):
         suggestion, = choices[actor]
-        assert suggestion.text == read_last_goodnight().endings[0].personal_afterwords[index // 2].text
+        assert suggestion.text == read_bundled_draft("last-goodnight.json").endings[0].personal_afterwords[index // 2].text
     for damage in ("proof", "event", "void"):
         invalid = moved.model_copy(deep=True)
         source = next(a for a in invalid.authoritative_actions if a.action_id == sources[0])
@@ -185,7 +189,7 @@ def test_opposite_personal_decisions_offer_different_drafts_without_driving_grou
     ]
     sid = start(client, data=data, count=3)
     for number, actor in enumerate(SEATS[:2], 4):
-        confirm_outcome(client, sid, actor, number, "我选择自己的去留。", "守秘人确认了你的决定。")
+        confirm_outcome(client, sid, actor, number, "我选择自己的去留。", "主持人确认了你的决定。")
     current = state(client, sid)
     assert not current.progress_state.completed_beats
     suggestions = keeper_afterword_suggestions(current, current.scenario.conclusions[2])
@@ -193,14 +197,13 @@ def test_opposite_personal_decisions_offer_different_drafts_without_driving_grou
         SEATS[0]: "只给留下钥匙的人。", SEATS[1]: "只给带走钥匙的人。",
     }
     assert "2 条后日谈草稿" in desk(client, sid)
-    assert "按剧本顺位，先看" not in desk(client, sid)
 
 
 def test_only_edited_text_reaches_its_investigator_after_restart(client: TestClient) -> None:
     sid = gates(client, 4)
     split_gates(client, sid, 4)
     ready = publish(client, sid)
-    snippets = [a.text for e in read_last_goodnight().endings for a in e.personal_afterwords]
+    snippets = [a.text for e in read_bundled_draft("last-goodnight.json").endings for a in e.personal_afterwords]
     page = desk(client, sid)
     assert "4 条后日谈草稿" in page
     assert page.count(snippets[0]) == page.count(snippets[1]) == 2

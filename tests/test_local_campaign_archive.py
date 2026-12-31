@@ -41,7 +41,7 @@ def _campaign_db(root: Path, *, secret: str = "keeper-only-truth") -> Path:
         repository = SqlAlchemySessionRepository(database.session_factory)
         service = SessionService(repository)
         service.start_session(SessionStartRequest.model_validate({
-            "session_id": "session-1", "keeper_name": "Keeper",
+            "session_id": "session-1", "keeper_name": "主持人",
             "participants": [make_participant("investigator-1", "Investigator")],
             "scenario": make_scenario(clues=[{"title": "Keeper finding", "text": secret}]),
         }))

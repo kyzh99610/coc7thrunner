@@ -74,8 +74,8 @@ def _finish(client: TestClient, sid: str) -> dict[str, Any]:
             "expected_state_version": clues._snapshot(client, sid)["state_version"],
             "conclusion_id": "conclusion.fog_harbor_resolved",
             "public_epilogue": "调查暂告一段落，队伍带着尚未核实的问题继续旅途。",
-            "keeper_note": "仅供 Keeper 的未揭示真相，不能进入调查员记忆。",
-            "override_reason": "Keeper 确认本场在此收束，未解问题留待后续调查。",
+            "keeper_note": "仅供主持人的未揭示真相，不能进入调查员记忆。",
+            "override_reason": "主持人确认本场在此收束，未解问题留待后续调查。",
             "resolution_confirmed": True,
             "override_confirmed": True,
         },
@@ -122,7 +122,6 @@ def test_partial_findings_survive_follow_up_without_revealing_full_clue(
     assert snapshot["character_states"]["investigator-1"]["clue_ids"] == []
     own_page = client.get(f"/app/sessions/{child}/investigator/investigator-1/recap").text
     assert HINT in own_page
-    assert "已确认的调查记录" in own_page and "部分发现／后续方向" in own_page
     assert "未揭示真相" not in own_page
     for index in range(2, players + 1):
         actor = f"investigator-{index}"

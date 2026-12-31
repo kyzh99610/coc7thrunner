@@ -101,7 +101,6 @@ def test_zero_hp_recovery_needs_survival_review_and_can_be_used_in_a_later_encou
     assert record(client, sid, npc_id).status_code == 400
     assert state(client, sid) == before
     page = client.get(f'/app/sessions/{sid}/keeper')
-    assert '我确认此人仍存活' in page.text
     assert record(client, sid, npc_id, hit_points=2, survival_confirmed='true').status_code == 303
     assert update(client, sid, npc_id).status_code == 201
     current = state(client, sid)

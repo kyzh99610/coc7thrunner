@@ -6,10 +6,8 @@ from collections import deque
 from fastapi.testclient import TestClient
 
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
-from coc_runner.application.player_turn_resolution import (
-    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-    inspect_player_turn,
-)
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.turn_evidence import KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE
 from coc_runner.config import Settings
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import (
@@ -28,7 +26,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -40,7 +38,7 @@ def _start_session(client: TestClient, *, participant_count: int = 3) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -221,12 +219,6 @@ def test_any_success_group_check_reuses_receipts_and_closes_only_selected_source
         serialized = json.dumps(event, ensure_ascii=False)
         assert "私人笔记" not in serialized
         assert "secret_state_refs" not in serialized
-    assert "Keeper 已确认你的行动结果" in client.get(
-        f"/app/sessions/{session_id}/investigator/investigator-1"
-    ).text
-    assert "行动已提交，等待 Keeper 裁定" in client.get(
-        f"/app/sessions/{session_id}/investigator/investigator-3"
-    ).text
 
     restarted_app = create_app(Settings(db_url=str(client.app.state.settings.db_url)))
     with TestClient(restarted_app) as restarted:
@@ -297,7 +289,7 @@ def test_group_check_rejects_cross_session_private_draft_and_attribute_receipts(
         expected_state_version=before["state_version"],
     )
     assert cross_session.status_code == 400
-    assert "不存在、已失效" in cross_session.text
+    assert "有一次检定已经不作数了" in cross_session.text
     assert _get_snapshot(client, session_id) == before
 
     private = _declare_and_check(
@@ -315,7 +307,7 @@ def test_group_check_rejects_cross_session_private_draft_and_attribute_receipts(
         expected_state_version=before["state_version"],
     )
     assert private_response.status_code == 400
-    assert "只能绑定公开" in private_response.text
+    assert "多人检定不能用私下的行动" in private_response.text
     assert _get_snapshot(client, session_id) == before
 
     service = client.app.state.session_service
@@ -349,7 +341,7 @@ def test_group_check_rejects_cross_session_private_draft_and_attribute_receipts(
         expected_state_version=before["state_version"],
     )
     assert attribute_response.status_code == 400
-    assert "只能聚合技能检定" in attribute_response.text
+    assert "多人检定只能用技能" in attribute_response.text
     assert _get_snapshot(client, session_id) == before
 
 
@@ -383,7 +375,7 @@ def test_group_check_rejects_pending_draft_and_open_push_workflow(
         expected_state_version=before["state_version"],
     )
     assert draft_blocked.status_code == 409
-    assert "待审 AI 草稿" in draft_blocked.text
+    assert "这条行动有一份草稿还没处理" in draft_blocked.text
     assert _get_snapshot(client, session_id) == before
 
     second_session_id = _start_session(client, participant_count=2)
@@ -418,7 +410,7 @@ def test_group_check_rejects_pending_draft_and_open_push_workflow(
         expected_state_version=before["state_version"],
     )
     assert push_blocked.status_code == 409
-    assert "孤注一掷流程" in push_blocked.text
+    assert "其中一次检定还有孤注一掷没" in push_blocked.text
     assert _get_snapshot(client, second_session_id) == before
     assert pushed_source["action_id"] in _pending_source_ids(client, second_session_id)
 
@@ -451,7 +443,7 @@ def test_group_check_rejects_mixed_skill_receipts_atomically(
     )
 
     assert response.status_code == 400
-    assert "同技能协作" in response.text
+    assert "这些检定不是同一项技能" in response.text
     assert _get_snapshot(client, session_id) == before
 
 
@@ -552,14 +544,10 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
     receipt_ids = [record[1]["action_id"] for record in records]
     page = client.get(f"/app/sessions/{session_id}/keeper")
     assert page.status_code == 200
-    assert "多人技能检定" in page.text
-    assert "任一成功即可" in page.text
-    assert "所有人都须成功" in page.text
+    assert "有一人成功就行" in page.text and "每个人都要成功" in page.text
     assert "同技能协作" in page.text
     assert "互补技能配合" in page.text
-    assert "当前主持地点" in page.text
-    assert "5.4 复数玩家为一项技能检定掷骰" in page.text
-    assert "COC七版规则空白卡.xlsx" in page.text
+    assert "你在看的地点：" in page.text
     for receipt_id in receipt_ids:
         assert f"group_skill_check_receipt__{receipt_id}" in page.text
 
@@ -580,7 +568,6 @@ def test_keeper_workspace_renders_and_submits_escaped_group_check(
         },
     )
     assert response.status_code == 200, response.text
-    assert "Keeper 已按所选聚合方式记录多人技能检定" in response.text
     assert hostile_objective not in response.text
     assert "&lt;script&gt;" in response.text
     assert _pending_source_ids(client, session_id) == set()

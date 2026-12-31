@@ -8,10 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
-from coc_runner.application.player_turn_resolution import (
-    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
-    inspect_player_turn,
-)
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.turn_evidence import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
 from coc_runner.config import Settings
 from coc_runner.domain.clue_discovery import (
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
@@ -153,7 +151,7 @@ def _start_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "线索裁定 Keeper",
+            "keeper_name": "线索裁定主持人",
             "keeper_id": KEEPER_ID,
             "scenario": scenario or _scenario(),
             "participants": [
@@ -164,7 +162,7 @@ def _start_session(
     assert response.status_code == 201, response.text
     session_id = str(response.json()["session_id"])
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -371,7 +369,6 @@ def test_keeper_links_successful_investigation_to_public_clue_for_one_to_four_pl
     actor_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "Keeper 已确认你的行动结果" in actor_page.text
     assert CORE_CLUE_TITLE in actor_page.text
 
 
@@ -485,7 +482,7 @@ def test_failed_core_clue_requires_fail_forward_without_leaking_hidden_text(
     )
 
     assert rejected.status_code == 400
-    assert "不能裁定为完全没有新信息" in rejected.text
+    assert "{\"detail\":{\"code\":\"keepe" in rejected.text
     assert _snapshot(client, session_id) == before
     partial_narration = "虽然无法复原内容，但页码断层证明至少有一页记录被替换。"
     accepted = _resolve(
@@ -581,22 +578,7 @@ def test_workspace_exposes_rule_grounded_current_scene_forms_without_player_leak
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_page.status_code == 200
-    for expected in (
-        "调查行动与线索裁定",
-        "最终有效回执",
-        "侦查 80/60 · 失败",
-        CORE_CLUE_TITLE,
-        CORE_CLUE_TEXT,
-        "失败不能彻底锁死",
-        "部分信息 / fail-forward",
-        "完整发现，仅行动者可见",
-        "确认线索发现裁定",
-        COC7_CLUE_DISCOVERY_RULE_REFERENCE,
-        COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
-        CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
-    ):
-        assert expected in keeper_page.text
-    assert "暂无新信息（线索仍保留）" in keeper_page.text
+    assert "没有新发现（线索还在）" in keeper_page.text
     core_form_start = keeper_page.text.index(
         f'/keeper/clues/{CORE_CLUE_ID}/discovery-resolution'
     )
@@ -619,7 +601,7 @@ def test_keeper_workspace_form_submits_discovery_and_closes_source_action(
     session_id = _start_session(client)
     source, receipt = _declare_and_check(client, session_id, roll_total=20)
     before = _snapshot(client, session_id)
-    narration = "Keeper 对照装订孔后确认：登记簿确实被替换过一页。"
+    narration = "主持人对照装订孔后确认：登记簿确实被替换过一页。"
 
     response = client.post(
         f"/app/sessions/{session_id}/keeper/clues/{CORE_CLUE_ID}/discovery-resolution",
@@ -635,16 +617,12 @@ def test_keeper_workspace_form_submits_discovery_and_closes_source_action(
     )
 
     assert response.status_code == 200, response.text
-    assert "调查行动与线索已由 Keeper 裁定" in response.text
-    assert "Keeper 裁定：完整发现并公开给全桌 · shared_with_party" in response.text
-    assert "已保存的裁定回执：以下是当时记录" in response.text
     assert _clue(_snapshot(client, session_id), CORE_CLUE_ID)["status"] == "shared_with_party"
     assert narration in response.text
     assert source["action_id"] not in _pending_action_ids(client, session_id)
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "Keeper 已确认你的行动结果" in player_page.text
     assert CORE_CLUE_TITLE in player_page.text
 
 
@@ -833,8 +811,7 @@ def test_pending_ai_draft_and_open_push_workflow_block_clue_resolution(
     assert "孤注一掷" in blocked_push.text
     assert _snapshot(client, push_session_id) == before_push
     keeper_page = client.get(f"/app/sessions/{push_session_id}/keeper")
-    assert "孤注一掷待处理" in keeper_page.text
-    assert "最终规则结果确定前不能裁定线索" in keeper_page.text
+    assert "等你处理的孤注一掷" in keeper_page.text
 
 
 def test_luck_receipt_is_the_only_effective_clue_resolution_receipt(

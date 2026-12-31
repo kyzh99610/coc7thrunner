@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from tests.test_authored_clue_handouts import QUERY, _draft
@@ -35,7 +35,7 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
     keeper = f"/app/sessions/{sid}/keeper"
     investigators = f"/app/sessions/{sid}/investigator"
     assert _move(client, sid, keep, ["investigator-2"], initial.scenario.scenes[1].scene_id).status_code == 303
-    _submit(client, sid, "investigator-1", "我核对自己获准查看的完整纸面回执。")
+    _submit(client, sid, "investigator-1", "我核对自己获准查看的完整纸面记录。")
     assert _resolve(client, sid, keep, _source(client, sid, "investigator-1"), clue,
                     outcome="private_to_investigator").status_code == 303
     before = state(client, sid)
@@ -60,7 +60,7 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
     params = urlencode({"source": "collaboration", "prompt": f"clue_share:{request.action_id}"})
     page = client.get(f"{keeper}/prompts?{params}" if queue else keeper)
     assert page.status_code == 200 and 'name="remote_contact_channel" required' in page.text
-    assert "我确认所选接收者已通过该方式收到完整内容" in page.text
+    assert "他们确实收到了完整内容" in page.text
     endpoint = f"{keeper}/clue-share-requests/{request.action_id}/decision"
     if queue:
         endpoint += f"?{params}&return_to_queue=true"
@@ -73,7 +73,7 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
     assert state(client, sid) == pending
     passed = client.post(endpoint, data=payload | {"decision_confirmed": "true", "remote_contact_channel": "phone",
                                                   "remote_contact_confirmed": "true"}, follow_redirects=False)
-    assert passed.status_code == 303 and "demo_error" not in passed.headers["location"]
+    assert passed.status_code == 303
     after = state(client, sid)
     assert after.state_version == pending.state_version + 1
     assert after.investigator_scenes == pending.investigator_scenes and after.current_scene == pending.current_scene
@@ -83,7 +83,7 @@ def test_cross_location_contact_controls_actual_handoff_and_role_scope(client: T
     assert decision.visible_to == ["investigator-1", "investigator-2"]
     assert "已核实异地交接：电话" in decision.text
     assert after.scenario.clues[0].owner_actor_ids == before.scenario.clues[0].owner_actor_ids
-    assert "已核实异地交接：电话" in client.get(f"{keeper}/prompts?{params}").text
+    assert "怎么隔地送到的：电话" in client.get(f"{keeper}/prompts?{params}").text
     for seat in range(1, 5):
         actor = f"investigator-{seat}"
         with _network_client(client.app) as member:

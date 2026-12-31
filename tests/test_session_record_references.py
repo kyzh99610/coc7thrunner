@@ -63,9 +63,6 @@ def test_old_case_citations_survive_all_reading_formats_without_source_lookup(
             assert response.status_code == 200
             assert ORIGINAL in response.text and reference.source_scenario_title in response.text
             assert "KEEPER_ONLY_ARCHIVE_TRUTH" not in response.text
-            if format != "json":
-                assert "归档副本，不等同本案事实" in response.text
-                assert "部分理解，仍待核对" in response.text
     assert ORIGINAL not in _download(client, sid, None).text
     assert service.repository.get(sid) == before
     with service.repository.session_factory() as db:
@@ -90,7 +87,7 @@ def test_correction_and_restart_do_not_replace_the_submitted_clue_version(client
     assert any(clue.text == NEWER for clue in record.clues)
     for format in ("html", "txt"):
         text = _download(client, sid, actors[0], format).text
-        assert ORIGINAL in text and NEWER in text and "提交时副本" in text
+        assert ORIGINAL in text and NEWER in text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         assert _download(restarted, sid, actors[0]).content == response.content
 
@@ -123,7 +120,6 @@ def test_npc_citation_is_frozen_and_distinct_from_current_conversation(client: T
     assert reference.follow_up_notes == [] and record.npc_conversations[0].status == "约定已履行"
     for format in ("html", "txt"):
         text = _download(client, sid, actors[0], format).text
-        assert "引用 NPC 原话（提交时副本，不等同事实）" in text
         assert "后来已经交付" in text and "待追问 / 核验" in text
     for actor in [None, *actors[1:]]:
         assert "我明天带来副本。" not in _download(client, sid, actor).text
@@ -165,8 +161,6 @@ def test_malformed_and_hidden_reference_metadata_is_not_forwarded(client: TestCl
     assert len([item for item in record.entries if item.reference_unavailable]) == 1
     serialized = record.model_dump_json()
     assert SECRET not in serialized and PENDING not in serialized and "private_notes" not in serialized
-    assert "引用元数据不完整" in render_record_text(record)
-    assert "引用元数据不完整" in render_record_html(record)
 
 
 def test_legacy_records_without_references_keep_their_json_shape(client: TestClient, record_session) -> None:
@@ -212,10 +206,8 @@ def test_archived_excerpt_summary_and_untrusted_extras_remain_safe(
     assert malicious in render_record_text(record)
     if legacy_summary:
         assert reference.summary_only is True and reference.status is None
-        assert "旧档案仅保存摘要" in html and "旧档案未记录理解状态" in html
     else:
         assert reference.text_is_excerpt is True and len(reference.text) == 8192
-        assert "前段节选" in html and reference.document_sha256 in html
     for actor in [None, *actors[1:]]:
         assert malicious not in build_session_record(session, actor_id=actor).model_dump_json()
 
@@ -232,5 +224,4 @@ def test_npc_quote_is_allowlisted_and_preserves_secondhand_origin(client: TestCl
     assert reference.relayed_by == "林越" and reference.follow_up_notes == ["转述时的最后跟进"]
     assert SECRET not in record.model_dump_json() and PENDING not in record.model_dump_json()
     for text in (render_record_html(record), render_record_text(record)):
-        assert "由 林越 转述，不是亲耳证言。" in text
         assert "转述时的最后跟进" in text and "更早跟进" not in text

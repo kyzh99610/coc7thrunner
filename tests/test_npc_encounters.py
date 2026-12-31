@@ -80,7 +80,7 @@ def test_what_each_witness_can_piece_together_and_ask_about(client: TestClient) 
             assert (now.npc_conversations[-1].record_id in html) == (actor in {A, C})
             assert observe(p, after, second, first, actor) == 403
     assert offer(client, sid, first, actor=C, record=anchor, text="猜测原话").status_code == 400
-    assert offer(client, sid, first, record=anchor, text=QUESTION).status_code == 201
+    assert offer(client, sid, first, record=anchor, text=QUESTION).status_code == 303
     pending = state(client, sid)
     assert pending.timeline[-1].visible_to == [A]
     review = client.get(keeper).text
@@ -116,18 +116,18 @@ def test_speaking_is_not_recognition_and_a_latecomer_cannot_supply_the_missing_s
     assert observe(client, state(client, sid), first, second, A, B) == 303
     past = state(client, sid)
     ref = past.npc_conversations[-1].record_id
-    assert offer(client, sid, first, record=ref).status_code == 201
+    assert offer(client, sid, first, record=ref).status_code == 303
     assert observe(client, state(client, sid), first, second, A, manner="stranger") == 303
     gap = state(client, sid)
     assert answer(client, gap, first, "reunite").status_code == 400
     assert answer(client, gap, first, "statement").status_code == 303
     for actor in (B, A):
-        assert offer(client, sid, first, actor=actor, record=ref).status_code == 201
+        assert offer(client, sid, first, actor=actor, record=ref).status_code == 303
         s = state(client, sid)
         if actor == B:
             assert answer(client, s, first, "reunite", actor=B).status_code == 400
         assert answer(client, s, first, "statement", actor=actor, text="我想不起来。").status_code == 303
-    assert offer(client, sid, first, record=ref).status_code == 201
+    assert offer(client, sid, first, record=ref).status_code == 303
     assert answer(client, state(client, sid), first, "reunite", text=REPLY).status_code == 303
     assert client.post(f"/sessions/{sid}/rollback", json={"target_version": gap.state_version}).status_code == 200
     restored = state(client, sid)
@@ -173,7 +173,7 @@ def test_a_private_reunion_never_updates_another_witness_by_magic(client: TestCl
     past = state(client, sid)
     ref = past.npc_conversations[-1].record_id
     assert observe(client, past, first, second, *cast, manner="stranger") == 303
-    assert offer(client, sid, first, record=ref, text=QUESTION).status_code == 201
+    assert offer(client, sid, first, record=ref, text=QUESTION).status_code == 303
     assert answer(client, state(client, sid), first, "reunite", text=REPLY).status_code == 303
     for actor in cast:
         with seat(client, sid, actor) as player:
@@ -184,8 +184,8 @@ def test_a_private_reunion_never_updates_another_witness_by_magic(client: TestCl
             export = player.get(root(sid, actor) + "/recap/export?scope=public&format=json")
             assert export.status_code == 200 and REPLY not in export.text and QUESTION not in export.text
     if n > 1:
-        assert offer(client, sid, first, actor=B, record=ref).status_code == 201
-        assert "另有提问者没见过的后续" in client.get(f"/app/sessions/{sid}/keeper").text
+        assert offer(client, sid, first, actor=B, record=ref).status_code == 303
+        assert "提问的人没见过" in client.get(f"/app/sessions/{sid}/keeper").text
         assert REPLY not in scoped(client, sid, B)
         assert answer(client, state(client, sid), first, "statement", actor=B).status_code == 303
     assert observe(client, state(client, sid), first, second, *cast, text="他总是晚五分钟。") == 303
@@ -195,7 +195,7 @@ def test_a_private_reunion_never_updates_another_witness_by_magic(client: TestCl
 
 def test_only_a_real_encounter_and_its_receipt_survive_reload(client: TestClient) -> None:
     sid, first, second, ref = surprise(client)
-    assert offer(client, sid, first, record=ref, text=QUESTION).status_code == 201
+    assert offer(client, sid, first, record=ref, text=QUESTION).status_code == 303
     assert answer(client, state(client, sid), first, "reunite", text=REPLY).status_code == 303
     good = state(client, sid)
     for defect in ("peer", "name", "order", "heard", "both", "reply", "claim", "record", "source", "event", "quote"):
@@ -236,7 +236,7 @@ def test_follow_up_requires_both_original_npcs_before_intervention(client: TestC
     child = _create_follow_up(client, sid, _form(client, sid))
     damaged = state(client, child).model_dump(mode="json")
     damaged["npc_conversations"][-1]["heard_by_actor_ids"].append(B)
-    with pytest.raises(ValidationError, match="前案移交"):
+    with pytest.raises(ValidationError, match="上一场移交的碰面经过与目击者不符。"):
         SessionState.model_validate(damaged)
     activate(client, child)
     for npc in (first, second):
@@ -247,11 +247,11 @@ def test_follow_up_requires_both_original_npcs_before_intervention(client: TestC
                            follow_redirects=False).status_code == 303
         meet(client, child, npc)
         if npc == first:
-            assert offer(client, child, first, record=ref).status_code == 201
+            assert offer(client, child, first, record=ref).status_code == 303
             pending = state(client, child)
             assert answer(client, pending, first, "reunite").status_code == 400
             assert answer(client, pending, first, "statement", text="我得见他一面。").status_code == 303
-    assert offer(client, child, first, record=ref).status_code == 201
+    assert offer(client, child, first, record=ref).status_code == 303
     assert answer(client, state(client, child), first, "reunite", text=REPLY).status_code == 303
     assert REPLY in scoped(client, child, A) and REPLY not in scoped(client, child, B)
     assert state(client, sid) == parent

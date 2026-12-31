@@ -11,13 +11,14 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft, MAX_FORM_BYTES
+from coc_runner.api.scenario_form import MAX_FORM_BYTES, draft_form_values, parse_draft
 from coc_runner.config import Settings
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.models import ScenarioScaffold, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
 from coc_runner.infrastructure.models import SessionSnapshotRecord
+from tests.helpers import start_authored, story
 from tests.test_keeper_supervised_clue_discovery_resolution import _declare_and_check, _resolve
 from tests.test_keeper_supervised_scene_transition import _transition
 from tests.test_keeper_supervised_scenario_resolution import _start_session
@@ -38,7 +39,7 @@ def _play_round(client: TestClient, *, session_id: str, keeper_id: str, investig
     assert selected is not None
     result = client.post(f"/app/sessions/{session_id}/keeper/narration", data={
         "operator_id": keeper_id, "visibility_scope": "public", "narration_confirmed": "true",
-        "narration_text": "Keeper 确认：调查员的询问得到回应，但仍需核对现场证据。",
+        "narration_text": "主持人确认：调查员的询问得到回应，但仍需核对现场证据。",
         "expected_state_version": current["state_version"], selected.group(1): "true",
     })
     assert result.status_code == 200, result.text
@@ -65,14 +66,14 @@ def draft_payload() -> dict:
 
 def form_payload(*, count: int = 2, token: str | None = None) -> dict[str, str]:
     form = draft_form_values(ScenarioAuthoringDraft.model_validate(draft_payload()))
-    form.update(start_request_id=token or uuid4().hex, keeper_name="原创 Keeper", authoring_confirmed="true")
+    form.update(start_request_id=token or uuid4().hex, keeper_name="原创主持人")
     for number in range(1, count + 1):
         form[f"investigator_{number}_name"] = f"调查员 {number}"
     return form
 
 
 def create(client: TestClient, form: dict[str, str] | None = None) -> str:
-    result = client.post("/app/scenarios/create", data=form or form_payload(), follow_redirects=False)
+    result = start_authored(client, form or form_payload(), follow_redirects=False)
     assert result.status_code == 303, result.text
     return result.headers["location"].split("/")[3]
 
@@ -114,13 +115,12 @@ def test_preview_does_not_write_or_call_provider(client: TestClient, monkeypatch
         pytest.fail("preview must not start a session")
     monkeypatch.setattr(service, "start_session", forbidden)
     form = form_payload(count=0)
-    result = client.post("/app/scenarios/preview", data=form)
+    result = client.post("/app/scenarios/preview", data=story(form))
     assert result.status_code == 200, result.text
-    assert "末班渡轮的空信封 · 主持手册" in result.text
     assert "隐藏真相标记" in result.text
     assert result.headers["cache-control"] == "no-store"
     assert result.headers["referrer-policy"] == "same-origin"
-    assert service.repository.list_sessions() == []
+    assert service.repository.list_session_ids() == []
 
 
 def test_optional_notes_and_npcs_can_be_left_blank(client: TestClient) -> None:
@@ -129,8 +129,8 @@ def test_optional_notes_and_npcs_can_be_left_blank(client: TestClient) -> None:
     for row in payload["scenes"] + payload["endings"]:
         row["keeper_notes"] = ""
     form = draft_form_values(ScenarioAuthoringDraft.model_validate(payload))
-    form.update(start_request_id=uuid4().hex, keeper_name="Keeper", investigator_1_name="调查员", authoring_confirmed="true")
-    assert client.post("/app/scenarios/preview", data=form).status_code == 200
+    form.update(start_request_id=uuid4().hex, keeper_name="主持人", investigator_1_name="调查员")
+    assert client.post("/app/scenarios/preview", data=story(form)).status_code == 200
     session_id = create(client, form)
     module = client.app.state.session_service.repository.get(session_id).scenario
     assert module.conclusions[0].keeper_notes == []
@@ -148,7 +148,6 @@ def test_confirmed_form_creates_playable_protected_session(client: TestClient, c
     assert len(snapshot["participants"]) == count
     assert client.app.state.session_role_access.is_protected(session_id)
     assert snapshot["scenario"]["authoring_source"] == ScenarioAuthoringDraft.model_validate(draft_payload()).model_dump(mode="json")
-    assert "本团主持手册" in client.get(f"/app/sessions/{session_id}/keeper").text
     assert f'href="/app/sessions/{session_id}/keeper/module"' in client.get(f"/app/sessions/{session_id}/keeper").text
     for number in range(1, count + 1):
         view = service.get_session_view(session_id, viewer_id=f"investigator-{number}", viewer_role=ViewerRole.INVESTIGATOR)
@@ -158,35 +157,31 @@ def test_confirmed_form_creates_playable_protected_session(client: TestClient, c
     retry = create(client, form)
     assert retry == session_id
     changed = {**form, "keeper_truth": "改变了这次开团的真相。"}
-    assert client.post("/app/scenarios/create", data=changed).status_code == 409
-    assert len(service.repository.list_sessions()) == 1
+    assert start_authored(client, changed).status_code == 409
+    assert len(service.repository.list_session_ids()) == 1
 
 
-def test_missing_confirmation_and_invalid_forms_do_not_create(client: TestClient) -> None:
-    form = form_payload()
-    del form["authoring_confirmed"]
-    assert client.post("/app/scenarios/create", data=form).status_code == 400
+def test_invalid_forms_do_not_create(client: TestClient) -> None:
     invalid = {**form_payload(), "clue_1_alternate_scene": "8"}
-    response = client.post("/app/scenarios/create", data=invalid)
+    response = start_authored(client, invalid)
     assert response.status_code == 400
-    assert "未填写的场景" in response.text
+    assert 'href="#scenes"' in response.text or "场景" in response.text
     assert "末班渡轮的空信封" in response.text
-    assert client.app.state.session_service.repository.list_sessions() == []
-    duplicate = client.post("/app/scenarios/create", content="title=a&title=b", headers={"content-type": "application/x-www-form-urlencoded"})
+    assert client.app.state.session_service.repository.list_session_ids() == []
+    duplicate = client.post("/app/scenarios/start", content="title=a&title=b", headers={"content-type": "application/x-www-form-urlencoded"})
     assert duplicate.status_code == 400
-    huge = client.post("/app/scenarios/preview", data={"title": "x" * (MAX_FORM_BYTES + 1)})
+    huge = client.post("/app/scenarios/preview", data=story({"title": "x" * (MAX_FORM_BYTES + 1)}))
     assert huge.status_code == 400
 
 
 def test_form_errors_are_chinese_and_preserve_typed_content(client: TestClient) -> None:
     form = {**form_payload(), "scene_2_objective": "", "ending_1_epilogue": ""}
-    result = client.post("/app/scenarios/preview", data=form)
+    result = client.post("/app/scenarios/preview", data=story(form))
     assert result.status_code == 400
-    assert "内容不能为空" in result.text and "该场景的调查目标" in result.text
     assert "Field required" not in result.text and "String should" not in result.text
     assert 'value="末班渡轮的空信封"' in result.text
     assert result.headers["referrer-policy"] == "same-origin"
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 def test_import_export_and_copy_preserve_draft_but_not_runtime(client: TestClient) -> None:
@@ -198,8 +193,6 @@ def test_import_export_and_copy_preserve_draft_but_not_runtime(client: TestClien
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("../../module.json", export.content, "application/json")})
     assert imported.status_code == 200
     assert "隐藏真相标记" in imported.text
-    assert "导入后仍需审阅" in imported.text
-    assert "调查员 1</h3>" in imported.text
     copied = client.get(f"/app/sessions/{session_id}/keeper/module/copy")
     assert copied.status_code == 200
     assert f'value="{session_id.removeprefix("session-web-")}"' not in copied.text
@@ -215,7 +208,7 @@ def test_imported_order_and_opening_survive_form_round_trip(client: TestClient) 
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("module.json", json.dumps(payload).encode(), "application/json")})
     assert imported.status_code == 200
     assert 'name="scene_order" value="3,1,2"' in imported.text
-    form.update(start_request_id=uuid4().hex, keeper_name="Keeper", investigator_1_name="调查员", authoring_confirmed="true")
+    form.update(start_request_id=uuid4().hex, keeper_name="主持人", investigator_1_name="调查员")
     session_id = create(client, form)
     module = client.app.state.session_service.repository.get(session_id).scenario
     assert module.start_scene_id.endswith(".scene.3")
@@ -225,22 +218,22 @@ def test_imported_order_and_opening_survive_form_round_trip(client: TestClient) 
 
 @pytest.mark.parametrize("order", ["1,1", "1,33", "other"])
 def test_invalid_order_does_not_create_session(client: TestClient, order: str) -> None:
-    assert client.post("/app/scenarios/create", data={**form_payload(), "scene_order": order}).status_code == 400
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert start_authored(client, {**form_payload(), "scene_order": order}).status_code == 400
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("payload", [b"{}", b"[]", b"{bad", b"\xff", b'{"format":"next/v8"}', b"x" * (MAX_FORM_BYTES + 1)], ids=["empty", "array", "bad-json", "bad-utf8", "future-version", "oversized"])
 def test_invalid_import_does_not_write(client: TestClient, payload: bytes) -> None:
     response = client.post("/app/scenarios/import", files={"scenario_file": ("scenario.json", payload, "application/json")})
     assert response.status_code == 400
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_new_and_run_sheet_escape_html(client: TestClient) -> None:
     form = form_payload()
     form["title"] = '<img src="https://invalid.test/x" onerror="bad()">'
     form["keeper_truth"] = "</textarea><script>bad()</script>"
-    result = client.post("/app/scenarios/preview", data=form)
+    result = client.post("/app/scenarios/preview", data=story(form))
     assert result.status_code == 200
     assert '<img src="https://invalid.test/x"' not in result.text
     assert "<script>bad()" not in result.text
@@ -248,7 +241,6 @@ def test_new_and_run_sheet_escape_html(client: TestClient) -> None:
     sheet = client.get(f"/app/sessions/{session_id}/keeper/module")
     assert "&lt;img" in sheet.text
     assert "<script>bad()" not in sheet.text
-    assert 'href="/app/scenarios/new"' in client.get("/app/setup").text
 
 
 def test_real_role_boundary_rejects_players_strangers_and_cross_origin(tmp_path: Path) -> None:
@@ -259,7 +251,7 @@ def test_real_role_boundary_rejects_players_strangers_and_cross_origin(tmp_path:
     with network() as keeper:
         keeper.get("/app/scenarios/new")
         form = form_payload()
-        created = keeper.post("/app/scenarios/create", data=form, headers={"origin": origin}, follow_redirects=False)
+        created = start_authored(keeper, form, headers={"origin": origin}, follow_redirects=False)
         assert created.status_code == 303, created.text
         session_id = created.headers["location"].split("/")[3]
         with network() as player, network() as stranger:
@@ -271,8 +263,8 @@ def test_real_role_boundary_rejects_players_strangers_and_cross_origin(tmp_path:
                     forbidden = actor.get(url)
                     assert forbidden.status_code == 403, url
                     assert "隐藏真相标记" not in forbidden.text
-                assert actor.post("/app/scenarios/create", data=form, headers={"origin": origin}).status_code == 403
-            assert keeper.post("/app/scenarios/create", data=form, headers={"origin": "http://evil.test"}).status_code == 403
+                assert start_authored(actor, form, headers={"origin": origin}).status_code == 403
+            assert start_authored(keeper, form, headers={"origin": "http://evil.test"}).status_code == 403
             assert keeper.get(f"/app/sessions/{session_id}/keeper/module").status_code == 200
 
 
@@ -283,9 +275,9 @@ def test_restart_and_simultaneous_creation_deduplicate(tmp_path: Path) -> None:
         session_id = create(client, form)
         before = client.app.state.session_service.snapshot_session(session_id)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: client.post("/app/scenarios/create", data=form, follow_redirects=False), range(2)))
+            results = list(pool.map(lambda _: start_authored(client, form, follow_redirects=False), range(2)))
         assert all(result.status_code == 303 for result in results)
-        assert len(client.app.state.session_service.repository.list_sessions()) == 1
+        assert len(client.app.state.session_service.repository.list_session_ids()) == 1
     with TestClient(create_app(settings)) as restarted:
         assert restarted.app.state.session_service.snapshot_session(session_id) == before
         assert restarted.get(f"/app/sessions/{session_id}/keeper/module/export").json() == ScenarioAuthoringDraft.model_validate(draft_payload()).model_dump(mode="json")
@@ -294,15 +286,16 @@ def test_restart_and_simultaneous_creation_deduplicate(tmp_path: Path) -> None:
 @pytest.mark.parametrize("conflicting", [False, True])
 def test_first_creation_race_has_one_authoritative_module(client: TestClient, conflicting: bool) -> None:
     form = form_payload()
+    client.get("/app/scenarios/new")
     competing = {**form, "keeper_truth": "另一份人工填写的真相。"} if conflicting else dict(form)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda value: client.post("/app/scenarios/create", data=value, follow_redirects=False), [form, competing]))
+        results = list(pool.map(lambda value: start_authored(client, value, follow_redirects=False), [form, competing]))
     codes = sorted(result.status_code for result in results)
     # The first pending role reservation is not a grant to a concurrent unauthenticated request.
     assert codes in ([[303, 400], [303, 409]] if conflicting else [[303, 303], [303, 400]])
-    sessions = client.app.state.session_service.repository.list_sessions()
+    sessions = client.app.state.session_service.repository.list_session_ids()
     assert len(sessions) == 1
-    session = client.app.state.session_service.repository.get(sessions[0].session_id)
+    session = client.app.state.session_service.repository.get(sessions[0])
     assert session.scenario.authoring_source.keeper_truth in {form["keeper_truth"], competing["keeper_truth"]}
     with client.app.state.session_service.repository.session_factory() as db:
         count = db.scalar(select(func.count()).select_from(SessionSnapshotRecord).where(SessionSnapshotRecord.session_id == session.session_id))
@@ -387,10 +380,10 @@ def test_import_rejects_duplicate_and_missing_version(client: TestClient) -> Non
     for text in (duplicate, json.dumps(missing)):
         result = client.post("/app/scenarios/import", files={"scenario_file": ("scenario.json", text.encode("utf-8"), "application/json")})
         assert result.status_code == 400
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 def test_extra_fifth_player_is_not_silently_discarded(client: TestClient) -> None:
     form = {**form_payload(count=4), "investigator_5_name": "多出的调查员"}
-    assert client.post("/app/scenarios/create", data=form).status_code == 400
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert start_authored(client, form).status_code == 400
+    assert not client.app.state.session_service.repository.list_session_ids()

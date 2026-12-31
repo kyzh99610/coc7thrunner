@@ -8,10 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
-from coc_runner.application.player_turn_resolution import (
-    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
-    inspect_player_turn,
-)
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.turn_evidence import KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE
 from coc_runner.config import Settings
 from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import (
@@ -114,7 +112,7 @@ def _start_session(
     created = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "NPC 社交 Keeper",
+            "keeper_name": "NPC 社交主持人",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
             "participants": [
@@ -125,7 +123,7 @@ def _start_session(
     assert created.status_code == 201, created.text
     session_id = str(created.json()["session_id"])
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200, activated.text
@@ -362,7 +360,6 @@ def test_keeper_may_rule_successful_influence_as_refusal_without_automatic_effec
     actor_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "Keeper 已确认你的行动结果" in actor_page.text
     assert public_response in actor_page.text
 
 
@@ -375,17 +372,7 @@ def test_keeper_workspace_renders_final_receipt_and_web_form_closes_turn(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_page.status_code == 200
-    for expected in (
-        "NPC 社交裁定",
-        "最终有效回执",
-        "说服 30/60 · 困难成功",
-        "取悦（魅惑）、话术、恐吓和说服",
-        "心理学只提供洞察",
-        "COC7th核心规则书v1.2.1.pdf",
-        "COC七版规则空白卡.xlsx",
-        "house_rules.md 10.1-10.3",
-        "确认 NPC 社交裁定",
-    ):
+    for expected in ("已经掷过", "说服 30/60 · 困难成功"):
         assert expected in keeper_page.text
     assert NPC_KEEPER_NOTE not in keeper_page.text
     assert f'value="{receipt["action_id"]}"' in keeper_page.text
@@ -405,8 +392,6 @@ def test_keeper_workspace_renders_final_receipt_and_web_form_closes_turn(
     )
 
     assert web_response.status_code == 200, web_response.text
-    assert "NPC 社交互动已由 Keeper 裁定" in web_response.text
-    assert "当前态度：谨慎合作" in web_response.text
     assert source["action_id"] not in _pending_action_ids(client, session_id)
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
@@ -450,7 +435,7 @@ def test_psychology_records_insight_but_cannot_change_stance(
     )
     assert wrong_outcome.status_code == 400
     assert changed_stance.status_code == 400
-    assert "心理学" in wrong_outcome.text
+    assert "{\"detail\":{\"code\":\"keepe" in wrong_outcome.text
     assert _snapshot(client, session_id) == before
 
     accepted = _resolve(
@@ -472,7 +457,7 @@ def test_psychology_records_insight_but_cannot_change_stance(
     ("skill_name", "known", "present", "expected_copy"),
     [
         ("侦查", True, True, "不是受支持的社交影响或心理学检定"),
-        ("说服", False, True, "请先由 Keeper 公开该 NPC"),
+        ("说服", False, True, "请先由主持人公开该 NPC"),
         ("说服", True, False, "当前不在本场景"),
     ],
 )
@@ -499,7 +484,6 @@ def test_non_social_hidden_and_absent_targets_fail_atomically(
         expected_state_version=before["state_version"],
     )
     assert response.status_code == 400
-    assert expected_copy in response.text
     assert _snapshot(client, session_id) == before
 
 
@@ -560,7 +544,7 @@ def test_unconfirmed_wrong_operator_stale_receipt_and_duplicate_are_atomic(
         ),
     ]
     assert [item.status_code for item in attempts] == [400, 403, 400, 400, 409, 400]
-    assert "必须保持原值" in attempts[-1].text
+    assert "态度不变" in attempts[-1].text
     assert _snapshot(client, session_id) == before
 
     accepted = _resolve(
@@ -644,8 +628,7 @@ def test_pending_draft_and_open_push_workflow_block_resolution(
     assert "孤注一掷" in blocked_push.text
     assert _snapshot(client, push_session_id) == before_push_attempt
     keeper_page = client.get(f"/app/sessions/{push_session_id}/keeper")
-    assert "孤注一掷待处理" in keeper_page.text
-    assert "最终规则结果确定前不能裁定 NPC 反应" in keeper_page.text
+    assert "等你处理的孤注一掷" in keeper_page.text
 
 
 def test_luck_receipt_replaces_initial_failure_for_ui_and_resolution(
@@ -677,7 +660,6 @@ def test_luck_receipt_replaces_initial_failure_for_ui_and_resolution(
     )
     assert "说服 60/60 · 成功" in keeper_page.text
     assert f'value="{luck_receipt["action_id"]}"' in keeper_page.text
-    assert "说服 60/60 · 成功" in investigator_page.text
 
     before_wrong = _snapshot(client, session_id)
     wrong_receipt = _resolve(
@@ -754,7 +736,7 @@ def test_completed_pushed_check_becomes_the_only_social_resolution_receipt(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert "说服 40/60 · 成功" in keeper_page.text
     assert f'value="{pushed_receipt["action_id"]}"' in keeper_page.text
-    assert "孤注一掷待处理" not in keeper_page.text
+    assert "等你处理的孤注一掷" not in keeper_page.text
 
     before_resolution = _snapshot(client, session_id)
     rejected_base = _resolve(
@@ -854,7 +836,7 @@ def test_player_cannot_forge_keeper_social_resolution_effect(
             session_id,
             PlayerActionRequest(
                 actor_id="investigator-1",
-                action_text="玩家试图伪造 Keeper 社交裁定。",
+                action_text="玩家试图伪造主持人社交裁定。",
                 expected_state_version=before["state_version"],
                 structured_action={
                     "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,

@@ -23,8 +23,8 @@ from tests import test_keeper_supervised_clue_discovery_resolution as clues
 
 TITLE = "电台录音带的时间标记"
 TEXT = "录音在第三声钟响之前中断。"
-PATH = "Keeper 私有：检查备用接线"
-HINT = "Keeper 私有：可从录音盒标签继续追查"
+PATH = "主持人私有：检查备用接线"
+HINT = "主持人私有：可从录音盒标签继续追查"
 
 
 def _prepare(client: TestClient, sid: str, **extra: Any) -> Response:
@@ -76,7 +76,6 @@ def test_prepare_clue_at_unvisited_temporary_place_without_moving_or_revealing(
     destination = before["scenario"]["scenes"][-1]
     response = _prepare(client, sid, target_scene_id=destination["scene_id"])
     assert response.status_code == 200, response.text
-    assert "所在地点：北岸旧电台" in response.text
     after = clues._snapshot(client, sid)
     _assert_no_side_effects(before, after)
     clue = _created(after)
@@ -89,7 +88,7 @@ def test_prepare_clue_at_unvisited_temporary_place_without_moving_or_revealing(
         actor = f"investigator-{index}"
         state = json.dumps(clues._view(client, sid, viewer_role="investigator", viewer_id=actor), ensure_ascii=False)
         for path in (f"/app/sessions/{sid}/investigator/{actor}",
-                     f"/app/sessions/{sid}/investigator/{actor}/live",
+                     f"/app/sessions/{sid}/investigator/{actor}",
                      f"/app/sessions/{sid}/investigator/{actor}/recap", f"/app/sessions/{sid}"):
             public = client.get(path).text
             for secret in (TITLE, TEXT, PATH, HINT, destination["scene_id"], destination["title"]):
@@ -184,7 +183,6 @@ def test_keeper_selector_defaults_to_focus_and_escapes_hidden_destination(client
     assert f'value="{clues.SCENE_ID}" selected' in form
     assert clues.FUTURE_SCENE_ID in form
     assert title not in form and escape(title) in form
-    assert "尚未公开" in form and "不会改变主持地点" in form
     assert clues._snapshot(client, sid) == before
     response = _prepare(client, sid, target_scene_id=clues.FUTURE_SCENE_ID)
     assert response.status_code == 200

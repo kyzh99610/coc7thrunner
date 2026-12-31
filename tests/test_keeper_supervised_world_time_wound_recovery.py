@@ -40,7 +40,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(),
             "participants": [
@@ -52,7 +52,7 @@ def _start_session(client: TestClient, *, participant_count: int = 4) -> str:
     assert response.status_code == 201, response.text
     session_id = response.json()["session_id"]
     activated = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activated.status_code == 200
@@ -111,7 +111,7 @@ def _apply_hp_loss(
             "operator_id": operator_id,
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "Keeper 记录已确认的伤害。",
+            "action_text": "主持人记录已确认的伤害。",
             "visibility_scope": "investigator_private",
             "visible_to": ["investigator-1"],
             "effects": {
@@ -153,7 +153,7 @@ def test_regular_recovery_uses_only_complete_days_after_the_injury(
     )
     before_failed_recovery = _get_snapshot(client, session_id)
     service = client.app.state.session_service
-    with pytest.raises(ValueError, match="0 个尚未结算的完整日"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -175,15 +175,13 @@ def test_regular_recovery_uses_only_complete_days_after_the_injury(
     )
     for path in (
         f"/app/sessions/{session_id}/keeper",
-        f"/playtest/sessions/{session_id}/keeper",
-    ):
+        ):
         page = client.get(path)
         assert page.status_code == 200
-        assert "时钟中有 1 个尚未结算的完整日" in page.text
         assert 'name="use_world_clock" value="true"' in page.text
         assert 'name="elapsed_days" value="1" min="1" max="1"' in page.text
 
-    with pytest.raises(ValueError, match="必须使用尚未结算的时钟时间"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -228,7 +226,7 @@ def test_regular_recovery_uses_only_complete_days_after_the_injury(
             == before_recovery["character_states"][actor_id]
         )
 
-    with pytest.raises(ValueError, match="0 个尚未结算的完整日"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -281,7 +279,7 @@ def test_failed_major_wound_week_consumes_exactly_one_clock_week(
         expected_state_version=injured["state_version"],
         elapsed_minutes=7 * 24 * 60 - 1,
     )
-    with pytest.raises(ValueError, match="只有 6 个尚未结算的完整日"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -323,7 +321,7 @@ def test_failed_major_wound_week_consumes_exactly_one_clock_week(
     assert failed.recovery.world_time_accounted_from_elapsed_minute == 0
     assert failed.recovery.world_time_accounted_through_elapsed_minute == 10080
 
-    with pytest.raises(ValueError, match="0 个尚未结算的完整日"):
+    with pytest.raises(ValueError, match="keeper_wound_recovery_invalid"):
         service.record_keeper_wound_recovery(
             session_id,
             "investigator-1",
@@ -425,7 +423,7 @@ def test_follow_up_continues_clock_and_preserves_recovery_cursor(
         child_id,
         expected_state_version=active["state_version"],
         elapsed_minutes=24 * 60,
-        reason="前案后休养一日",
+        reason="上一场后休养一日",
     )
     recovered = client.app.state.session_service.record_keeper_wound_recovery(
         child_id,

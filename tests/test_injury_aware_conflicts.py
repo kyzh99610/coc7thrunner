@@ -196,7 +196,6 @@ def test_cancel_is_keeper_only_refresh_safe_and_reason_never_reaches_players(
     for _ in range(2):
         page = table[1].get(result.headers['location'])
         assert page.status_code == 200
-        assert '尚未掷骰的攻击声明；原声明和历史仍保留' in page.text
     assert _state(table) == state and hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     for i, player in enumerate(table[2], 1):
         page = player.get(f'/app/sessions/{table[3]}/investigator/investigator-{i}')
@@ -245,7 +244,7 @@ def test_cancellation_never_guesses_a_missing_or_ambiguous_declaration(
         state.timeline.remove(source)
     else:
         state.timeline.append(source.model_copy(update={'event_id': 'event-ambiguous-declaration'}, deep=True))
-    with pytest.raises(ConflictError, match='唯一核对'):
+    with pytest.raises(ConflictError, match="找不到原来的攻击"):
         validate_pending_attack_cancellation(state, request)
 
 
@@ -260,7 +259,7 @@ def test_old_binding_with_fresh_version_cannot_cancel_a_new_attack(
     _declare(table, 'melee')
     before = _state(table)
     request.expected_state_version = before.state_version
-    with pytest.raises(ConflictError, match='声明或冲突轮次已经变化'):
+    with pytest.raises(ConflictError, match="情况变了，没有收回。请刷新再试。"):
         service.cancel_keeper_pending_attack(table[3], request)
     assert _state(table) == before
 
@@ -348,7 +347,7 @@ def test_contact_melee_declaration_can_be_cancelled_without_erasing_caught_candi
     binding = pending_attack_choices(before)[0]['binding']
     service.cancel_keeper_pending_attack(sid, KeeperPendingAttackCancelRequest(**binding,
         operator_id=before.keeper_id, expected_state_version=before.state_version,
-        cancel_confirmed=True, reason='先照护受伤调查员，追上候选仍由 Keeper 后续决定。'))
+        cancel_confirmed=True, reason='先照护受伤调查员，追上候选仍由主持人后续决定。'))
     expected = before.chase_context.model_copy(deep=True)
     expected.pending_investigator_npc_melee_attack = None
     assert service.repository.get(sid).chase_context == expected

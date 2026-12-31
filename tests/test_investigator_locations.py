@@ -161,7 +161,6 @@ def test_keeper_browser_form_moves_one_investigator_and_restart_keeps_views(clie
     session = _session(client)
     page = client.get(f"/app/sessions/{session.session_id}/keeper")
     assert page.status_code == 200
-    assert "分队移动 / 汇合" in page.text
     assert 'name="move_actor__investigator-1"' in page.text
     response = client.post(
         f"/app/sessions/{session.session_id}/keeper/investigator-movement",
@@ -173,7 +172,6 @@ def test_keeper_browser_form_moves_one_investigator_and_restart_keeps_views(clie
         },
     )
     assert response.status_code == 200, response.text
-    assert "所选调查员的位置已保存" in response.text
     from coc_runner.main import create_app
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         own = resumed.get(
@@ -210,7 +208,7 @@ def test_move_cannot_rebase_unresolved_old_location_declarations(client: TestCli
         actor_ids=["investigator-1"], target_scene_id=PUBLIC_ARCHIVE_ID,
         reason="从前厅进入档案室", transition_confirmed=True,
     )
-    with pytest.raises(ConflictError, match="未裁定声明"):
+    with pytest.raises(ConflictError, match="要走的人还有行动没给结果"):
         service.move_keeper_investigators(session.session_id, request)
     assert service.repository.get(session.session_id) == before
     assert _pending_action_ids(client, session.session_id) == {first["action_id"], peer["action_id"]}
@@ -245,7 +243,7 @@ def test_split_chase_npc_must_be_present_in_keeper_focus(
         actor_id="investigator-1", focus_confirmed=True,
     ))
     before = service.repository.get(sid)
-    with pytest.raises(ValueError, match="NPC 不在"):
+    with pytest.raises(ValueError, match="chase_invalid"):
         service.start_chase_context(sid, StartChaseRequest(
             operator_id=session.keeper_id, expected_state_version=before.state_version,
             quarry_id=social.NPC_ID, pursuer_actor_ids=["investigator-1"], quarry_movement_rate=7,
@@ -514,17 +512,19 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from copy import deepcopy
-    from coc_runner.api.routes import playtest_setup
-    from coc_runner.application.demo_play_loop import inspect_fog_harbor_demo_round
+    from dataclasses import replace
+    from coc_runner.api import setup_scenarios
+    from coc_runner.application.player_turn_resolution import inspect_player_turn
     from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
     from tests.test_fog_harbor_multi_investigator_round import (
-        _create_session, _start, _submit, _prepare, _approve, _post, _snapshot,
+        _create_session, _start, _submit, _prepare, _approve,
     )
 
     # Exercise both an archived hidden inn and the newly public opening route.
     scenario = fog_harbor_bells_payload()
     next(scene for scene in scenario["scenes"] if scene["scene_id"] == "scene.fog_harbor_inn")["revealed"] = inn_public
-    monkeypatch.setattr(playtest_setup, "fog_harbor_bells_payload", lambda: deepcopy(scenario))
+    monkeypatch.setitem(setup_scenarios._BY_ID, "fog_harbor_bells", replace(
+        setup_scenarios._BY_ID["fog_harbor_bells"], build=lambda _request: deepcopy(scenario)))
     sid, keeper, actors = _create_session(client, "林舟", "周岚", "沈砚", "许墨")
     _start(client, sid, keeper)
     service = client.app.state.session_service
@@ -539,11 +539,8 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
     for actor in actors[2:]:
         _submit(client, sid, actor, distant_action)
     before = service.repository.get(sid)
-    batch = inspect_fog_harbor_demo_round(before)
+    batch = inspect_player_turn(before)
     source_ids = list(batch.source_action_ids)
-    mixed = _post(client, f"/app/sessions/{sid}/keeper/demo-turn-draft", session_id=sid)
-    assert "demo_error=mixed-scene-selection" in mixed.headers["location"]
-    assert service.repository.get(sid) == before
     inn_sources = [action.action_id for action in batch.source_actions if action.actor_id in actors[:2]]
     dock_sources = [action.action_id for action in batch.source_actions if action.actor_id in actors[2:]]
     assert len(source_ids) == 4
@@ -559,27 +556,16 @@ def test_split_drafts_resolve_each_group_in_its_own_scene(
         "viewer_role": "investigator", "viewer_id": actors[2],
     }).json()["current_scene"]
     assert peer_location["title"] == "雾港码头"
-    dock_draft = _prepare(client, sid, dock_sources)
-    assert dock_draft["effects"]["clue_state_effects"] == []
-    assert dock_draft["effects"]["scene_transitions"] == []
+    dock_draft = _prepare(client, sid, dock_sources, clue_id=None, scope="shared_subset", visible_to=actors[2:])
     _approve(client, sid, keeper, dock_draft)
-    assert set(inspect_fog_harbor_demo_round(service.repository.get(sid)).source_action_ids) == set(inn_sources)
-    response = _post(client, f"/app/sessions/{sid}/keeper/demo-turn-draft", session_id=sid, data={
-        "select_draft_sources": "true", "draft_result_visibility": "shared_subset",
-        **{f"draft_source__{source}": "true" for source in inn_sources},
-    })
-    assert "demo_result=draft-prepared" in response.headers["location"]
-    inn_draft = next(draft for draft in _snapshot(client, sid)["draft_actions"] if draft["review_status"] == "pending")
-    assert [effect["clue_id"] for effect in inn_draft["effects"]["clue_state_effects"]] == [
-        "clue.fog_harbor_missing_ledger_page",
-    ]
-    assert inn_draft["effects"]["scene_transitions"] == []
-    assert "潮线旅店公共厅" in inn_draft["draft_text"]
+    assert set(inspect_player_turn(service.repository.get(sid)).source_action_ids) == set(inn_sources)
+    inn_draft = _prepare(client, sid, inn_sources, clue_id="clue.fog_harbor_missing_ledger_page",
+                         scope="shared_subset", visible_to=actors[:2], text="账册少了一页，复写纸上还留着压痕。")
     _approve(client, sid, keeper, inn_draft)
     after = service.repository.get(sid)
     assert after.investigator_scenes == before.investigator_scenes
     assert after.current_scene == before.current_scene
-    assert not inspect_fog_harbor_demo_round(after).source_actions
+    assert not inspect_player_turn(after).source_actions
     own = client.get(f"/sessions/{sid}/state", params={
         "viewer_role": "investigator", "viewer_id": actors[0],
     }).text
@@ -659,7 +645,7 @@ def test_group_skill_check_is_scoped_to_one_keeper_focus_scene(
         expected_state_version=before.state_version,
     )
     assert mixed_scene.status_code == 400, mixed_scene.text
-    assert "同一地点" in mixed_scene.text
+    assert "这些调查员不在同一个地方" in mixed_scene.text
     assert service.repository.get(session.session_id) == before
 
     distant_group = _resolve_group(
@@ -670,12 +656,12 @@ def test_group_skill_check_is_scoped_to_one_keeper_focus_scene(
         expected_state_version=before.state_version,
     )
     assert distant_group.status_code == 400, distant_group.text
-    assert "当前主持地点" in distant_group.text
+    assert "这些调查员不在你正在主持的" in distant_group.text
     assert service.repository.get(session.session_id) == before
 
     page = client.get(f"/app/sessions/{session.session_id}/keeper")
     assert page.status_code == 200, page.text
-    assert "当前主持地点" in page.text
+    assert "你正在主持的地点" in page.text
     assert "档案室" in page.text
     for receipt_id in receipts[:2]:
         assert re.search(

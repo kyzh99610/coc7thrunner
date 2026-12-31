@@ -37,9 +37,9 @@ def test_closed_phase_is_visible_and_next_interval_is_not_silently_prefilled(cli
     assert response.status_code == 200
     assert 'aria-label="已保存的幕间结果"' in response.text
     assert "第一章结束" in response.text and "上一次幕间已结束" in response.text
-    assert "本次未启用幸运恢复" in response.text
+    assert "这次没有恢复幸运" in response.text
     assert 'name="interval_label" maxlength="120" required value=""' in response.text
-    assert "新的、尚未处理的" in response.text and "开启下一次幕间成长" in response.text
+    assert "开启下一次幕间成长" in response.text
     assert " checked" not in re.search(r'<form[^>]*action="[^"]*/development/open"[^>]*>(.*?)</form>', response.text, re.S)[1]
     assert _snapshot(client, sid) == before
 
@@ -57,13 +57,12 @@ def test_closed_mixed_luck_results_remain_distinct_and_private_to_each_player(cl
     _close(client, sid)
     before = _snapshot(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "幸运恢复已处理 4 人" in page.text
+    assert "恢复幸运 4 人" in page.text
     assert "幸运 50 → 54" in page.text and "幸运 50 → 56" in page.text and "幸运 50 → 50" in page.text
-    assert "未放弃待处理项" in page.text
+    assert "放弃了：" not in page.text
     for i in range(1, 5):
         own = client.get(f"/app/sessions/{sid}/investigator/investigator-{i}")
         assert "已保存的幕间结果" not in own.text
-        assert "已保存的结果仍然有效" in own.text
         if i in {2, 4}:
             assert "幸运 50 → 54" not in own.text and "幸运 50 → 56" not in own.text
     assert _snapshot(client, sid) == before
@@ -75,9 +74,8 @@ def test_explicitly_skipped_luck_is_not_displayed_as_completed(client: TestClien
     _open_phase(client, sid)
     _close(client, sid, skip=True)
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "幸运恢复已处理 0 人" in page.text
-    assert "未处理并已结束" in page.text and "幸运 2 人" in page.text
-    assert "未放弃待处理项" not in page.text
+    assert "恢复幸运 0 人" in page.text
+    assert "放弃了" in page.text and "幸运 2 人" in page.text
 
 
 def test_history_shows_actual_growth_and_mastery_but_does_not_reuse_an_earlier_phase(client: TestClient) -> None:
@@ -99,7 +97,7 @@ def test_history_shows_actual_growth_and_mastery_but_does_not_reuse_an_earlier_p
     _close(client, sid)
     before = _snapshot(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "技能成长已处理 1 次" in page.text
+    assert "技能成长 1 次" in page.text
     assert "密码分析 89 → 92" in page.text and "理智 60 → 69" in page.text
     assert _snapshot(client, sid) == before
 
@@ -108,7 +106,7 @@ def test_history_shows_actual_growth_and_mastery_but_does_not_reuse_an_earlier_p
     before_next_read = _snapshot(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
     history = re.search(r'<section[^>]*aria-label="已保存的幕间结果"[^>]*>(.*?)</section>', page.text, re.S)[1]
-    assert "技能成长已处理 0 次" in history and "本阶段无技能成长结算" in history
+    assert "技能成长 0 次" in history and "没有做技能成长" in history
     assert "89 → 92" not in history and "60 → 69" not in history
     assert _snapshot(client, sid) == before_next_read
 
@@ -155,11 +153,11 @@ def test_retired_character_results_are_not_misreported_or_assigned_to_a_replacem
     before = _snapshot(client, child)
     page = client.get(f"/app/sessions/{child}/keeper")
     history = re.search(r'<section[^>]*aria-label="已保存的幕间结果"[^>]*>(.*?)</section>', page.text, re.S)[1]
-    assert "幸运恢复已处理 2 人" in history
+    assert "恢复幸运 2 人" in history
     assert "旧角色2" in history and "幸运 50 → 56" in history
-    assert "1 位历史调查员的详细人物卡未随队保留" in history and "不代表当时未处理" in history
+    assert "还有 1 位调查员后来退场了" in history
     assert "新队员" not in history and "幸运 50 → 54" not in history
-    assert "本场保留的技能结算 0 次" in history
+    assert "技能成长 0 次" in history
     own = client.get(f"/app/sessions/{child}/investigator/investigator-new")
     assert "幸运 50 → 54" not in own.text and "幸运 50 → 56" not in own.text
     assert _snapshot(client, child) == before and service.snapshot_session(sid) == source
@@ -171,7 +169,7 @@ def test_interval_labels_are_escaped_and_first_open_flow_is_unchanged(client: Te
     sid = _start_session(client)
     _pause_session(client, sid)
     first = client.get(f"/app/sessions/{sid}/keeper")
-    assert 'value="本次游戏结束"' in first.text
+    assert 'value="今晚玩到这里"' in first.text
     assert "上一次幕间已结束" not in first.text
     label = '阶段 <script>不是脚本</script> & 下一章'
     client.app.state.session_service.open_investigator_development_phase(sid, OpenDevelopmentPhaseRequest(

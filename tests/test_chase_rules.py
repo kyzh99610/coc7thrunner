@@ -248,7 +248,7 @@ def _valid_chase_context_payload() -> dict[str, object]:
                     "stage_number": 2,
                     "started_round": 1,
                     "public_goal": "追上目标",
-                    "risk_node_label": "穿越当前障碍",
+                    "risk_node_label": "拥挤的街道",
                     "difficulty": "regular",
                 }
             ]
@@ -259,7 +259,7 @@ def _valid_chase_context_payload() -> dict[str, object]:
                     "stage_number": 1,
                     "started_round": 2,
                     "public_goal": "追上目标",
-                    "risk_node_label": "穿越当前障碍",
+                    "risk_node_label": "拥挤的街道",
                     "difficulty": "regular",
                 }
             ]
@@ -281,7 +281,7 @@ def _valid_chase_context_payload() -> dict[str, object]:
                     "stage_number": 1,
                     "started_round": 1,
                     "public_goal": "   ",
-                    "risk_node_label": "穿越当前障碍",
+                    "risk_node_label": "拥挤的街道",
                     "difficulty": "regular",
                 }
             ]
@@ -293,7 +293,7 @@ def _valid_chase_context_payload() -> dict[str, object]:
                     "stage_number": 1,
                     "started_round": 1,
                     "public_goal": "追上目标",
-                    "risk_node_label": "穿越当前障碍",
+                    "risk_node_label": "拥挤的街道",
                     "difficulty": "regular",
                 }
             ],

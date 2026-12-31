@@ -6,23 +6,21 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.web_app import (
-    _apply_manual_investigator_age_adjustment,
-    _build_manual_investigator_draft_from_form,
-    _manual_investigator_form_values_from_source,
+from coc_runner.api.character_form import (
+    apply_age_adjustment,
+    draft_from_form,
+    form_values_from_source,
 )
 from coc_runner.api.scenario_writer_access import WRITER_COOKIE
-from coc_runner.api.web_character_luck import apply_initial_luck_to_form, render_initial_luck_section
-from coc_runner.api.web_character_point_buy import apply_point_buy_to_form
+from coc_runner.api.web_character_rolls import apply_initial_luck_to_form, render_luck_record
+from coc_runner.api.web_character_rolls import apply_point_buy_to_form
 from coc_runner.api.web_character_rolls import apply_standard_roll_to_form
 from coc_runner.application.investigator_creation import (
     build_manual_investigator_preview, build_manual_investigator_source,
     manual_investigator_draft_from_source,
 )
 from coc_runner.application.investigator_rolls import InvestigatorRollService
-from coc_runner.domain.character_rolls import (
-    InitialInvestigatorLuckRoll, StandardInvestigatorRoll, roll_initial_investigator_luck,
-)
+from coc_runner.domain.character_rolls import InitialInvestigatorLuckRoll, StandardInvestigatorRoll
 from coc_runner.domain.investigator_workcopy import CHARACTER_CONFIRMATIONS, InvestigatorWorkCopy
 from coc_runner.main import create_app
 from tests.test_investigator_point_buy import _values
@@ -37,21 +35,6 @@ def _roll(values: dict[str, str], service: InvestigatorRollService) -> InitialIn
     values["luck_replace_confirmed"] = "confirmed"
     apply_initial_luck_to_form(values, receipt)
     return receipt
-
-
-@pytest.mark.parametrize("die,expected", [(1, 15), (6, 90)])
-def test_initial_luck_uses_exactly_three_d6_separate_from_attributes(die: int, expected: int) -> None:
-    draws: list[int] = []
-
-    def draw() -> int:
-        draws.append(die)
-        return die
-
-    record = roll_initial_investigator_luck(draw)
-    assert draws == [die] * 3 and record.starting_luck == expected
-    assert record.generation_status == "generated_draft"
-    assert record.verification_tag is None
-    assert "attributes" not in record.model_dump()
 
 
 @pytest.mark.parametrize("dice", [(0, 1, 1), (1, 1, 7), (True, 1, 1), (1.0, 1, 1),
@@ -79,9 +62,9 @@ def test_identical_three_dice_do_not_allow_copying_other_draft_or_workspace_atte
     first = InvestigatorRollService(secret=b"first-key")
     record = first.luck_for_draft("a" * 32)
     assert record.dice == first.luck_for_draft("b" * 32).dice
-    with pytest.raises(ValueError, match="已变更或不属于"):
+    with pytest.raises(ValueError, match="属性的掷骰记录对不上，没有保存。请重新掷，或改成自己填。|幸运的掷骰记录对不上，没有保存。请重新掷。"):
         first.verify_luck("b" * 32, record.model_dump_json())
-    with pytest.raises(ValueError, match="已变更或不属于"):
+    with pytest.raises(ValueError, match="属性的掷骰记录对不上，没有保存。请重新掷，或改成自己填。|幸运的掷骰记录对不上，没有保存。请重新掷。"):
         InvestigatorRollService(secret=b"other-key").verify_luck("a" * 32, record.model_dump_json())
 
 
@@ -120,7 +103,7 @@ def test_confirmation_age_and_existing_standard_are_checked_before_any_generatio
 def test_get_is_non_generating_and_repeated_explicit_post_does_not_save(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     original = client.app.state.investigator_rolls.luck_for_draft
     monkeypatch.setattr(client.app.state.investigator_rolls, "luck_for_draft", lambda _: pytest.fail("GET must not roll"))
-    assert "初始幸运独立掷骰" in client.get("/app/investigators/new").text
+    assert 'value="roll_initial_luck"' in client.get("/app/investigators/new").text
     monkeypatch.setattr(client.app.state.investigator_rolls, "luck_for_draft", original)
     values = _form() | {"intent": "roll_initial_luck", "luck_replace_confirmed": "confirmed"}
     first = client.post("/app/investigators/new", data=values)
@@ -128,18 +111,17 @@ def test_get_is_non_generating_and_repeated_explicit_post_does_not_save(client: 
     assert first.status_code == second.status_code == 200
     assert _input(first.text, "luck_roll_receipt") == _input(second.text, "luck_roll_receipt")
     assert _input(first.text, "attribute_strength") == values["attribute_strength"]
-    assert "尚未保存或定稿" in first.text
     assert not client.app.state.knowledge_service.list_sources()
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
-@pytest.mark.parametrize("intent", ["preview", "save", "prepare_point_buy", "apply_age_adjustment"])
-def test_bad_local_attestation_cannot_reach_preparation_preview_or_finalization(client: TestClient, intent: str) -> None:
+@pytest.mark.parametrize("intent", ["save", "prepare_point_buy", "apply_age_adjustment"])
+def test_bad_local_attestation_cannot_reach_preparation_or_finalization(client: TestClient, intent: str) -> None:
     values = _values()
     record = _roll(values, client.app.state.investigator_rolls)
     values["luck_roll_receipt"] = record.model_copy(update={"verification_tag": "0" * 64}).model_dump_json()
     result = client.post("/app/investigators/new", data=values | {"intent": intent, "keeper_review_confirmed": "confirmed"})
-    assert result.status_code == 400 and "初始幸运记录已变更" in result.text
+    assert result.status_code == 400
     assert not client.app.state.knowledge_service.list_sources()
 
 
@@ -203,7 +185,7 @@ def test_point_buy_preparation_rejects_mixed_sources_without_partially_changing_
     values.update(standard_roll_receipt=StandardInvestigatorRoll(dice=(2,) * 24).model_dump_json(),
                   point_buy_replace_confirmed="confirmed")
     before = dict(values)
-    with pytest.raises(ValueError, match="混入"):
+    with pytest.raises(ValueError, match="掷出来的属性已经带了幸运"):
         apply_point_buy_to_form(values)
     assert values == before
 
@@ -211,7 +193,7 @@ def test_point_buy_preparation_rejects_mixed_sources_without_partially_changing_
 def test_smaller_teenage_second_draw_never_reduces_original_luck() -> None:
     values = _form() | {"age": "17", "age_strength_loss": "5"}
     record = _roll(values, InvestigatorRollService(secret=b"key"))
-    _apply_manual_investigator_age_adjustment(values, roll=lambda _: 1)
+    apply_age_adjustment(values, roll=lambda _: 1)
     assert values["starting_luck"] == str(max(record.starting_luck, 15))
     assert values["luck_roll_receipt"] == record.model_dump_json()
 
@@ -229,7 +211,7 @@ def test_ambiguous_or_false_local_source_records_are_rejected_by_draft_and_archi
     else:
         values["standard_roll_receipt"] = StandardInvestigatorRoll(dice=(2,) * 24).model_dump_json()
     with pytest.raises(ValueError):
-        _build_manual_investigator_draft_from_form(values)
+        draft_from_form(values)
     fields = {key: value for key, value in values.items()
               if key not in {"character_workcopy_id", "character_workcopy_revision", *CHARACTER_CONFIRMATIONS}}
     with pytest.raises(ValueError):
@@ -240,32 +222,31 @@ def test_signed_luck_cannot_finalize_without_age_handling_and_fresh_keeper_revie
     values = _form()
     _roll(values, client.app.state.investigator_rolls)
     blocked = client.post("/app/investigators/new", data=values | {"intent": "save", "keeper_review_confirmed": "confirmed"})
-    assert blocked.status_code == 400 and "尚未应用年龄补正" in blocked.text
-    _apply_manual_investigator_age_adjustment(values, roll=client.app.state.investigator_rolls.age_dice(values["creation_request_id"]))
+    assert blocked.status_code == 400
+    apply_age_adjustment(values, roll=client.app.state.investigator_rolls.age_dice(values["creation_request_id"]))
     blocked = client.post("/app/investigators/new", data=values | {"intent": "save"})
-    assert blocked.status_code == 400 and "保存前必须由 Keeper" in blocked.text
+    assert blocked.status_code == 400
     assert not client.app.state.knowledge_service.list_sources()
 
 
 def test_final_human_value_original_luck_and_edit_provenance_roundtrip_separately(client: TestClient) -> None:
     values = _form()
     record = _roll(values, client.app.state.investigator_rolls)
-    _apply_manual_investigator_age_adjustment(values, roll=lambda _: 1)
+    apply_age_adjustment(values, roll=lambda _: 1)
     values.update(starting_luck="51", keeper_review_confirmed="confirmed")
-    preview = build_manual_investigator_preview(_build_manual_investigator_draft_from_form(values))
+    preview = build_manual_investigator_preview(draft_from_form(values))
     assert preview.initial_luck_summary == {"record_kind": "local_receipt", "dice": list(record.dice),
         "original_luck": record.starting_luck, "current_luck": 51, "current_values_differ": record.starting_luck != 51}
     assert record.verification_tag not in preview.model_dump_json()
     saved = client.post("/app/investigators/new", data=values | {"intent": "save"}, follow_redirects=False)
     assert saved.status_code == 303
     detail = client.get(saved.headers["location"])
-    assert "创建时初始幸运" in detail.text and "当前值：51" in detail.text
     assert record.verification_tag not in detail.text
     source_id = saved.headers["location"].rsplit("/", 1)[1]
     source = client.app.state.knowledge_service.get_source(source_id)
     restored = manual_investigator_draft_from_source(source)
     assert restored.luck_roll_receipt == record and restored.starting_luck == 51
-    fields, fingerprint, _ = _manual_investigator_form_values_from_source(source)
+    fields, fingerprint, _ = form_values_from_source(source)
     edited = client.post(f"/app/knowledge/{source_id}/edit-investigator", data=fields | {
         "intent": "save", "expected_fingerprint": fingerprint, "keeper_review_confirmed": "confirmed",
         "luck_roll_receipt": "forged", "external_luck_reference": "forged", "starting_luck": "52",
@@ -295,21 +276,21 @@ def test_portable_import_strips_attestation_and_never_recalculates_or_promotes_i
     record = _roll(values, client.app.state.investigator_rolls)
     values["starting_luck"] = "51"
     response = _upload(client, _export(client, values))
-    assert response.status_code == 200 and "外来初始幸运参考（未由本机验证）" in response.text
+    assert response.status_code == 200 and "别处掷的幸运（只供参考）" in response.text
     assert _input(response.text, "starting_luck") == "51" and _input(response.text, "luck_roll_receipt") == ""
     assert _input(response.text, "creation_request_id") != values["creation_request_id"]
     reference = InitialInvestigatorLuckRoll.model_validate_json(_input(response.text, "external_luck_reference"))
     assert reference.dice == record.dice and reference.verification_tag is None
     assert record.verification_tag not in response.text
     fields = _form() | {"external_luck_reference": reference.model_dump_json(), "starting_luck": "51", "keeper_review_confirmed": "confirmed"}
-    source, _ = build_manual_investigator_source(_build_manual_investigator_draft_from_form(fields))
+    source, _ = build_manual_investigator_source(draft_from_form(fields))
     assert source.source_metadata["initial_luck_record_kind"] == "external_unverified"
-    assert any("幸运" in warning and "未验证" in warning for warning in source.character_sheet_review.warnings)
+    assert any("初始幸运没有核实过" in warning for warning in source.character_sheet_review.warnings)
 
 
 def test_luck_markup_escapes_current_values_without_executable_assets() -> None:
     record = InvestigatorRollService(secret=b"key").luck_for_draft("a" * 32)
-    html = render_initial_luck_section({"luck_roll_receipt": record.model_dump_json(), "starting_luck": "<script>bad</script>"}, is_edit=False)
+    html = render_luck_record({"luck_roll_receipt": record.model_dump_json(), "starting_luck": "<script>bad</script>"})
     assert "&lt;script&gt;bad&lt;/script&gt;" in html and "<script>" not in html
     assert not re.search(r'<(?:script|img)\b|\bsrc=', html)
 

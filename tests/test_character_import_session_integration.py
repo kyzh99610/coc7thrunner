@@ -67,7 +67,7 @@ def test_start_session_initializes_character_state_from_imported_workbook(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [
                 make_participant(
@@ -148,7 +148,7 @@ def test_start_session_duplicate_participants_returns_structured_400_without_cre
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": scenario,
             "participants": [
                 make_participant("investigator-1", "林舟"),
@@ -160,7 +160,7 @@ def test_start_session_duplicate_participants_returns_structured_400_without_cre
     assert start_response.status_code == 400
     detail = start_response.json()["detail"]
     assert detail["code"] == "session_start_invalid"
-    assert detail["message"] == "会话初始化校验失败"
+    assert detail["message"] == "没有保存，请检查填写的内容。"
     assert detail["scope"] == "session_start_payload"
     assert detail["scenario_id"] == "scenario-start-duplicate"
     assert detail["participant_count"] == 2
@@ -184,7 +184,7 @@ def test_start_session_missing_import_source_returns_structured_404_without_crea
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": scenario,
             "participants": [
                 make_participant(
@@ -199,7 +199,7 @@ def test_start_session_missing_import_source_returns_structured_404_without_crea
     assert start_response.status_code == 404
     assert start_response.json()["detail"] == {
         "code": "session_start_character_import_source_not_found",
-        "message": "未找到角色导入源 character-sheet-template-start-missing-source",
+        "message": "没有找到这张人物卡",
         "scope": "session_start_character_import",
         "scenario_id": "scenario-start-missing-source",
         "participant_count": 1,
@@ -224,7 +224,7 @@ def test_start_session_missing_import_extraction_returns_structured_400_without_
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": scenario,
             "participants": [
                 make_participant(
@@ -239,7 +239,7 @@ def test_start_session_missing_import_extraction_returns_structured_400_without_
     assert start_response.status_code == 400
     assert start_response.json()["detail"] == {
         "code": "session_start_character_import_invalid",
-        "message": "知识源 character-sheet-template-start-missing-extraction 尚未生成人物卡提取结果",
+        "message": "这张人物卡还没读好",
         "scope": "session_start_character_import",
         "scenario_id": "scenario-start-missing-extraction",
         "participant_count": 1,
@@ -262,7 +262,7 @@ def test_apply_character_import_refreshes_existing_session_character_state(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -340,7 +340,7 @@ def test_force_replace_requires_explicit_manual_review_override(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -360,7 +360,7 @@ def test_force_replace_requires_explicit_manual_review_override(
     assert blocked_response.status_code == 400
     assert blocked_response.json()["detail"] == {
         "code": "character_import_force_review_required",
-        "message": "该导入仍需人工复核；如需强制覆盖会话状态，请显式启用 force_apply_manual_review",
+        "message": "这张导入的人物卡还要看一遍。确定要覆盖本局状态，请勾选强制采用",
         "source_id": "character-sheet-template-force-review",
         "session_id": session_id,
         "actor_id": "investigator-1",
@@ -394,7 +394,7 @@ def test_refresh_static_fields_only_preserves_session_authoritative_mutable_stat
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -408,7 +408,7 @@ def test_refresh_static_fields_only_preserves_session_authoritative_mutable_stat
             "operator_id": "keeper-1",
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "手动调整会话状态",
+            "action_text": "手动调整本局状态",
             "effects": {
                 "character_stat_effects": [{"actor_id": "investigator-1", "hp_delta": -4}],
                 "inventory_effects": [{"actor_id": "investigator-1", "add_items": ["现场证物"]}],
@@ -461,7 +461,7 @@ def test_refresh_with_merge_keeps_current_stats_and_merges_import_inventory(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(),
             "participants": [make_participant("investigator-1", "占位调查员")],
         },
@@ -475,7 +475,7 @@ def test_refresh_with_merge_keeps_current_stats_and_merges_import_inventory(
             "operator_id": "keeper-1",
             "actor_id": "investigator-1",
             "actor_type": "investigator",
-            "action_text": "手动调整会话状态",
+            "action_text": "手动调整本局状态",
             "effects": {
                 "character_stat_effects": [{"actor_id": "investigator-1", "hp_delta": -2}],
                 "inventory_effects": [{"actor_id": "investigator-1", "add_items": ["现场证物"]}],

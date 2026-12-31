@@ -7,10 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
+from tests.helpers import story
+from tests.test_long_scenario_authoring import EditorForm
 from tests.test_original_scenario_authoring import create, draft_payload
 from tests.test_keeper_supervised_scenario_resolution import _start_session
 from tests.test_scenario_workcopies import _item, _partial, ROOT
@@ -99,7 +101,7 @@ def test_optional_clue_form_round_trip_and_empty_rows() -> None:
     assert parse_draft(form) == draft
     assert ScenarioWorkCopy(fields=form).fields["clue_2_core_clue_flag"] == "false"
     form["clue_2_core_clue_flag"] = "not-a-classification"
-    with pytest.raises(ValueError, match="线索类型"):
+    with pytest.raises(ValueError, match="有多重要”读不出来"):
         parse_draft(form)
 
 
@@ -107,24 +109,22 @@ def test_preview_import_and_private_workcopy_keep_optional_type(client: TestClie
     draft = ScenarioAuthoringDraft.model_validate(payload())
     initial = _partial(client)
     form = draft_form_values(draft) | {key: initial[key] for key in ("start_request_id", "workcopy_id", "workcopy_revision")}
-    preview = client.post("/app/scenarios/preview", data=form)
+    preview = client.post("/app/scenarios/preview", data=story(form))
     assert preview.status_code == 200
     assert 'name="clue_2_core_clue_flag"' in preview.text
-    assert "普通线索 · 可选补充" in preview.text
-    assert "普通线索不能作为场景或结局的必要条件" in preview.text
     assert client.post(ROOT + "/save", data=form).status_code == 200
     saved = _item(client, initial["workcopy_id"])
     assert saved.content.fields["clue_2_core_clue_flag"] == "false"
     assert parse_draft(saved.content.fields) == draft
     imported = client.post("/app/scenarios/import", files={"scenario_file": ("module.json", draft.model_dump_json().encode(), "application/json")})
-    assert imported.status_code == 200 and "普通线索 · 可选补充" in imported.text
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert imported.status_code == 200 and EditorForm(imported.text).values["clue_2_core_clue_flag"] == "false"
+    assert not client.app.state.session_service.repository.list_session_ids()
 
 
 @pytest.mark.parametrize("count", [1, 4])
 def test_optional_discovery_does_not_complete_core_beat_or_reveal_other_evidence(client: TestClient, count: int) -> None:
     draft = ScenarioAuthoringDraft.model_validate(payload())
-    form = draft_form_values(draft) | {"start_request_id": "b" * 32, "keeper_name": "普通线索 Keeper", "authoring_confirmed": "true"}
+    form = draft_form_values(draft) | {"start_request_id": "b" * 32, "keeper_name": "普通线索主持人"}
     form.update({f"investigator_{i}_name": f"调查员 {i}" for i in range(1, count + 1)})
     sid = create(client, form)
     service = client.app.state.session_service
@@ -154,6 +154,6 @@ def test_optional_content_still_escapes_in_keeper_preview(client: TestClient) ->
     draft = payload()
     draft["clues"][1]["text"] = '<img src="https://example.invalid/x" onerror="bad()">'
     form = draft_form_values(ScenarioAuthoringDraft.model_validate(draft)) | {"start_request_id": "c" * 32}
-    result = client.post("/app/scenarios/preview", data=form)
+    result = client.post("/app/scenarios/preview", data=story(form))
     assert result.status_code == 200 and escape(draft["clues"][1]["text"]) in result.text
     assert draft["clues"][1]["text"] not in result.text

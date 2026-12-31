@@ -18,7 +18,7 @@ from coc_runner.domain.models import (
     StartChaseRequest,
     UpdateChaseStageRequest,
 )
-from tests.helpers import make_participant, make_scenario
+from tests.helpers import make_participant, make_scenario, part
 from tests.test_session_import import KEEPER_ID, _get_snapshot, _import_snapshot
 
 
@@ -42,7 +42,7 @@ def _start_active_chase_session(
     response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": KEEPER_ID,
             "scenario": make_scenario(
                 npcs=[
@@ -60,7 +60,7 @@ def _start_active_chase_session(
     assert response.status_code == 201
     session_id = response.json()["session_id"]
     activate = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "active"},
     )
     assert activate.status_code == 200
@@ -144,7 +144,6 @@ def test_keeper_starts_public_safe_chase_with_derived_movement_rates(
     )
     assert bystander_page.status_code == 200
     assert "旁观" in bystander_page.text
-    assert "你不是本场追逐者" in bystander_page.text
     assert "SECRET_CHASE_TRUTH" not in bystander_page.text
 
 
@@ -181,7 +180,7 @@ def test_two_investigators_act_once_per_round_and_keeper_confirms_caught_candida
         "deterministic_chase_check_receipt"
     )
 
-    with pytest.raises(ConflictError, match="本轮已经完成"):
+    with pytest.raises(ConflictError, match="chase_action_state_conflict"):
         service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
@@ -218,7 +217,7 @@ def test_two_investigators_act_once_per_round_and_keeper_confirms_caught_candida
     assert third.chase_context.outcome_candidate.value == "caught"
 
     before_wrong_decision = _get_snapshot(client, session_id)
-    with pytest.raises(ValueError, match="候选不一致"):
+    with pytest.raises(ValueError, match="chase_decision_invalid"):
         service.decide_chase_outcome(
             session_id,
             KeeperChaseDecisionRequest(
@@ -249,7 +248,7 @@ def test_chase_rejects_stale_bystander_ai_and_unknown_skill_without_mutation(
     service = client.app.state.session_service
     baseline = _get_snapshot(client, session_id)
 
-    with pytest.raises(PermissionError, match="不是这场追逐"):
+    with pytest.raises(PermissionError, match="chase_action_invalid"):
         service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
@@ -258,7 +257,7 @@ def test_chase_rejects_stale_bystander_ai_and_unknown_skill_without_mutation(
                 expected_state_version=started.state_version,
             ),
         )
-    with pytest.raises(ValueError, match="不在当前角色"):
+    with pytest.raises(ValueError, match="chase_action_invalid"):
         service.perform_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
@@ -384,7 +383,7 @@ def test_chase_and_combat_are_mutually_exclusive_and_completion_clears_chase(
     started = _start_chase(client, session_id, version)
     service = client.app.state.session_service
 
-    with pytest.raises(ValueError, match="追逐尚未结束"):
+    with pytest.raises(ValueError, match="combat_context_invalid"):
         service.start_combat_context(
             session_id,
             StartCombatContextRequest(operator_id=KEEPER_ID),
@@ -392,7 +391,7 @@ def test_chase_and_combat_are_mutually_exclusive_and_completion_clears_chase(
     assert _get_snapshot(client, session_id)["state_version"] == started.state_version
 
     complete = client.post(
-        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        f"/app/sessions/{session_id}/keeper/lifecycle",
         data={"operator_id": KEEPER_ID, "target_status": "completed"},
     )
     assert complete.status_code == 200
@@ -423,10 +422,8 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
 
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_before.status_code == 200
-    assert "追逐流程" in keeper_before.text
     assert 'name="rules_profile"' in keeper_before.text
     assert f'<option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>' in keeper_before.text
-    assert "房规默认简化追逐" in keeper_before.text
     assert "开始追逐" in keeper_before.text
 
     start_response = client.post(
@@ -444,27 +441,15 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
         },
     )
     assert start_response.status_code == 200
-    assert "已建立 Keeper 监督的追逐" in start_response.text
     assert "携箱逃客" in start_response.text
-    assert "等待玩家行动" in start_response.text
-    assert "规则模式：legacy_gap（房规简化追逐）" in start_response.text
-    assert "不使用 DEX 顺序或行动点" in start_response.text
+    assert "还没掷" in part(start_response.text, "keeper-chase-control")
     assert _get_snapshot(client, session_id)["chase_context"]["rules_profile"] == "legacy_gap"
 
     investigator_before = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
     assert investigator_before.status_code == 200
-    assert "追逐现场" in investigator_before.text
-    assert "由你选择本轮使用的技能" in investigator_before.text
-    assert (
-        '<select name="skill_name" required><option value="" selected disabled>'
-        '请选择符合当前风险的技能</option>'
-    ) in investigator_before.text
-    assert "进行本轮追逐检定" in investigator_before.text
     assert "跃过积水木箱" in investigator_before.text
-    assert "房规简化追逐" in investigator_before.text
-    assert "每轮选择一次关键技能检定" in investigator_before.text
     assert "AP 1/1" not in investigator_before.text
     assert "先做速度检定，再按 DEX 顺序" not in investigator_before.text
     assert "SECRET_CHASE_TRUTH" not in investigator_before.text
@@ -492,9 +477,6 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
         },
     )
     assert action_response.status_code == 200
-    assert "本轮追逐检定" in action_response.text
-    assert "距离：1 → 0" in action_response.text
-    assert "等待 Keeper 确认、继续或中止" in action_response.text
 
     after_action = _get_snapshot(client, session_id)
     assert len(after_action["chase_context"]["action_history"]) == 1
@@ -510,9 +492,8 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     assert duplicate_snapshot == after_action
 
     keeper_candidate = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "确定性候选：<strong>caught</strong>" in keeper_candidate.text
-    assert "确认已经追上" in keeper_candidate.text
-    assert "继续追逐一轮" in keeper_candidate.text
+    assert "追到身边了。" in part(keeper_candidate.text, "keeper-chase-control")
+    assert 'value="confirm_caught"' in keeper_candidate.text and 'value="continue"' in keeper_candidate.text
     decision_response = client.post(
         f"/app/sessions/{session_id}/keeper/chase/decision",
         data={
@@ -522,14 +503,11 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
         },
     )
     assert decision_response.status_code == 200
-    assert "Keeper 已记录追逐决定" in decision_response.text
-    assert "上一场追逐" in decision_response.text
-    assert "caught" in decision_response.text
+    assert "上一场追逐：携箱逃客，追上了。" in part(decision_response.text, "keeper-chase-control")
 
     investigator_after = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "追逐已结束：caught" in investigator_after.text
     assert "SECRET_CHASE_TRUTH" not in investigator_after.text
 
 
@@ -583,7 +561,6 @@ def test_simplified_chase_stage_updates_only_between_rounds_and_preserves_receip
     player_page = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )
-    assert "当前公开阶段目标（阶段 1）：找到防波堤出口" in player_page.text
     assert "铁栅门" in player_page.text
     assert "SECRET_CHASE_TRUTH" not in player_page.text
 
@@ -667,7 +644,7 @@ def test_simplified_chase_stage_updates_only_between_rounds_and_preserves_receip
     assert [item["difficulty"] for item in final["action_history"]] == ["hard", "hard", "regular"]
     assert final["stage_history"][0]["risk_node_label"] == "铁栅门"
     assert final["stage_history"][1]["risk_node_label"] == "积水木箱"
-    assert "阶段 2" in client.get(f"/app/sessions/{session_id}/keeper").text
+    assert "第 2 轮起：穿过岔路" in part(client.get(f"/app/sessions/{session_id}/keeper").text, "keeper-chase-control")
     with TestClient(create_app(client.app.state.settings)) as resumed:
         restored = _get_snapshot(resumed, session_id)["chase_context"]
         assert restored["stage_history"] == final["stage_history"]

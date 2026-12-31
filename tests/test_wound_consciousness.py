@@ -99,15 +99,14 @@ def test_actual_major_wound_check_is_scoped_saved_and_not_healing(
     digest = hashlib.sha256(table[4].read_bytes()).hexdigest()
     for _ in range(2):
         page = table[1].get(result.headers['location'])
-        assert '重伤意识检定已记录' in page.text
-        assert ('陷入昏迷' if unconscious else '保持清醒') in page.text
+        assert ('昏过去了' if unconscious else '撑住了，没有昏倒') in page.text
         assert _state(table).model_dump(mode='json') == frozen
     assert hashlib.sha256(table[4].read_bytes()).hexdigest() == digest
     assert _check(table, pid).status_code == 400
     assert calls == [before.participants[0].character.attributes.constitution]
     for i, player in enumerate(table[2], 1):
         own = player.get(f'/app/sessions/{table[3]}/investigator/investigator-{i}')
-        assert ('重伤意识检定：' in own.text) is (i == 1)
+        assert ('重伤后的体质检定：' in own.text) is (i == 1)
         assert player.get(result.headers['location']).status_code == 403
     recap = table[1].get(f'/app/sessions/{table[3]}/recap')
     public = re.search(r'<section id="session-public-recap".*?</section>', recap.text, re.S)
@@ -142,8 +141,6 @@ def test_only_keeper_can_confirm_and_form_exists_in_full_queue(table: Table, mon
     for path in ('keeper', f'keeper/prompts?prompt={pid}'):
         html = table[1].get(f'/app/sessions/{table[3]}/{path}').text
         assert '确认并进行重伤意识检定' in html
-        assert '不恢复 HP' in html and '不能孤注一掷' in html
-        assert '可选的幸运改骰不在此入口处理' in html
         assert '不能孤注一掷或消耗幸运' not in html
         assert f'value="{pid}"' in html
     assert calls == [] and _state(table) == before

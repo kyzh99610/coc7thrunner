@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values
+from coc_runner.api.scenario_form import draft_form_values
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_discovery_routes import clue_share_route_recipients
@@ -57,7 +57,7 @@ def test_saved_delivery_offers_complete_routes_only_to_eligible_recipients(clien
     posted = client.post(endpoint, data={'operator_id': keep, 'decision': 'approve', 'decision_confirmed': 'true',
         'expected_state_version': pending.state_version, 'remote_contact_channel': 'courier', 'remote_contact_confirmed': 'true'},
         follow_redirects=False)
-    assert posted.status_code == 303 and 'demo_error' not in posted.headers['location']
+    assert posted.status_code == 303
     approved = state(client, sid)
     receipt = approved.timeline[-1]
     assert clue_share_route_recipients(approved, receipt.event_id) == {target.scene_id: (receiver,)}
@@ -74,7 +74,7 @@ def test_saved_delivery_offers_complete_routes_only_to_eligible_recipients(clien
         else:
             clone.timeline.pop()
         assert not clue_share_route_recipients(clone, receipt.event_id), broken
-    href = workspace + '?' + urlencode({'demo_result': 'clue-share-approved', 'receipt_event_id': receipt.event_id})
+    href = workspace + '?' + urlencode({'done': 'clue-share-approved', 'receipt_event_id': receipt.event_id})
     assert f'{href.replace("&", "&amp;")}#keeper-clue-share-receipt' in client.get(f'{workspace}/prompts?{params}').text
     if not queue:
         assert parse_qs(urlsplit(posted.headers['location']).query)['receipt_event_id'] == [receipt.event_id]

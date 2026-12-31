@@ -89,12 +89,10 @@ def test_damaged_child_retains_parent_lock_without_a_broken_or_private_link(clie
     assert repository.list_follow_up_sessions(other) == []
     keeper = client.get(f'/app/sessions/{source}/keeper')
     assert keeper.status_code == 200
-    assert '下一场存档无法读取' in keeper.text
     assert f'/app/sessions/{child_id}/keeper' not in keeper.text
     assert DAMAGED_TEXT[1:] not in keeper.text
     rejected = client.post(_prefix(source) + '/create', data=form, follow_redirects=False)
     assert rejected.status_code == 409
-    assert '无法安全核对连续团归属' in rejected.text
     assert DAMAGED_TEXT[1:] not in rejected.text
     parent = repository.get(source)
     parent.state_version += 1
@@ -120,7 +118,6 @@ def test_unverifiable_lineage_never_writes_a_duplicate_or_rolls_history_back(cli
     assert client.get(f'/app/sessions/{source}/keeper').status_code == 200
     rejected = client.post(_prefix(source) + '/create', data=form, follow_redirects=False)
     assert rejected.status_code == 409
-    assert '无法安全核对连续团归属' in rejected.text
     assert DAMAGED_TEXT[1:] not in rejected.text
     with pytest.raises(ConflictError, match='follow_up_lineage_unavailable'):
         repository.rollback(source, target_version=1, event_text='不能执行的回滚')

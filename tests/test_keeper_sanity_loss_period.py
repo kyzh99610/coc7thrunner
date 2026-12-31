@@ -56,16 +56,15 @@ def test_three_small_losses_alert_keeper_without_auto_insanity_and_survive_resta
     assert len(alerts) == 3
     assert alerts[-1]["san_loss_period"] == state["sanity_loss_period"]
     keeper_html = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "累计损失达到不定性疯狂审查阈值" in keeper_html
-    assert "不代表不定性疯狂已康复" in keeper_html
+    assert "可能陷入不定性疯狂" in keeper_html
     owner_html = client.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
-    assert "累计损失 12" in owner_html
+    assert "已经丢掉 12" in owner_html
     for peer in actors[1:]:
         html = client.get(f"/app/sessions/{sid}/investigator/{peer}").text
-        assert "累计损失 12" not in html
-        assert "累计损失达到不定性疯狂审查阈值" not in html
+        assert "已经丢掉" not in html
+        assert "可能陷入不定性疯狂" not in html
     repeated = _perform_prompt(client, sid, actors[0], last_prompt)
-    assert "already" in repeated.headers.get("location", "")
+    assert repeated.status_code == 409
     assert len(rolls) == 3
     assert _snapshot(client, sid)["character_states"] == snapshot["character_states"]
     with TestClient(create_app(client.app.state.settings)) as restarted:
@@ -117,7 +116,7 @@ def test_pending_check_prevents_boundary_change(client: TestClient) -> None:
     before = _snapshot(client, sid)
     result = _new_period(client, sid, keeper, actors[0])
     assert result.status_code == 400
-    assert "先完成或取消" in result.text
+    assert "先掷完或取消" in result.text
     assert _snapshot(client, sid) == before
 
 

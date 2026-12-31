@@ -40,7 +40,7 @@ def ask(
         fields.update(clue_id=MESSAGE, show_to_npc_id=npc)
     with seat(client, s.session_id, actor) as player:
         return player.post(root(s.session_id, actor) + "/action", data=fields | edits, follow_redirects=False,
-                           headers={"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"})
+                           headers={"origin": LOCAL_ORIGIN})
 
 
 def respond(
@@ -62,7 +62,7 @@ def test_private_favor_from_material_to_return_visit(client: TestClient, monkeyp
     first = state(client, sid)
     with seat(client, sid, A) as player:
         assert 'name="favor_to_npc_id"' in player.get(root(sid, A)).text
-    assert ask(client, first).status_code == 201
+    assert ask(client, first).status_code == 303
     pending = state(client, sid)
     assert pending.canonical_state == first.canonical_state and pending.progress_state == first.progress_state
     assert not search_priorities(pending) and not pending.npc_conversations
@@ -72,7 +72,6 @@ def test_private_favor_from_material_to_return_visit(client: TestClient, monkeyp
     assert "私下拜托 阿岚" in keeper and escape(ASK) in keeper and ASK not in keeper
     assert "答应优先查：阿岚比对换班签条" in keeper
     assert 'type="radio" name="favor_plan_id" value="" checked' in keeper
-    assert '["favor_plan_id", "clue_seen"].includes(event.target.name)' in keeper
     assert respond(client, pending, clue_seen="false").status_code == 400
     assert respond(client, pending, dialogue_confirmed="false").status_code == 400
     assert state(client, sid) == pending
@@ -121,7 +120,7 @@ def test_request_is_not_a_promise_or_an_unchecked_plan_selector(client: TestClie
                  {"clue_id": LEDGER}, {"favor_plan_id": SHIFT}, {"favor_to_npc_id": "unknown"}):
         assert ask(client, s, **edit).status_code == 400
     assert state(client, sid) == s
-    assert ask(client, s).status_code == 201
+    assert ask(client, s).status_code == 303
     pending = state(client, sid)
     act, = inspect_player_turn(pending).source_actions
     payload = {"expected_state_version": str(pending.state_version), "operator_id": s.keeper_id,
@@ -149,8 +148,8 @@ def test_request_is_not_a_promise_or_an_unchecked_plan_selector(client: TestClie
 
 def test_priority_never_replaces_another_investigators_pending_favor(client: TestClient) -> None:
     sid = shift_case(client)
-    assert ask(client, state(client, sid)).status_code == 201
-    assert ask(client, state(client, sid), B, action_text="另一个人单独委托").status_code == 201
+    assert ask(client, state(client, sid)).status_code == 303
+    assert ask(client, state(client, sid), B, action_text="另一个人单独委托").status_code == 303
     assert respond(client, state(client, sid)).status_code == 303
     one = state(client, sid)
     assert respond(client, one, B).status_code == 400
@@ -167,7 +166,7 @@ def test_non_contract_favor_survives_restore_until_keeper_closes_or_replaces_it(
     s = state(client, sid)
     plan = s.scenario.npc_investigation_plans[0]
     assert choose(client, s, 1).status_code == 303
-    assert ask(client, state(client, sid), npc=SHEN, evidence=False).status_code == 201
+    assert ask(client, state(client, sid), npc=SHEN, evidence=False).status_code == 303
     waiting = state(client, sid)
     assert respond(client, waiting, npc=SHEN, plan=plan.plan_id).status_code == 400
     assert choose(client, waiting, 1, clear=True).status_code == 303
@@ -200,7 +199,7 @@ def test_one_atomic_reply_and_no_reuse_of_forged_evidence(client: TestClient, mo
             actor_id=A, action_text=ASK, favor_to_npc_id=ALAN, expected_state_version=s.state_version,
             visibility_scope="investigator_private", visible_to=[A],
         ))
-    assert ask(client, s).status_code == 201
+    assert ask(client, s).status_code == 303
     pending = state(client, sid)
 
     def fault(*args: Any, **kwargs: Any) -> None:

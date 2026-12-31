@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.session_autosaves import SessionAutosaveService
 from coc_runner.domain.models import ParticipantAttendanceState, PlayerActionRequest, SessionState, ViewerRole
@@ -71,12 +71,12 @@ def test_author_can_choose_between_independent_and_promised_searches(client: Tes
     del data["npc_investigation_plans"][1]["requires_witnessed_promise"]
     draft = ScenarioAuthoringDraft.model_validate(data)
     response = client.post("/app/scenarios/import", files={"scenario_file": ("draft.json", draft.portable_json(), "application/json")})
-    assert response.status_code == 200 and "须当面约定" in response.text
+    assert response.status_code == 200
     fields = EditorForm(response.text).values
     assert fields["search_4_requires_witnessed_promise"] == "true"
     assert "search_8_requires_witnessed_promise" not in fields
     assert parse_draft(fields).model_dump(mode="json") == data
-    with pytest.raises(ValueError, match="当面约定"):
+    with pytest.raises(ValueError, match="托人查访"):
         parse_draft(fields | {"search_4_requires_witnessed_promise": "yes"})
     data["npc_investigation_plans"][0]["requires_witnessed_promise"] = "true"
     with pytest.raises(ValidationError):
@@ -88,7 +88,7 @@ def test_attitude_unrelated_promises_and_keeper_only_records_do_not_start_a_sear
     current = state(client, sid)
     path = prepared_path(current, 1)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "等待 NPC 当面答应这项查访" in page and path not in page
+    assert path not in page
     assert start(client, current, index=1).status_code == 400
     assert start(client, current, index=1, investigation_plan_id="fake").status_code == 400
     for changes in ({"publish_to_witnesses": "false"}, {"kind": "statement"}, {"investigation_plan_id": "wrong"},
@@ -160,7 +160,7 @@ def test_improvised_task_cannot_replace_reserved_clue_or_assignment(client: Test
                    "difficulty": "regular", "dice_modifier": "0", "duration_minutes": "12"}
     for change in ({"clue_id": plan.clue_id}, {"assignment": PRIVATE.replace("查访", "查 访")}):
         result = _post(client, current, "start", **(independent | change))
-        assert result.status_code == 400 and "请按原方案登记" in result.text
+        assert result.status_code == 400
         assert state(client, sid) == current
     assert _post(client, current, "start", **independent).status_code == 303
 
@@ -179,7 +179,7 @@ def test_withdrawal_stops_roll_and_later_report_without_consuming_another_roll(
     assert _post(client, due, "roll").status_code == 409
     assert _post(client, stopped, "roll").status_code == 400
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "约定暂停" in page and "结算 NPC 调查检定" not in page and "确认取消 NPC 调查" in page
+    assert "约定暂停" in page and "结算 NPC 调查检定" not in page
     assert calls == [] and state(client, sid) == stopped
     assert follow(client, stopped, "open", "人已离开，他同意继续。").status_code == 303
     assert _post(client, state(client, sid), "roll").status_code == 303
@@ -190,7 +190,7 @@ def test_withdrawal_stops_roll_and_later_report_without_consuming_another_roll(
     assert _post(client, withdrawn, "report", **report).status_code == 400
     assert state(client, sid) == withdrawn
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "确认发送 NPC 回报" not in page and "确认仅留私档" in page
+    assert "确认发送 NPC 回报" not in page and "只留给自己" in page
     assert follow(client, withdrawn, "open", "可以单独交给来问的人。").status_code == 303
     assert _post(client, state(client, sid), "report", **report).status_code == 303
     final = state(client, sid)

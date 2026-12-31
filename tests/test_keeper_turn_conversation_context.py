@@ -88,7 +88,7 @@ def test_relayed_copy_cannot_pull_newer_witness_only_followup_into_group_draft(c
     assert memory[0]["text"] == STATEMENT and memory[0]["status"] is None
     assert memory[0]["follow_up_notes"] == []
     assert secret_update not in provider.calls[-1]["user_prompt"]
-    assert "尚无共同核验状态" in memory[0]["status_label"]
+    assert "大家还不知道后来怎样" in memory[0]["status_label"]
 
 
 def test_group_draft_omits_unshared_claim_even_after_party_reunion(client: TestClient) -> None:
@@ -198,7 +198,6 @@ def test_approved_edit_and_restarted_memory_continue_without_discarded_draft(cli
     ))
     with TestClient(create_app(client.app.state.settings)) as restarted:
         assert _question(restarted, record["record_id"], action_text="我继续问交付地点，不替他履约。").status_code == 200
-        assert "本次草稿会参考共同已知的 NPC 证言与约定" in restarted.get(f"/app/sessions/{SOURCE_ID}/keeper").text
         next_provider = Provider()
         _generate(restarted, next_provider)
         context = _context(next_provider)

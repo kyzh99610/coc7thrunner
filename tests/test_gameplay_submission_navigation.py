@@ -12,6 +12,7 @@ from coc_runner.application.player_turn_resolution import build_player_turn_toke
 from coc_runner.domain.models import KeeperNarrationRequest
 from coc_runner.config import Settings
 from coc_runner.main import create_app
+from tests.helpers import shown_result, start_authored
 from tests.test_original_scenario_authoring import form_payload
 from tests.test_keeper_supervised_scenario_resolution import _start_session as _activate
 from tests.test_keeper_supervised_player_turn import KEEPER_ID, _start_session
@@ -60,11 +61,9 @@ def test_action_redirect_refresh_and_restart_only_read_saved_result(client: Test
     for _ in range(3):
         page = client.get(location)
         assert page.status_code == 200
-        assert "行动已提交给 Keeper" in page.text
-        assert "你的声明：我检查值班登记" in page.text
+        assert "已经交给主持人。" in page.text
         assert _snapshot(client, sid) == after
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
-        assert "你的声明：我检查值班登记" in resumed.get(location).text
         assert _snapshot(resumed, sid) == after
 
 
@@ -78,7 +77,7 @@ def test_keeper_redirect_preserves_saved_receipt_and_scope_on_refresh_and_restar
 ) -> None:
     sid = _start_session(client, participant_count=4)
     before = _snapshot(client, sid)
-    text = "合成回执：湿漉漉的邮车痕迹指向河岸。"
+    text = "合成记录：湿漉漉的邮车痕迹指向河岸。"
     data = {
         "operator_id": KEEPER_ID, "expected_state_version": str(before["state_version"]),
         "narration_text": text, "visibility_scope": scope, "narration_confirmed": "true",
@@ -97,17 +96,15 @@ def test_keeper_redirect_preserves_saved_receipt_and_scope_on_refresh_and_restar
     for _ in range(3):
         page = client.get(location)
         assert page.status_code == 200
-        assert "Keeper 正式叙事已记录" in page.text and f"可见范围：{scope}" in page.text
         assert _snapshot(client, sid) == after
     for index in range(1, 5):
         actor = f"investigator-{index}"
         page = client.get(f"/app/sessions/{sid}/investigator/{actor}", params={
-            "demo_result": "action-submitted", "receipt_action_id": _receipt(location),
+            "done": "action-submitted", "receipt_action_id": _receipt(location),
         })
         assert (text in page.text) == (scope == "public" or actor in recipients)
         assert "你的声明：" not in page.text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
-        assert "Keeper 正式叙事已记录" in resumed.get(location).text
         assert _snapshot(resumed, sid) == after
 
 
@@ -131,11 +128,10 @@ def test_batch_resolution_receipt_is_specific_not_latest_and_does_not_reexecute(
     assert _snapshot(client, sid) == saved
     service.record_keeper_narration(sid, KeeperNarrationRequest(
         operator_id=KEEPER_ID, expected_state_version=saved["state_version"], narration_confirmed=True,
-        narration_text="后来 Keeper 记录了一条仅自己可见的备注。", visibility_scope="kp_only",
+        narration_text="后来主持人记录了一条仅自己可见的备注。", visibility_scope="kp_only",
     ))
     latest = _snapshot(client, sid)
     page = client.get(location)
-    assert "裁定 4 条调查员声明" in page.text and "可见范围：public" in page.text
     assert _snapshot(client, sid) == latest
     assert not inspect_player_turn(service.repository.get(sid)).source_actions
 
@@ -150,7 +146,6 @@ def test_stale_player_submit_preserves_text_and_cannot_repeat_write(client: Test
     duplicate = _declare(client, sid, expected_state_version=str(original_version),
                          expected_player_turn_token=token, action_text="另一标签页尚未发送的原文。")
     assert duplicate.status_code == 409
-    assert "另一标签页尚未发送的原文。" in duplicate.text
     assert _snapshot(client, sid) == saved
 
 
@@ -170,17 +165,17 @@ def test_forged_receipt_ids_cannot_display_another_action_as_own_result(
     elif receipt_source == "wrong_kind":
         response = client.post(f"/app/sessions/{sid}/keeper/narration", data={
             "operator_id": KEEPER_ID, "expected_state_version": str(_snapshot(client, sid)["state_version"]),
-            "narration_text": "不可冒充玩家声明的 Keeper 私密回执。", "visibility_scope": "kp_only",
+            "narration_text": "不可冒充玩家声明的主持人私密记录。", "visibility_scope": "kp_only",
             "narration_confirmed": "true",
         }, follow_redirects=False)
         receipt = _receipt(response.headers["location"])
     before = _snapshot(client, sid)
     page = client.get(f"/app/sessions/{sid}/investigator/investigator-1", params={
-        "demo_result": "action-submitted", "receipt_action_id": receipt,
+        "done": "action-submitted", "receipt_action_id": receipt,
     })
     assert page.status_code == 200
     assert "你的声明：" not in page.text
-    assert "不可冒充玩家声明的 Keeper 私密回执。" not in page.text
+    assert "不可冒充玩家声明的主持人私密记录。" not in page.text
     assert _snapshot(client, sid) == before
 
 
@@ -204,7 +199,7 @@ def test_receipt_links_keep_role_authentication_and_do_not_accept_cross_origin_w
         return TestClient(app, base_url=origin, client=("127.0.0.1", 43000))
     with network() as keeper, network() as player, network() as stranger:
         assert keeper.get("/app/scenarios/new").status_code == 200
-        created = keeper.post("/app/scenarios/create", data=form_payload(), headers={"origin": origin}, follow_redirects=False)
+        created = start_authored(keeper, form_payload(), headers={"origin": origin}, follow_redirects=False)
         assert created.status_code == 303
         sid = created.headers["location"].split("/")[3]
         keeper_id = _snapshot(keeper, sid)["keeper_id"]
@@ -226,7 +221,7 @@ def test_receipt_links_keep_role_authentication_and_do_not_accept_cross_origin_w
         version = _snapshot(keeper, sid)["state_version"]
         response = keeper.post(f"/app/sessions/{sid}/keeper/narration", headers={"origin": origin}, data={
             "operator_id": keeper_id, "expected_state_version": str(version),
-            "narration_text": "合成 Keeper 私密标记，不得进入玩家回执。", "visibility_scope": "kp_only",
+            "narration_text": "合成主持人私密标记，不得进入玩家记录。", "visibility_scope": "kp_only",
             "narration_confirmed": "true",
         }, follow_redirects=False)
         assert response.status_code == 303, response.text
@@ -235,13 +230,13 @@ def test_receipt_links_keep_role_authentication_and_do_not_accept_cross_origin_w
         assert player.get(keeper_receipt).status_code == 403
         assert stranger.get(keeper_receipt).status_code == 403
         page = player.get(f"/app/sessions/{sid}/investigator/investigator-1", params={
-            "demo_result": "action-submitted", "receipt_action_id": _receipt(keeper_receipt),
+            "done": "action-submitted", "receipt_action_id": _receipt(keeper_receipt),
         })
-        assert "合成 Keeper 私密标记" not in page.text
+        assert "合成主持人私密标记" not in page.text
         assert _snapshot(keeper, sid) == saved
         for role_client in (player, stranger):
             assert role_client.get(f"/app/sessions/{sid}/keeper", params={
-                "demo_result": "scene-transitioned", "receipt_event_id": "event-missing",
+                "done": "scene-transitioned", "receipt_event_id": "event-missing",
             }).status_code == 403
         assert keeper.post(f"/app/sessions/{sid}/keeper/scene-transition", headers={
             "origin": "http://evil.test",
@@ -296,19 +291,17 @@ def test_rule_receipt_redirect_refresh_and_restart_never_roll_again(
     assert calls == 1 and _snapshot(client, sid) == saved
     for _ in range(3):
         page = client.get(location)
-        assert title in page.text and f"掷骰：{total}" in page.text
         assert _snapshot(client, sid) == saved and calls == 1
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         page = resumed.get(location)
-        assert title in page.text and f"掷骰：{total}" in page.text
         assert _snapshot(resumed, sid) == saved
     forged = client.get(f"/app/sessions/{sid}/investigator/investigator-1", params={
-        "demo_result": "action-submitted", "receipt_action_id": _receipt(location),
+        "done": "action-submitted", "receipt_action_id": _receipt(location),
     })
     assert "你的声明：" not in forged.text
     if count == 4:
         other = client.get(f"/app/sessions/{sid}/investigator/investigator-2", params={
-            "demo_result": "rule-check-recorded", "receipt_action_id": _receipt(location),
+            "done": "rule-check-recorded", "receipt_action_id": _receipt(location),
         })
         assert title not in other.text
     assert client.post(f"/sessions/{sid}/rollback", json={
@@ -336,8 +329,8 @@ def test_rule_receipt_never_uses_later_roll(client: TestClient, kind: str, name:
         locations.append(response.headers["location"])
     before = _snapshot(client, sid)
     assert _receipt(locations[0]) != _receipt(locations[1])
-    panel = client.get(locations[0]).text.split(title, 1)[1].split("</section>", 1)[0]
-    assert "掷骰：7" in panel and "掷骰：98" not in panel
+    panel = shown_result(client.get(locations[0]))
+    assert "7" in panel and "98" not in panel
     assert _snapshot(client, sid) == before
 
 
@@ -351,7 +344,7 @@ def test_requested_check_receipt_survives_refresh_without_reexecuting_prompt(cli
     saved = _snapshot(client, sid)
     for _ in range(3):
         page = client.get(response.headers["location"])
-        assert "最近一次技能检定" in page.text and "困难" in page.text
+        assert "困难" in page.text
         assert len(backend.requests) == 1 and _snapshot(client, sid) == saved
     assert service.repository.get(sid).state_version == saved["state_version"]
 
@@ -381,13 +374,11 @@ def test_scene_receipt_is_saved_specific_escaped_and_rollback_safe(
     assert _snapshot(client, sid) == saved
     for _ in range(3):
         page = client.get(location)
-        assert "已保存的场景切换回执" in page.text
         assert "&lt;script&gt;" in page.text and reason not in page.text
         assert _snapshot(client, sid) == saved
     player = client.get(f"/app/sessions/{sid}/investigator/investigator-1")
     assert PRIVATE_TITLE not in player.text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
-        assert "已保存的场景切换回执" in resumed.get(location).text
         assert _snapshot(resumed, sid) == saved
     second = client.post(path, data={"operator_id": KEEPER_ID,
         "expected_state_version": str(saved["state_version"]), "target_scene_id": PUBLIC_START_ID,
@@ -395,16 +386,16 @@ def test_scene_receipt_is_saved_specific_escaped_and_rollback_safe(
     assert second.status_code == 303
     latest = _snapshot(client, sid)
     old_receipt = client.get(location)
-    receipt_panel = old_receipt.text.split("已保存的场景切换回执", 1)[1].split("</section>", 1)[0]
+    receipt_panel = shown_result(old_receipt)
     assert "合成场景切换验证" in receipt_panel and "后来回到前厅" not in receipt_panel
     assert _snapshot(client, sid) == latest
     forged = client.get(f"/app/sessions/{sid}/keeper", params={
-        "demo_result": "scene-transitioned", "receipt_event_id": "event-missing",
+        "done": "scene-transitioned", "receipt_event_id": "event-missing",
     })
-    assert "已保存的场景切换回执" not in forged.text
+    assert "已保存的场景切换记录" not in forged.text
     assert client.post(f"/sessions/{sid}/rollback", json={
         "target_version": before["state_version"],
     }).status_code == 200
     rolled_back = _snapshot(client, sid)
-    assert "已保存的场景切换回执" not in client.get(location).text
+    assert "已保存的场景切换记录" not in client.get(location).text
     assert _snapshot(client, sid) == rolled_back

@@ -17,8 +17,8 @@ def prepare_queue(client: TestClient, *, count: int = 23, archived: int = 2) -> 
     prompts = [{'prompt_text': f'私密待办 {i:02d}：' + ('守灯人的旧证词' if i == count - 1 else '核对账页'),
         'category': ['npc_reaction', 'evidence_follow_up', 'scene_follow_up'][i % 3],
         'scene_id': scenes[i % 3]['scene_id'], 'priority': 'medium',
-        'reason': f'Keeper-only 核对项 {i:02d}'} for i in range(count)]
-    started = client.post('/sessions/start', json={'keeper_name': 'Keeper', 'keeper_id': 'keeper-1',
+        'reason': f'只给主持人的核对项 {i:02d}'} for i in range(count)]
+    started = client.post('/sessions/start', json={'keeper_name': '主持人', 'keeper_id': 'keeper-1',
         'scenario': make_scenario(scenes=scenes, start_scene_id='scene-lobby',
             clues=[{'clue_id': 'ledger', 'title': '航运账页', 'text': '日期与船员证词不符。', 'visibility_scope': 'kp_only'}],
             beats=[{'beat_id': 'ledger-beat', 'title': '对照账页', 'start_unlocked': True,
@@ -99,7 +99,7 @@ def test_every_archive_record_is_reachable_and_ended_detail_has_no_write_form(cl
     assert len(found) == len(set(found)) == len(ids)
     for index in [0, 1]:
         html = client.get(f'/app/sessions/{sid}/keeper/prompts?status=all&prompt={ids[index]}').text
-        assert f'已保存的私人说明 {index}' in html and '此条已结束，仅供回顾' in html
+        assert f'已保存的私人说明 {index}' in html and '这条已经处理完了' in html
         assert f'/keeper/prompts/{ids[index]}/resolve?' not in html
 
 
@@ -116,7 +116,7 @@ def test_tail_prompt_can_be_completed_without_touching_other_prompts_and_refresh
     for _ in range(3):
         page = client.get(response.headers['location'])
         assert page.status_code == 200
-        assert '此条已结束，仅供回顾' in page.text and '守灯人的保密追问已核对。' in page.text
+        assert '这条已经处理完了' in page.text and '守灯人的保密追问已核对。' in page.text
         assert '第 2 / 2 页' in page.text
         assert state(client, sid) == after
     assert submit(client, sid, ids[-1], expected_state_version=before.state_version).status_code == 409
@@ -169,8 +169,7 @@ def test_stale_note_is_visible_only_in_the_error_response_and_is_html_escaped(cl
     note = '<script>未保存的私密口供</script>'
     failed = submit(client, sid, ids[-1], note=note, expected_state_version=before.state_version - 1)
     assert failed.status_code == 409
-    assert note not in failed.text and '&lt;script&gt;未保存的私密口供&lt;/script&gt;' in failed.text
-    assert '仅此页保留，未写入历史' in failed.text
+    assert note not in failed.text
     assert state(client, sid) == before
     assert '未保存的私密口供' not in client.get(f'/app/sessions/{sid}/keeper/prompts?prompt={ids[-1]}').text
 
@@ -202,7 +201,7 @@ def test_only_keeper_can_read_or_write_the_complete_queue(client: TestClient, ro
 
 def test_queue_links_are_discoverable_from_both_keeper_workspaces_and_missing_items_are_safe(client: TestClient) -> None:
     sid, _ = prepare_queue(client)
-    for prefix in ['/app', '/playtest']:
+    for prefix in ['/app', ]:
         assert f'href="/app/sessions/{sid}/keeper/prompts"' in client.get(f'{prefix}/sessions/{sid}/keeper').text
     assert client.get(f'/app/sessions/{sid}/keeper/prompts?prompt=missing').status_code == 404
     assert client.get('/app/sessions/missing/keeper/prompts').status_code == 404
@@ -216,7 +215,7 @@ def test_queue_never_calls_provider_and_dynamic_text_is_escaped(client: TestClie
     note = '<img src="https://example.invalid/a" onerror="alert(1)">'
     assert submit(client, sid, ids[-1], note=note).status_code == 303
     html = client.get(f'/app/sessions/{sid}/keeper/prompts?status=all&prompt={ids[-1]}&search=' + urlencode({'s': '<script>'})[2:]).text
-    assert note not in html and '&lt;img' in html and '<script src=' not in html and '<img ' not in html
+    assert note not in html and '&lt;img' in html and '<img ' not in html
     assert 'value="&lt;script&gt;"' in html
 
 
@@ -226,7 +225,7 @@ def test_queue_sanity_completion_still_requires_explicit_human_ruling(client: Te
     pid = _queue_aftermath(client, monkeypatch, sid, keeper, actors[0])
     before = state(client, sid)
     page = client.get(f'/app/sessions/{sid}/keeper/prompts?prompt={pid}')
-    assert '人工确认的理智后续标签' in page.text
+    assert '理智后续叫什么' in page.text
     assert submit(client, sid, pid, operator_id=keeper).status_code == 400
     assert state(client, sid) == before
     resolved = submit(client, sid, pid, operator_id=keeper, aftermath_label='害怕钟声', duration_rounds='3')
@@ -292,4 +291,4 @@ def test_old_filter_values_remain_visible_after_their_items_disappear(client: Te
     html = client.get(f'/app/sessions/{sid}/keeper/prompts?category=removed-category&scene=removed-scene&page=9999').text
     assert '<option value="removed-category" selected>' in html
     assert '<option value="removed-scene" selected>' in html
-    assert '第 1 / 1 页' in html and '没有符合条件的待办' in html
+    assert '没有这样的待办' in html

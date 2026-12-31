@@ -44,7 +44,7 @@ def _setup(client: TestClient, count: int = 4, *, split: bool = False,
         "scenario": scenario, "participants": participants})
     assert started.status_code == 201
     sid = started.json()["session_id"]
-    assert client.post(f"/playtest/sessions/{sid}/keeper/lifecycle", data={
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data={
         "operator_id": KEEPER_ID, "target_status": "active"}).status_code == 200
     service = client.app.state.session_service
     if split:
@@ -80,7 +80,6 @@ def test_keeper_selects_two_opponents_with_independent_distances_and_default_dex
     before = _state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
     assert f'name="combat_npc__{TARGET_A}"' in page.text and f'name="combat_npc__{TARGET_B}"' in page.text
-    assert "逐对核对初始距离" in page.text
     response = client.post(f"/app/sessions/{sid}/keeper/combat/start", data=_form(client, sid))
     assert response.status_code == 200, response.text[:500]
     after = _state(client, sid)
@@ -232,7 +231,7 @@ def test_player_does_not_implicitly_attack_first_of_multiple_opponents(client: T
     selects = re.findall(r'<select name="target_npc_id"[^>]*>(.*?)</select>', page, re.S)
     assert selects
     for options in selects:
-        assert options.startswith('<option value="" selected>请选择本次目标</option>') is (len(selected) > 1)
+        assert options.startswith('<option value="">请选择</option>') is (len(selected) > 1)
     response = client.post(f"/app/sessions/{sid}/investigator/investigator-1/npc-melee-attack", data={
         "expected_state_version": before.state_version, "target_npc_id": "", "melee_weapon_id": ""})
     assert response.status_code == 400 and _state(client, sid) == before
@@ -243,4 +242,4 @@ def test_firearm_and_aim_selectors_also_require_a_target_with_two_opponents(clie
     page = client.get(f"/app/sessions/{sid}/investigator/investigator-1").text
     selects = re.findall(r'<select name="target_npc_id"[^>]*>(.*?)</select>', page, re.S)
     assert len(selects) >= 4
-    assert all(options.startswith('<option value="" selected>请选择本次目标</option>') for options in selects)
+    assert all(options.startswith('<option value="">请选择</option>') for options in selects)

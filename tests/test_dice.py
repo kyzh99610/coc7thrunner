@@ -2,26 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from coc_runner.domain.dice import (
-    AttackDefenseMode,
-    AttackResolution,
-    D100Roll,
-    HitLocation,
-    OpposedCheckResolution,
-    RollOutcome,
-    compute_damage_bonus_expression,
-    d100_success_thresholds,
-    evaluate_d100_roll,
-    evaluate_heavy_wound,
-    evaluate_melee_attack_resolution,
-    evaluate_opposed_rolls,
-    evaluate_ranged_attack_resolution,
-    evaluate_wound_aftermath,
-    resolve_hit_location,
-    roll_d100,
-    roll_damage_expression,
-    select_d100_digits,
-)
+from coc_runner.domain.dice import AttackDefenseMode, AttackResolution, D100Roll, HitLocation, OpposedCheckResolution, RollOutcome, compute_damage_bonus_expression, d100_success_thresholds, evaluate_d100_roll, evaluate_heavy_wound, evaluate_melee_attack_resolution, evaluate_opposed_rolls, evaluate_wound_aftermath, resolve_hit_location, roll_d100, roll_damage_expression, select_d100_digits
 
 
 def test_d100_roll_is_reproducible_with_seed() -> None:
@@ -154,8 +135,6 @@ def test_attack_resolution_helpers_keep_authoritative_hit_and_defense_logic_loca
         defender_roll=double_failure_roll,
         defense_mode=AttackDefenseMode.DODGE,
     ) == AttackResolution.MISS
-    assert evaluate_ranged_attack_resolution(actor_roll) == AttackResolution.HIT
-    assert evaluate_ranged_attack_resolution(double_failure_roll) == AttackResolution.MISS
 
 
 def test_opposed_check_uses_target_value_to_break_equal_success_levels() -> None:

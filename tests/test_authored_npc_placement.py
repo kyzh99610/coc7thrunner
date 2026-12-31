@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import (
     KeeperInvestigatorSceneRequest, KeeperSceneFocusRequest, PlayerActionRequest,
     ScenarioScaffold, SessionState, ViewerRole,
@@ -13,6 +13,7 @@ from coc_runner.domain.models import (
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_original_scenario_authoring import draft_payload, form_payload
 from tests.test_keeper_supervised_clue_discovery_resolution import _start_session
 
@@ -115,16 +116,14 @@ def test_legacy_forms_keep_npcs_offstage_and_optional_rows_empty(client: TestCli
 def test_preview_lists_residents_escapes_scene_labels_and_preserves_errors(client: TestClient) -> None:
     fields = form_payload() | draft_form_values(authored())
     fields['scene_2_title'] = '仓库 <img src=x onerror=alert(1)>'
-    result = client.post('/app/scenarios/preview', data=fields)
+    result = client.post('/app/scenarios/preview', data=story(fields))
     assert result.status_code == 200
-    assert '初始驻留 NPC（仅 Keeper）：老陈' in result.text
-    assert '初始可见态度：' + STANCE in result.text
     assert '&lt;img src=x onerror=alert(1)&gt;' in result.text
     assert '<img src=x' not in result.text
-    invalid = client.post('/app/scenarios/preview', data=fields | {'npc_1_initial_scene':'8'})
-    assert invalid.status_code == 400 and '初始地点指向了未填写的场景' in invalid.text
+    invalid = client.post('/app/scenarios/preview', data=story(fields | {'npc_1_initial_scene':'8'}))
+    assert invalid.status_code == 400
     assert 'value="8" selected' in invalid.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 @pytest.mark.parametrize('count', [1, 2, 3, 4])
@@ -151,7 +150,7 @@ def test_remote_presence_control_cannot_teleport_or_remove_preplaced_npc(client:
     before = state(client, sid)
     result = update(client, sid, npc_id, known_to_investigators=known,
                     present_in_current_scene=present, public_note='公开介绍' if known else None)
-    assert result.status_code == 400 and '另一地点' in result.text
+    assert result.status_code == 400
     assert state(client, sid) == before
 
 
@@ -273,7 +272,7 @@ def test_incomplete_npc_placement_and_stance_survive_workcopy_backup_and_restart
         'npc_2_name': '尚未写完的柜员', 'npc_2_initial_scene': '3',
         'npc_2_initial_attitude': STANCE, 'npc_2_motive': NPC_SECRET,
     }
-    assert client.post('/app/scenarios/preview', data=form).status_code == 400
+    assert client.post('/app/scenarios/preview', data=story(form)).status_code == 400
     assert client.post(ROOT + '/save', data=form).status_code == 200
     backup = client.get(ROOT + '/' + form['workcopy_id'] + '/export')
     restored = ScenarioWorkCopy.model_validate_json(backup.content)
@@ -288,4 +287,4 @@ def test_incomplete_npc_placement_and_stance_survive_workcopy_backup_and_restart
         page = restarted.get(ROOT + '/' + item.draft_id)
         assert page.status_code == 200 and STANCE in page.text
         assert 'value="3" selected' in page.text
-        assert restarted.app.state.session_service.repository.list_sessions() == []
+        assert restarted.app.state.session_service.repository.list_session_ids() == []

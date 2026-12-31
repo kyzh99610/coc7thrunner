@@ -16,7 +16,7 @@ from tests.test_split_party_action_audience import _move
 
 
 OUTCOME = "shared_with_selected_investigators"
-LABEL = "完整发现，仅指定调查员可见"
+LABEL = "完整发现，只给选中的人"
 SIDE = "scene.selected-discovery-side"
 RESULT = "留室的两位调查员共同核清了代号栏，离开的同伴尚未看到副联。"
 
@@ -61,7 +61,7 @@ def _assert_visible_only_to_selected(client: TestClient, sid: str, text: str = R
         actor = f"investigator-{i}"
         view = _visible(client, sid, actor)
         assert (json_text in view) == (i in {1, 2})
-        for suffix in ("", "/recap", "/live"):
+        for suffix in ("", "/recap"):
             page = client.get(f"/app/sessions/{sid}/investigator/{actor}{suffix}")
             assert page.status_code == 200
             assert (escape(text) in page.text) == (i in {1, 2})
@@ -102,7 +102,7 @@ def test_public_declaration_can_finish_with_explicit_recipients_after_party_spli
                 [{"investigation_findings": [f.model_dump(mode="json") for f in findings]}],
                 limit=8, include_source_recap_link=False,
             )
-            assert "指定小组发现" in html and RESULT in html
+            assert RESULT in html
 
 
 @pytest.mark.parametrize("recipients", [[], ["investigator-1"], ["investigator-1", "investigator-1"],
@@ -214,7 +214,7 @@ def test_no_roll_web_ruling_refresh_restart_and_rollback_keep_explicit_scope(cli
         "discovery_recipient__investigator-1": "true", "discovery_recipient__investigator-2": "true"}
     url = f"/app/sessions/{sid}/keeper/clues/{clues.CORE_CLUE_ID}/discovery-resolution"
     response = client.post(url, data=data, follow_redirects=False)
-    marker = response.text.find("加载失败")
+    marker = response.text.find("没有成功")
     assert response.status_code == 303, response.text[max(0, marker - 100):marker + 700]
     after = clues._snapshot(client, sid)
     for _ in range(2):
@@ -234,9 +234,7 @@ def test_no_roll_web_ruling_refresh_restart_and_rollback_keep_explicit_scope(cli
         assert archive_investigation_findings(resumed.app.state.session_service.repository.get(sid), actor_id="investigator-1") == []
 
 
-def test_invalid_web_selection_retains_text_but_requires_fresh_recipients_and_confirmation(client: TestClient) -> None:
-    import re
-
+def test_a_refused_web_selection_says_why_and_shares_nothing(client: TestClient) -> None:
     sid, source, receipt = _setup(client)
     before = clues._snapshot(client, sid)
     response = client.post(f"/app/sessions/{sid}/keeper/clues/{clues.CORE_CLUE_ID}/discovery-resolution", data={
@@ -246,11 +244,7 @@ def test_invalid_web_selection_retains_text_but_requires_fresh_recipients_and_co
         "discovery_recipient__investigator-2": "true", "discovery_recipient__investigator-3": "true",
     })
     assert response.status_code == 400
-    form, = [f for f in re.findall(r'<form[^>]*class="[^"]*keeper-clue-discovery-form[^>]*>(.*?)</form>', response.text, re.S)
-             if f'name="source_player_action_id" value="{source["action_id"]}"' in f
-             and f'name="outcome"' in f and RESULT in f]
-    assert "上次提交未应用；已保留叙事与结果选择" in form and "重新选择接收者" in form
-    assert " checked" not in form
+    assert 'class="detail-error"' in response.text and RESULT not in response.text
     assert clues._snapshot(client, sid) == before
 
 
@@ -303,3 +297,21 @@ def test_racing_recipient_choices_deliver_only_the_winning_confirmation(client: 
     for i in range(1, 5):
         actor = f"investigator-{i}"
         assert (RESULT in _visible(client, sid, actor)) == (actor in recipients)
+
+
+def test_keeper_may_leave_the_words_out_when_the_whole_clue_is_given(client: TestClient) -> None:
+    sid = clues._start_session(client)
+    source, receipt = clues._declare_and_check(client, sid, roll_total=20)
+    form = {
+        "operator_id": clues.KEEPER_ID, "expected_state_version": str(clues._snapshot(client, sid)["state_version"]),
+        "source_player_action_id": source["action_id"], "rule_check_receipt_action_id": receipt["action_id"], "result_narration": "",
+        "resolution_confirmed": "true", "audience_expansion_confirmed": "true",
+    }
+    url = f"/app/sessions/{sid}/keeper/clues/{clues.CORE_CLUE_ID}/discovery-resolution"
+    assert client.post(url, data=form).status_code == 400
+    partial = client.post(url, data=form | {"outcome": "partial_fail_forward"})
+    assert partial.status_code == 400 and "请写下他们看到了什么" in partial.text
+    given = client.post(url, data=form | {"outcome": "shared_with_party", "discovery_recipient__investigator-1": "true"},
+                        follow_redirects=False)
+    assert given.status_code == 303
+    assert f"找到了线索“{clues.CORE_CLUE_TITLE}”" in client.get(f"/app/sessions/{sid}/investigator/investigator-2").text

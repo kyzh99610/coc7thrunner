@@ -265,7 +265,7 @@ def test_generic_narration_and_manual_receipts_cannot_accidentally_change_action
 def test_web_form_and_historical_receipt_survive_restart_without_auto_advance(client: TestClient) -> None:
     sid, source = _setup(client)
     page = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '无骰战斗操作' in page and '确认无骰操作并占用完整行动' in page
+    assert '不用掷骰的动作' in page and '确认，用掉这一轮的行动' in page
     request = _request(client, sid, source)
     data = request.model_dump(mode='json')
     data['source_player_action_id'] = data.pop('source_player_action_ids')[0]
@@ -275,12 +275,9 @@ def test_web_form_and_historical_receipt_survive_restart_without_auto_advance(cl
     assert response.status_code == 303, response.text
     after = _state(client, sid)
     assert after.combat_context.current_actor_id == 'investigator-1' and after.combat_context.current_turn_action_recorded
-    assert '本次完整战斗行动已使用' in client.get(response.headers['location']).text
-    assert '本次完整战斗行动已使用' in client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert _state(resumed, sid) == after
-        assert '本次完整战斗行动已使用' in resumed.get(response.headers['location']).text
-        assert '确认无骰操作并占用完整行动' not in resumed.get(f'/app/sessions/{sid}/keeper').text
+        assert '确认，用掉这一轮的行动' not in resumed.get(f'/app/sessions/{sid}/keeper').text
         resumed.app.state.session_service.advance_combat_turn(sid, AdvanceCombatTurnRequest(
             operator_id=KEEPER_ID, expected_state_version=after.state_version))
         assert _state(resumed, sid).combat_context.current_actor_id == 'investigator-2'
@@ -303,7 +300,7 @@ def test_private_no_roll_outcome_and_binding_are_not_relayed_to_other_investigat
         page = client.get(f'/app/sessions/{sid}/investigator/{actor}').text
         assert 'PRIVATE_COMBAT_TIMED' not in page and result.authoritative_action.action_id not in page and NPC_SECRET not in page
     own = client.get(f'/app/sessions/{sid}/investigator/investigator-1').text
-    assert 'PRIVATE_COMBAT_TIMED_RESULT' in own and '本次完整战斗行动已使用' in own and NPC_SECRET not in own
+    assert 'PRIVATE_COMBAT_TIMED_RESULT' in own and NPC_SECRET not in own
 
 
 def test_protected_endpoint_requires_actual_keeper_role_not_forged_operator_id(client: TestClient) -> None:

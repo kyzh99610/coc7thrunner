@@ -47,7 +47,7 @@ def offer(client: TestClient, sid: str, npc: str, *, actor: str = A, text: str =
         _join(player, actor, sid)
         return player.post(f"/app/sessions/{sid}/investigator/{actor}/action", data={
             "expected_state_version": str(state(client, sid).state_version), "action_text": text, **choice, **extras,
-        }, headers={"origin": LOCAL_ORIGIN, "x-coc-action-receipt": "1"}, follow_redirects=False)
+        }, headers={"origin": LOCAL_ORIGIN}, follow_redirects=False)
 
 
 def answer(client: TestClient, current: SessionState, npc: str, decision: str, *,
@@ -60,7 +60,7 @@ def answer(client: TestClient, current: SessionState, npc: str, decision: str, *
 
 
 def accept(client: TestClient, sid: str, npc: str, actor: str = A, text: str = WORDS) -> str:
-    assert offer(client, sid, npc, actor=actor, text=text).status_code == 201
+    assert offer(client, sid, npc, actor=actor, text=text).status_code == 303
     pending = state(client, sid)
     assert answer(client, pending, npc, "accept", actor=actor).status_code == 303
     saved = state(client, sid)
@@ -86,7 +86,7 @@ def test_offer_is_private_and_needs_two_human_decisions(client: TestClient, n: i
     with _network_client(client.app) as player:
         _join(player, A, sid)
         assert 'name="pledge_to_npc_id"' in player.get(f"{base}/investigator/{A}").text
-    assert offer(client, sid, npc).status_code == 201
+    assert offer(client, sid, npc).status_code == 303
     pending = state(client, sid)
     assert not pending.npc_conversations and pending.progress_state == first.progress_state
     assert pending.timeline[-1].visible_to == [A]
@@ -100,11 +100,10 @@ def test_offer_is_private_and_needs_two_human_decisions(client: TestClient, n: i
     row = state(client, sid).npc_conversations[0]
     assert row.status == "open" and not row.follow_ups
     assert escape(WORDS) in desk(client, sid)
-    assert "引用私约" in client.get(base + "/investigator/" + A).text
     with pytest.raises(ValueError):
         prepare_npc_conversation_share(row, actor_id=A, target_actor_ids=[B], colocated_actor_ids=[A, B])
     assert not project_common_npc_conversations([row], viewer_ids=[A])
-    assert offer(client, sid, npc, record=row.record_id, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=row.record_id, text=ACTION).status_code == 303
     pending = state(client, sid)
     assert pending.npc_conversations == [row]
     assert "确认已兑现" in client.get(base + "/keeper").text
@@ -151,7 +150,7 @@ def test_keeper_cannot_manufacture_pledge_or_substitute_another_speaker(client: 
     pending = state(client, sid)
     assert answer(client, pending, npc, "accept").status_code == 400
     assert answer(client, pending, npc, "statement").status_code == 303
-    assert offer(client, sid, npc).status_code == 201
+    assert offer(client, sid, npc).status_code == 303
     pending = state(client, sid)
     assert answer(client, pending, other, "accept").status_code == 400
     assert answer(client, pending, npc, "statement", text="不用了，谢谢。").status_code == 303
@@ -169,14 +168,14 @@ def test_individual_outcomes_change_only_explicitly_reviewed_attitudes(client: T
         "status": "fulfilled", "note": "未经本人声明", "follow_up_confirmed": "true",
     }).status_code == 400
     assert state(client, sid) == before
-    assert offer(client, sid, npc, record=first, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=first, text=ACTION).status_code == 303
     pending = state(client, sid)
     assert answer(client, pending, npc, "fulfilled", pledge_stance=TRUST).status_code == 400
     change = {"pledge_stance": TRUST, "pledge_stance_confirmed": "true"}
     assert answer(client, pending, npc, "statement", **change).status_code == 400
     assert state(client, sid) == pending
     assert answer(client, pending, npc, "fulfilled", text=THANKS, **change).status_code == 303
-    assert offer(client, sid, npc, record=second, text="我误了末班车。", actor=B).status_code == 201
+    assert offer(client, sid, npc, record=second, text="我误了末班车。", actor=B).status_code == 303
     assert answer(client, state(client, sid), npc, "broken", actor=B, text="说好的事没做到。").status_code == 303
     result = state(client, sid)
     assert [r.status for r in result.npc_conversations[:2]] == ["fulfilled", "broken"]
@@ -184,14 +183,14 @@ def test_individual_outcomes_change_only_explicitly_reviewed_attitudes(client: T
     assert result.canonical_state == before.canonical_state
     assert TRUST in scoped(client, sid, A) and TRUST not in scoped(client, sid, B)
     submit_choice(client, sid, A, "我可以看一眼档案吗？")
-    html = client.get(f"/app/sessions/{sid}/keeper").text.split("交往提醒 · 不会写入回答", 1)[1].split("</aside>", 1)[0]
+    html = client.get(f"/app/sessions/{sid}/keeper").text.split("关于他们的交情", 1)[1].split("</aside>", 1)[0]
     assert TRUST in html and THANKS in html and "误了末班车" not in html
 
 
 def test_racing_and_rollback_leave_only_one_live_response(client: TestClient) -> None:
     sid, npc = setup(client)
     row = accept(client, sid, npc)
-    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 303
     pending = state(client, sid)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda k: answer(client, pending, npc, k).status_code, ["broken", "fulfilled"]))
@@ -201,7 +200,7 @@ def test_racing_and_rollback_leave_only_one_live_response(client: TestClient) ->
     restored = state(client, sid)
     assert restored.npc_conversations == pending.npc_conversations
     assert answer(client, restored, npc, "closed").status_code == 303
-    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 303
     again = state(client, sid)
     assert answer(client, again, npc, "fulfilled").status_code == 400
     assert state(client, sid) == again
@@ -210,7 +209,7 @@ def test_racing_and_rollback_leave_only_one_live_response(client: TestClient) ->
 def test_defeated_npc_cannot_respond_to_a_pledge(client: TestClient) -> None:
     sid, npc = setup(client)
     row = accept(client, sid, npc)
-    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 303
     pending = state(client, sid)
     source, = inspect_player_turn(pending).source_actions
     assert npc_dialogue_witnesses(pending, source, npc) == [A]
@@ -222,7 +221,7 @@ def test_defeated_npc_cannot_respond_to_a_pledge(client: TestClient) -> None:
 def test_tamper_fails_closed(client: TestClient) -> None:
     sid, npc = setup(client)
     row = accept(client, sid, npc)
-    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 201
+    assert offer(client, sid, npc, record=row, text=ACTION).status_code == 303
     assert answer(client, state(client, sid), npc, "broken").status_code == 303
     current = state(client, sid)
     for mode in ("audience", "words", "proof", "citation", "receipt", "omit", "settlement"):
@@ -273,7 +272,7 @@ def test_next_case_only_original_owner_can_continue_after_meeting_the_same_npc(c
     }, follow_redirects=False)
     assert result.status_code == 303
     meet(client, child, npc)
-    assert offer(client, child, npc, record=row, text=ACTION).status_code == 201
+    assert offer(client, child, npc, record=row, text=ACTION).status_code == 303
     assert answer(client, state(client, child), npc, "fulfilled", text=THANKS).status_code == 303
     assert state(client, child).npc_conversations[0].status == "fulfilled"
     assert state(client, sid) == original

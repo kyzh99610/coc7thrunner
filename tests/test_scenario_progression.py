@@ -48,7 +48,7 @@ def _start_session_with_keeper_prompt_assignment(
     assigned_to: str | None = None,
 ) -> tuple[str, dict]:
     prompt_payload = {
-        "prompt_text": "KP：确认是否需要跟进这条新线索。",
+        "prompt_text": "主持人：确认是否需要跟进这条新线索。",
         "category": "assignment_check",
         "reason": "测试 keeper prompt 的分配目标回填。",
     }
@@ -58,7 +58,7 @@ def _start_session_with_keeper_prompt_assignment(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "keeper_id": keeper_id,
             "scenario": make_scenario(
                 clues=[
@@ -135,7 +135,7 @@ def _start_scene_change_prompt_session(client: TestClient) -> tuple[str, dict[st
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.lobby",
                 scenes=[
@@ -172,13 +172,13 @@ def _start_scene_change_prompt_session(client: TestClient) -> tuple[str, dict[st
                             {
                                 "queue_kp_prompts": [
                                     {
-                                        "prompt_text": "KP：处理前厅线索的后续引导。",
+                                        "prompt_text": "主持人：处理前厅线索的后续引导。",
                                         "category": "scene_followup",
                                         "scene_id": "scene.lobby",
                                         "reason": "前厅线索已明确，需要跟进。",
                                     },
                                     {
-                                        "prompt_text": "KP：记住证人的紧张反应。",
+                                        "prompt_text": "主持人：记住证人的紧张反应。",
                                         "category": "npc_reaction",
                                         "scene_id": "scene.lobby",
                                         "reason": "证人还留在原场景里。",
@@ -231,7 +231,7 @@ def _start_expiring_beat_prompt_session(client: TestClient) -> tuple[str, str]:
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -259,7 +259,7 @@ def _start_expiring_beat_prompt_session(client: TestClient) -> tuple[str, str]:
                             {
                                 "queue_kp_prompts": [
                                     {
-                                        "prompt_text": "KP：第二拍结束前记得处理这个提醒。",
+                                        "prompt_text": "主持人：第二拍结束前记得处理这个提醒。",
                                         "category": "beat_followup",
                                         "expires_after_beat": "beat-beta",
                                         "reason": "这个提醒只在第二拍有效。",
@@ -323,7 +323,7 @@ def test_approved_action_unlocks_followup_beat(client: TestClient) -> None:
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 beats=[
                     {
@@ -390,7 +390,7 @@ def test_beat_completion_after_clue_discovery_advances_next_beat(client: TestCli
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -472,7 +472,7 @@ def test_fail_forward_activation_unlocks_core_clue_beat_without_single_point_fai
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -551,7 +551,7 @@ def test_fail_forward_activation_unlocks_core_clue_beat_without_single_point_fai
     assert "暗门划痕" in keeper_state["progress_state"]["activated_fail_forward_clues"]
     assert any(
         transition["transition"] == "fail_forward_activated"
-        and transition["reason"] == "核心线索触发失手前进，避免单点卡死"
+        and transition["reason"] == "核心线索不会因为失败而断掉"
         for transition in keeper_state["progress_state"]["transition_history"]
     )
 
@@ -562,7 +562,7 @@ def test_beat_completion_applies_consequences_and_records_progress_audit(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -642,7 +642,7 @@ def test_beat_completion_applies_consequences_and_records_progress_audit(
                                 ],
                                 "queue_kp_prompts": [
                                     {
-                                        "prompt_text": "KP：让旅店老板在提到储物间时明显紧张。",
+                                        "prompt_text": "主持人：让旅店老板在提到储物间时明显紧张。",
                                         "category": "npc_reaction",
                                     }
                                 ],
@@ -716,7 +716,7 @@ def test_beat_completion_applies_consequences_and_records_progress_audit(
     assert "clue_discovered:clue-ledger" in office_completion["condition_refs"]
     assert "reveal_scene:scene.hidden_locker" in office_completion["consequence_refs"]
     assert "queue_kp_prompt:npc_reaction" in office_completion["consequence_refs"]
-    assert reaction_unlock["reason"] == "满足解锁条件"
+    assert reaction_unlock["reason"] == "条件达到了"
     assert "beat_status_is:beat-office-search:completed" in reaction_unlock["condition_refs"]
     assert "current_scene_in_scene_ids:scene.inn_office" in reaction_unlock["condition_refs"]
     assert "any_actor_has_status:*:受惊" in reaction_unlock["condition_refs"]
@@ -831,7 +831,7 @@ def test_keeper_prompt_missing_session_returns_structured_404_with_language_over
     assert zh_response.status_code == 404
     assert zh_response.json()["detail"] == {
         "code": "keeper_prompt_session_not_found",
-        "message": "未找到会话 missing-keeper-prompt",
+        "message": "没有找到这个团",
         "session_id": "missing-keeper-prompt",
         "operator_id": "keeper-1",
         "prompt_id": "prompt-404",
@@ -879,7 +879,7 @@ def test_keeper_prompt_unauthorized_operator_returns_structured_403_without_muta
     assert response.status_code == 403
     assert response.json()["detail"] == {
         "code": "keeper_prompt_operator_not_authorized",
-        "message": "只有本局 KP 可以更新 KP 提示状态",
+        "message": "只有主持人能处理待办",
         "session_id": session_id,
         "operator_id": "investigator-1",
         "prompt_id": prompt_id,
@@ -909,7 +909,7 @@ def test_keeper_prompt_missing_prompt_returns_structured_404_without_mutating_se
     assert response.status_code == 404
     assert response.json()["detail"] == {
         "code": "keeper_prompt_not_found",
-        "message": "未找到 KP 提示 prompt-missing",
+        "message": "没有找到这条待办",
         "session_id": session_id,
         "operator_id": "keeper-1",
         "prompt_id": "prompt-missing",
@@ -941,7 +941,7 @@ def test_actor_scoped_clue_visibility_conditions_unlock_followup_beat(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1035,7 +1035,7 @@ def test_non_authoritative_draft_does_not_advance_scenario_progress(client: Test
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 beats=[
                     {
@@ -1092,7 +1092,7 @@ def test_keeper_prompt_lifecycle_supports_acknowledge_complete_and_dismiss(
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 clues=[
                     {
@@ -1114,14 +1114,14 @@ def test_keeper_prompt_lifecycle_supports_acknowledge_complete_and_dismiss(
                             {
                                 "queue_kp_prompts": [
                                     {
-                                        "prompt_text": "KP：让证人表现得明显紧张。",
+                                        "prompt_text": "主持人：让证人表现得明显紧张。",
                                         "category": "npc_reaction",
                                         "priority": "high",
                                         "assigned_to": "keeper-1",
                                         "reason": "证人被问到关键日期时开始躲闪。",
                                     },
                                     {
-                                        "prompt_text": "KP：确认是否需要额外风险裁定。",
+                                        "prompt_text": "主持人：确认是否需要额外风险裁定。",
                                         "category": "risk_review",
                                         "reason": "调查员开始接近危险区域。",
                                     },
@@ -1268,7 +1268,7 @@ def test_keeper_prompt_terminal_update_returns_structured_400_without_mutating_s
     assert failed_response.status_code == 400
     assert failed_response.json()["detail"] == {
         "code": "keeper_prompt_invalid",
-        "message": f"KP 提示 {prompt_id} 已结束，不能再次变更状态",
+        "message": "这条待办已经处理完了",
         "session_id": session_id,
         "operator_id": "keeper-1",
         "prompt_id": prompt_id,
@@ -1289,7 +1289,7 @@ def test_keeper_prompt_state_conflict_returns_structured_409_without_mutating_se
     snapshot_before = _get_snapshot(client, session_id)
 
     def _conflicting_save_session(session, *, expected_version, reason, language, observe_npcs: bool = False):
-        raise ConflictError("会话状态版本冲突，请重新加载后再试")
+        raise ConflictError("本局状态版本冲突，请重新加载后再试")
 
     original_save_session = client.app.state.session_service._save_session
     client.app.state.session_service._save_session = _conflicting_save_session
@@ -1307,7 +1307,7 @@ def test_keeper_prompt_state_conflict_returns_structured_409_without_mutating_se
     assert response.status_code == 409
     assert response.json()["detail"] == {
         "code": "keeper_prompt_state_conflict",
-        "message": "会话状态版本冲突，请重新加载后再试",
+        "message": "本局状态版本冲突，请重新加载后再试",
         "session_id": session_id,
         "operator_id": "keeper-1",
         "prompt_id": prompt_id,
@@ -1332,7 +1332,7 @@ def test_pending_prompt_auto_dismisses_on_scene_change(client: TestClient) -> No
             "operator_id": "keeper-1",
             "actor_id": "keeper-1",
             "actor_type": "keeper",
-            "action_text": "KP裁定：调查员离开前厅，转入档案室。",
+            "action_text": "主持人裁定：调查员离开前厅，转入档案室。",
             "structured_action": {"type": "move_to_archive"},
             "effects": {
                 "scene_transitions": [{"scene_id": "scene.archive"}]
@@ -1388,7 +1388,7 @@ def test_prompt_without_scene_id_is_not_auto_dismissed_on_scene_change(client: T
             "operator_id": "keeper-1",
             "actor_id": "keeper-1",
             "actor_type": "keeper",
-            "action_text": "KP裁定：调查员离开前厅，转入档案室。",
+            "action_text": "主持人裁定：调查员离开前厅，转入档案室。",
             "structured_action": {"type": "move_to_archive"},
             "effects": {
                 "scene_transitions": [{"scene_id": "scene.archive"}]
@@ -1514,7 +1514,7 @@ def test_scene_objective_takes_precedence_over_duplicate_beat_fallback_objective
     start_response = client.post(
         "/sessions/start",
         json={
-            "keeper_name": "KP",
+            "keeper_name": "主持人",
             "scenario": make_scenario(
                 start_scene_id="scene.study",
                 clues=[

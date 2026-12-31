@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import SessionState, ViewerRole
+from coc_runner.domain.models import ViewerRole
 from coc_runner.domain.scenario_beat_outcome import PLAYER_DECLARATION_ROLE_PROOF, keeper_confirmed_beat_ids
 from coc_runner.domain.simultaneous_narration import narration_groups
 from coc_runner.infrastructure.local_campaign_archive import export_campaign_bundle, prepare_campaign_restore
@@ -106,7 +106,7 @@ def test_private_rulings_are_one_save_and_survive_restore_through_the_ending(tmp
         assert not inspect_player_turn(after).source_action_ids
         assert set(before.scenario.conclusions[0].required_completed_beat_ids) <= keeper_confirmed_beat_ids(after)
         stale = keeper.post(path(sid), data=confirm)
-        assert stale.status_code == 409 and "仅供复制" in stale.text and 'value="publish"' not in stale.text
+        assert stale.status_code == 409 and "只能复制" in stale.text and 'value="publish"' not in stale.text
         assert state(keeper, sid) == after
 
     bundle = export_campaign_bundle(original, tmp_path / "parallel.cocsave")
@@ -137,7 +137,7 @@ def test_private_rulings_are_one_save_and_survive_restore_through_the_ending(tmp
 def test_incomplete_or_unproven_group_and_unfinished_checks_cannot_publish(client: TestClient) -> None:
     sid, second = split(client)
     waiting = client.get(path(sid)).text
-    assert "等待本人声明" in waiting and 'value="preview"' not in waiting
+    assert "等他写行动" in waiting and 'value="preview"' not in waiting
     for actor in SEATS[:2]:
         submit_choice(client, sid, actor, "我核对信号。")
     draft = editor(client, sid)
@@ -147,7 +147,7 @@ def test_incomplete_or_unproven_group_and_unfinished_checks_cannot_publish(clien
     assert not all(group.ready for group in narration_groups(old, pending))
     open_check(client, sid, SEATS[3], second[1], "ordinary")
     current = state(client, sid)
-    assert "有声明仍待检定" in client.get(path(sid)).text
+    assert "掷骰" in client.get(path(sid)).text
     response = client.post(path(sid), data=draft | {"expected_state_version": str(current.state_version)})
     assert response.status_code == 409 and state(client, sid) == current
 
@@ -188,11 +188,11 @@ def test_every_location_must_be_included_even_with_three_or_four_solo_parties(
         submit_choice(client, sid, SEATS[i], f"第{i}席核对出入记录。")
     form = HiddenFields(client.get(path(sid)).text).values | {"intent": "preview"}
     for i in range(count - 1):
-        form[f"text_{i}"] = f"本站回执{i}号"
+        form[f"text_{i}"] = f"本站记录{i}号"
     before = state(client, sid)
     assert client.post(path(sid), data=form).status_code == 400
     assert state(client, sid) == before
-    form[f"text_{count - 1}"] = "末站回执"
+    form[f"text_{count - 1}"] = "末站记录"
     confirm = preview(client, sid, form)
     assert client.post(path(sid), data=confirm, follow_redirects=False).status_code == 303
     after = state(client, sid)

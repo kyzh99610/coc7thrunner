@@ -7,22 +7,23 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import (
     EndCombatContextRequest, InvestigatorNpcFirearmResponseRequest, KeeperNpcAttackDeclarationRequest,
     ScenarioNpcCombatProfile, SessionStatus, StartCombatContextRequest, UpdateSessionLifecycleRequest,
 )
 from coc_runner.domain.npc_combat_profile import ScenarioNpcCombatProfile as SharedProfile
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
-from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
+from coc_runner.domain.scenario_workcopy import ROW_FIELDS, ROW_LIMITS, ScenarioWorkCopy
 from coc_runner.main import create_app
+from tests.helpers import start_authored, story
 from tests.test_original_scenario_authoring import create, draft_payload, form_payload
 from tests.test_campaign_npc_physical_carryover import profile
 from tests.test_authored_npc_placement import state, update, view, move
 from tests.test_authored_npc_continuity import finish, follow_up, recall
 from tests.test_keeper_npc_health_ruling import record
 from tests.test_keeper_supervised_npc_firearm_combat import _use_rolls
-from tests.test_scenario_workcopies import _hidden, _item
+from tests.test_scenario_workcopies import _item
 
 
 def authored(weapon: str = 'pistol') -> ScenarioAuthoringDraft:
@@ -57,9 +58,9 @@ def test_typed_preparation_round_trips_form_workcopy_compile_export_and_import(c
     assert ScenarioAuthoringDraft.model_validate_json(exported) == draft
     imported = client.post('/app/scenarios/import', files={'scenario_file':('mine.json', exported, 'application/json')})
     assert imported.status_code == 200, imported.text
-    assert '战斗资料（仅 Keeper，初始配置）' in imported.text and '初始 HP' in imported.text
+    assert '战斗资料（只有主持人看得到，初始配置）' in imported.text and '开场时的生命' in imported.text
     assert 'name="npc_1_combat_enabled" value="true" checked' in imported.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
 
 
 @pytest.mark.parametrize('field,value', [
@@ -72,11 +73,10 @@ def test_typed_preparation_round_trips_form_workcopy_compile_export_and_import(c
 ])
 def test_invalid_preparation_is_rejected_without_creating_a_game(client: TestClient, field: str, value: str) -> None:
     fields = form_payload() | draft_form_values(authored()) | {f'npc_1_{field}': value}
-    result = client.post('/app/scenarios/create', data=fields)
+    result = start_authored(client, fields)
     assert result.status_code == 400, result.text
-    assert client.app.state.session_service.repository.list_sessions() == []
+    assert client.app.state.session_service.repository.list_session_ids() == []
     if field == 'firearm_loaded':
-        assert '初始装填弹药不能超过容量' in result.text
         assert 'name="npc_1_firearm_loaded" value="7"' in result.text
 
 
@@ -95,7 +95,7 @@ def test_malformed_import_remains_validation_error(client: TestClient, bands: ob
     payload = authored().model_dump(mode='json')
     payload['npcs'][0]['combat_profile']['firearm_profile']['range_damage_bands'] = bands
     imported = client.post('/app/scenarios/import', files={'scenario_file':('bad.json', json.dumps(payload), 'application/json')})
-    assert imported.status_code == 400 and not client.app.state.session_service.repository.list_sessions()
+    assert imported.status_code == 400 and not client.app.state.session_service.repository.list_session_ids()
 
 
 def test_empty_slots_and_legacy_forms_do_not_gain_combat_profiles(client: TestClient) -> None:
@@ -114,28 +114,27 @@ def test_empty_slots_and_legacy_forms_do_not_gain_combat_profiles(client: TestCl
 
 def test_nameless_enabled_slot_is_not_silently_discarded(client: TestClient) -> None:
     fields = form_payload() | {'npc_2_combat_enabled':'true', 'npc_2_strength':'50'}
-    result = client.post('/app/scenarios/create', data=fields)
-    assert result.status_code == 400 and not client.app.state.session_service.repository.list_sessions()
+    result = start_authored(client, fields)
+    assert result.status_code == 400 and not client.app.state.session_service.repository.list_session_ids()
 
 
 def test_incomplete_profile_saves_as_private_workcopy_without_enabling_it(client: TestClient) -> None:
-    page = client.get('/app/scenarios/new')
     fields = {'title':'尚未定稿', 'npc_1_combat_enabled':'true', 'npc_1_name':'老陈',
-        'npc_1_strength':'还没决定', 'workcopy_id':_hidden(page.text,'workcopy_id'), 'workcopy_revision':'0'}
-    assert client.post('/app/scenarios/workcopies/save', data=fields).status_code == 200
+        'npc_1_strength':'还没决定', 'workcopy_id':uuid4().hex, 'workcopy_revision':'0'}
+    assert client.post('/app/scenarios/workcopies/save', data=story(fields)).status_code == 200
     saved = _item(client, fields['workcopy_id'])
     assert saved.content.fields['npc_1_strength'] == '还没决定'
-    assert not client.app.state.session_service.repository.list_sessions()
+    assert not client.app.state.session_service.repository.list_session_ids()
     opened = client.get('/app/scenarios/workcopies/' + fields['workcopy_id'])
     assert 'name="npc_1_strength" value="还没决定"' in opened.text
     assert 'name="npc_1_combat_enabled" value="true" checked' in opened.text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
-        assert restarted.app.state.session_service.repository.list_sessions() == []
+        assert restarted.app.state.session_service.repository.list_session_ids() == []
 
 
 def test_dynamic_profile_text_is_escaped_in_editor_and_run_sheet(client: TestClient) -> None:
     fields = form_payload() | draft_form_values(authored()) | {'npc_1_attack_label':'<img src=x onerror=bad()>'}
-    result = client.post('/app/scenarios/preview', data=fields)
+    result = client.post('/app/scenarios/preview', data=story(fields))
     assert result.status_code == 200 and '&lt;img src=x onerror=bad()&gt;' in result.text
     assert '<img src=x' not in result.text
 

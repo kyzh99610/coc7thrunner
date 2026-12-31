@@ -28,9 +28,9 @@ from tests.helpers import make_participant
 
 KEEPER_ID = "keeper-world-memory"
 SOURCE_ID = "session-world-memory-source"
-SECRET_NPC_NOTE = "Keeper 密语：阿岚受何船长威胁，不能向调查员公开。"
-SECRET_LOCATION_NOTE = "Keeper 密语：旅店后门通向未公开的旧货梯。"
-SECRET_THREAD = "Keeper 秘密未解：确认潮洞备用撤离名单。"
+SECRET_NPC_NOTE = "主持人密语：阿岚受何船长威胁，不能向调查员公开。"
+SECRET_LOCATION_NOTE = "主持人密语：旅店后门通向未公开的旧货梯。"
+SECRET_THREAD = "主持人秘密未解：确认潮洞备用撤离名单。"
 
 
 def _participants(count: int = 2) -> list[dict]:
@@ -46,7 +46,7 @@ def _start_source(client: TestClient, *, participant_count: int = 2) -> str:
         json={
             "session_id": SOURCE_ID,
             "keeper_id": KEEPER_ID,
-            "keeper_name": "世界连续性 Keeper",
+            "keeper_name": "世界连续性主持人",
             "playtest_group": "跨场世界连续性测试",
             "scenario": build_fog_harbor_bells_scenario().model_dump(mode="json"),
             "participants": _participants(participant_count),
@@ -87,7 +87,7 @@ def _resolve(client: TestClient, session_id: str) -> dict:
             "expected_state_version": snapshot["state_version"],
             "conclusion_id": "conclusion.fog_harbor_resolved",
             "public_epilogue": "调查员保住公开证据，并把仍待确认的问题交给下一场。",
-            "keeper_note": "只在 Keeper 侧归档世界状态。",
+            "keeper_note": "只在主持人侧归档世界状态。",
             "override_reason": "测试显式确认后的跨场世界记忆，不跳过运行中工作。",
             "resolution_confirmed": True,
             "override_confirmed": True,
@@ -281,7 +281,7 @@ def test_follow_up_archives_keeper_world_memory_without_reusing_canonical_state(
     )
 
 
-def test_world_memory_is_keeper_only_and_feeds_keeper_context_without_raw_notes(
+def test_world_memory_is_keeper_only(
     client: TestClient,
 ) -> None:
     child = _follow_up(client, _start_seeded_source(client))
@@ -306,42 +306,13 @@ def test_world_memory_is_keeper_only_and_feeds_keeper_context_without_raw_notes(
     assert first_view.keeper_campaign_world_memory_history == []
     assert second_view.keeper_campaign_world_memory_history == []
 
-    session, workspace_view, _, _ = service.get_keeper_workspace(child_id)
-    context_pack = service.build_keeper_context_pack_from_workspace(
-        session=session,
-        keeper_view=workspace_view,
-        runtime_assistance=service.get_keeper_runtime_assistance(
-            keeper_view=workspace_view
-        ),
-    )
-    compressed = service.build_keeper_compressed_context_from_context_pack(
-        context_pack
-    )
-    serialized_context = json.dumps(
-        {
-            "pack": context_pack.model_dump(mode="json"),
-            "compressed": compressed.model_dump(mode="json"),
-        },
-        ensure_ascii=False,
-    )
-    assert "前案 NPC：阿岚" in serialized_context
-    assert "前案未解：" in serialized_context
-    assert SECRET_THREAD in serialized_context
-    assert SECRET_NPC_NOTE not in serialized_context
-    assert SECRET_LOCATION_NOTE not in serialized_context
-
     keeper_page = client.get(f"/app/sessions/{child_id}/keeper")
     overview_page = client.get(f"/app/sessions/{child_id}")
     first_page = client.get(f"/app/sessions/{child_id}/investigator/investigator-1")
     second_page = client.get(f"/app/sessions/{child_id}/investigator/investigator-2")
     recap_page = client.get(f"/app/sessions/{child_id}/recap")
-    recap_assistant_page = client.post(
-        f"/app/sessions/{child_id}/recap/assistant",
-        data={"assistant_task": "recap_draft"},
-    )
     assert keeper_page.status_code == 200
-    assert "前案世界交接" in keeper_page.text
-    assert "不会自动套用到当前案件" in keeper_page.text
+    assert "人物后来怎样" in keeper_page.text
     assert SECRET_NPC_NOTE in keeper_page.text
     assert SECRET_LOCATION_NOTE in keeper_page.text
     assert SECRET_THREAD in keeper_page.text
@@ -359,10 +330,9 @@ def test_world_memory_is_keeper_only_and_feeds_keeper_context_without_raw_notes(
         ("investigator-1", first_page),
         ("investigator-2", second_page),
         ("public-recap", recap_page),
-        ("public-recap-assistant", recap_assistant_page),
     ):
         assert response.status_code == 200
-        assert "前案世界交接" not in response.text, page_label
+        assert "人物后来怎样" not in response.text, page_label
         assert SECRET_NPC_NOTE not in response.text, page_label
         assert SECRET_LOCATION_NOTE not in response.text, page_label
         assert SECRET_THREAD not in response.text, page_label

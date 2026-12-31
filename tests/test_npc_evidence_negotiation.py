@@ -6,10 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from coc_runner.api.routes.scenario_authoring import draft_form_values, parse_draft
+from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.main import create_app
+from tests.helpers import story
 from tests.test_authored_npc_investigation import payload, prepared_path, start
 from tests.test_authored_npc_schedule import clock, state
 from tests.test_fog_harbor_multi_investigator_round import _create_session, _start
@@ -65,7 +66,7 @@ def test_two_ways_to_convince_zhou_survive_restart_and_require_real_proof(
         assert show(client, state(client, sid), MESSAGE, npc=ZHOU) == 303
         hint = _hint(client, sid)
         assert plan.guarded_reply in hint and plan.ready_reply not in hint
-        assert "还需出示：" in hint and "半串潮湿脚印" in hint and "第三夜账册缺页" in hint
+        assert "看过的话，还差：" in hint and "半串潮湿脚印" in hint and "第三夜账册缺页" in hint
         assert reply(client, state(client, sid), npc_id=ZHOU, text=ANSWER, kind="promise", investigation_plan_id=DIAL) == 303
         half = state(client, sid)
         assert prepared_path(half, index) not in client.get(keeper).text
@@ -124,8 +125,8 @@ def test_author_can_save_alternative_evidence_and_private_dialogue(client: TestC
     assert imported.status_code == 200 and line not in imported.text
     values = EditorForm(imported.text).values
     assert parse_draft(values) == authored
-    assert client.post("/app/scenarios/workcopies/save", data=values).status_code == 200
-    page = client.post("/app/scenarios/preview", data=values)
+    assert client.post("/app/scenarios/workcopies/save", data=story(values)).status_code == 200
+    page = client.post("/app/scenarios/preview", data=story(values))
     assert page.status_code == 200 and escape(line) in page.text and line not in page.text
     raw = draft_form_values(authored)
     assert parse_draft(raw | {"search_8_briefing_routes": "2、3；4"}) == authored
@@ -133,5 +134,5 @@ def test_author_can_save_alternative_evidence_and_private_dialogue(client: TestC
         with pytest.raises(ValueError):
             parse_draft(raw | {"search_8_briefing_routes": routes})
     for invalid in ({"search_8_guarded_reply": ""}, {"search_8_briefing_clue": "", "search_8_briefing_routes": ""}):
-        with pytest.raises(ValueError, match="备选回答"):
+        with pytest.raises(ValueError, match="材料够和不够时他怎么说"):
             parse_draft(raw | invalid)

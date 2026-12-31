@@ -7,11 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application import session_service as service_module
-from coc_runner.application.demo_play_loop import build_fog_harbor_demo_turn_draft
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.source_check_workflow import pending_check_source_ids
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.action_audience import default_draft_audience
 from coc_runner.domain.models import (
     CreateCheckpointRequest, DraftAction, InvestigatorSkillCheckRequest, KeeperCheckPromptCancelRequest,
     KeeperCheckPromptRequest, KeeperCombinedSkillCheckPromptCancelRequest, KeeperNarrationRequest,
@@ -23,7 +21,6 @@ from coc_runner.main import create_app
 from tests.test_keeper_supervised_combined_skill_check import KEEPER_ID, RecordingDiceBackend, _start_session
 from tests.test_supervised_combined_skill_check_prompt_workflow import _declare_action, _request_prompt as _combined
 from tests.test_keeper_supervised_opposed_check import _request_prompt as _opposed
-from tests.test_fog_harbor_multi_investigator_round import _create_session as _fog, _start as _start_fog
 from tests.test_keeper_supervised_scene_transition import PUBLIC_ARCHIVE_ID, _start_session as _start_movement
 
 
@@ -62,12 +59,10 @@ def _cancel(client: TestClient, sid: str, prompt: str, kind: str) -> None:
 
 def _draft(client: TestClient, sid: str, sources: list[str]) -> DraftAction:
     state = _state(client, sid)
-    scope, recipients = default_draft_audience(
-        [action for action in state.authoritative_actions if action.action_id in sources],
-        [person.actor_id for person in state.participants],
-    )
+    first = next(action for action in state.authoritative_actions if action.action_id in sources)
+    scope, recipients = first.visibility_scope, first.visible_to
     draft = client.app.state.session_service.submit_kp_draft(sid, KPDraftRequest(
-        draft_text='Keeper 待审结果，不应先于已经指定的检定。',
+        draft_text='主持人待审结果，不应先于已经指定的检定。',
         visibility_scope=scope, visible_to=recipients,
         expected_state_version=_state(client, sid).state_version,
         structured_action={'type': 'generic_supervised_outcome', 'source_player_action_ids': sources},
@@ -85,7 +80,7 @@ def test_pending_source_check_blocks_result_draft_without_any_write_or_roll(clie
     backend = RecordingDiceBackend(20)
     client.app.state.session_service.dice_execution_backend = backend
     assert pending_check_source_ids(before) == {source}
-    with pytest.raises(ConflictError, match='待执行检定'):
+    with pytest.raises(ConflictError, match="这条行动还有一次检定没掷，先掷完或取消。"):
         _draft(client, sid, [source])
     assert _state(client, sid) == before and not backend.requests
 
@@ -96,7 +91,7 @@ def test_human_narration_must_explicitly_cancel_or_finish_selected_check(client:
     source = _declare_action(client, sid)
     _prompt(client, sid, source, kind)
     before = _state(client, sid)
-    with pytest.raises(ConflictError, match='待执行检定'):
+    with pytest.raises(ConflictError, match="这条行动还有一次检定没掷，先掷完或取消。"):
         client.app.state.session_service.record_keeper_narration(sid, KeeperNarrationRequest(
             operator_id=KEEPER_ID, expected_state_version=before.state_version,
             source_player_action_ids=[source], narration_text='不能静默跳过已指定的检定。', narration_confirmed=True,
@@ -127,7 +122,7 @@ def test_scene_movement_cannot_silently_close_pending_checks(
     else:
         request = KeeperSceneTransitionRequest(**values)
         move = service.transition_keeper_scene
-    with pytest.raises(ConflictError, match='待执行检定'):
+    with pytest.raises(ConflictError, match="这条行动还有一次检定没掷，先掷完或取消。"):
         move(sid, request)
     assert _state(client, sid) == before and not backend.requests
     _cancel(client, sid, prompt, kind)
@@ -167,10 +162,10 @@ def test_legacy_pending_draft_cannot_approve_edit_or_strip_binding_around_a_chec
         old_version.setattr(service_module, 'require_source_checks_finished', lambda *args: None)
         draft = _draft(client, sid, [source])
     before = _state(client, sid)
-    with pytest.raises(ConflictError, match='待执行检定'):
+    with pytest.raises(ConflictError, match="这条行动还有一次检定没掷，先掷完或取消。"):
         client.app.state.session_service.review_draft_action(sid, draft.draft_id, ReviewDraftRequest(
             reviewer_id=KEEPER_ID, decision=decision, expected_state_version=before.state_version,
-            final_text='编辑或 override 也不能跳过检定。',
+            final_text='编辑或破例也不能跳过检定。',
             final_structured_action={'type': 'generic_supervised_outcome'},
         ))
     assert _state(client, sid) == before
@@ -228,37 +223,10 @@ def test_checkpoint_restore_and_restart_do_not_remove_pending_check_guard(client
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         before = _state(resumed, restored.new_session_id)
         assert pending_check_source_ids(before) == {source}
-        with pytest.raises(ConflictError, match='待执行检定'):
+        with pytest.raises(ConflictError, match="这条行动还有一次检定没掷，先掷完或取消。"):
             _draft(resumed, restored.new_session_id, [source])
         assert _state(resumed, restored.new_session_id) == before
         assert _state(resumed, sid) == original
-
-
-def test_keeper_demo_filters_waiting_sources_and_forged_selection_is_rejected(client: TestClient) -> None:
-    sid, keeper, actors = _fog(client, '林舟', '周岚')
-    _start_fog(client, sid, keeper)
-    waiting = _declare_action(client, sid)
-    _prompt(client, sid, waiting, 'ordinary')
-    before = _state(client, sid)
-    with pytest.raises(ConflictError, match='待执行检定'):
-        build_fog_harbor_demo_turn_draft(before, source_action_ids=(waiting,))
-    html = client.get(f'/app/sessions/{sid}/keeper').text
-    card = html.split('id="keeper-demo-turn"', 1)[1].split('</article>', 1)[0]
-    assert '等待调查员执行指定检定' in card and 'demo-turn-draft' not in card
-    ready = _declare_action(client, sid, actor_id=actors[1], text='我把已知情况写进笔记，不重复同伴的搜查。')
-    html = client.get(f'/app/sessions/{sid}/keeper').text
-    card = html.split('id="keeper-demo-turn"', 1)[1].split('</article>', 1)[0]
-    assert f'name="draft_source__{waiting}"' not in card
-    assert f'name="draft_source__{ready}"' in card and '等待指定检定：林舟' in card
-    before = _state(client, sid)
-    response = client.post(f'/app/sessions/{sid}/keeper/demo-turn-draft', data={
-        'expected_state_version': before.state_version, 'select_draft_sources': 'true',
-        f'draft_source__{waiting}': 'true', f'draft_source__{ready}': 'true',
-    }, follow_redirects=False)
-    assert response.status_code == 303 and 'error=' in response.headers['location']
-    assert _state(client, sid) == before
-    plan = build_fog_harbor_demo_turn_draft(before, source_action_ids=(ready,))
-    assert plan.source_action_ids == (ready,)
 
 
 def test_waiting_source_ids_are_keeper_only_and_private_source_does_not_leak(client: TestClient) -> None:

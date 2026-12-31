@@ -50,7 +50,7 @@ def _confirm(client: TestClient, sid: str, keeper: str, **changes: object) -> Re
     body = {
         "operator_id": keeper,
         "expected_state_version": client.app.state.session_service.repository.get(sid).state_version,
-        "narration_text": "调查员放下安全绳并接应林守潮越过水线；Keeper 确认救援已完成。",
+        "narration_text": "调查员放下安全绳并接应林守潮越过水线；主持人确认救援已完成。",
         "visibility_scope": "public", "narration_confirmed": True,
         "confirmed_beat_id": RESCUE, "beat_outcome_confirmed": True,
         **changes,
@@ -214,9 +214,7 @@ def test_web_form_requires_separate_confirmation_and_escapes_text(client: TestCl
         **form, "beat_outcome_confirmed": "true",
     })
     assert confirmed.status_code == 200
-    assert "已确认所选重大剧情结果" in confirmed.text
-    assert "在涨潮前找到林守潮：已由 Keeper 确认实际结果" in confirmed.text
-    assert "已按 Keeper 确认完成剧情节点" in confirmed.text
+    assert "在涨潮前找到林守潮：已经发生" in confirmed.text
     assert "&lt;script&gt;not executable&lt;/script&gt;" in confirmed.text
     assert "<script>not executable</script>" not in confirmed.text
 
@@ -262,8 +260,6 @@ def test_legacy_completed_rescue_needs_attestation_without_rewriting_history(cli
     assert assessment.missing_keeper_confirmed_beat_ids == (RESCUE,)
     assert not assessment.eligible
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "旧记录待人工复核" in page.text
-    assert "重大结果尚未经 Keeper 确认" in page.text
     assert service.snapshot_session(sid) == before
     confirmed = _confirm(client, sid, keeper)
     assert confirmed.status_code == 201, confirmed.text

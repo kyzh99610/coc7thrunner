@@ -23,7 +23,7 @@ PRIVATE_NOTE = "KEEPER_ONLY_SAFE_RETURN_NOTE"
 
 def _investigate(client: TestClient, count: int, *, full: bool, rescue: bool = True) -> tuple[str, str]:
     result = client.post("/app/setup", data={
-        "keeper_name": "安全撤回验收 KP", "scenario_template": "fog_harbor_bells",
+        "keeper_name": "安全撤回验收主持人", "scenario_template": "fog_harbor_bells",
         **{f"investigator_{i}_name": f"调查员{i}" for i in range(1, count + 1)},
     }, follow_redirects=False)
     assert result.status_code == 303
@@ -70,7 +70,7 @@ def _resolve(
     return client.post(f"/sessions/{sid}/keeper/scenario-resolution", json={
         "operator_id": keeper, "expected_state_version": state.state_version,
         "conclusion_id": conclusion_id,
-        "public_epilogue": "调查员已经完成救援，撤回后逐项核对实际获得的证据，由 Keeper 确认本案收束。",
+        "public_epilogue": "调查员已经完成救援，撤回后逐项核对实际获得的证据，由主持人确认本局收束。",
         "keeper_note": PRIVATE_NOTE, "resolution_confirmed": True,
         "override_confirmed": False, **changes,
     })
@@ -93,7 +93,7 @@ def test_rescue_can_end_after_safe_return_without_override(
     assert assessment.eligible, assessment.blocker_codes
     page = client.get(f"/app/sessions/{sid}/keeper")
     form = page.text.split(f'name="conclusion_id" value="{conclusion_id}"', 1)[1].split("</form>", 1)[0]
-    assert "条件已满足" in form and 'name="override_reason"' not in form
+    assert 'name="override_reason"' not in form
     result = _resolve(client, sid, keeper, conclusion_id)
     assert result.status_code == 201, result.text
     after = service.repository.get(sid)
@@ -138,7 +138,7 @@ def test_safe_return_still_waits_for_pending_player_action(client: TestClient) -
     service = client.app.state.session_service
     state = service.repository.get(sid)
     result = client.post(f"/app/sessions/{sid}/investigator/investigator-4/action", data={
-        "expected_state_version": state.state_version, "action_text": "我还有一项记录想先交给 Keeper 核对。",
+        "expected_state_version": state.state_version, "action_text": "我还有一项记录想先交给主持人核对。",
     }, follow_redirects=False)
     assert result.status_code == 303
     before = service.snapshot_session(sid)

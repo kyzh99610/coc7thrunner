@@ -106,7 +106,6 @@ def test_logout_only_removes_current_browser_role_and_rejoin_still_works(tmp_pat
             assert _join(client, sid, codes["investigator-1"]).status_code == 303
         before = app.state.session_service.snapshot_session(sid)
         join_page = player.get(f"/app/sessions/{sid}/join")
-        assert "退出此团角色" in join_page.text
         assert codes["investigator-1"] not in join_page.text
         cookie = player.cookies.get(session_role_cookie_name(sid, namespace=app.state.local_cookie_namespace))
         marker = re.search(r'name="login_marker" value="([0-9a-f]{64})"', join_page.text).group(1)

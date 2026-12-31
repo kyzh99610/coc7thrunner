@@ -5,19 +5,10 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.api.routes.playtest_setup import _build_playtest_setup_character
-from coc_runner.main import create_app
+from coc_runner.api.campaign_setup import build_setup_character
+from tests.helpers import all_sessions
 from tests.test_follow_up_starting_inventory import _form as follow_up_form
 from tests.test_keeper_campaign_roster import completed_source
-from tests.test_original_scenario_authoring import form_payload
-
-
-def _form(mode: str) -> tuple[str, dict[str, str]]:
-    if mode == "authored":
-        return "/app/scenarios/create", form_payload(count=1)
-    path = "/app/setup" if mode == "app" else "/playtest/sessions/create"
-    return path, {"keeper_name": "武器复核 Keeper", "scenario_template": "fog_harbor_bells",
-                  "investigator_1_name": "林越"}
 
 
 def _create(client: TestClient, path: str, form: dict[str, str]) -> str:
@@ -26,83 +17,68 @@ def _create(client: TestClient, path: str, form: dict[str, str]) -> str:
     return response.headers["location"].split("/")[3]
 
 
-@pytest.mark.parametrize("mode", ["app", "legacy", "authored"])
-def test_quick_character_has_no_silent_weapon_or_ammo(client: TestClient, mode: str) -> None:
-    path, form = _form(mode)
-    sid = _create(client, path, form)
-    saved = client.app.state.session_service.repository.get(sid)
-    assert saved.participants[0].character.weapons == []
-    assert saved.character_states["investigator-1"].weapon_states == {}
-    card = client.get(f"/app/sessions/{sid}/investigator/investigator-1/character-card.json")
-    assert card.status_code == 200 and card.json()["weapons"] == []
-    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
-        assert resumed.app.state.session_service.repository.get(sid) == saved
+def _setup(**change: str) -> dict[str, str]:
+    return {
+        "keeper_name": "主持人", "scenario_template": "fog_harbor_bells", "campaign_settings_version": "1",
+        "campaign_era": "auto", "financial_reference": "auto", "campaign_era_review_confirmed": "true",
+        "starting_inventory_confirmed": "true", "investigator_1_name": "甲", "investigator_1_profile": "field_investigator",
+        "investigator_2_name": "乙", "investigator_2_profile": "field_investigator",
+    } | change
 
 
-@pytest.mark.parametrize("mode", ["app", "legacy", "authored"])
-def test_explicit_matching_choice_grants_only_the_selected_loadout(client: TestClient, mode: str) -> None:
-    path, form = _form(mode)
-    form["investigator_1_weapon_profile"] = "field_investigator"
-    sid = _create(client, path, form)
-    service = client.app.state.session_service
-    saved = service.repository.get(sid)
-    weapon, = saved.participants[0].character.weapons
-    assert weapon.name == ".32 左轮手枪" and weapon.damage_expression == "1d8"
-    runtime = saved.character_states["investigator-1"].weapon_states[weapon.weapon_id]
-    assert (runtime.loaded_ammo, runtime.reserve_ammo, runtime.malfunctioned) == (6, 6, False)
-    if mode == "authored":
-        assert _create(client, path, form) == sid
-    with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
-        assert resumed.app.state.session_service.repository.get(sid) == saved
-
-
-@pytest.mark.parametrize("mode", ["app", "legacy", "authored"])
 @pytest.mark.parametrize("change", [
     {"investigator_1_weapon_profile": "arbitrary-gun"},
     {"investigator_1_weapon_profile": "true"},
     {"investigator_1_profile": "field_medic", "investigator_1_weapon_profile": "field_investigator"},
     {"investigator_1_weapon_profile": "field_investigator", "investigator_1_source_id": "imported-card"},
     {"investigator_4_weapon_profile": "field_investigator"},
+    {"investigator_5_name": "第五位"},
 ])
-def test_invalid_weapon_choice_cannot_create_a_partial_session(
-    client: TestClient, mode: str, change: dict[str, str],
-) -> None:
-    path, form = _form(mode)
-    service = client.app.state.session_service
-    before = [s.model_dump_json() for s in service.repository.list_sessions()]
-    response = client.post(path, data=form | change)
-    assert response.status_code == 400
-    assert "武器" in response.text and "Traceback" not in response.text
-    assert [s.model_dump_json() for s in service.repository.list_sessions()] == before
+def test_invalid_choice_cannot_create_a_partial_session(client: TestClient, change: dict[str, str]) -> None:
+    response = client.post("/app/setup", data=_setup(**change))
+    assert response.status_code == 400 and 'value="甲"' in response.text
+    assert all_sessions(client.app.state.session_service.repository) == []
 
 
-@pytest.mark.parametrize("path", ["/app/setup", "/playtest/sessions/create", "/app/scenarios/new"])
-def test_creation_pages_show_unarmed_default_and_actual_ammo(client: TestClient, path: str) -> None:
-    page = client.get(path)
-    assert page.status_code == 200
-    assert "默认不发放武器或弹药" in page.text
-    assert ".32 左轮手枪 · 装填 6 · 备用 6" in page.text
-    for slot in range(1,5):
-        control = re.search(r'<select name="investigator_' + str(slot) + r'_weapon_profile">(.*?)</select>', page.text, re.S)
-        assert control is not None and 'value=""' in control[1]
-        assert 'selected' not in control[1]
+def test_a_weapon_is_only_there_when_chosen_and_each_person_has_their_own(client: TestClient) -> None:
+    repository = client.app.state.session_service.repository
+    unarmed = repository.get(_create(client, "/app/setup", _setup()))
+    assert all(not person.character.weapons for person in unarmed.participants)
+    assert all(not state.weapon_states for state in unarmed.character_states.values())
+    armed = repository.get(_create(client, "/app/setup", _setup(
+        investigator_1_weapon_profile="field_investigator", investigator_2_weapon_profile="field_investigator")))
+    guns = [person.character.weapons[0] for person in armed.participants]
+    assert len({gun.weapon_id for gun in guns}) == 2 and {gun.starting_reserve_ammo for gun in guns} == {6}
+    assert all(len(state.weapon_states) == 1 for state in armed.character_states.values())
 
 
-def test_choice_is_per_character_and_duplicate_presets_have_distinct_weapon_ids(client: TestClient) -> None:
-    path, form = _form("app")
-    form.update(start_request_id="a" * 32, investigator_2_name="宋安",
-                investigator_2_profile="field_investigator", investigator_3_name="许宁",
-                investigator_1_weapon_profile="field_investigator",
-                investigator_2_weapon_profile="field_investigator")
-    sid = _create(client, path, form)
+def test_four_people_can_sit_down_and_names_are_escaped(client: TestClient) -> None:
+    names = {f"investigator_{seat}_name": f"<b>{seat}</b>" for seat in range(1, 5)}
+    sid = _create(client, "/app/setup", _setup(**names))
     session = client.app.state.session_service.repository.get(sid)
-    guns = [p.character.weapons for p in session.participants]
-    assert [len(items) for items in guns] == [1,1,0]
-    assert guns[0][0].weapon_id != guns[1][0].weapon_id
-    assert _create(client, path, form) == sid
-    changed = client.post(path, data=form | {"investigator_2_weapon_profile":""})
-    assert changed.status_code == 409
-    assert client.app.state.session_service.repository.get(sid) == session
+    assert [person.display_name for person in session.participants] == list(names.values())
+    page = client.get(f"/app/sessions/{sid}").text
+    assert "<b>1</b>" not in page and "&lt;b&gt;1&lt;/b&gt;" in page
+    refused = client.post("/app/setup", data=_setup(**names, investigator_1_luck="100"))
+    assert refused.status_code == 400 and "<b>1</b>" not in refused.text
+
+
+def test_creation_page_offers_a_weapon_unchecked_and_only_to_its_role(client: TestClient) -> None:
+    page = client.get("/app/setup")
+    assert page.status_code == 200
+    for slot in range(1, 5):
+        control, = re.findall(rf'<label[^>]*data-when="investigator_{slot}_profile=field_investigator"><input[^>]*>', page.text)
+        assert f'name="investigator_{slot}_weapon_profile"' in control and "checked" not in control.replace("checkbox", "")
+    assert "装 6 发，备用 6 发" in page.text
+
+
+def test_trying_it_out_takes_one_press(client: TestClient) -> None:
+    page = client.get("/app/setup?sample=1").text
+    form = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)" />', page))
+    sid = _create(client, "/app/setup", form)
+    session = client.app.state.session_service.repository.get(sid)
+    assert [person.display_name for person in session.participants] == ["林晚", "周叙"]
+    assert _create(client, "/app/setup", form) == sid
 
 
 @pytest.mark.parametrize("mode", ["template", "authored"])
@@ -116,7 +92,6 @@ def test_follow_up_pages_offer_a_separate_unarmed_newcomer_default(client: TestC
     for slot in range(1,5):
         assert f'name="replacement_{slot}_weapon_profile"' in response.text
     assert 'name="investigator_1_weapon_profile"' not in response.text
-    assert "默认不发放武器或弹药" in response.text
 
 
 @pytest.mark.parametrize("mode", ["template", "authored"])
@@ -146,11 +121,11 @@ def test_weapon_choice_without_a_newcomer_is_not_ignored(client: TestClient) -> 
     form = {key:value for key,value in form.items() if not key.startswith("replacement_")}
     response = client.post(path, data=form | {"replacement_2_weapon_profile":"field_investigator"})
     assert response.status_code == 400
-    assert len(client.app.state.session_service.repository.list_sessions()) == 1
+    assert len(client.app.state.session_service.repository.list_session_ids()) == 1
 
 
 def test_preset_builder_does_not_mutate_the_shared_weapon_template() -> None:
-    armed = _build_playtest_setup_character("甲", include_preset_weapons=True)
+    armed = build_setup_character("甲", include_preset_weapons=True)
     armed["weapons"][0]["starting_reserve_ammo"] = 0
-    assert _build_playtest_setup_character("乙")["weapons"] == []
-    assert _build_playtest_setup_character("丙", include_preset_weapons=True)["weapons"][0]["starting_reserve_ammo"] == 6
+    assert build_setup_character("乙")["weapons"] == []
+    assert build_setup_character("丙", include_preset_weapons=True)["weapons"][0]["starting_reserve_ammo"] == 6
