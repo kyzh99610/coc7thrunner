@@ -706,7 +706,7 @@ def draft_from_form(
     ).strip()
 
     def armed(name: str) -> str:
-        return _weapon_lines(
+        return complete_weapon_lines(
             str(values.get(name) or ""), attributes=CharacterAttributes.model_validate(attributes),
             skills={item.skill_name: item.final_score for item in skill_allocations},
         )
@@ -888,7 +888,7 @@ def read_attributes(values: Mapping[str, str]) -> CharacterAttributes | None:
         return None
 
 
-def _weapon_lines(raw: str, *, attributes: CharacterAttributes, skills: Mapping[str, int]) -> str:
+def complete_weapon_lines(raw: str, *, attributes: CharacterAttributes, skills: Mapping[str, int]) -> str:
     """Empty cells mean the ordinary thing: the skill on this card, one shot a round, hardly ever jams."""
     lines = []
     for line in raw.splitlines():
@@ -1039,6 +1039,6 @@ def _read_skills(
         (values.get("melee_weapons_text") or "", parse_manual_melee_weapon_lines),
     ):
         try:
-            parse(_weapon_lines(text, attributes=attributes, skills=skills))
+            parse(complete_weapon_lines(text, attributes=attributes, skills=skills))
         except (ValueError, ValidationError) as exc:
             wrong(_said(exc), "character-gear")

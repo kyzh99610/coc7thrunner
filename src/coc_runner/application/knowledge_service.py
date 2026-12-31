@@ -31,6 +31,7 @@ from coc_runner.application.template_card_import import (
     parse_coc7th_template_card_source,
 )
 from knowledge.ingest import KnowledgeIngestor
+from knowledge.investigator_workbook import UnreadableInvestigator
 from knowledge.retrieval import KnowledgeRetriever
 from knowledge.schemas import (
     CharacterImportReview, CharacterSheetExtraction, CharacterSheetImportRequest,
@@ -52,6 +53,42 @@ class UploadedCharacterSheetImportResult:
     review: CharacterImportReview
     identity: CharacterSheetUploadIdentity
     created: bool
+
+
+def _import_questions(notes: list[str]) -> list[str]:
+    over = [note.split(":") for note in notes if note.startswith("value_capped:") and note.endswith(":100")]
+    questions = [
+        text for note in notes
+        if len(over) < 2 or not (note.startswith("value_capped:") and note.endswith(":100"))
+        if (text := _import_question(note))
+    ]
+    if len(over) >= 2:
+        written = "、".join(f"{name} {score}" for _, name, score, _ in over)
+        questions.append(f"这些技能超过 100，先都按 100 算：{written}。")
+    return questions
+
+
+def _import_question(note: str) -> str | None:
+    """What the reader could not use as written, said to the person holding the card."""
+    kind, _, rest = note.partition(":")
+    parts = rest.split(":")
+    if kind == "value_capped" and len(parts) == 3:
+        return f"{parts[0]}写着 {parts[1]}，最多 {parts[2]}，先按 {parts[2]} 算。"
+    if kind == "skill_placeholder":
+        return f"“{parts[0]}”加了点，但没写具体是什么，没有读进来。要用就在技能里补上。"
+    if kind == "weapon_unread":
+        return f"“{rest.partition('（')[0]}”这件武器读不懂（{rest.partition('（')[2]}。可以在“武器”里补上。"
+    if kind == "weapon_effect" and len(parts) == 2:
+        return f"“{parts[0]}”的{parts[1]}效果没有算进伤害，用到时由主持人决定。"
+    if kind == "weapon_bonus_counted" and len(parts) == 2:
+        return f"“{parts[0]}”的伤害加值已经算进去了：{parts[1]}。带了几件，写在“备用弹药”里。"
+    if kind == "armor_unread":
+        return f"护甲写的是“{rest}”，不是数字，先按 0 算。"
+    if kind == "formula_without_cached":
+        return "有几格是公式，还没算出数。请在 Excel 里打开、保存一次，再传上来。"
+    if kind == "notes_cut":
+        return "笔记太长，后面的没有读进来。"
+    return None
 
 
 class KnowledgeService:
@@ -194,21 +231,15 @@ class KnowledgeService:
                 build_structured_error_detail(
                     code="character_sheet_upload_parse_failed",
                     message=(
-                        "这份 XLSX 里读不出完整的人物卡。请用“COC七版规则空白卡.xlsx”，写上姓名和八项属性再传。"
+                        str(exc) if isinstance(exc, UnreadableInvestigator) else
+                        "这不是能读的 CoC 七版人物卡。请用“COC七版规则空白卡.xlsx”填好再传。"
                     ),
                     scope="character_sheet_upload",
                     field_name="character_sheet_file",
                 )
             ) from exc
         review = self._build_character_import_review(extraction)
-        upload_warning = "从表格读出来的人物卡，开团前请先看一遍对不对。"
-        if upload_warning not in review.warnings:
-            review = review.model_copy(
-                update={
-                    "manual_review_required": True,
-                    "warnings": [*review.warnings, upload_warning],
-                }
-            )
+        review = review.model_copy(update={"manual_review_required": True})
         now = datetime.now(timezone.utc)
         source = source.model_copy(
             update={
@@ -544,77 +575,8 @@ class KnowledgeService:
         self,
         extraction: CharacterSheetExtraction,
     ) -> CharacterImportReview:
-        warnings: list[str] = []
         ambiguous_fields = list(extraction.ambiguous_fields)
-        placeholder_skills = sorted(
-            {
-                field.removeprefix("skill_placeholder:")
-                for field in ambiguous_fields
-                if field.startswith("skill_placeholder:")
-            }
-        )
-        if placeholder_skills:
-            warnings.append(
-                "这些技能还没写具体是什么："
-                + "、".join(placeholder_skills)
-                + "。请补上具体名字。"
-            )
-
-        formula_dependent_fields = sorted(
-            {
-                field.split(":", maxsplit=2)[1]
-                for field in ambiguous_fields
-                if field.startswith("formula_without_cached:")
-            }
-        )
-        if formula_dependent_fields:
-            warnings.append(
-                "这几格是公式，读不到算好的数："
-                + "、".join(formula_dependent_fields)
-                + "。请在 Excel 里重新算一遍再导入。"
-            )
-
-        if any(field.startswith("summary_sheet:") for field in ambiguous_fields):
-            warnings.append("没有找到简化卡那一页，只读了主表。")
-
-        unsupported_weapon_rows = [
-            field
-            for field in ambiguous_fields
-            if field.startswith("weapon_row_unsupported:")
-        ]
-        if unsupported_weapon_rows:
-            warnings.append(
-                "有一行武器读不懂，战斗里用不了它。请对照人物卡手动补上。"
-            )
-
-        if extraction.template_profile == self.ingestor.INTEGRATED_CHARACTER_WORKBOOK_PROFILE:
-            warnings.append("简化卡只读到一部分，请主持人把空着的补上。")
-
-        occupation_mismatch_warnings = [
-            field for field in ambiguous_fields if field.startswith("occupation_helper_mismatch:")
-        ]
-        for field in occupation_mismatch_warnings:
-            _, sequence_id, helper_name, actual_name = field.split(":", maxsplit=3)
-            warnings.append(
-                f"职业序号 {sequence_id} 在辅助表中对应“{helper_name}”，但人物卡主表填写为“{actual_name}”。"
-            )
-
-        for field in ambiguous_fields:
-            if field.startswith("occupation_helper_sequence_not_found:"):
-                sequence_id = field.split(":", maxsplit=1)[1]
-                warnings.append(f"职业列表中未找到职业序号 {sequence_id}，请自己看看职业。")
-            if field.startswith("occupation_helper_name_not_found:"):
-                occupation_name = field.split(":", maxsplit=1)[1]
-                warnings.append(f"辅助表中未找到职业“{occupation_name}”，请自己看看。")
-            if field.startswith("occupation_skill_expectation_missing:"):
-                missing_skills = [skill for skill in field.split(":")[1:] if skill]
-                if missing_skills:
-                    warnings.append(
-                        "这个职业的本职技能可能还包括："
-                        + "、".join(missing_skills[:4])
-                        + "。卡上没找到，请自己看看。"
-                    )
-
+        warnings = _import_questions(ambiguous_fields)
         return CharacterImportReview(
             template_profile_used=extraction.template_profile,
             reliably_extracted_fields=self._collect_reliably_extracted_fields(extraction),

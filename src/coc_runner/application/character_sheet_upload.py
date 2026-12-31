@@ -67,7 +67,7 @@ def validate_character_sheet_upload(
     if not normalized_filename.lower().endswith(".xlsx"):
         raise _upload_error(
             "character_sheet_upload_invalid_extension",
-            "只支持 .xlsx 人物卡；请使用项目随附的空白人物卡填写后导入。",
+            "只能读 .xlsx 的人物卡。请用“COC七版规则空白卡.xlsx”填好再传。",
         )
     if not content:
         raise _upload_error(

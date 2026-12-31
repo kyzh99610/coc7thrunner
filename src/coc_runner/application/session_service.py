@@ -672,6 +672,7 @@ from coc_runner.domain.secrets import (
 )
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
 from coc_runner.infrastructure.repositories import SessionRepository
+from knowledge.investigator_workbook import WORKBOOK_PROFILE, background_sections
 from knowledge.retrieval import KnowledgeRetriever
 from knowledge.schemas import (
     CharacterImportReview,
@@ -33588,6 +33589,7 @@ class SessionService:
                 ),
                 "weapons": imported_weapons,
                 "melee_weapons": imported_melee_weapons,
+                "extra_hit_points": self._granted_hit_points(extraction, imported_attributes),
                 "armor_value": min(
                     99,
                     self._resolve_imported_stat_value(
@@ -33652,12 +33654,17 @@ class SessionService:
         if character_state.background_dossier is not None:
             # Re-importing a source card never overwrites campaign-approved background history.
             report.skipped_fields.append("character_state.background_dossier")
-        elif raw_background and not character_state.import_review_pending:
+        elif (
+            raw_background or extraction.template_profile == WORKBOOK_PROFILE
+        ) and not character_state.import_review_pending:
             try:
-                fields = json.loads(raw_background)
-                fields["fears_and_weaknesses"] = extraction.source_metadata.get(
-                    "background_fears_and_weaknesses", "",
-                )
+                if raw_background:
+                    fields = json.loads(raw_background)
+                    fields["fears_and_weaknesses"] = extraction.source_metadata.get(
+                        "background_fears_and_weaknesses", "",
+                    )
+                else:
+                    fields = background_sections(extraction.background_traits)
                 background = CharacterBackground.model_validate({
                     key: "" if value is None else value for key, value in fields.items()
                 })
@@ -33671,13 +33678,17 @@ class SessionService:
             CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
             CharacterImportSyncPolicy.FORCE_REPLACE,
         }:
-            character_state.current_hit_points = self._resolve_imported_stat_value(
-                extraction.derived_stats.get("hp"),
+            character_state.current_hit_points = min(
                 participant.character.max_hit_points,
+                self._resolve_imported_stat_value(
+                    extraction.derived_stats.get("hp"), participant.character.max_hit_points,
+                ),
             )
-            character_state.current_magic_points = self._resolve_imported_stat_value(
-                extraction.derived_stats.get("mp"),
+            character_state.current_magic_points = min(
                 participant.character.max_magic_points,
+                self._resolve_imported_stat_value(
+                    extraction.derived_stats.get("mp"), participant.character.max_magic_points,
+                ),
             )
             character_state.current_sanity = self._resolve_imported_stat_value(
                 extraction.derived_stats.get("san"),
@@ -33737,7 +33748,12 @@ class SessionService:
             else:
                 report.skipped_fields.append("character_state.financial_state")
 
-        imported_private_notes = self._build_import_private_notes(extraction)
+        imported_private_notes = [
+            text for text in (
+                None if character_state.background_dossier is not None else extraction.background_traits,
+                extraction.campaign_notes,
+            ) if text
+        ]
         imported_secret_refs = self._build_import_secret_state_refs(
             source_id=source.source_id,
             extraction=extraction,
@@ -33958,21 +33974,10 @@ class SessionService:
     ) -> str | None:
         note_parts: list[str] = []
         if extraction.background_traits:
-            note_parts.append(f"背景摘要：{extraction.background_traits}")
+            note_parts.append(extraction.background_traits)
         if extraction.campaign_notes:
-            note_parts.append(f"导入备注：{extraction.campaign_notes}")
-        return "\n".join(note_parts) if note_parts else None
-
-    @staticmethod
-    def _build_import_private_notes(
-        extraction: CharacterSheetExtraction,
-    ) -> list[str]:
-        notes: list[str] = []
-        if extraction.background_traits:
-            notes.append(f"导入背景：{extraction.background_traits}")
-        if extraction.campaign_notes:
-            notes.append(f"导入备注：{extraction.campaign_notes}")
-        return notes
+            note_parts.append(extraction.campaign_notes)
+        return "\n\n".join(note_parts) if note_parts else None
 
     @staticmethod
     def _build_import_secret_state_refs(
@@ -34048,6 +34053,11 @@ class SessionService:
         if isinstance(value, str) and value.lstrip("-").isdigit():
             return max(0, int(value))
         return default
+
+    @classmethod
+    def _granted_hit_points(cls, extraction: CharacterSheetExtraction, attributes: CharacterAttributes) -> int:
+        rule = max(1, (attributes.constitution + attributes.size) // 10)
+        return max(0, min(99, cls._resolve_imported_stat_value(extraction.derived_stats.get("hp_max"), rule)) - rule)
 
     @staticmethod
     def _resolve_imported_luck_value(value: Any, default: int) -> int:

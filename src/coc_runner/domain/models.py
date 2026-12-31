@@ -530,6 +530,8 @@ class Character(BaseModel):
         le=99,
         exclude_if=lambda value: value == 0,
     )
+    # Hit points the Keeper has granted beyond what constitution and size give.
+    extra_hit_points: int = Field(default=0, ge=0, le=98, exclude_if=lambda value: value == 0)
     starting_luck: int = Field(default=50, ge=0, le=99)
     notes: str | None = None
 
@@ -568,7 +570,7 @@ class Character(BaseModel):
     @computed_field(return_type=int)
     @property
     def max_hit_points(self) -> int:
-        return max(1, (self.attributes.constitution + self.attributes.size) // 10)
+        return max(1, (self.attributes.constitution + self.attributes.size) // 10) + self.extra_hit_points
 
     @computed_field(return_type=int)
     @property
@@ -2051,6 +2053,8 @@ class SessionWeaponState(BaseModel):
     loaded_ammo: int = Field(ge=0, le=500)
     reserve_ammo: int = Field(default=0, ge=0, le=5000)
     malfunctioned: bool = False
+    # Turns of work left once the roll to clear a jam has succeeded.
+    repair_actions_remaining: int | None = Field(default=None, ge=1, le=6, exclude_if=lambda value: value is None)
     aimed_target_npc_id: str | None = Field(
         default=None,
         min_length=1,

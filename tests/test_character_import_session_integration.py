@@ -314,10 +314,9 @@ def test_apply_character_import_refreshes_existing_session_character_state(
     assert participant_summary["character"]["occupation"] == extraction["occupation"]
     assert character_state["current_hit_points"] == extraction["derived_stats"]["hp"]
     assert character_state["inventory"] == extraction["starting_inventory"]
-    assert any(
-        note.startswith("导入背景：") or note.startswith("导入备注：")
-        for note in character_state["private_notes"]
-    )
+    # The background goes into the investigator's own file, the life story into their notes.
+    assert character_state["background_dossier"]["initial"]["ideology_and_beliefs"] == "中立·中立"
+    assert character_state["private_notes"] == [extraction["campaign_notes"]]
 
     investigator_state = client.get(
         f"/sessions/{session_id}/state",

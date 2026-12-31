@@ -214,7 +214,22 @@ def weapon_skill_value(skill_name: str, *, attributes: CharacterAttributes, skil
         if effective_skill_key(name) == key:
             return value
     expected = resolve_expected_skill_base_value(skill_name, attributes=attributes)
-    return expected.expected_base_value if expected else None
+    return expected.expected_base_value if expected else untrained_weapon_value(skill_name)
+
+
+def untrained_weapon_value(skill_name: str, skills: Mapping[str, int] | None = None) -> int | None:
+    """Anybody may swing an axe. Cards write 「斧」, 「格斗（斧）」 or 「弓」 for the same line of the rules.
+
+    A card that has the skill speaks for itself, even when it says nought.
+    """
+    key = effective_skill_key(skill_name)
+    if any(effective_skill_key(name) == key for name in skills or {}):
+        return None
+    key = {"弓": "弓术", "鞭": "鞭子", "步枪": "步枪/霰弹枪", "霰弹枪": "步枪/霰弹枪"}.get(key, key)
+    for values in _STANDARD_SPECIALIZATION_BASE_VALUES.values():
+        if key in values:
+            return values[key]
+    return STANDARD_SKILL_FIXED_BASE_VALUES.get(key)
 
 
 _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {

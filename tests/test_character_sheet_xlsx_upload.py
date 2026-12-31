@@ -21,7 +21,8 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.main import create_app
 from tests.helpers import all_sessions
 from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
-from knowledge.ingest import KnowledgeIngestor, XlsxCellSnapshot, XlsxSheetSnapshot
+from knowledge.ingest import KnowledgeIngestor
+from knowledge.investigator_workbook import MAIN_SHEET
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -111,7 +112,7 @@ def test_valid_xlsx_upload_persists_only_structured_reviewable_character_sheet(
     assert extraction.derived_stats["luck"] == 80
     assert review is not None
     assert review.manual_review_required is True
-    assert any("开团前请先看一遍" in warning for warning in review.warnings)
+    assert review.warnings == []
 
     detail = client.get(response.headers["location"])
     assert detail.status_code == 200
@@ -344,7 +345,7 @@ def test_integrated_template_snapshot_rejects_invalid_cell_reference(
     with zipfile.ZipFile(SAMPLE_CARD_PATH) as workbook:
         entries = {entry.filename: workbook.read(entry) for entry in workbook.infolist()}
         worksheet_path = KnowledgeIngestor._read_xlsx_sheet_paths(workbook)[
-            KnowledgeIngestor.INTEGRATED_CHARACTER_MAIN_SHEET
+            MAIN_SHEET
         ]
     entries[worksheet_path] = entries[worksheet_path].replace(
         b"</sheetData>",
@@ -354,30 +355,6 @@ def test_integrated_template_snapshot_rejects_invalid_cell_reference(
 
     assert response.status_code == 400
     assert client.app.state.knowledge_service.list_sources() == []
-
-
-def test_sparse_occupation_helpers_visit_only_existing_rows(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sheet = XlsxSheetSnapshot(
-        name="sparse", cells={"A1048576": XlsxCellSnapshot(value="1")},
-        merged_ranges=[],
-    )
-    visited: list[str] = []
-
-    def value_at(_sheet: XlsxSheetSnapshot, cell: str) -> str | None:
-        visited.append(cell)
-        assert len(visited) <= 4
-        return None
-
-    monkeypatch.setattr(KnowledgeIngestor, "_sheet_optional_text", value_at)
-    assert KnowledgeIngestor._find_integrated_occupation_reference(
-        sheet, occupation_name="test", occupation_sequence_id=None,
-    ) == (None, None)
-    assert KnowledgeIngestor._extract_integrated_occupation_skill_expectations(
-        sheet, occupation_column="B",
-    ) == []
-    assert visited == ["A1048576", "B1048576", "A1048576", "B1048576"]
 
 
 def test_archive_limits_apply_to_compressed_contents_and_entry_count(

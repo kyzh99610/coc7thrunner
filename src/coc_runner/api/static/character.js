@@ -70,7 +70,24 @@
         rows.push(columns.map(([label, kind]) => (kind !== "yesno" ? "" : columns.length > 5 ? "是" : "否")));
         draw(rows.length - 1);
       });
-      if (rows.length < most) holder.append(add);
+      if (rows.length < most) {
+        const known = JSON.parse(box.dataset.common || "[]").map((line) => line.split("|").map((part) => part.trim()));
+        if (known.length) {
+          const pick = make("select"), line = make("label", "cells-common");
+          pick.setAttribute("aria-label", "加一件常见的");
+          pick.append(new Option("＋ 从常见的里挑", ""), ...known.map((row, index) => new Option(`${row[0]}（${row[3]}）`, index)));
+          pick.addEventListener("change", (event) => {
+            event.stopPropagation();
+            if (pick.value === "") return;
+            rows.push([...known[pick.value]]);
+            write();
+            draw();
+          });
+          line.append(pick);
+          holder.append(line);
+        }
+        holder.append(add);
+      }
       if (focus >= 0) holder.querySelectorAll(".cells-row")[focus]?.querySelector("input")?.focus();
     }
     draw();

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from html import unescape
 from pathlib import Path
 from threading import Barrier, Event
 from urllib.parse import urlencode
@@ -24,7 +25,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.character_sheet_review import validate_reviewed_character_resources
 from coc_runner.domain.models import Character, CharacterAttributes
 from coc_runner.main import create_app
-from tests.helpers import all_sessions
+from tests.helpers import all_sessions, part
 from knowledge.schemas import CharacterSheetExtraction, CharacterSheetImportRequest, KnowledgeSourceState
 
 
@@ -72,7 +73,7 @@ def test_upload_detail_has_keeper_review_entry_and_get_never_writes(client: Test
     page = client.get(_url(source))
     assert page.status_code == 200
     assert 'name="luck"' in page.text and 'value="80"' in page.text
-    assert "读卡时有疑问的地方" in page.text
+    assert "都读出来了" in page.text and "读卡时有疑问的地方" not in page.text
     assert page.headers["cache-control"] == "no-store"
     assert _load(client, source) == source
 
@@ -393,3 +394,49 @@ def test_wrong_source_and_missing_source_fail_closed(client: TestClient, source:
 def test_legacy_source_serialization_omits_empty_revision_field(source: KnowledgeSourceState) -> None:
     assert "character_sheet_revisions" not in source.model_dump(mode="json")
     assert KnowledgeSourceState.model_validate_json(source.model_dump_json()) == source
+
+
+def test_a_keeper_may_grant_hit_points_but_not_take_the_rules_away(client: TestClient, source: KnowledgeSourceState) -> None:
+    refused = client.post(_url(source), data={**_form(source), "hp_max": "13", "hp": "13"})
+    assert refused.status_code == 400 and "生命上限至少 14" in refused.text
+    assert _load(client, source) == source
+    granted = client.post(_url(source), data={**_form(source), "hp_max": "16", "hp": "15"}, follow_redirects=False)
+    assert granted.status_code == 303, granted.text
+    session_id = _setup(client, source)
+    person = client.app.state.session_service.repository.get(session_id)
+    seat = next(one for one in person.participants if one.actor_id == "investigator-1")
+    assert seat.character.max_hit_points == 16
+    assert person.character_states["investigator-1"].current_hit_points == 15
+
+
+def test_weapons_can_be_put_right_while_looking_over_a_card(client: TestClient, source: KnowledgeSourceState) -> None:
+    assert source.character_sheet_extraction is not None
+    dart = source.character_sheet_extraction.melee_weapons[0]
+    gun = "左轮手枪 | 射击（手枪） | 40 | 1d10 | 15 | 是 | 1 | 6 | 100 | 12"
+    written = {**_form(source), "weapons_text": gun, "melee_weapons_text": f"{_form(source)['melee_weapons_text']}\n短棍 | 斗殴 | 60 | 1d6+DB | 否"}
+    preview = client.post(_url(source), data={**written, "intent": "preview"})
+    assert preview.status_code == 200 and "左轮手枪" in preview.text and "短棍" in preview.text
+    assert client.post(_url(source), data=written, follow_redirects=False).status_code == 303
+    checked = _load(client, source).character_sheet_extraction
+    assert checked is not None
+    assert checked.melee_weapons[0] == dart, "a line nobody touched keeps where it was read from"
+    assert [one.name for one in checked.melee_weapons] == [dart.name, "短棍"] and checked.melee_weapons[1].source_anchor is None
+    assert (checked.weapons[0].magazine_capacity, checked.weapons[0].starting_reserve_ammo) == (6, 12)
+    session = client.app.state.session_service.repository.get(_setup(client, source))
+    seat = next(one for one in session.participants if one.actor_id == "investigator-1")
+    assert [one.name for one in seat.character.weapons] == ["左轮手枪"]
+    state = session.character_states["investigator-1"].weapon_states[seat.character.weapons[0].weapon_id]
+    assert (state.loaded_ammo, state.reserve_ammo) == (6, 12)
+
+
+@pytest.mark.parametrize(("field", "line", "said"), [
+    ("weapons_text", "左轮手枪 | 射击（手枪） | 40 | 很疼 | 15 | 是 | 1 | 6 | 100 | 12", "左轮手枪"),
+    ("melee_weapons_text", "短棍 | 斗殴 | 六十 | 1d6 | 否", "短棍"),
+])
+def test_a_weapon_that_makes_no_sense_is_named(
+    client: TestClient, source: KnowledgeSourceState, field: str, line: str, said: str,
+) -> None:
+    answer = client.post(_url(source), data={**_form(source), field: line})
+    assert answer.status_code == 400
+    assert said in part(answer.text, "main-content") and line in unescape(answer.text)
+    assert _load(client, source) == source

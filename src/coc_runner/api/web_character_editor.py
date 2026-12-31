@@ -20,6 +20,7 @@ from coc_runner.domain.character_age_adjustment import investigator_age_adjustme
 from coc_runner.domain.character_creation import (
     OCCUPATION_BONUS_ATTRIBUTE_LABELS, OCCUPATION_POINT_FORMULA_LABELS, suggested_investigator_skill_names,
 )
+from coc_runner.domain.common_weapons import COMMON_WEAPONS
 from coc_runner.domain.investigator_finances import INVESTIGATOR_FINANCIAL_ERA_LABELS
 from coc_runner.domain.investigator_occupation_templates import ORIGINAL_OCCUPATION_TEMPLATES
 
@@ -236,23 +237,34 @@ def _skills(field: _Fields, card: CardSoFar) -> str:
     )
 
 
-def _gear(field: _Fields) -> str:
-    skills = [name for name in suggested_investigator_skill_names(modern_era=True)]
-    guns = "".join(f'<option value="{_q(name)}"></option>' for name in skills if name.startswith("射击"))
-    blades = "".join(f'<option value="{_q(name)}"></option>' for name in skills if name.startswith("格斗"))
+def render_weapon_fields(guns: str, blades: str) -> str:
+    """The two weapon lists of a card. The page's script turns every line into labelled boxes."""
+    skills = suggested_investigator_skill_names(modern_era=True)
 
-    def rows(name: str, label: str, most: int, cells: tuple[tuple[str, str, str], ...], add: str) -> str:
+    def named(prefix: str) -> str:
+        return "".join(f'<option value="{_q(name)}"></option>' for name in skills if name.startswith(prefix))
+
+    def rows(name: str, label: str, text: str, most: int, cells: tuple[tuple[str, str, str], ...], add: str, *, gun: bool) -> str:
         order = " | ".join(cell[0] for cell in cells)
-        return field.text(name, label, most, rows=3, hint=f"一行一件：{order}",
-                          more=f'data-cells="{_q(json.dumps(cells, ensure_ascii=False))}" data-add="{_q(add)}" ')
+        common = [weapon.line() for weapon in COMMON_WEAPONS if weapon.is_gun is gun]
+        return (f'<label>{label}<textarea name="{name}" rows="3" maxlength="{most}" placeholder="{_q(f"一行一件：{order}")}" '
+                f'data-cells="{_q(json.dumps(cells, ensure_ascii=False))}" data-common="{_q(json.dumps(common, ensure_ascii=False))}" '
+                f'data-add="{_q(add)}">{escape(text)}</textarea></label>')
 
+    return (
+        f'<datalist id="gun-skills">{named("射击")}</datalist><datalist id="melee-skills">{named("格斗")}</datalist>'
+        + rows("weapons_text", "枪", guns, 4000, _GUN_CELLS, "＋ 自己写一把枪", gun=True)
+        + rows("melee_weapons_text", "近战武器", blades, 3000, _MELEE_CELLS, "＋ 自己写一件近战武器", gun=False)
+        + '<p class="helper">空手打人不用写，谁都会。伤害里的 DB 是伤害加值。</p>'
+    )
+
+
+def _gear(field: _Fields) -> str:
     return (
         '<section class="surface form-stack" id="character-gear"><h2>带着什么</h2>'
         + field.text("inventory_text", "物品，一行一件", 2400, rows=5) + "</section>"
-        f'<section class="surface form-stack"><h2>武器</h2><datalist id="gun-skills">{guns}</datalist><datalist id="melee-skills">{blades}</datalist>'
-        + rows("weapons_text", "枪", 4000, _GUN_CELLS, "＋ 加一把枪")
-        + rows("melee_weapons_text", "近战武器", 3000, _MELEE_CELLS, "＋ 加一件近战武器")
-        + '<p class="helper">空手打人不用写，谁都会。伤害里的 DB 是伤害加值。</p></section>'
+        '<section class="surface form-stack"><h2>武器</h2>'
+        + render_weapon_fields(field.get("weapons_text"), field.get("melee_weapons_text")) + "</section>"
     )
 
 

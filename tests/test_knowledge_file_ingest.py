@@ -346,18 +346,15 @@ def test_import_integrated_character_workbook_template_successfully(client: Test
     assert "布鲁斯出生在一个富裕的家庭里面" in (extraction["campaign_notes"] or "")
     assert extraction["starting_inventory"]
     assert extraction["extraction_confidence"] >= 0.9
-    assert "skill_placeholder:技艺①" in extraction["ambiguous_fields"]
+    # Lines of the form nobody used are not questions.
+    assert extraction["ambiguous_fields"] == []
     assert review["template_profile_used"] == "coc7th_integrated_workbook_v1"
     assert review["manual_review_required"] is True
     assert "investigator_name" in review["reliably_extracted_fields"]
     assert "core_stats" in review["reliably_extracted_fields"]
     assert "skills" in review["reliably_extracted_fields"]
     assert "starting_inventory" in review["reliably_extracted_fields"]
-    assert "skill_placeholder:技艺①" in review["ambiguous_fields"]
-    assert any("还没写具体是什么" in warning for warning in review["warnings"])
-    assert any("简化卡只读到一部分" in warning for warning in review["warnings"])
-    assert any("职业序号 207" in warning for warning in review["warnings"])
-    assert any("本职技能可能还包括" in warning for warning in review["warnings"])
+    assert review["warnings"] == []
 
 
 def test_integrated_character_workbook_provenance_is_present_for_key_fields(
@@ -415,15 +412,15 @@ def test_integrated_character_workbook_provenance_is_present_for_key_fields(
     }
     assert provenance["starting_inventory"] == {
         "source_workbook": "Bruce vain.xlsx",
-        "source_sheet": "简化卡 骰娘导入",
-        "source_anchor": "B22:K25",
+        "source_sheet": "人物卡",
+        "source_anchor": "F79:N94",
     }
     assert provenance["skills.侦查"]["source_workbook"] == "Bruce vain.xlsx"
     assert provenance["skills.侦查"]["source_sheet"] == "人物卡"
     assert "/" in provenance["skills.侦查"]["source_anchor"]
 
 
-def test_integrated_character_workbook_placeholder_skills_are_flagged_not_imported(
+def test_integrated_character_workbook_leaves_out_unused_skill_lines(
     client: TestClient,
 ) -> None:
     _register_source(
@@ -445,8 +442,8 @@ def test_integrated_character_workbook_placeholder_skills_are_flagged_not_import
     assert import_response.status_code == 200
     extraction = import_response.json()["extraction"]
 
-    assert "skill_placeholder:技艺①" in extraction["ambiguous_fields"]
-    assert any(field.startswith("skill_placeholder:技艺") for field in extraction["ambiguous_fields"])
+    assert not any(field.startswith("skill_placeholder:") for field in extraction["ambiguous_fields"])
+    assert "自定义技能" not in extraction["skills"]
     assert all(not skill_name.startswith("技艺") for skill_name in extraction["skills"])
 
 
@@ -473,7 +470,7 @@ def test_blank_integrated_character_workbook_fails_clearly(client: TestClient) -
     assert detail["code"] == "knowledge_character_import_invalid"
     assert detail["scope"] == "knowledge_character_import"
     assert detail["source_id"] == "character-sheet-template-blank"
-    assert detail["message"].startswith("integrated workbook field investigator_name is missing")
+    assert detail["message"].startswith("这张卡还是空白的")
     assert _get_source_state(client, "character-sheet-template-blank") == before_source_state
 
 

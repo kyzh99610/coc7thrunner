@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.character_sheet_review import validate_reviewed_character_resources
-from coc_runner.domain.models import Character, CharacterAttributes
+from coc_runner.domain.models import (
+    Character, CharacterAttributes, CharacterMeleeWeaponProfile, CharacterWeaponProfile,
+)
 from knowledge.schemas import (
     CharacterImportReview,
     CharacterSheetExtraction,
@@ -33,12 +35,16 @@ class ImportedCharacterReviewDraft(BaseModel):
     hometown: str = Field(default="", max_length=120)
     attributes: CharacterAttributes
     hp: int = Field(ge=0, le=99)
+    hp_max: int = Field(ge=1, le=99)
     mp: int = Field(ge=0, le=99)
     san: int = Field(ge=0, le=99)
     luck: int = Field(ge=0, le=99)
     armor: int = Field(ge=0, le=99)
     skills: dict[str, int] = Field(min_length=1, max_length=120)
     starting_inventory: list[str] = Field(default_factory=list, max_length=60)
+    # Left out, the weapons stay as the card had them.
+    weapons: list[CharacterWeaponProfile] | None = Field(default=None, max_length=12)
+    melee_weapons: list[CharacterMeleeWeaponProfile] | None = Field(default=None, max_length=12)
     background_traits: str = Field(default="", max_length=12000)
     campaign_notes: str = Field(default="", max_length=12000)
     secrets: str = Field(default="", max_length=12000)
@@ -71,6 +77,37 @@ class ImportedCharacterReviewPreview:
     maximum_sanity: int
 
 
+def hit_points_by_rule(attributes: CharacterAttributes) -> int:
+    return max(1, (attributes.constitution + attributes.size) // 10)
+
+
+def _reviewed_weapons[Weapon: (CharacterWeaponProfile, CharacterMeleeWeaponProfile)](
+    original: list[Weapon], written: list[Weapon] | None, prefix: str,
+) -> list[Weapon]:
+    """An untouched line keeps its own cell on the card; anything else becomes the Keeper's own entry."""
+    if written is None:
+        return list(original)
+    own = {"weapon_id", "source_anchor"}
+    left, kept = list(original), []
+    for weapon in written:
+        same = next((one for one in left if one.model_dump(exclude=own) == weapon.model_dump(exclude=own)), None)
+        same = same or next((one for one in left if one.name == weapon.name), None)
+        if same is not None:
+            left.remove(same)
+            weapon = weapon.model_copy(update={"weapon_id": same.weapon_id, "source_anchor": same.source_anchor})
+        kept.append(weapon)
+    taken = {weapon.weapon_id for weapon in original}
+    number = 0
+    for index, weapon in enumerate(kept):
+        if weapon.weapon_id in taken:
+            continue
+        number += 1
+        while f"{prefix}-{number}" in taken:
+            number += 1
+        kept[index] = weapon.model_copy(update={"weapon_id": f"{prefix}-{number}", "source_anchor": None})
+    return kept
+
+
 def require_imported_character(source: KnowledgeSourceState) -> CharacterSheetExtraction:
     if (
         source.source_kind != KnowledgeSourceKind.CHARACTER_SHEET
@@ -100,6 +137,9 @@ def preview_imported_character_review(
     source: KnowledgeSourceState, draft: ImportedCharacterReviewDraft,
 ) -> ImportedCharacterReviewPreview:
     extraction = require_imported_character(source)
+    rule_hit_points = hit_points_by_rule(draft.attributes)
+    if draft.hp_max < rule_hit_points:
+        raise ValueError(f"按体质和体型，生命上限至少 {rule_hit_points}。")
     character = Character(
         id=extraction.character_id,
         name=draft.investigator_name,
@@ -107,9 +147,10 @@ def preview_imported_character_review(
         age=draft.age,
         attributes=draft.attributes,
         skills=draft.skills,
-        weapons=extraction.weapons,
-        melee_weapons=extraction.melee_weapons,
+        weapons=_reviewed_weapons(extraction.weapons, draft.weapons, "checked-gun"),
+        melee_weapons=_reviewed_weapons(extraction.melee_weapons, draft.melee_weapons, "checked-blade"),
         armor_value=draft.armor,
+        extra_hit_points=draft.hp_max - rule_hit_points,
         starting_luck=draft.luck,
     )
     maximum_sanity = validate_reviewed_character_resources(
@@ -138,12 +179,14 @@ def preview_imported_character_review(
         starting_inventory=list(draft.starting_inventory),
         derived_stats={
             **extraction.derived_stats,
-            **{key: getattr(draft, key) for key in ("hp", "mp", "san", "luck", "armor")},
+            **{key: getattr(draft, key) for key in ("hp", "hp_max", "mp", "san", "luck", "armor")},
         },
     )
     # Copy the full extraction, retaining unsupported auxiliary values and cell provenance.
     approved = CharacterSheetExtraction.model_validate({
         **extraction.model_dump(), **updates,
+        "weapons": [weapon.model_dump() for weapon in character.weapons],
+        "melee_weapons": [weapon.model_dump() for weapon in character.melee_weapons],
     })
     before = extraction.model_dump()
     after = approved.model_dump()

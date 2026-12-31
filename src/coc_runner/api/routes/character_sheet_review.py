@@ -11,8 +11,11 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_knowledge_service
+from coc_runner.api.character_form import complete_weapon_lines
 from coc_runner.api.web_app_layout import local_time, render_web_app_shell
+from coc_runner.api.web_character_editor import render_weapon_fields
 from coc_runner.api.web_navigation import render_keeper_sidebar
+from coc_runner.api.web_problems import explain, field_message
 from coc_runner.application.imported_character_review import (
     ImportedCharacterReviewDraft,
     ImportedCharacterReviewPreview,
@@ -24,9 +27,12 @@ from coc_runner.application.imported_character_review import (
 from coc_runner.application.investigator_creation import (
     format_manual_melee_weapon_lines,
     format_manual_weapon_lines,
+    parse_manual_melee_weapon_lines,
+    parse_manual_weapon_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.models import CharacterAttributes
 from knowledge.schemas import KnowledgeSourceState
 
 
@@ -42,11 +48,11 @@ IDENTITY_LABELS = {
     "hometown": "老家",
 }
 STAT_LABELS = {
-    "hp": "生命", "mp": "魔法", "san": "理智",
+    "hp": "生命", "hp_max": "生命上限", "mp": "魔法", "san": "理智",
     "luck": "幸运", "armor": "护甲",
 }
 TEXT_LABELS = {
-    "skills_text": "每行一项：技能=成功率",
+    "skills_text": "技能和成功率",
     "inventory_text": "物品，一行一件",
     "background_traits": "背景（本人和主持人看得到）",
     "campaign_notes": "自己的笔记（本人和主持人看得到）",
@@ -54,10 +60,11 @@ TEXT_LABELS = {
 }
 CHANGE_LABELS = {
     **IDENTITY_LABELS, **TEXT_LABELS, "core_stats": "属性", "derived_stats": "现在的数值",
-    "skills": "技能", "starting_inventory": "物品",
+    "skills": "技能", "starting_inventory": "物品", "weapons": "枪", "melee_weapons": "近战武器",
 }
+WEAPON_FIELDS = ("weapons_text", "melee_weapons_text")
 FORM_FIELDS = {
-    *IDENTITY_LABELS, *ATTRIBUTE_LABELS, *STAT_LABELS, *TEXT_LABELS,
+    *IDENTITY_LABELS, *ATTRIBUTE_LABELS, *STAT_LABELS, *TEXT_LABELS, *WEAPON_FIELDS,
     "expected_fingerprint", "reviewer_name", "review_note", "keeper_review_confirmed", "intent",
 }
 
@@ -70,9 +77,16 @@ def imported_character_review_values(source: KnowledgeSourceState) -> dict[str, 
     }
     values.update({key: str(extraction.core_stats.get(key, "")) for key in ATTRIBUTE_LABELS})
     values.update({key: str(extraction.derived_stats.get(key, "")) for key in STAT_LABELS})
-    values["armor"] = str(extraction.derived_stats.get("armor", 0))
+    armor = extraction.derived_stats.get("armor", 0)
+    values["armor"] = str(armor if isinstance(armor, int) else 0)
+    stats = extraction.core_stats
+    rule = max(1, (stats.get("constitution", 0) + stats.get("size", 0)) // 10)
+    limit = extraction.derived_stats.get("hp_max")
+    values["hp_max"] = str(max(rule, limit) if isinstance(limit, int) else rule)
     values["skills_text"] = "\n".join(f"{key}={value}" for key, value in extraction.skills.items())
     values["inventory_text"] = "\n".join(extraction.starting_inventory)
+    values["weapons_text"] = format_manual_weapon_lines(extraction.weapons)
+    values["melee_weapons_text"] = format_manual_melee_weapon_lines(extraction.melee_weapons)
     values["expected_fingerprint"] = imported_character_fingerprint(source)
     return values
 
@@ -91,11 +105,18 @@ def review_draft_from_form(values: Mapping[str, str]) -> ImportedCharacterReview
         if len(score.strip()) > 3:
             raise ValueError(f"“{name}”要在 0 到 100 之间。")
         skills[name] = int(score.strip())
+    attributes = CharacterAttributes.model_validate({key: values.get(key, "") for key in ATTRIBUTE_LABELS})
+
+    def armed(name: str) -> str:
+        return complete_weapon_lines(values.get(name, ""), attributes=attributes, skills=skills)
+
     return ImportedCharacterReviewDraft.model_validate({
+        "weapons": parse_manual_weapon_lines(armed("weapons_text")) if "weapons_text" in values else None,
+        "melee_weapons": parse_manual_melee_weapon_lines(armed("melee_weapons_text")) if "melee_weapons_text" in values else None,
         **{key: values.get(key, "") for key in IDENTITY_LABELS},
         **{key: values.get(key, "") for key in STAT_LABELS},
         **{key: values.get(key, "") for key in ("background_traits", "campaign_notes", "secrets")},
-        "attributes": {key: values.get(key, "") for key in ATTRIBUTE_LABELS},
+        "attributes": attributes,
         "skills": skills,
         "starting_inventory": [line.strip() for line in values.get("inventory_text", "").splitlines() if line.strip()],
         "reviewer_name": values.get("reviewer_name", "").strip() or "主持人",
@@ -107,11 +128,15 @@ def review_draft_from_form(values: Mapping[str, str]) -> ImportedCharacterReview
 def _review_error(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         labels = {**CHANGE_LABELS, **ATTRIBUTE_LABELS, **STAT_LABELS}
-        fields = list(dict.fromkeys(
-            labels.get(str(item["loc"][-1]), "技能或物品") for item in exc.errors()
-        ))
-        return "这几项不对：" + "、".join(fields) + "。"
-    return str(exc)
+        said = []
+        for item in exc.errors():
+            where = [str(part) for part in item["loc"]]
+            name = labels.get(where[-1] if where else "") or (
+                f"技能“{where[-1]}”" if "skills" in where else labels.get(where[0]) if where else "")
+            said.append(f"{name or '有一项'}{field_message(item)}")
+        return "".join(dict.fromkeys(said))
+    told = explain(exc)
+    return str(told["message"]) if isinstance(told, dict) else told
 
 
 def _changes(source: KnowledgeSourceState, preview: ImportedCharacterReviewPreview) -> str:
@@ -123,6 +148,8 @@ def _changes(source: KnowledgeSourceState, preview: ImportedCharacterReviewPrevi
             names = {**ATTRIBUTE_LABELS, **STAT_LABELS}
             rows += [(names.get(name, name), before.get(name), after.get(name))
                      for name in dict.fromkeys([*before, *after]) if before.get(name) != after.get(name)]
+        elif key in {"weapons", "melee_weapons"}:
+            rows.append((CHANGE_LABELS[key], [one["name"] for one in before or []], [one["name"] for one in after or []]))
         else:
             rows.append((CHANGE_LABELS.get(key, key), before, after))
 
@@ -134,7 +161,7 @@ def _changes(source: KnowledgeSourceState, preview: ImportedCharacterReviewPrevi
     return (
         '<section class="notice-panel" id="character-review-preview"><h2>还没保存</h2>'
         + (f"<p>会改这些：</p><ul>{listed}</ul>" if listed else "<p>和卡上读出来的一样，没有改动。</p>")
-        + f"<p>按规则，生命最多 {preview.character.max_hit_points}，魔法最多 {preview.character.max_magic_points}，"
+        + f"<p>生命最多 {preview.character.max_hit_points}，魔法最多 {preview.character.max_magic_points}，"
         f"理智最多 {preview.maximum_sanity}，移动力 {preview.character.movement_rate}。</p></section>"
     )
 
@@ -167,8 +194,6 @@ def render_imported_character_review(
 
     cells = escape(json.dumps((("技能", "text", ""), ("成功率", "number", "")), ensure_ascii=False), quote=True)
     warnings = "".join(f"<li>{escape(item)}</li>" for item in source.character_sheet_review.warnings)
-    weapons = "\n".join(filter(None, (
-        format_manual_weapon_lines(extraction.weapons), format_manual_melee_weapon_lines(extraction.melee_weapons))))
     history = "".join(
         f"<li>{local_time(item.reviewed_at.isoformat())} {escape(item.reviewer_name)}"
         + (f"：{escape(item.review_note)}" if item.review_note else "") + "</li>"
@@ -185,11 +210,10 @@ def render_imported_character_review(
         {group("这个人是谁", "".join(box(key, label, numeric=key == "age") for key, label in IDENTITY_LABELS.items()), grid="attribute-grid")}
         {group("属性", "".join(box(key, label, numeric=True) for key, label in ATTRIBUTE_LABELS.items()), grid="attribute-grid")}
         {group("现在的数值", "".join(box(key, label, numeric=True) for key, label in STAT_LABELS.items())
-               + '<p class="helper">空着的请补上。理智最多 99 减去克苏鲁神话。</p>', grid="attribute-grid")}
+               + '<p class="helper">空着的请补上。理智最多 99 减去克苏鲁神话。主持人奖励过生命的，把上限写高一点。</p>', grid="attribute-grid")}
         {group("技能", area("skills_text", 12, f' data-cells="{cells}" data-mark="=" data-most="120" data-add="＋ 加一项技能"'))}
-        {group("带着什么", area("inventory_text", 5) + (
-            f'<details><summary>卡上的武器</summary><pre>{escape(weapons)}</pre><p class="helper">要改武器，请改原来的 Excel 再导入一次。</p></details>'
-            if weapons else '<p class="helper">没有读到武器。</p>'))}
+        {group("武器", render_weapon_fields(form.get("weapons_text", ""), form.get("melee_weapons_text", "")))}
+        {group("带着什么", area("inventory_text", 5))}
         {group("背景和秘密", area("background_traits", 6) + area("campaign_notes", 4) + area("secrets", 4))}
       </div>
       <aside class="surface card-now form-stack" aria-label="保存">
