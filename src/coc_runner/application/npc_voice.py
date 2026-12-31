@@ -39,28 +39,28 @@ def npc_context(session: SessionState, actor_id: str, audience: list[str], npc: 
     }
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     return re.sub(r"[^\w]+", "", text)
 
 
-def _runs(*texts: str) -> set[str]:
-    return {plain[index:index + _RUN] for text in texts for plain in (_plain(text),) for index in range(len(plain) - _RUN + 1)}
+def runs(*texts: str, size: int = _RUN) -> set[str]:
+    return {plain[index:index + size] for text in texts for plain in (plain_text(text),) for index in range(len(plain) - size + 1)}
 
 
 def slips(session: SessionState, audience: list[str], npc: ScenarioNPC, text: str, declared: str) -> list[str]:
     """What the draft gives away that these people do not know yet, so the Keeper sees it before anyone else does."""
     known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
-    heard = _runs(declared, *(part for clue in known for part in (clue.title, clue.text)),
+    heard = runs(declared, *(part for clue in known for part in (clue.title, clue.text)),
                   *(scene.summary for scene in session.scenario.scenes if scene.revealed))
-    said, plain = _runs(text) - heard, _plain(text)
+    said, plain = runs(text) - heard, plain_text(text)
     told = [f"还没找到的线索“{clue.title}”" for clue in session.scenario.clues if clue not in known
-            and (len(_plain(clue.title)) >= 4 and _plain(clue.title) in plain and _plain(clue.title) not in _plain(declared)
-                 or said & _runs(clue.text))]
-    return told + (["他自己的底细"] if said & _runs(*npc.keeper_notes) else [])
+            and (len(plain_text(clue.title)) >= 4 and plain_text(clue.title) in plain and plain_text(clue.title) not in plain_text(declared)
+                 or said & runs(clue.text))]
+    return told + (["他自己的底细"] if said & runs(*npc.keeper_notes) else [])
 
 
-def as_narration(npc: ScenarioNPC, reply: NpcReplyPayload) -> str:
+def as_narration(name: str, reply: NpcReplyPayload) -> str:
     line = reply.line.strip().strip("“”\"「」").strip()
     manner = reply.manner.strip().rstrip("。，,；; ")
-    manner = manner.removeprefix(npc.name).lstrip("，, ")
-    return f"{npc.name}{manner}。“{line}”" if manner else f"{npc.name}说：“{line}”"
+    manner = manner.removeprefix(name).lstrip("，, ")
+    return f"{name}{manner}。“{line}”" if manner else f"{name}说：“{line}”"
