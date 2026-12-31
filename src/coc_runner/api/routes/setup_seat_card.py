@@ -15,7 +15,7 @@ from coc_runner.api.web_navigation import render_keeper_sidebar
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.setup_seat_card import (
-    SetupSeatCardRequest, is_reviewed_investigator_card, setup_card_fingerprint, untouched_setup_seats,
+    SetupSeatCardRequest, is_reviewed_investigator_card, seat_card_blockers, setup_card_fingerprint, untouched_setup_seats,
 )
 from coc_runner.domain.errors import ConflictError
 
@@ -90,14 +90,15 @@ async def _setup_seat_cards(
     session = await run_in_threadpool(sessions.repository.get, session_id)
     if session is None:
         return render_message_page("找不到这个团，它可能已经删掉了。", status_code=404)
+    blockers = seat_card_blockers(session)
     seats = untouched_setup_seats(session)
-    form_html = '<p class="empty">没有能换的人。开场以后就不能在这里换了。</p>'
+    form_html = '<p class="empty">现在没有能换卡的人。</p>'
     if seats:
         bound = {person.imported_character_source_id for person in session.participants}
         sources = [source for source in await run_in_threadpool(knowledge.list_sources)
                    if is_reviewed_investigator_card(source) and source.source_id not in bound]
         if not sources:
-            form_html = '<p class="empty">还没有做好的人物卡，先去资料库新建或导入一张。</p>'
+            form_html = '<p class="empty">还没有别的人物卡可以换上，先<a href="/app/knowledge">做一张或导入一张</a>。</p>'
         else:
             seat_options = ''.join(f'<option value="{escape(seat.actor_id, quote=True)}">'
                                    f'{escape(seat.display_name)}</option>' for seat in seats)
@@ -118,15 +119,15 @@ async def _setup_seat_cards(
               </form>'''
     notice = ('<section class="notice-panel success" data-flash><p>换好了，加入码不变。</p></section>' if request.query_params.get('assigned') == '1' and not error else '')
     error_html = f'<section class="detail-error" role="alert"><h2>没有换成</h2><p>{escape(error)}</p></section>' if error else ''
-    roster = ''.join(f'<li>{escape(person.display_name)} · '
-                     f'{"可以换" if person in seats else "不能换了"}</li>' for person in session.participants)
+    names = {person.actor_id: person.display_name for person in session.participants}
+    fixed = ''.join(f'<li>{escape(names[actor])}：{reason}。</li>' for actor, reason in blockers.items() if reason)
+    roster = f'<h3>不能换的</h3><ul class="meta-list">{fixed}</ul>' if fixed else ''
     page = render_web_app_shell(
         title='换人物卡', sidebar_html=render_keeper_sidebar(session.model_dump(mode="json"), active_section="cards"),
         body_html=f'''<section class="page-head"><h1>换人物卡</h1>
           <p class="summary">玩家可以先入座，人物卡做好了再换。加入码不变。</p>
-          <div class="toolbar"><a class="button-link ghost" href="{base.removesuffix('/keeper')}">返回</a></div></section>
-          {notice}{error_html}<section class="surface"><ul class="meta-list" aria-label="桌上的调查员">{roster}</ul>
-          {form_html}<div class="toolbar"><a class="button-link ghost" href="/app/knowledge">打开资料库</a></div></section>''',
+          <div class="toolbar"><a class="button-link ghost" href="{base.removesuffix('/keeper')}">← 返回团概况</a></div></section>
+          {notice}{error_html}<section class="surface">{form_html}{roster}</section>''',
         status_code=code,
     )
     page.headers.update(PRIVATE_HEADERS)

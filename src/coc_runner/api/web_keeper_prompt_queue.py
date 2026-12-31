@@ -203,7 +203,7 @@ def _render_queue_page(session_id: str, query: KeeperPromptQueueQuery, effective
       </style>'''
         f'<section class="page-head"><p class="eyebrow">主持人主持工具</p><h1>完整待办</h1>'
         '<p>查找提醒，审阅线索分享、人物转述与笔记摘要，并回顾保存的决定。</p>'
-        f'<div class="toolbar"><a class="button-link ghost" href="/app/sessions/{quote(session_id, safe="")}/keeper">返回主持台</a>'
+        f'<div class="toolbar"><a class="button-link ghost" href="/app/sessions/{quote(session_id, safe="")}/keeper">← 回到主持台</a>'
         f'<span class="tag">还没处理完的 {active}</span><span class="tag">已结束 {len(prompts) - active}</span></div></section>'
         + error_html + f'<section class="surface"><form class="queue-filters" method="get" action="{base}">'
         f'<label>待办状态<select name="status">{status_options}</select></label>'

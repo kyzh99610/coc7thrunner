@@ -8,8 +8,9 @@ import os
 from pathlib import Path
 import sys
 import traceback
-from urllib.request import urlopen
+from urllib.request import HTTPCookieProcessor, build_opener
 
+from coc_runner.host_key import HOST_KEY_VARIABLE
 from coc_runner.launcher_files import RUN_DIRECTORY, child_environment, is_packaged, program_root
 from coc_runner.local_server import ParentWatch, RunRecord, use_log_file
 
@@ -48,7 +49,10 @@ def _serve(args: argparse.Namespace, root: Path) -> int:
         if args.serve:
             from coc_runner.local_server import PREFERRED_PORT, serve_keeper
 
-            return serve_keeper(record=record, parent=parent, port=PREFERRED_PORT if args.port is None else args.port)
+            return serve_keeper(
+                record=record, parent=parent, port=PREFERRED_PORT if args.port is None else args.port,
+                host_key=os.environ.pop(HOST_KEY_VARIABLE, ""),
+            )
         from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
         from coc_runner.lan_player_runtime import serve_players
 
@@ -78,9 +82,9 @@ def _check(root: Path, target: Path) -> int:
         result["problem"] = service.problem
         if result["started"]:
             service.open("/app/sessions")
-            pages = {}
+            pages, browser = {}, build_opener(HTTPCookieProcessor())
             for path in ("/app/sessions", "/app/setup?sample=1", "/app/join", "/app/scenarios/new"):
-                with urlopen(service.address(path), timeout=20) as page:
+                with browser.open(service.address(path), timeout=20) as page:
                     pages[path] = page.status
             result["pages"] = pages
     except OSError as exc:

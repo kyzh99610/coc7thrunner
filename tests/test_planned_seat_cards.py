@@ -72,6 +72,8 @@ def test_reviewed_card_replaces_only_a_clean_planned_slot_and_keeps_invite(tmp_p
         saved = keeper.post(cards, data=selection, headers=headers, follow_redirects=False)
         assert saved.status_code == 303, saved.status_code
         assert saved.headers['cache-control'] == 'no-store'
+        assert '：已经用上做好的卡了。' in keeper.get(cards).text
+        assert cards in keeper.get(f'/app/sessions/{sid}').text
         assert app.state.session_role_access.code_for(sid, 'investigator-1') == code
         current = service.repository.get(sid)
         assert current.status.value == 'planned' and current.participants[0].display_name == '沈砚'

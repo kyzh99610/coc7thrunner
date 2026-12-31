@@ -171,12 +171,17 @@ def serve_supervised(
     return 1
 
 
-def serve_keeper(*, record: RunRecord, parent: ParentWatch | None, port: int = PREFERRED_PORT) -> int:
+def serve_keeper(
+    *, record: RunRecord, parent: ParentWatch | None, port: int = PREFERRED_PORT, host_key: str = "",
+) -> int:
     def build() -> ASGIApp:
+        from coc_runner.api.host_access import know_the_host
         from coc_runner.config import get_settings
         from coc_runner.main import create_app
 
-        return create_app(get_settings())
+        app = create_app(get_settings())
+        know_the_host(app, host_key)
+        return app
 
     with listen_locally(port) as sock:
         return serve_supervised(build, record=record, parent=parent, sockets=[sock], timeout_graceful_shutdown=2)

@@ -41,12 +41,16 @@ class SqlAlchemyScenarioWorkCopyRepository:
             return bool(db.execute(delete(ScenarioWorkCopyRecord).where(
                 ScenarioWorkCopyRecord.draft_id == draft_id, ScenarioWorkCopyRecord.owner_hash == owner)).rowcount)
 
+    def take_all(self, owner: str) -> None:
+        with self._session_factory.begin() as db:
+            db.execute(update(ScenarioWorkCopyRecord).where(ScenarioWorkCopyRecord.owner_hash != owner).values(owner_hash=owner))
+
     def save(self, owner: str, draft_id: str, expected_revision: int, content: ScenarioWorkCopy) -> SavedScenarioWorkCopy:
         try:
             with self._session_factory.begin() as db:
                 record = db.get(ScenarioWorkCopyRecord, draft_id)
                 if record is not None and record.owner_hash != owner:
-                    raise LookupError("这份草稿不在这个浏览器里。")
+                    raise LookupError("找不到这份草稿，可能已经删掉了。")
                 if record is not None and expected_revision > record.revision:
                     raise ConflictError("页面不是最新的，请从“我的剧本”重新打开。")
                 if record is not None and self._item(record).content == content:

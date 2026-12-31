@@ -618,7 +618,7 @@ def test_keeper_workspace_renders_and_submits_explicit_follow_up_form(
         },
     )
     assert created.status_code == 200, created.text
-    assert "连续团第 2 场已创建" in created.text
+    assert "第 2 场建好了" in created.text
     assert "雨夜档案馆" in created.text
     assert "半串潮湿脚印" in created.text
     assert "未寄出的短信" in created.text

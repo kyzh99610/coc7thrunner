@@ -17,7 +17,7 @@ from coc_runner.api.multipart_file_upload import read_single_multipart_file
 from coc_runner.api.scenario_form import (
     draft_form_values, edit_rows, parse_draft, problems, read_authoring_form,
 )
-from coc_runner.api.scenario_writer_access import ensure_writer_cookie, writer_token
+from coc_runner.api.scenario_writer_access import ensure_writer_cookie, where_drafts_are, writer_token
 from coc_runner.api.setup_scenarios import read_bundled_draft
 from coc_runner.api.web_navigation import render_keeper_sidebar
 from coc_runner.api.web_app_layout import render_web_app_shell
@@ -147,6 +147,7 @@ async def import_scenario(request: Request) -> Response:
         return ensure_writer_cookie(request, render_editor(values, [], preview=draft.compile(values["start_request_id"])))
     except (ValidationError, ValueError) as exc:
         return render_library(workcopies(request).list(writer_token(request) or secrets.token_hex(32)), source=None,
+                              shelf=where_drafts_are(request),
                               error=" ".join(item.text for item in problems(exc)), status=400)
 
 

@@ -124,7 +124,7 @@ def _check_draft(request: Request, values: Mapping[str, str], knowledge: Knowled
             # Pressed twice: the first press saved the card and cleared the draft away.
             knowledge.get_source(manual_investigator_source_id(values["creation_request_id"]))
         except (LookupError, ValueError):
-            raise ValueError("这份草稿不在这个浏览器里。") from exc
+            raise ValueError("找不到这份草稿，可能已经删掉了。") from exc
         return
     if (str(saved.revision) != values["character_workcopy_revision"]
             or saved.content.fields["creation_request_id"] != values["creation_request_id"]):

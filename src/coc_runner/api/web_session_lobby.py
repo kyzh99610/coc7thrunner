@@ -34,15 +34,17 @@ def render_invites(session_id: str, seats: Sequence[tuple[str, str, str]], codes
     return f"""
       {rows}
       <p id="invite-status" class="helper" role="status" style="margin-top:10px"></p>
-      <p class="helper">链接里带着本人的加入码，别发到群里。玩家请用自己的设备或另一个浏览器打开，
-        否则会顶掉你在这个浏览器里的主持人身份。玩家用手机或另一台电脑时，请先在启动器里打开「玩家入口」。
+      <p class="helper">链接里带着本人的加入码，一人发一条，别发到群里。玩家用手机或别的电脑时，先在启动器里点“开放”。</p>
+      <p class="helper">你自己别点这些链接，点了这个浏览器就变成玩家。真点错了，从启动器再打开一次就好。
         <a href="{escape(session_path(session_id, 'access'), quote=True)}">所有加入码，也可以换新的</a></p>"""
 
 
 def render_lobby(
     *, session_id: str, snapshot: Mapping[str, Any], seats: Sequence[tuple[str, str, str]],
-    codes: Mapping[str, str], start_form: str,
+    codes: Mapping[str, str], start_form: str, can_swap_cards: bool,
 ) -> str:
+    cards = (f'<p style="margin-top:10px"><a href="{escape(session_path(session_id, "keeper", "setup-cards"), quote=True)}">'
+             '给他们换上做好的人物卡</a></p>' if can_swap_cards else "")
     scenario = snapshot.get("scenario") or {}
     invites = (
         render_invites(session_id, seats, codes) if codes else
@@ -52,7 +54,7 @@ def render_lobby(
     return f"""
       <ol class="lobby-steps">
         <li class="surface" id="lobby-invite"><h2>请玩家入座</h2>{invites}
-          <p style="margin-top:10px"><a href="{escape(session_path(session_id, 'keeper', 'setup-cards'), quote=True)}">换入正式人物卡</a></p></li>
+          {cards}</li>
         <li class="surface" id="lobby-prepare"><h2>翻一遍主持手册</h2>
           <p>{escape(str(scenario.get("hook") or ""))}</p>
           <p class="helper">手册里有真相、每个地点的线索和人物的打算，只有你能看到。</p>

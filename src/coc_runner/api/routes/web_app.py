@@ -45,6 +45,7 @@ from coc_runner.domain.combat_time_action import KeeperCombatNoRollActionRequest
 from coc_runner.application.source_check_workflow import pending_check_source_ids
 
 from coc_runner.application.investigator_card_export import build_investigator_card_export
+from coc_runner.application.setup_seat_card import seat_card_blockers
 from coc_runner.api.web_investigator_card import render_investigator_card
 from coc_runner.api.web_character_background import (
     background_href, background_request, render_background_editor, render_own_background,
@@ -312,6 +313,7 @@ from coc_runner.application.push_check_workflow import push_allowed_for_result
 from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.routes.setup_seat_card import router as setup_seat_card_router
 from coc_runner.api.scenario_form import parse_draft, problems
+from coc_runner.api.host_access import is_host
 from coc_runner.api.scenario_writer_access import writer_token
 from coc_runner.api.setup_scenarios import SETUP_SCENARIOS, SetupScenario, find_setup_scenario
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -632,6 +634,14 @@ KEEPER_CONTROL_RECEIPTS: dict[str, tuple[frozenset[str], str]] = {
     ),
 }
 
+LIFECYCLE_RESULTS = {
+    ("planned", "active"): ("开场了", "玩家看到了第一幕，可以写行动了。"),
+    ("active", "paused"): ("暂停了", "玩家暂时不能写行动。准备好了就点“继续”。"),
+    ("paused", "active"): ("接着玩", "玩家又可以写行动了。"),
+    ("active", "completed"): ("本局结束了", ""),
+    ("paused", "completed"): ("本局结束了", ""),
+}
+
 KEEPER_COMBAT_RECEIPTS = {
     "npc-attack-declared": "npc_attack_declaration",
     "npc-melee-defense-resolved": "npc_melee_defense",
@@ -860,6 +870,10 @@ def _saved_keeper_control_receipt(
         if recovery_lines is None:
             return None
         return {"kind": "saved_recovery", "payload": {"title": expected[1], "lines": [*lines, *recovery_lines]}}
+    if result == "keeper-lifecycle-updated":
+        title, line = LIFECYCLE_RESULTS.get(
+            (payload.get("from_status"), payload.get("to_status")), (expected[1], lines[0]))
+        return {"kind": "saved_keeper_control", "payload": {"title": title, "lines": [line]}}
     if result == "keeper-environmental-damage-recorded":
         lines = [str(payload.get("result_text") or event.get("text") or ""),
                  f"伤害骰 {payload.get('damage_expression')}。" if payload.get("damage_expression") else ""]
@@ -1425,7 +1439,7 @@ def _allowed_lifecycle_targets(
             (SessionStatus.COMPLETED.value, "结束本局"),
         ],
         SessionStatus.PAUSED.value: [
-            (SessionStatus.ACTIVE.value, "恢复"),
+            (SessionStatus.ACTIVE.value, "继续"),
             (SessionStatus.COMPLETED.value, "结束本局"),
         ],
         SessionStatus.COMPLETED.value: [],
@@ -1923,6 +1937,7 @@ def _render_session_overview_page(
         body = head + render_lobby(
             session_id=session_id, snapshot=snapshot, seats=seats, codes=role_codes,
             start_form=_render_start_form(session_id=session_id, snapshot=snapshot),
+            can_swap_cards="" in seat_card_blockers(SessionState.model_validate(snapshot)).values(),
         ) + render_campaign_settings(snapshot.get("campaign_settings"))
     else:
         by_id = _participant_map(participants)
@@ -6310,7 +6325,7 @@ def _render_recap_page(*, session_id: str, snapshot: dict[str, Any]) -> HTMLResp
             title=title,
             summary="只写全桌都知道的事，可以放心投屏或念给大家听。私下的经过不会出现在这里。",
             actions=[
-                ("回到主持台", f"/app/sessions/{session_id}/keeper", "secondary"),
+                ("← 回到主持台", f"/app/sessions/{session_id}/keeper", "ghost"),
                 ("完整记录（只有主持人看得到）", keeper_history_href(session_id), "ghost"),
             ],
         )
@@ -6845,6 +6860,7 @@ def _render_session_join_page(
     left: bool = False,
     player_only: bool = False,
     can_continue: bool = False,
+    always_keeper: bool = False,
 ) -> HTMLResponse:
     join_href = f"/app/sessions/{quote(session_id, safe='')}/join"
     current_access = ""
@@ -6854,17 +6870,20 @@ def _render_session_join_page(
             if current_role == "keeper"
             else f"/app/sessions/{quote(session_id, safe='')}/investigator/{quote(current_role, safe='')}"
         )
-        current_access = f"""
-          <section class="surface" id="current-session-role">
-            <h2>你已经在这一团里{'（主持人）' if current_role == 'keeper' else ''}</h2>
-            <a class="button-link" href="{escape(destination, quote=True)}">回到我的页面</a>
+        # The browser that the launcher opened is always the Keeper's: there is nothing to leave.
+        leave = "" if always_keeper else f"""
             <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
               <input type="hidden" name="intent" value="logout" />
               <input type="hidden" name="expected_role" value="{escape(current_role, quote=True)}" />
               <input type="hidden" name="login_marker" value="{escape(login_marker, quote=True)}" />
               <button class="button-button secondary" type="submit">退出</button>
             </form>
-            <p class="helper">只退出这个浏览器，存档不受影响。</p>
+            <p class="helper">只退出这个浏览器，存档不受影响。</p>"""
+        current_access = f"""
+          <section class="surface" id="current-session-role">
+            <h2>你已经在这一团里{'（主持人）' if current_role == 'keeper' else ''}</h2>
+            <a class="button-link" href="{escape(destination, quote=True)}">回到我的页面</a>
+            {leave}
           </section>
         """
     body = (
@@ -6955,6 +6974,7 @@ def web_app_session_join(
     marker = hashlib.sha256(session_role_cookie_value(request, session_id).encode()).hexdigest()
     return _render_session_join_page(session_id, current_role=None if player_only and role == "keeper" else role,
                                      login_marker=marker, left=left == "1", player_only=player_only,
+                                     always_keeper=role == "keeper" and is_host(request),
                                      can_continue=_continuing_investigator_login(session_id, request, service) is not None)
 
 
@@ -7060,7 +7080,7 @@ def web_app_session_access(
     body = (
         _page_head(
             eyebrow="", title="加入码", summary="每人一个，私下发给本人。换了设备或浏览器，用它就能回来。",
-            actions=[("返回主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
+            actions=[("← 回到主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
         )
         + (_notice_block("新的团建好了，以后用这个。原来的团还在。") if protected_copy == "1" else "")
         + (_notice_block("换好了，旧的加入码已经失效。") if access_updated == "1" else "")
@@ -7134,7 +7154,7 @@ def _render_legacy_session_access_page(
             eyebrow="",
             title="这个旧团没有加入码",
             summary="这台电脑上的人都能直接打开它，包括主持人才能看的内容。",
-            actions=[("返回主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
+            actions=[("← 回到主持台", f"/app/sessions/{session_id}/keeper", "ghost")],
         )
         + (f'<p class="notice warn">{escape(error)}</p>' if error else "")
         + f"""
@@ -7801,7 +7821,7 @@ async def web_app_character_background(
         title=f"{name} - 人物背景", sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body=_page_head(eyebrow="人物背景", title=f"{name} 的背景档案",
             summary="写他经历之后的变化。",
-            actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", "")])
+            actions=[("← 回到主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", "ghost")])
             + detail + ('<p class="notice">背景修订已保存。</p>' if request.query_params.get("saved") == "true" and form is None else '')
             + editor, status_code=response_status,
     )
@@ -7892,7 +7912,7 @@ async def web_app_investigator_attendance_return(
         title="调查员报到", sidebar=render_investigator_directory_sidebar(), status_code=response_status,
         body=_page_head(eyebrow="调查员出席", title="我回来了",
                         summary="报到只通知主持人。",
-                        actions=[("返回我的调查员", workspace + "#investigator-attendance", "ghost")])
+                        actions=[("← 回到我的调查", workspace + "#investigator-attendance", "ghost")])
              + detail + '<section class="surface">' + content + '</section>',
     )
 
@@ -7976,7 +7996,7 @@ def web_app_keeper_history(
         body=_page_head(
             eyebrow=session.scenario.title, title="完整记录",
             summary="这里有玩家还不知道的事，不要投屏。",
-            actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", ""),
+            actions=[("← 回到主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper", "ghost"),
                      ("公开回顾", f"/app/sessions/{quote(session_id, safe='')}/recap#session-public-recap", "ghost"),
                      ("操作记录", f"/app/sessions/{quote(session_id, safe='')}/recap#keeper-recap-internal-records", "ghost")])
             + history,
@@ -8093,7 +8113,7 @@ def web_app_keeper_case_history(
         sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body=_page_head(eyebrow="主持", title="调查员往期案件",
                         summary="每位调查员记得的不一样，标着“个人记忆”的别当成全队都知道。",
-                        actions=[("返回主持台", base, "")])
+                        actions=[("← 回到主持台", base, "ghost")])
              + render_case_history_archive(history, base_href=base + "/case-history", query=q, page=page,
                                            actor_options=options, selected_actor_id=selected),
     )
@@ -8122,7 +8142,7 @@ def web_app_keeper_world_history(
         sidebar=_render_sidebar(active_section="keeper", session_snapshot=snapshot),
         body=_page_head(eyebrow="主持", title="前几场留下的人和事",
                         summary="以前各场结束时的人物、地点和没解决的事。",
-                        actions=[("返回主持台", base + "#keeper-campaign-world-memory", "")])
+                        actions=[("← 回到主持台", base + "#keeper-campaign-world-memory", "ghost")])
              + render_world_history_archive(snapshot.get("campaign_world_memory_history") or [],
                                             base_href=base + "/world-history", query=q, page=page),
     )
@@ -11107,7 +11127,7 @@ def _memory_page(
         title=title, sidebar_html=sidebar, status_code=code,
         body_html=_page_head(
             eyebrow="只有本人和主持人看得到", title=title, summary=description,
-            actions=[("返回主持台" if viewer is None else "返回我的调查", url.removesuffix("/memories"), "")],
+            actions=[("← 回到主持台" if viewer is None else "← 回到我的调查", url.removesuffix("/memories"), "ghost")],
         ) + (_detail_block(error, heading="没有发送") if error else "")
         + (f'<label>还没发出去的文字（可以复制）<textarea readonly rows="4">{escape(unsent)}</textarea></label>'
            if unsent else "")
@@ -11177,7 +11197,7 @@ def _private_exchange_page(
     title = "我的个人抉择" if decisions else "摘句求助"
     summary = ("只有你和主持人看得到，可以晚点再答。"
                if decisions else "各从自己的资料里摘一句，或只说看法。每次都先经过主持人。")
-    actions = [("返回我的调查", url, "")]
+    actions = [("← 回到我的调查", url, "ghost")]
     if not decisions:
         actions.append(("看给出的内容", url + "#investigator-notebook-communications", "ghost"))
     response = render_web_app_shell(
@@ -11584,7 +11604,7 @@ def _render_group_travel_recheck(
         eyebrow="主持台",
         title="重新看抵达安排",
         summary="没有移动任何人。请重新勾选。",
-        actions=[("返回主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper#keeper-split-movement", "ghost")],
+        actions=[("← 回到主持台", f"/app/sessions/{quote(session_id, safe='')}/keeper#keeper-split-movement", "ghost")],
     ) + _detail_block(explain(conflict), heading="抵达未确认") + (
         '<section class="surface" id="keeper-travel-recheck">'
         '<h2>刚才填写的抵达说明</h2>'

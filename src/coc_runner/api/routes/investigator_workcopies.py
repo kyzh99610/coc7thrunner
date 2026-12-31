@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from coc_runner.api.character_form import values_from_draft
 from coc_runner.api.routes.investigator_creation import editor
 from coc_runner.api.routes.web_app import _render_sidebar
-from coc_runner.api.scenario_writer_access import ensure_writer_cookie, writer_token
+from coc_runner.api.scenario_writer_access import ensure_writer_cookie, where_drafts_are, writer_token
 from coc_runner.api.multipart_file_upload import read_single_multipart_file
 from coc_runner.api.web_app_layout import local_time, render_web_app_shell
 from coc_runner.domain.errors import ConflictError
@@ -35,7 +35,7 @@ def _page(body: str, status: int = 200) -> HTMLResponse:
 
 
 def _not_here() -> HTMLResponse:
-    return _page('<header class="page-head"><h1>找不到这份草稿</h1><p>它不在这个浏览器里，或者已经存成了人物卡。</p>'
+    return _page('<header class="page-head"><h1>找不到这份草稿</h1><p>它可能已经存成了人物卡。</p>'
                  f'<div class="toolbar"><a class="button-link" href="{PREFIX}">看我的草稿</a></div></header>', 404)
 
 
@@ -79,7 +79,7 @@ def library(request: Request) -> Response:
         '<header class="page-head"><h1>人物卡草稿</h1><p>没填完的都在这里。存成人物卡以后，草稿就不留了。</p>'
         '<div class="toolbar"><a class="button-link" href="/app/investigators/new">做一张新的</a>'
         '<a class="button-link ghost" href="/app/knowledge">看做好的人物卡</a></div></header>'
-        '<section class="surface"><h2>写到一半的</h2><div class="card-list">'
+        '<section class="surface"><h2>没填完的</h2><div class="card-list">'
         + (drafts or '<p class="empty">还没有草稿。开始填之后会自动出现在这里。</p>')
         + f'''</div></section><section class="surface"><h2>从备份继续</h2>
           <form method="post" action="{PREFIX}/import" enctype="multipart/form-data" class="form-stack">
@@ -87,7 +87,7 @@ def library(request: Request) -> Response:
               <input type="file" name="character_draft_file" accept=".coccharacter,.json,application/json" required /></label>
             <button class="button-button secondary" type="submit">打开</button>
           </form>
-          <p class="helper">会另存成一份新草稿。草稿存在这个浏览器里，换浏览器或电脑前先下载备份。备份里有秘密，别发给别人。</p>
+          <p class="helper">会另存成一份新草稿。{where_drafts_are(request)}备份里有秘密，别发给别人。</p>
         </section>'''), token)
 
 

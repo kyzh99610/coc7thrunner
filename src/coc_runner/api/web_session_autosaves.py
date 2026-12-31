@@ -129,7 +129,7 @@ def render_autosaves(
         <h1>自动存档历史</h1>
         <p>每次有变化都会自动存一份。查看不会改动什么。</p>
         <p>先看，再决定要不要恢复成一个新团。</p>
-        <nav class="toolbar"><a class="button-link ghost" href="{keeper_href}#keeper-checkpoints">返回主持台存档区</a>
+        <nav class="toolbar"><a class="button-link ghost" href="{keeper_href}#keeper-checkpoints">← 回到存档</a>
           <a class="button-link ghost" href="{autosaves_href(session_id)}">查看最新自动存档</a></nav>
         {'<p role="alert">' + escape(error) + '</p>' if error else ''}
       </section>

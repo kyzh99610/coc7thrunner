@@ -11,7 +11,8 @@ from typing import Literal
 from uuid import uuid4
 import webbrowser
 
-from coc_runner.launcher_files import RUN_DIRECTORY, child_environment, own_command
+from coc_runner.host_key import HOST_KEY_VARIABLE, keep_host_key, open_path
+from coc_runner.launcher_files import HOST_KEY, RUN_DIRECTORY, child_environment, own_command
 from coc_runner.launcher_player_gateway import PlayerGatewaySelection, record_player_gateway_certificate
 from coc_runner.local_server import RunRecord, UNKNOWN_PROBLEM
 
@@ -40,7 +41,7 @@ class BackgroundService:
     def log_path(self) -> Path:
         return self.root / RUN_DIRECTORY / f"{self.name}.log"
 
-    def _launch(self, *arguments: str) -> bool:
+    def _launch(self, *arguments: str, **secrets: str) -> bool:
         if self._process is not None:
             return True
         self.problem, self.port = "", 0
@@ -51,7 +52,7 @@ class BackgroundService:
         )
         try:
             self._process = subprocess.Popen(
-                command, cwd=self.root, env=child_environment(self.root), stdin=subprocess.DEVNULL,
+                command, cwd=self.root, env=child_environment(self.root) | secrets, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -114,12 +115,18 @@ class KeeperService(BackgroundService):
     def __init__(self, root: Path, *, opener: Callable[[str], bool] = webbrowser.open) -> None:
         super().__init__(root)
         self._opener = opener
+        self._key = ""
 
     def start(self) -> bool:
-        return self._launch("--serve")
+        try:
+            self._key = keep_host_key(self.root / HOST_KEY)
+        except OSError:
+            return self._fail("存档文件夹写不进去。请把整个程序文件夹挪到“文档”或桌面上，再打开。")
+        return self._launch("--serve", **{HOST_KEY_VARIABLE: self._key})
 
-    def address(self, path: str = "/") -> str:
-        return f"http://127.0.0.1:{self.port}{path}"
+    def address(self, path: str = "/app/sessions") -> str:
+        """Opens this page as the Keeper, in any browser on this computer."""
+        return f"http://127.0.0.1:{self.port}{open_path(self._key, path)}"
 
     def open(self, path: str) -> bool:
         if self.poll() != "running":

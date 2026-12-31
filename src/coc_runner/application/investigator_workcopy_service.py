@@ -15,6 +15,7 @@ class InvestigatorWorkCopyRepository(Protocol):
     def get(self, owner: str, draft_id: str) -> SavedInvestigatorWorkCopy | None: ...
     def list(self, owner: str) -> list[SavedInvestigatorWorkCopy]: ...
     def delete(self, owner: str, draft_id: str) -> bool: ...
+    def take_all(self, owner: str) -> None: ...
     def save(self, owner: str, draft_id: str, expected_revision: int,
              content: InvestigatorWorkCopy) -> SavedInvestigatorWorkCopy: ...
 
@@ -33,11 +34,15 @@ class InvestigatorWorkCopyService:
     def get(self, token: str, draft_id: str) -> SavedInvestigatorWorkCopy:
         item = self._repository.get(self._owner(token), draft_id)
         if item is None:
-            raise LookupError("这份草稿不在这个浏览器里。")
+            raise LookupError("找不到这份草稿，可能已经删掉了。")
         return item
 
     def list(self, token: str) -> list[SavedInvestigatorWorkCopy]:
         return self._repository.list(self._owner(token))
+
+    def take_all(self, token: str) -> None:
+        """Every draft in this folder is the Keeper's, also one written in another browser or on another computer."""
+        self._repository.take_all(self._owner(token))
 
     def delete(self, token: str, draft_id: str) -> None:
         if not self._repository.delete(self._owner(token), draft_id):

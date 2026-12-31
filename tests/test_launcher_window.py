@@ -1,6 +1,7 @@
 """The launcher window itself, drawn by the real Tk but kept invisible."""
 
 from collections.abc import Callable
+import gc
 from pathlib import Path
 import time
 import tkinter as tk
@@ -44,7 +45,7 @@ class FakeService:
     def stop(self) -> None:
         self.state, self.selection = "stopped", None
 
-    def address(self, path: str = "/") -> str:
+    def address(self, path: str = "/app/sessions") -> str:
         return f"http://127.0.0.1:{self.port}{path}"
 
     def open(self, path: str) -> bool:
@@ -54,6 +55,13 @@ class FakeService:
     @property
     def invite_url(self) -> str:
         return self.selection.access.invite_url if self.selection and self.state == "running" else ""
+
+
+@pytest.fixture(autouse=True)
+def let_go_of_tk():
+    """Tk must be let go in the thread that made it, or a later test's thread takes the whole run down."""
+    yield
+    gc.collect()
 
 
 @pytest.fixture
@@ -80,6 +88,7 @@ def app(unseen: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield launcher
     if launcher.keeper.state != "gone":
         launcher.root.destroy()
+    launcher.__dict__.clear()
 
 
 def wait(app: window.LauncherWindow, until: Callable[[], bool]) -> None:
@@ -126,7 +135,11 @@ def test_the_browser_opens_when_the_table_is_ready_and_again_on_request(app) -> 
     app.keeper.open = lambda path: False
     app._main.invoke()
     app._show()
-    assert "http://127.0.0.1:8000/app/sessions" in app.status_text.get()
+    assert "网址已经复制好了" in app.status_text.get()
+    assert app.root.clipboard_get() == "http://127.0.0.1:8000/app/sessions"
+    app._address.invoke()
+    app._show()
+    assert "别发给玩家" in app.status_text.get()
     app._stop.invoke()
     wait(app, lambda: app.keeper.state == "stopped" and not app._busy)
     assert "停下" not in texts(app)

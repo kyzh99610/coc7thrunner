@@ -32,7 +32,7 @@ def table(tmp_path: Path):
 
 def start(service: KeeperService) -> httpx.Client:
     assert service.start() and service.wait_until_ready(), service.log_path.read_text(encoding="utf-8")
-    origin = service.address("")
+    origin = f"http://127.0.0.1:{service.port}"
     return httpx.Client(base_url=origin, headers={"origin": origin}, timeout=20)
 
 
@@ -51,7 +51,7 @@ def test_a_table_survives_restarts_backups_and_a_broken_save(table: KeeperServic
     saves = tmp_path / "local-data" / "campaigns.sqlite"
     with start(table) as client:
         first = open_table(client, "b", "本地主持", "调查员甲", "调查员乙")
-        assert table.open("/app/sessions") and table.opened == [table.address("/app/sessions")]
+        assert table.open("/app/sessions") and table.opened[0].startswith(f"http://127.0.0.1:{table.port}/app/open?")
         with httpx.Client(base_url=client.base_url) as outsider:
             assert outsider.get(first).status_code == 403
             assert "调查员甲" not in outsider.get("/app/sessions").text

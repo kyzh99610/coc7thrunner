@@ -301,7 +301,7 @@ def test_lifecycle_receipt_keeps_original_transition_after_resume_without_repeat
             page = client.get(location)
             assert page.status_code == 200
             assert service.snapshot_session(sid) == current
-    assert "状态改好了" in client.get(receipts[0]).text
+    assert "暂停了" in client.get(receipts[0]).text
     player = client.get(receipts[0].replace("/keeper?", "/investigator/investigator-1?")).text
     assert "data-result" not in player
     assert service.snapshot_session(sid) == current

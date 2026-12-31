@@ -13,6 +13,7 @@ class ScenarioWorkCopyRepository(Protocol):
     def get(self, owner: str, draft_id: str) -> SavedScenarioWorkCopy | None: ...
     def list(self, owner: str) -> list[SavedScenarioWorkCopy]: ...
     def delete(self, owner: str, draft_id: str) -> bool: ...
+    def take_all(self, owner: str) -> None: ...
     def save(self, owner: str, draft_id: str, expected_revision: int, content: ScenarioWorkCopy) -> SavedScenarioWorkCopy: ...
 
 
@@ -29,11 +30,15 @@ class ScenarioWorkCopyService:
     def get(self, token: str, draft_id: str) -> SavedScenarioWorkCopy:
         item = self.repository.get(self._owner(token), draft_id)
         if item is None:
-            raise LookupError("这份草稿不在这个浏览器里，或者已经删掉了。")
+            raise LookupError("找不到这份草稿，可能已经删掉了。")
         return item
 
     def list(self, token: str) -> list[SavedScenarioWorkCopy]:
         return self.repository.list(self._owner(token))
+
+    def take_all(self, token: str) -> None:
+        """Every draft in this folder is the Keeper's, also one written in another browser or on another computer."""
+        self.repository.take_all(self._owner(token))
 
     def delete(self, token: str, draft_id: str) -> None:
         if not self.repository.delete(self._owner(token), draft_id):

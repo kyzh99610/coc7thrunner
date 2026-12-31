@@ -60,6 +60,10 @@ class SqlAlchemyInvestigatorWorkCopyRepository:
             return bool(db.execute(delete(InvestigatorWorkCopyRecord).where(
                 InvestigatorWorkCopyRecord.draft_id == draft_id, InvestigatorWorkCopyRecord.owner_hash == owner)).rowcount)
 
+    def take_all(self, owner: str) -> None:
+        with self._session_factory.begin() as db:
+            db.execute(update(InvestigatorWorkCopyRecord).where(InvestigatorWorkCopyRecord.owner_hash != owner).values(owner_hash=owner))
+
     def save(self, owner: str, draft_id: str, expected_revision: int,
              content: InvestigatorWorkCopy) -> SavedInvestigatorWorkCopy:
         try:
@@ -67,7 +71,7 @@ class SqlAlchemyInvestigatorWorkCopyRepository:
                 row = db.get(InvestigatorWorkCopyRecord, draft_id)
                 if row is not None:
                     if row.owner_hash != owner:
-                        raise LookupError("人物这份草稿不在这个浏览器里。")
+                        raise LookupError("找不到这份草稿，可能已经删掉了。")
                     if expected_revision > row.revision:
                         raise ConflictError("草稿版本无效，请从人物草稿库重新打开。")
                     if self._item(row).content == content:

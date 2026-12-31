@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.engine import make_url
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
+from coc_runner.api.host_access import LONG_COOKIE_SECONDS, is_host
 from coc_runner.api.web_navigation import seen_by_keeper
 from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_player_form
@@ -24,7 +25,7 @@ from coc_runner.api.web_app_layout import render_message_page
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
 LOCAL_PROOF_COOKIE_PREFIX = "coc_runner_local_proof_"
 LOCAL_CAPABILITY_MAX_AGE_SECONDS = 8 * 60 * 60
-SESSION_ROLE_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+SESSION_ROLE_COOKIE_MAX_AGE_SECONDS = LONG_COOKIE_SECONDS
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _SESSION_PATH = re.compile(
     r"^/(?:app/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
@@ -187,9 +188,9 @@ def session_role_from_request(
             request.state.local_role_cookie_migrations = migrations
             value = legacy
     role, separator, code = (value or "").rpartition(".")
-    if not separator or not role:
-        return None
-    return role if access.verify_code(session_id, role, code) else None
+    if separator and role and access.verify_code(session_id, role, code):
+        return role
+    return "keeper" if is_host(request) and access.is_protected(session_id) else None
 
 
 def previous_session_role_for_join(
@@ -391,7 +392,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         return _rejection_response(
             request,
             code="local_keeper_role_required",
-            message="这里只有主持人能看。请先用主持人的加入码进入。",
+            message="这里只有主持人能看。请从启动器打开，或者先用主持人的加入码进入。",
         )
 
     @staticmethod

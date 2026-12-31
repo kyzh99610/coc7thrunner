@@ -13,6 +13,7 @@ from coc_runner.infrastructure.database import require_independent_sqlite_file
 SAVES = Path("local-data") / "campaigns.sqlite"
 BACKUPS = Path("local-data") / "backups"
 RUN_DIRECTORY = Path("local-data") / "run"
+HOST_KEY = Path("local-data") / "keeper-key.txt"
 
 
 def is_packaged() -> bool:

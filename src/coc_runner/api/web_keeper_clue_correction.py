@@ -53,7 +53,7 @@ def render_clue_correction(
           <button class="button-button" type="submit">保存更正</button></form>'''
     return f'''<section class="page-head"><p>主持人看过</p><h1>更正线索正文</h1>
       <p>改错字或写错的内容。知道这条线索的人会看到新的版本。</p>
-      <a class="button-link secondary" href="/app/sessions/{quote(session.session_id, safe='')}/keeper#keeper-clue-reveal-control">返回主持台</a></section>
+      <a class="button-link ghost" href="/app/sessions/{quote(session.session_id, safe='')}/keeper#keeper-clue-reveal-control">← 回到主持台</a></section>
       <section class="surface" id="clue-correction-editor"><h2>{escape(clue.title)}</h2>{saved}
       <h3>现在的正文</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(clue.text)}</p>
       <p><strong>更正通知：</strong>{escape(recipients)}</p>

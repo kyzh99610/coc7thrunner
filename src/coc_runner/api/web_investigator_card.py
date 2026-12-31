@@ -25,7 +25,7 @@ def render_investigator_card(card: InvestigatorCardExport, *, offline: bool = Fa
     base = (f"/app/sessions/{quote(card.session_id, safe='')}/investigator/"
             f"{quote(card.actor_id, safe='')}")
     navigation = "" if offline else f"""
-      <nav aria-label="人物卡操作"><a href="{escape(base, quote=True)}">返回我的调查</a>
+      <nav aria-label="人物卡操作"><a href="{escape(base, quote=True)}">← 回到我的调查</a>
         <a href="{escape(base, quote=True)}/character-card?download=true">下载离线人物卡</a>
         <a href="{escape(base, quote=True)}/character-card.json">下载数据文件</a></nav>"""
     stats = "".join(f'<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>' for label, value in (

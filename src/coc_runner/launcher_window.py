@@ -174,10 +174,12 @@ class LauncherWindow:
         status.grid(sticky="ew", pady=(12, 0))
         status.columnconfigure(0, weight=1)
         self.status_text = tk.StringVar()
-        self._status = ttk.Label(status, textvariable=self.status_text, wraplength=width - pixels(self.root, 110))
+        self._status = ttk.Label(status, textvariable=self.status_text, wraplength=width - pixels(self.root, 210))
         self._status.grid(row=0, column=0, sticky="w")
+        self._address = ttk.Button(status, text="复制网址", command=self.copy_address)
+        self._address.grid(row=0, column=1, sticky="e", padx=(0, 8))
         self._stop = ttk.Button(status, text="停下", command=self.stop_service)
-        self._stop.grid(row=0, column=1, sticky="e")
+        self._stop.grid(row=0, column=2, sticky="e")
 
         card = self._card(outer, "玩家用自己的设备加入")
         self.players_text = tk.StringVar()
@@ -257,8 +259,7 @@ class LauncherWindow:
             now = self.keeper.poll()
             if now == "running" and self._open_when_ready:
                 path, self._open_when_ready = self._open_when_ready, None
-                if not self.keeper.open(path):
-                    self._say(f"浏览器没有自己打开。请在浏览器里输入 {self.keeper.address()}", bad=True)
+                self._open_page(path)
             elif now == "failed" and before != now:
                 self._open_when_ready = None
                 self._say(self.keeper.problem, bad=True)
@@ -289,10 +290,11 @@ class LauncherWindow:
             self._status_row.grid_remove()
         for button in (self._main, self._new, self._sample):
             button.configure(state="disabled" if self._busy or state == "starting" else "normal")
-        if state in {"running", "starting"}:
-            self._stop.grid()
-        else:
-            self._stop.grid_remove()
+        for button, shown in ((self._address, state == "running"), (self._stop, state in {"running", "starting"})):
+            if shown:
+                button.grid()
+            else:
+                button.grid_remove()
         door = self.players.state
         self.players_text.set({
             "stopped": "同一个 Wi-Fi 里的玩家可以在手机或电脑上打开自己的人物页。",
@@ -338,8 +340,7 @@ class LauncherWindow:
     def play(self, path: str) -> None:
         self._say("")
         if self.keeper.poll() == "running":
-            if not self.keeper.open(path):
-                self._say(f"浏览器没有自己打开。请在浏览器里输入 {self.keeper.address(path)}", bad=True)
+            self._open_page(path)
             return
         self._open_when_ready = path
 
@@ -348,6 +349,20 @@ class LauncherWindow:
             return self.keeper.start()
 
         self._work("正在打开，几秒钟就好…", start, lambda _answer: None)
+
+    def _open_page(self, path: str) -> None:
+        if not self.keeper.open(path):
+            self._put_on_clipboard(self.keeper.address(path))
+            self._say("浏览器没有自己打开。网址已经复制好了，粘贴到浏览器的地址栏就行。", bad=True)
+
+    def _put_on_clipboard(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+
+    def copy_address(self) -> None:
+        """For another browser on this computer: the address works once, for the Keeper."""
+        self._put_on_clipboard(self.keeper.address())
+        self._say("主持人的网址复制好了，十分钟内粘贴到这台电脑的另一个浏览器里打开。别发给玩家。")
 
     def stop_service(self) -> None:
         if self.players.state == "running" and not messagebox.askokcancel(
@@ -378,8 +393,7 @@ class LauncherWindow:
         self._work("正在关上玩家入口…", self.players.stop, lambda _answer: None)
 
     def copy_invite(self) -> None:
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self.players.invite_url)
+        self._put_on_clipboard(self.players.invite_url)
         self._copy.configure(text="已复制")
         self.root.after(1500, lambda: self._copy.configure(text="复制链接"))
 

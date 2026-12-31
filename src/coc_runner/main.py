@@ -24,6 +24,7 @@ from coc_runner.api.dependencies import set_local_llm_service
 from coc_runner.api.web_app_assets import router as web_app_assets_router
 from coc_runner.api.web_live_table import InPlaceRedirectMiddleware, router as live_table_router
 from coc_runner.api.routes.health import router as health_router
+from coc_runner.api.routes.host_access import router as host_access_router
 from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.web_app import router as web_app_router
 from coc_runner.api.routes.keeper_turn_draft import router as keeper_turn_draft_router
@@ -195,6 +196,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         app.include_router(session_records_router)
         return app
     app.add_api_route("/", lambda: RedirectResponse("/app/sessions"), include_in_schema=False)
+    app.include_router(host_access_router)
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(web_app_router)

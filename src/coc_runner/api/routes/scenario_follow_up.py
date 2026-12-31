@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
 from coc_runner.api.local_web_trust import set_session_role_cookie
-from coc_runner.api.scenario_writer_access import ensure_writer_cookie, writer_token
+from coc_runner.api.scenario_writer_access import ensure_writer_cookie, where_drafts_are, writer_token
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
 from coc_runner.api.campaign_setup import list_imported_character_options
 from coc_runner.api.routes.scenario_authoring import (
@@ -97,7 +97,7 @@ async def follow_up_step(
             found = [Problem(str(detail["message"]) if detail.get("code") == "follow_up_lineage_unavailable"
                              else "上一场刚刚变了，或者已经开过下一场。请回上一场的主持台看看。")]
         if step == "import":
-            return render_library(workcopies(request).list(writer_token(request) or "0" * 64), source=source,
+            return render_library(workcopies(request).list(writer_token(request) or "0" * 64), source=source, shelf=where_drafts_are(request),
                                   error=" ".join(item.text for item in found), status=status_of(exc))
         return render_editor(values, cards, follow_up_source=source, problems=found, status=status_of(exc))
 
