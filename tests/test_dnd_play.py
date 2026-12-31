@@ -212,7 +212,7 @@ def test_healing_wakes_whoever_was_down() -> None:
     play.adjust(one.who, "hurt", "12")
     falls(play, 4)
     play.cast(two.who, _spell(two, "治愈真言"), targets=[one.who])
-    assert one.hp == 4 + 3 and one.fate == "up" and "昏迷" not in one.condition_names
+    assert one.hp == 4 + 3 + 3 and one.fate == "up" and "昏迷" not in one.condition_names  # the die, wisdom, and the blessing of the life domain
 
 
 # ---------------------------------------------------------------- spells
@@ -272,9 +272,9 @@ def test_one_concentration_at_a_time_and_a_blow_can_break_it() -> None:
     play.foe_attack(foe.foe_id, 0, [hero.who])
     ask = play.table.asks[0]
     assert (ask.kind, ask.dc) == ("concentration", 10)
-    falls(play, 3)
+    falls(play, 3, 4)  # the blessing helps with this save too, but not enough
     play.answer(ask.ask_id)
-    assert not hero.concentrating and "祝福术结束了" in told(play)[0]
+    assert not hero.concentrating and not hero.conditions and "祝福术结束了" in told(play)[0]
 
 
 def test_cantrips_grow_with_the_level() -> None:
@@ -303,7 +303,7 @@ def test_a_failed_save_can_hurt_and_leave_a_condition_that_wears_off() -> None:
     hero = fighter()
     play = brawl(hero)
     play.ask([hero.who], kind="save", what="con", dc=20, reason="毒气", dice="2d4", kind_of_damage="毒素", half=True, condition="中毒")
-    falls(play, 5, 3, 4)
+    falls(play, 5, 2, 3, 4)  # a dwarf has advantage against poison
     play.answer(play.table.asks[0].ask_id)
     assert hero.hp == 12 - 3 and hero.has("中毒")  # a dwarf takes half
     for _ in range(10):
@@ -432,7 +432,7 @@ def test_things_change_hands_and_potions_heal() -> None:
     falls(play, 2, 3)
     play.use_item(two.who, next(item for item in two.items if item.name == "治疗药水").item_id)
     assert two.hp == 8 and not any(item.name == "治疗药水" for item in two.items) and potion.count == 1
-    with pytest.raises(Refusal, match="没有那么多钱"):
+    with pytest.raises(Refusal, match="钱不够"):
         play.give(one.who, gold=-41)
     with pytest.raises(Refusal, match="只有 1 个"):
         play.hand_over(one.who, potion.item_id, two.who, 2)

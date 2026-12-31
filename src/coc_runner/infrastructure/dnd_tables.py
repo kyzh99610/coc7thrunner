@@ -11,6 +11,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from coc_runner.dnd.models import Table
+from coc_runner.dnd.rules import NoTable
 from coc_runner.dnd.service import Step, StoredTableUnreadable, TableSummary
 from coc_runner.infrastructure.models import (
     DndTableRecord, DndTableStepRecord, SessionRoleAccessRecord, SessionRoleCredentialRecord, utc_now,
@@ -53,7 +54,7 @@ class SqlAlchemyDndTables:
         with self._sessions() as db:
             record = db.get(DndTableRecord, table_id)
             if record is None:
-                raise LookupError(table_id)
+                raise NoTable(table_id)
             return read_table(record.table_json, table_id=table_id)
 
     def version_of(self, table_id: str) -> int | None:
@@ -64,7 +65,7 @@ class SqlAlchemyDndTables:
         with self._sessions() as db:
             text = db.scalar(select(DndTableRecord.roles_json).where(DndTableRecord.table_id == table_id))
         if text is None:
-            raise LookupError(table_id)
+            raise NoTable(table_id)
         return json.loads(text)
 
     def save(self, table: Table, *, label: str) -> bool:
@@ -106,7 +107,7 @@ class SqlAlchemyDndTables:
     def delete(self, table_id: str) -> None:
         with self._sessions.begin() as db:
             if db.get(DndTableRecord, table_id) is None:
-                raise LookupError(table_id)
+                raise NoTable(table_id)
             db.execute(delete(DndTableStepRecord).where(DndTableStepRecord.table_id == table_id))
             db.execute(delete(DndTableRecord).where(DndTableRecord.table_id == table_id))
             db.execute(delete(SessionRoleCredentialRecord).where(SessionRoleCredentialRecord.session_id == table_id))

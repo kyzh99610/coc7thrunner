@@ -10,7 +10,8 @@ from coc_runner.dnd.rules import (
     ABILITIES, ARMOR, BACKGROUNDS, CALLINGS, DAMAGE_TYPES, PEOPLES, SKILLS, WEAPONS, Refusal, attack_mode, average_hp, combine, level_for_xp, modifier,
     proficiency, read_amount, roll_amount, roll_d20, save_mode, spell_slots,
 )
-from coc_runner.dnd.spells import FEATURES, SPELLS, STARTER_SPELLS
+from coc_runner.dnd.features import FEATURES
+from coc_runner.dnd.spells import SPELLS, STARTER_SPELLS
 from tests.dnd_party import Loaded, fighter, wizard
 
 
