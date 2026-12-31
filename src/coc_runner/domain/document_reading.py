@@ -165,7 +165,7 @@ def reading_options(
         if investigator_scene(session, actor).scene_id != f"{session.scenario.scenario_id}.scene.{rule.study_scene}":
             block = "请先到指定查阅地点"
         elif not session.canonical_state or not session.canonical_state.world_time_state.clock_configured:
-            block = "请先确认游戏时钟"
+            block = "先设好剧情时间"
         elif session.pending_clock_plan is not None:
             block = "请先完成或放弃原有计时计划"
     return ReadingOptions(reading_language_score(skills, rule.language), interpreters, study,

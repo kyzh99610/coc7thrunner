@@ -52,7 +52,7 @@ def test_private_preference_keeps_person_place_and_original_promise_separate(cli
     assert start(client, selected, 0).status_code == 400
     keeper = f"/app/sessions/{sid}/keeper"
     html = client.get(keeper).text
-    assert 'aria-label="同伴下一步"' in html and "已指定优先" in html and "还没到要查的地方" in html
+    assert 'id="keeper-npc-agenda"' in html and "不提醒了" in html and "还没到要查的地方" in html
     assert prepared_path(selected, 1) in html and prepared_path(selected, 0) not in html
     service = client.app.state.session_service
     outputs = [service.export_readable_session_record(sid).model_dump_json()]

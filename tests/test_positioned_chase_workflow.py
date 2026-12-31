@@ -878,7 +878,6 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
     )
     assert started.status_code == 200
     assert "掷体质，看谁跑得快" in part(started.text, "keeper-chase-control")
-    assert "SECRET_POSITIONED_CHASE_TRUTH" not in started.text
 
     investigator_setup = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
@@ -940,7 +939,6 @@ def test_positioned_chase_web_flow_exposes_speed_setup_actions_and_safe_rules_co
 
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
     assert "9 → 10 3 0/3" in part(keeper_after.text, "keeper-chase-control")
-    assert "SECRET_POSITIONED_CHASE_TRUTH" not in keeper_after.text
 
 
 def test_positioned_chase_web_only_offers_affordable_cautious_actions(

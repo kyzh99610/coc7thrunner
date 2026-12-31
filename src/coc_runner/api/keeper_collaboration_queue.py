@@ -147,10 +147,10 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
                                                  target_actor_ids=target_actor_ids,
                                                  requested_scene_ids=item.get("requested_scene_ids"))
     approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">同意</button></form>'
-    reason = '<label>不批准原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
-    reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不同意</button></form></details>'
+    reason = '<label>为什么（可以不写）<input name="reason" maxlength="400" /></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
+    reject = f'<details><summary>不同意</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不同意</button></form></details>'
     if kind == "clue_share" and (source_actor_id, item.get("clue_id")) in snapshot.get("missing_originals", ()):
-        approve = "<p>请先找回原件，再批准整份分享。</p>"
+        approve = "<p>原件丢了，先找回来，才能给出整份。</p>"
     return detail + approve + reject
 
 

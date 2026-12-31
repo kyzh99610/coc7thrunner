@@ -166,7 +166,7 @@ def test_world_time_rule_crosses_midnight_and_formats_both_locales() -> None:
         )
 
 
-def test_modern_time_form_requires_duration_and_does_not_add_a_default_hour(client: TestClient) -> None:
+def test_time_form_suggests_half_an_hour_and_refuses_no_time_at_all(client: TestClient) -> None:
     sid = _start_session(client, participant_count=2)
     before = _get_snapshot(client, sid)
     _initialize_clock(client, sid, expected_state_version=before["state_version"], hour=18)
@@ -174,10 +174,10 @@ def test_modern_time_form_requires_duration_and_does_not_add_a_default_hour(clie
     match = re.search(r'<form[^>]*action="[^"]*/world-time/advance".*?</form>', page.text, re.S)
     assert match is not None
     defaults = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', match.group()))
-    assert defaults["elapsed_hours"] == defaults["elapsed_minutes_remainder"] == "0"
+    assert (defaults["elapsed_hours"], defaults["elapsed_minutes_remainder"]) == ("0", "30")
     defaults["elapsed_interval_confirmed"] = "true"
     before = _get_snapshot(client, sid)
-    zero = client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=defaults)
+    zero = client.post(f"/app/sessions/{sid}/keeper/world-time/advance", data=defaults | {"elapsed_minutes_remainder": "0"})
     assert zero.status_code in {400, 422}
     assert _get_snapshot(client, sid) == before
     submitted = {**defaults, "elapsed_minutes_remainder": "35", "reason": "核对记录经过三十五分钟"}
@@ -633,8 +633,7 @@ def test_main_and_legacy_keeper_workspaces_show_clock_and_safe_public_reason(
         ):
         page = client.get(path)
         assert page.status_code == 200
-        assert "游戏内时钟" in page.text
-        assert "设置游戏内时钟" in page.text
+        assert "剧情时间" in page.text and "从这时开始" in page.text
 
     hostile_reason = '抵达旅店 <img src=x onerror="alert(1)">'
     initialized = client.post(
@@ -643,8 +642,7 @@ def test_main_and_legacy_keeper_workspaces_show_clock_and_safe_public_reason(
             "operator_id": KEEPER_ID,
             "expected_state_version": version,
             "game_day": 2,
-            "hour": 23,
-            "minute": 30,
+            "time": "23:30",
             "reason": hostile_reason,
             "time_position_confirmed": "true",
         },

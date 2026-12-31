@@ -50,7 +50,7 @@ def _setup(client: TestClient, count: int = 2, *, hidden: bool = False) -> str:
         _move(client, "investigator-1", "scene.fog_harbor_inn")
     response = _register(
         client, SOURCE_ID, expected_state_version=_snapshot(client)["state_version"],
-        operator_id=KEEPER_ID, introduce_now=not hidden, introduction_confirmed=not hidden,
+        operator_id=KEEPER_ID, introduce_now=not hidden,
     )
     assert response.status_code == 200, response.text
     return next(npc["npc_id"] for npc in _snapshot(client)["scenario"]["npcs"] if npc["name"] == "旧电台值班员")
@@ -89,7 +89,6 @@ def test_conversation_records_freeze_witnesses_without_revealing_clues_or_changi
     assert record["source_event_id"] == after["timeline"][-1]["event_id"]
     assert after["timeline"][-1]["visibility_scope"] == "shared_subset"
     assert after["state_version"] == before["state_version"] + 1
-    assert 'aria-label="人物"' in response.text and 'aria-label="跟进状态"' in response.text
     for key in ("scenario", "canonical_state", "character_states", "progress_state", "behavior_memory", "draft_actions", "reviewed_actions"):
         assert after[key] == before[key], key
     for index in range(1, count + 1):
@@ -145,7 +144,7 @@ def test_followups_preserve_original_words_and_witnesses_through_three_sessions_
     child = _activate(client, _follow_up(client, source, scenario=_returning_scenario(suffix="conversation")))
     assert child["npc_conversations"] == source["npc_conversations"]
     service = client.app.state.session_service
-    assert "上一场记录" in client.get(f"/app/sessions/{child['session_id']}/keeper").text
+    assert "上一场" in client.get(f"/app/sessions/{child['session_id']}/keeper").text
     assert _follow(client, promise["record_id"], session_id=child["session_id"], status="fulfilled", note="他把夜班簿交给了原约定的两名调查员。").status_code == 200
     after = _snapshot(client, child["session_id"])
     assert after["npc_conversations"][0]["text"] == PROMISE

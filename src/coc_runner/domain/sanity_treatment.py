@@ -105,7 +105,7 @@ class SanityTreatmentRecord(BaseModel):
     condition_id: str | None = None
     resolution: TreatmentResolution
     operator_id: str = Field(min_length=1)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     created_at: datetime
     dice_source: Literal["server", "table"]
 

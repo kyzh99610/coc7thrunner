@@ -130,10 +130,10 @@ def render_clock_checkpoint_hint(snapshot: Mapping[str, Any]) -> str:
         return ""
     label = escape(_stop_label(stop, clock))
     if stop.elapsed_minutes <= 0:
-        return (f'<p class="helper">到了要停下来的时间 {label}。'
-                '<a href="#keeper-timed-plot">先发布或跳过这件事</a>，再推进时钟。</p>')
+        return (f'<p class="notice warn">{label} 到了。'
+                '先<a href="#keeper-timed-plot">处理这件定时事件</a>，时间才能往前走。</p>')
     return (f'<p class="helper">最多先走到 {label}'
-            f'（还差 {escape(format_elapsed_minutes(stop.elapsed_minutes))}）。</p>')
+            f'（{escape(format_elapsed_minutes(stop.elapsed_minutes))}后），那时有事发生。</p>')
 
 
 def render_keeper_clock_plan(
@@ -152,7 +152,7 @@ def render_keeper_clock_plan(
     approach = snapshot.get("npc_approach_pause")
     visit = snapshot.get("npc_visit_pause")
     due = checkpoint is not None and checkpoint.elapsed_minutes <= 0
-    talk = ('<p><a href="#keeper-npc-approaches">看人物交谈机会</a>，也可以跳过。</p>'
+    talk = ('<p><a href="#keeper-npc-approaches">有人物想和调查员说话</a>。</p>'
             if snapshot.get("npc_approach_html") else "")
     if plan is None and (advance_blocked or due or (checkpoint is None and pause is None and not stop and not approach and not visit)):
         return talk
@@ -161,74 +161,69 @@ def render_keeper_clock_plan(
                           plan.remaining_minutes if plan else None) if n is not None]
     first = min(limits, default=None)
     if approach and first == approach:
-        reminder = (f'<p class="helper">{format_elapsed_minutes(approach)}后停表，看'
-                    '<a href="#keeper-npc-approaches">人物主动搭话</a>。</p>')
+        reminder = (f'<p class="helper">{format_elapsed_minutes(approach)}后停下，因为'
+                    '<a href="#keeper-npc-approaches">有人物想搭话</a>。</p>')
     if visit and first == visit:
-        reminder += (f'<p class="helper">{format_elapsed_minutes(visit)}后停表，看'
-                     '<a href="#keeper-npc-investigation">同伴找人</a>。</p>')
+        reminder += (f'<p class="helper">{format_elapsed_minutes(visit)}后停下，因为'
+                     '<a href="#keeper-npc-investigation">同伴找过来了</a>。</p>')
     if pause is not None and pause == first:
-        reason = (f'<a href="#keeper-npc-agenda">优先待办：{escape(priority["title"])}</a> · '
+        reason = (f'<a href="#keeper-npc-agenda">先看：{escape(priority["title"])}</a> · '
                   f'{escape(priority["reason"])}。'
                   if priority.get("minutes") == pause else
                   '')
         if joint == pause:
             reason = (reason if priority.get("minutes") == pause else "") + (
-                '几条线同时进行：到时间先处理<a href="#keeper-manual-narration">现场决定</a>或同伴回信。')
-        reminder += f'<p class="helper">下一个查访停点在 {format_elapsed_minutes(pause)}后。{reason}</p>'
+                '几条线同时到点：先处理<a href="#keeper-manual-narration">现场决定</a>或同伴回信。')
+        reminder += f'<p class="helper">{format_elapsed_minutes(pause)}后停下，看查访。{reason}</p>'
     if not approach or first != approach:
         reminder += talk
     if stop and stop.minutes == first:
         when = stop.entries[0]
         stamp = format_world_time(game_day=when.game_day, minute_of_day=when.minute_of_day)
         titles = "、".join(escape(row.title) for row in stop.entries)
-        reminder += (f'<p class="helper">人物日程停点：{stamp}（{format_elapsed_minutes(stop.minutes)}后）'
-                     f' · <a href="#keeper-npc-schedule">{titles}</a>。</p>')
+        reminder += (f'<p class="helper">{stamp}（{format_elapsed_minutes(stop.minutes)}后）停下：'
+                     f'<a href="#keeper-npc-schedule">{titles}</a>。</p>')
     if any(npc_schedule_is_due_at(clock, move) for move in moves):
-        reminder += ('<p><a href="#keeper-npc-schedule">看已到点的人物日程</a>。'
-                     '可以先不处理，再往前走不会在这里停第二次。</p>')
+        reminder += ('<p><a href="#keeper-npc-schedule">有人物日程到点了</a>，可以先不管。</p>')
     if any(task.can_send_midway(clock) for task in tasks):
-        reminder += ('<p><a href="#keeper-npc-investigation">看中途报信</a> · 可不发。'
-                     '继续到查访结束后，将不能补发。</p>')
+        reminder += ('<p><a href="#keeper-npc-investigation">有人可以中途报信</a>，查访结束后就不能补发了。</p>')
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/plan'
     fields = (f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />'
               f'<input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />')
     form = f'<form class="form-stack" method="post" action="{action}">{fields}'
-    confirm = '<input type="checkbox" name="confirmed" value="true" required />'
+    confirm = '<input type="hidden" name="confirmed" value="true" />'
     if plan is None:
         return f"""
           <details class="list-card" id="keeper-clock-plan">
-            <summary>按计划耗时推进，遇到剧情、查访或人物日程可续办</summary>
-            <p class="helper">只走到计划结束或下一件事发生。剩下的时间留到下次。</p>
+            <summary>过一段长时间，有事就停</summary>
+            <p class="helper">遇到定时事件、查访或人物日程会停下，剩下的时间可以接着走。</p>
             {reminder}
             {form}<input type="hidden" name="decision" value="start" />
-              <label>只有主持人看得到的计划名称<input name="label" maxlength="120" required /></label>
-              <div class="field-grid compact">
-                <label>计划小时<input type="number" name="hours" value="0" min="0" max="168" required /></label>
-                <label>分钟<input type="number" name="minutes" value="0" min="0" max="59" required /></label>
+              {confirm}
+              <div class="field-grid">
+                <label>几小时<input type="number" name="hours" value="2" min="0" max="168" required /></label>
+                <label>几分钟<input type="number" name="minutes" value="0" min="0" max="59" required /></label>
+                <label>在做什么（只有你看得到，可以不写）<input name="label" maxlength="120" /></label>
               </div>
-              <label class="checkbox-row">{confirm}往前走，到计划结束或下一件事为止</label>
-              <button class="button-button secondary" type="submit">按计划推进</button>
+              <button class="button-button secondary" type="submit">往前走</button>
             </form>
           </details>
         """
     if advance_blocked:
-        resume = '<p class="helper">现在不能推进时间，但可以放弃剩下的。</p>'
+        resume = '<p class="helper">现在时间不能往前走，但可以放弃剩下的。</p>'
     elif due:
-        resume = '<p class="helper"><a href="#keeper-timed-plot">处理到时间的事</a>后才能继续这一计划。</p>'
+        resume = '<p class="helper">先<a href="#keeper-timed-plot">处理到点的事</a>，才能接着走。</p>'
     else:
         resume = (f'{form}<input type="hidden" name="decision" value="resume" />'
-                  f'<label class="checkbox-row">{confirm}接着走剩下的时间，遇到下一件事再停</label>'
-                  '<button class="button-button secondary" type="submit">继续剩余计划</button></form>')
+                  f'{confirm}<button class="button-button secondary" type="submit">接着走</button></form>')
     return f"""
       <section class="list-card" id="keeper-clock-plan">
-        <h4>待继续的时间计划 · 只有主持人看得到</h4>
-        <p><strong>{escape(plan.label)}</strong> · 还剩 {escape(format_elapsed_minutes(plan.remaining_minutes))}（原计划 {escape(format_elapsed_minutes(plan.planned_minutes))}）</p>
-        <p class="helper">不想继续就放弃剩下的时间。已经过去的不会退回。</p>
+        <h4>还有 {escape(format_elapsed_minutes(plan.remaining_minutes))}没走完</h4>
+        <p class="meta-line">{escape(plan.label)}，一共 {escape(format_elapsed_minutes(plan.planned_minutes))}</p>
         {reminder}
         {resume}
         {form}<input type="hidden" name="decision" value="discard" />
-          <label class="checkbox-row">{confirm}剩下的时间不走了</label>
-          <button class="button-button secondary" type="submit">放弃剩余计划</button>
+          {confirm}<button class="button-button ghost" type="submit">剩下的不走了</button>
         </form>
       </section>
     """
@@ -237,42 +232,35 @@ def render_keeper_clock_plan(
 def render_clock_plan_completion_notice(snapshot: Mapping[str, Any]) -> str:
     if snapshot.get("status") not in {"active", "paused"} or not snapshot.get("pending_clock_plan"):
         return ""
-    return ('<p class="helper">结案前请先<a href="#keeper-clock-plan">继续或放弃剩余时间计划</a>。'
-            '没走的时间不算。</p>')
+    return ('<p class="helper">还有<a href="#keeper-clock-plan">没走完的时间</a>，先接着走或放弃，再结束本局。</p>')
 
 
 def render_next_timed_plot_advance(session_id: str, snapshot: Mapping[str, Any], *, operator_id: str) -> str:
     entries, clock = _read_runtime(snapshot)
     due = [entry for entry in entries if timed_plot_is_due(clock, entry)]
     if due:
-        manual = '' if any(entry.clock_checkpoint for entry in due) else '仍可手动推进时间。'
-        return ('<p class="helper">先处理<a href="#keeper-timed-plot">已到点的定时事件</a>，'
-                f'再使用下一个时点快捷入口。{manual}</p>')
+        return '<p class="helper"><a href="#keeper-timed-plot">有定时事件到点了</a>。</p>'
     stop = next_timed_plot_stop(clock, entries)
     if stop is None:
         return ""
     pending = bool(inspect_player_turn(SessionState.model_validate(snapshot)).source_actions)
     if pending and not stop.checkpoint_count:
-        return ('<p class="helper"><a href="#keeper-manual-narration">还有行动等你处理</a>，'
-                '处理完再跳到下一个时间点。也可以手动推进时间。</p>')
+        return '<p class="helper"><a href="#keeper-manual-narration">还有行动等你给结果</a>，给完就能直接跳到下一个定时事件。</p>'
     action = f'/app/sessions/{quote(session_id, safe="")}/keeper/world-time/advance-to-next-event'
     label = _stop_label(stop, clock)
     keep_pending = (
         '<input type="hidden" name="keep_pending_actions_confirmed" value="true" />' if pending else ''
     )
     return f"""
-      <details class="list-card" id="keeper-next-timed-plot">
-        <summary>推进到下一个定时事件时点</summary>
-        <p>下一时点：<strong>{escape(label)}</strong> · 经过 {escape(format_elapsed_minutes(stop.elapsed_minutes))} · {stop.event_count} 条等你看事件。</p>
-        <p class="helper">玩家只会看到新的时间，看不到幕后的事。</p>
+      <section id="keeper-next-timed-plot">
         <form method="post" action="{action}" class="form-stack">
           <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}" />
           <input type="hidden" name="advance_confirmed" value="true" />
           {keep_pending}
-          <button type="submit" class="button-button secondary">走到这个时间</button>
+          <button type="submit" class="button-button ghost">直接跳到 {escape(label)}（{escape(format_elapsed_minutes(stop.elapsed_minutes))}后，有 {stop.event_count} 件定时事件）</button>
         </form>
-      </details>
+      </section>
     """
 
 
@@ -293,10 +281,9 @@ def _individual_forms(
     if branch and not source:
         return ""
     track = branch.track(source.investigator_tracks) if branch and source else None
-    intro = "按当时的个人计数来定。" if branch else ""
-    parts = [f'<p class="helper">{intro}请每次只写一人，发送后页面会刷新。主持提示不会发出。</p>']
+    parts = ['<p class="helper">一次写一个人。</p>']
     if values.get("decision") == "narrate" and values.get("text"):
-        parts.append('<details open><summary>上次没发出去的草稿 · 再看一遍告诉谁</summary>'
+        parts.append('<details open><summary>上次没发出去的话</summary>'
                      f'<p>{escape(values["text"])}</p></details>')
     for actor in recipients:
         name = escape(names[actor])
@@ -309,23 +296,22 @@ def _individual_forms(
             value = branch.current_value(session, actor)
             comparison = "达到" if value >= branch.threshold else "不到"
             title += f" · {escape(track.title)} {value}（{comparison} {branch.threshold}）"
-            note = f'<p>只给主持人看：{escape(branch.note_for(value))}</p>'
+            note = f'<p class="keeper-only">{escape(branch.note_for(value))}</p>'
             track_field = f'<input type="hidden" name="expected_track_value" value="{value}" />'
         memory = session.personal_memories.get(actor)
         if memory and memory.can_recall_at(entry.plan_id):
             note += (f'<p><a href="/app/sessions/{quote(session.session_id, safe="")}/keeper/memories">'
-                     f'先看{name}的私人伏笔</a>。正文只写此刻的情景。</p>')
+                     f'看{name}的私人伏笔</a>。</p>')
             recall_field = (f'<label class="checkbox-row"><input type="checkbox" name="recall_revision" '
-                            f'value="{memory.revision}">同时想起以前的事（只有一次）</label>')
+                            f'value="{memory.revision}">他同时想起以前的事（只有一次）</label>')
             if memory.recall_plan_id:
-                recall_field += '<p class="helper">不勾选就只发叙事，之后不能再用这段回忆。</p>'
+                recall_field += '<p class="helper">不勾，这段回忆以后就用不上了。</p>'
         elif entry.memory_question:
             status = ("还没问过" if not memory else
                       {"asked": "还没答复", "declined": "本人不提供", "recalled": "已经用过"}.get(memory.status, "本幕不使用"))
-            note += f'<p class="helper">私人伏笔：{status}。可以只发现场叙事。</p>'
-        confirm = "只发给" if branch else "确认只发给"
+            note += f'<p class="helper">私人伏笔：{status}。</p>'
         parts.append(f"""
-          <article class="list-card">
+          <section>
             <h4>{title}</h4>
             {note}
             <form method="post" action="{action}" class="form-stack">
@@ -333,12 +319,12 @@ def _individual_forms(
               <input type="hidden" name="decision" value="narrate" />
               <input type="hidden" name="recipient_actor_id" value="{escape(actor, quote=True)}" />
               {track_field}
-              <label>只告诉 {name} 的话<textarea name="text" maxlength="1200" rows="3" required></textarea></label>
+              <label>只告诉{name}的话<textarea name="text" maxlength="1200" rows="3" required></textarea></label>
               {recall_field}
               <input type="hidden" name="confirmed" value="true" />
-              <button type="submit" class="button-button secondary">私下发给 {name}</button>
+              <button type="submit" class="button-button secondary">告诉{name}</button>
             </form>
-          </article>
+          </section>
         """)
     return "".join(parts)
 
@@ -350,10 +336,10 @@ def render_keeper_timed_plot(
     scenario = snapshot.get("scenario") or {}
     if not entries and not scenario.get("timed_plot"):
         return ""
-    intro = ('<section class="list-card" id="keeper-timed-plot"><h3>定时事件 · 只有主持人看得到</h3>'
-             '<p>到点只会提醒你。先看幕后条件，再写给玩家看的文字。用不上就跳过。</p>')
+    intro = ('<section id="keeper-timed-plot">'
+             '<p class="helper">到点会提醒你。写好给玩家看的话再发，用不上就跳过。</p>')
     if not entries:
-        return intro + '<p>设好剧情时间后，会载入剧本里的事件。</p></section>'
+        return intro + '<p class="empty">剧本里有定时事件，设好剧情时间就会排上。</p></section>'
     scenes = {scene["scene_id"]: scene["title"] for scene in scenario.get("scenes", [])}
     controls_allowed = snapshot.get("status") in {"active", "paused"}
     session = SessionState.model_validate(snapshot) if any(
@@ -370,7 +356,7 @@ def render_keeper_timed_plot(
     cards = []
     for entry in sorted(entries, key=lambda row: (row.game_day, row.minute_of_day, row.plan_id)):
         due = timed_plot_is_due(clock, entry)
-        label = {"narrated": "已发布", "skipped": "已跳过", "pending": "已到点" if due else "未到点"}[entry.status]
+        label = {"narrated": "发过了", "skipped": "跳过了", "pending": "到点了" if due else "还没到"}[entry.status]
         if entry.status == "skipped" and entry.personal_receipts:
             label = "其他人不再收到"
         current = values.get("plan_id") == entry.plan_id
@@ -426,7 +412,7 @@ def render_keeper_timed_plot(
         if controls_allowed and entry.status == "pending":
             for decision, heading, confirmation, button in (
                 ("narrate", "讲给玩家听的话", "收到的人选对了，发出去", "发布"),
-                ("skip", "只给主持人看：跳过理由", "跳过，不告诉玩家", "跳过此事件"),
+                ("skip", "为什么跳过（可以不写）", "跳过，不告诉玩家", "跳过"),
             ):
                 if decision == "narrate" and not due:
                     continue
@@ -457,18 +443,20 @@ def render_keeper_timed_plot(
                     )
                 if entry.personal_receipts and decision == "skip":
                     heading, confirmation, button = (
-                        "为什么不发给其他人（只有主持人看得到）",
+                        "为什么不发给其他人（可以不写）",
                         "不再发给其他人，已经发出的保留", "不再告诉其他人",
                     )
                 forms.append(f'<form method="post" action="{action}" class="form-stack">{fields}'
                              f'<input type="hidden" name="decision" value="{decision}" />'
                              f'{recipient_field}'
-                             f'<label>{heading}<textarea name="text" maxlength="1200" rows="3" required>{escape(draft)}</textarea></label>'
+                             + (f'<label>{heading}<textarea name="text" maxlength="1200" rows="3" required>{escape(draft)}</textarea></label>'
+                                if decision == "narrate" else
+                                f'<label>{heading}<input name="text" maxlength="1200" value="{escape(draft, quote=True)}"></label>') +
                              f'<input type="hidden" name="confirmed" value="true" />'
                              f'<button type="submit" class="button-button secondary"{disabled}>{button}</button></form>')
         cards.append(f'<details class="list-card" {"open" if current or (due and controls_allowed) else ""}>'
                      f'<summary>{escape(_when(entry, clock.calendar_day_one if clock else None))} · {escape(entry.title)} · {label}</summary>'
                      f'<p>{escape(_audience(entry, scenes))}</p>{_checkpoint_note(entry)}{audience_html}{ending_notice}'
-                     f'<p>只给主持人看：{escape(entry.keeper_note)}</p>'
+                     f'<p class="keeper-only">{escape(entry.keeper_note)}</p>'
                      f'{"".join(forms)}</details>')
     return intro + "".join(cards) + '</section>'

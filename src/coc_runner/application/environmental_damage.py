@@ -66,7 +66,7 @@ def record_environmental_damage(service: SessionService, session_id: str, reques
     if aftermath.kp_follow_up_required:
         prompt = QueuedKPPrompt(
             category="combat_follow_up", assigned_to=session.keeper_id,
-            prompt_text=f"{plan.target.display_name}的环境伤害需要主持人处理伤势后续",
+            prompt_text=f"{plan.target.display_name}受伤了，看看怎么处理",
             combat_actor_id=request.target_actor_id, combat_actor_name=plan.target.display_name,
             priority=KeeperPromptPriority.HIGH if aftermath.dying else KeeperPromptPriority.MEDIUM,
             wound_consciousness_pending=hp > 0 and not state.is_unconscious and final * 2 >= plan.target.character.max_hit_points,
@@ -87,7 +87,7 @@ def record_environmental_damage(service: SessionService, session_id: str, reques
     service._append_keeper_live_control_record(
         session=session, operator_id=request.operator_id, current_time=now, language=language,
         target_id=request.target_actor_id, control_type=ENVIRONMENTAL_DAMAGE,
-        event_text=f"{plan.target.display_name}受到环境伤害的依据（只有主持人能看到）。",
+        event_text=f"只给主持人看：{plan.target.display_name}为什么受伤",
         details={**details, "result_text": text, "reason": request.reason},
     )
     receipt_id = session.timeline[-1].event_id

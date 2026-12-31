@@ -253,7 +253,7 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
             elif page.observation_scene and scene.scene_id != f"{session.scenario.scenario_id}.scene.{page.observation_scene}":
                 blockers[actor] = "请切换至复查地点"
             elif revised is None:
-                blockers[actor] = "请先确认游戏时钟"
+                blockers[actor] = "先设好剧情时间"
             elif (page.reading or page.observation_scene) and active_action_block_reason(session, actor):
                 blockers[actor] = "现在没法参与解读" if page.reading else "现在没法观察"
             else:

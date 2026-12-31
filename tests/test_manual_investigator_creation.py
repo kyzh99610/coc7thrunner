@@ -389,9 +389,9 @@ def test_manual_builder_blocks_overspend_until_keeper_records_override() -> None
 def test_manual_builder_requires_meaningful_keeper_override_reason() -> None:
     payload = _draft().model_dump(mode="json")
     payload["keeper_skill_rule_override"] = True
-    payload["keeper_skill_rule_override_reason"] = "太高"
+    payload["keeper_skill_rule_override_reason"] = "  "
 
-    with pytest.raises(ValueError, match="要破例，请写清理由"):
+    with pytest.raises(ValueError, match="要破例，请写明理由"):
         ManualInvestigatorDraft.model_validate(payload)
 
     payload["keeper_skill_rule_override"] = False

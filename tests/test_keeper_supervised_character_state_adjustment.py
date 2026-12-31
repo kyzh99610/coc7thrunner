@@ -581,8 +581,6 @@ def test_keeper_workspace_form_is_safe_target_bound_and_rollback_restores_state(
     assert keeper_page.status_code == 200
     assert f'name="expected_state_version" value="{before["state_version"]}"' in keeper_page.text
     assert f"/keeper/investigators/{TARGET_ID}/character-state" in keeper_page.text
-    assert 'class="list-card keeper-character-state-control"' in keeper_page.text
-    assert 'class="card-list keeper-character-state-grid"' in keeper_page.text
     assert "私人笔记" not in keeper_page.text
 
     hostile_reason = '<script>alert("state-reason")</script> 纸面纠错'
@@ -597,7 +595,7 @@ def test_keeper_workspace_form_is_safe_target_bound_and_rollback_restores_state(
             "target_magic_points": str(target_before["current_magic_points"]),
             "target_sanity": str(target_before["current_sanity"]),
             "target_luck": str(target_before["current_luck"] + 1),
-            "add_status_effect": hostile_status,
+            "add_state": hostile_status, "add_state_kind": "lasting",
             "reason": hostile_reason,
             "adjustment_confirmed": "true",
         },

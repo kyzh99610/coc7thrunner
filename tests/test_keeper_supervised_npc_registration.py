@@ -37,7 +37,6 @@ def _register(
     keeper_motivation: str = "他想找回失踪同事留下的录音。",
     keeper_fear: str = "担心调查员发现他毁掉了值班簿。",
     introduce_now: bool = False,
-    introduction_confirmed: bool = False,
     public_note: str = "值班员正在整理录音带，愿意回答简短问题。",
     registration_confirmed: bool = True,
     operator_id: str = KEEPER_ID,
@@ -53,7 +52,6 @@ def _register(
             "keeper_motivation": keeper_motivation,
             "keeper_fear": keeper_fear,
             "introduce_now": "true" if introduce_now else "false",
-            "introduction_confirmed": "true" if introduction_confirmed else "false",
             "public_note": public_note if introduce_now else "",
             "registration_confirmed": "true" if registration_confirmed else "false",
         },
@@ -91,7 +89,7 @@ def test_keeper_registers_hidden_npc_then_introduces_existing_state(
 
     keeper_after = client.get(f"/app/sessions/{session_id}/keeper")
     assert "旧电台值班员" in keeper_after.text
-    assert "他想找回失踪同事" not in keeper_after.text
+    assert "他想找回失踪同事" in keeper_after.text
     introduced = _update(
         client,
         session_id,
@@ -107,7 +105,7 @@ def test_keeper_registers_hidden_npc_then_introduces_existing_state(
         assert "担心调查员发现" not in json.dumps(state, ensure_ascii=False)
 
 
-def test_keeper_can_introduce_new_npc_only_with_separate_public_confirmation(
+def test_introducing_a_new_npc_needs_words_for_the_players(
     client: TestClient,
 ) -> None:
     session_id = _start_session(client, participant_count=2)
@@ -116,7 +114,7 @@ def test_keeper_can_introduce_new_npc_only_with_separate_public_confirmation(
         client,
         session_id,
         expected_state_version=before["state_version"],
-        introduce_now=True,
+        introduce_now=True, public_note="  ",
     )
     assert rejected.status_code == 400
     assert _get_snapshot(client, session_id) == before
@@ -126,7 +124,6 @@ def test_keeper_can_introduce_new_npc_only_with_separate_public_confirmation(
         session_id,
         expected_state_version=before["state_version"],
         introduce_now=True,
-        introduction_confirmed=True,
     )
     assert accepted.status_code == 200, accepted.text
     after = _get_snapshot(client, session_id)
@@ -201,17 +198,15 @@ def test_npc_registration_escapes_public_and_private_text(client: TestClient) ->
         expected_state_version=before["state_version"],
         name='<script>alert("npc")</script>',
         role='<img src=x onerror="alert(1)">',
-        keeper_motivation="SECRET_MOTIVATION",
+        keeper_motivation="SECRET_MOTIVATION <b>",
         keeper_fear="SECRET_FEAR",
         introduce_now=True,
-        introduction_confirmed=True,
         public_note="他走到门口。",
     )
     assert response.status_code == 200, response.text
     assert '<script>alert("npc")</script>' not in response.text
     assert '&lt;script&gt;alert' in response.text
-    assert "SECRET_MOTIVATION" not in response.text
-    assert "SECRET_FEAR" not in response.text
+    assert "SECRET_MOTIVATION &lt;b&gt;" in response.text
     player = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
     assert player.status_code == 200
     assert '<script>alert("npc")</script>' not in player.text
@@ -244,7 +239,6 @@ def test_split_party_can_introduce_off_script_npc_only_to_local_witness(
         session_id,
         expected_state_version=split["state_version"],
         introduce_now=True,
-        introduction_confirmed=True,
     )
     assert introduced.status_code == 200, introduced.text
     registered = _get_snapshot(client, session_id)
@@ -382,7 +376,7 @@ def test_local_npc_social_resolution_preserves_knowledge_and_rejects_unknown_act
     split = _get_snapshot(client, session_id)
     introduced = _register(
         client, session_id, expected_state_version=split["state_version"],
-        introduce_now=True, introduction_confirmed=True,
+        introduce_now=True,
     )
     assert introduced.status_code == 200
     registered = _get_snapshot(client, session_id)
@@ -452,7 +446,7 @@ def test_off_script_npc_cannot_be_introduced_without_local_witness(
     empty_scene = _get_snapshot(client, session_id)
     rejected = _register(
         client, session_id, expected_state_version=empty_scene["state_version"],
-        introduce_now=True, introduction_confirmed=True,
+        introduce_now=True,
     )
     assert rejected.status_code == 400
     assert _get_snapshot(client, session_id) == empty_scene
@@ -478,7 +472,7 @@ def test_four_investigators_keep_local_npc_identity_scoped(
     split = _get_snapshot(client, session_id)
     introduced = _register(
         client, session_id, expected_state_version=split["state_version"],
-        introduce_now=True, introduction_confirmed=True,
+        introduce_now=True,
     )
     assert introduced.status_code == 200, introduced.text
     after = _get_snapshot(client, session_id)
@@ -603,7 +597,6 @@ def test_off_script_npc_in_private_scene_keeps_scene_ref_private(
         session_id,
         expected_state_version=focused["state_version"],
         introduce_now=True,
-        introduction_confirmed=True,
     )
     assert registered.status_code == 200, registered.text
     after = _get_snapshot(client, session_id)

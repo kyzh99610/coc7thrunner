@@ -29,8 +29,8 @@ def split_link(session: SessionState) -> str:
     ready = sum(group.ready for group in groups)
     return (
         '<p class="helper"><a class="button-link secondary" '
-        f'href="/app/sessions/{escape(session.session_id)}/keeper/simultaneous-narration">分队同时揭晓</a> '
-        f'已有 {ready}/{len(groups)} 组都交了行动。可以分别写结果，一起发送，各组只看自己的。</p>'
+        f'href="/app/sessions/{escape(session.session_id)}/keeper/simultaneous-narration">分头同时揭晓</a> '
+        f'{ready}/{len(groups)} 组写好了行动。各组的结果一起发，每组只看到自己的。</p>'
     )
 
 
@@ -56,7 +56,7 @@ def read_split_review(
         raise ConflictError("队伍的情况变了，请重新打开再写一次。")
     intent = form.get("intent")
     if intent not in {"preview", "edit", "publish"}:
-        raise ValueError("请先预览各组结果。")
+        raise ValueError("请先看一遍各组的结果。")
     allowed = {*binding, "intent"}
     if intent != "preview":
         allowed.update(("proof", "confirmed"))
@@ -91,31 +91,31 @@ def _hidden(key: str, value: str) -> str:
 
 def _editor(group: NarrationGroup, i: int, values: Mapping[str, str]) -> str:
     fields = [
-        f'<label>只发给本组的结果<textarea name="text_{i}" rows="4" maxlength="2000" required>'
+        f'<label>结果是什么<textarea name="text_{i}" rows="4" maxlength="2000" required>'
         f'{escape(values.get(f"text_{i}", ""))}</textarea></label>',
     ]
     if group.outcomes:
-        options = ['<option value="">没有，只说行动的结果</option>']
+        options = ['<option value="">没有，只发叙述</option>']
         for key, title in group.outcomes.items():
             selected = " selected" if values.get(f"beat_{i}") == key else ""
             options.append(f'<option value="{escape(key)}"{selected}>{escape(title)}</option>')
-        fields.append(f'<label>发生了哪件大事<select name="beat_{i}">{"".join(options)}</select></label>')
+        fields.append(f'<label>哪件大事做成了<select name="beat_{i}">{"".join(options)}</select></label>')
     if group.needs_sharing:
         fields.append(
-            f'<label class="checkbox-row"><input type="checkbox" name="share_{i}" value="yes" required>有人是私下写的行动，这个结果可以让全组知道</label>'
+            f'<label class="checkbox-row"><input type="checkbox" name="share_{i}" value="yes" required>有人是私下写的行动。这个结果让全组都知道</label>'
         )
     return "".join(fields)
 
 
 def _preview(group: NarrationGroup, i: int, result: LocalResult) -> str:
-    line = '<p class="helper">没有，只说行动的结果</p>'
+    line = ""
     if result.beat_id:
-        line = f'<p>同时确认：{escape(group.outcomes[result.beat_id])}</p>' + _hidden(f"beat_{i}", result.beat_id)
+        line = f'<p>做成了：{escape(group.outcomes[result.beat_id])}</p>' + _hidden(f"beat_{i}", result.beat_id)
     if result.share_confirmed:
-        line += _hidden(f"share_{i}", "yes") + '<p class="helper">分享给这几个人</p>'
+        line += _hidden(f"share_{i}", "yes")
     return (
         '<strong>他们会看到</strong>'
-        f'<p style="white-space:pre-wrap">{escape(result.text)}</p>' + _hidden(f"text_{i}", result.text) + line
+        f'<p class="preserve-lines">{escape(result.text)}</p>' + _hidden(f"text_{i}", result.text) + line
     )
 
 
@@ -133,15 +133,16 @@ def _synchronized_endings(session: SessionState, preview: SimultaneousNarration 
         keys = ending.simultaneous_beat_ids
         missing = [labels[key] for key in keys if key not in chosen]
         if completed.intersection(keys):
-            tip = "已经同时揭晓" if confirmed_together(session, keys) else "已经分开处理过，不能再改成同时"
+            tip = "已经同时揭晓了" if confirmed_together(session, keys) else "已经分开处理过，来不及了"
         elif not missing:
             tip = "都写好了，发送之后才算。"
         elif chosen.intersection(keys):
-            tip = "还缺" + "、".join(missing) + "。现在发送将错过这个结局；可返回修改。"
+            tip = "还缺" + "、".join(missing) + "。现在就发，会错过这个结局。"
         else:
-            tip = "还要一起选 " + " ＋ ".join(missing)
+            tip = "要一起选：" + "、".join(missing)
         rows.append(f"<li><strong>{escape(ending.title)}</strong> · {escape(tip)}</li>")
-    return '<aside class="list-card"><h3>要一起揭晓的结局（只有主持人看得到）</h3><ul>' + "".join(rows) + "</ul></aside>"
+    return ('<aside class="keeper-only"><strong>要一起揭晓才能走到的结局</strong><ul class="meta-list">'
+            + "".join(rows) + "</ul></aside>")
 
 
 def render_split_review(
@@ -149,28 +150,32 @@ def render_split_review(
     preview: SimultaneousNarration | None, *, receipts: Mapping[str, str],
 ) -> str:
     if len(groups) < 2:
-        return '<article class="list-card">至少两处地点各有在场的玩家时，才可同时揭晓。</article>'
+        return '<p class="empty">大家分头去了不同的地方，才用得上这一页。</p>'
     reasons = [blocker_label(code) for code in collect_scenario_resolution_runtime_blockers(session)
                if code != "unresolved_player_turn"]
     if pending_check_source_ids(session):
         reasons.append("有行动还没掷骰")
+    listed = {source for group in groups for source in group.source_ids}
+    if any(action.action_id not in listed for action in inspect_player_turn(session).source_actions):
+        reasons.append("还有别的行动或检定没给结果，先回主持台处理")
     if not all(group.ready for group in groups):
-        reasons.append("等每组都写了行动，再刷新")
+        reasons.append("有人还没写行动")
     parts = ['<form class="form-stack" method="post" autocomplete="off" '
              f'action="/app/sessions/{escape(session.session_id)}/keeper/simultaneous-narration">']
     parts.extend(_hidden(key, value) for key, value in _binding(session, groups).items())
     if reasons:
-        parts.append(f'<p role="status">{"；".join(map(escape, reasons))}。现在还不能一起揭晓。</p>')
+        parts.append('<div class="notice warn" role="status"><strong>现在还不能一起揭晓</strong><ul class="meta-list">'
+                     + "".join(f"<li>{escape(reason)}</li>" for reason in reasons) + "</ul></div>")
     elif preview:
-        parts.append('<p role="status">这是预览，还没有发送。</p>')
-    parts.append('<div class="field-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))">')
+        parts.append('<p class="notice" role="status">这是预览，还没有发。</p>')
+    parts.append('<div class="field-grid wide">')
     for i, group in enumerate(groups):
         names = escape("、".join(group.members.values()))
         parts.append(
-            '<article class="list-card form-stack" style="overflow-wrap:anywhere">'
+            '<article class="surface form-stack">'
             f'<div class="list-head"><h2>{escape(group.title)}</h2>'
-            f'<span class="tag">{len(group.sources)}/{len(group.members)} 已提交</span></div>'
-            f'<strong>只发给：{names}</strong>'
+            f'<span class="tag{" success" if group.ready else ""}">{len(group.sources)}/{len(group.members)} 写好了</span></div>'
+            f'<p class="helper">只发给{names}</p>'
         )
         for actor, name in group.members.items():
             source = group.sources.get(actor)
@@ -189,10 +194,9 @@ def render_split_review(
             parts.append(_hidden("proof", _proof(session.session_id, preview)))
             parts.append(
                 '<input type="hidden" name="confirmed" value="true" />'
-                '<div class="inline-form-grid">'
-                '<button class="button-button secondary" name="intent" value="edit" formnovalidate>返回修改</button>'
-                '<button class="button-button" name="intent" value="publish">确认同时揭晓</button></div>'
+                '<div class="toolbar"><button class="button-button" name="intent" value="publish">一起揭晓</button>'
+                '<button class="button-button ghost" name="intent" value="edit" formnovalidate>再改改</button></div>'
             )
         else:
-            parts.append('<button class="button-button" name="intent" value="preview">预览各组结果</button>')
+            parts.append('<button class="button-button" name="intent" value="preview">先看一遍</button>')
     return "".join(parts) + "</form>"

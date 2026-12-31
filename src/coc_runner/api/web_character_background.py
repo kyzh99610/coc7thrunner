@@ -17,7 +17,7 @@ def background_request(form: dict[str, str]) -> BackgroundAmendmentRequest:
         operator_id=form.get("operator_id") or "",
         expected_state_version=int(form.get("expected_state_version") or 0),
         final=CharacterBackground(**{field: form[f"background_{field}"] for field in BACKGROUND_LABELS}),
-        reason=form.get("reason") or "",
+        reason=(form.get("reason") or "").strip() or "和玩家商量后修改",
         player_agreement_confirmed=form.get("player_agreement_confirmed") == "true",
         amendment_confirmed=form.get("amendment_confirmed") == "true",
     )
@@ -92,8 +92,8 @@ def render_background_editor(
             f'<input type="hidden" name="operator_id" value="{escape(snapshot["keeper_id"], quote=True)}">'
             f'<input type="hidden" name="expected_state_version" value="{escape(version, quote=True)}">'
             '<h2>和玩家商量后的定稿</h2><p>留空就是清掉这一项，以前的版本还查得到。</p>'
-            + inputs + '<label>修订原因（本人和主持人可见）<textarea name="reason" minlength="5" maxlength="500" rows="2" required>'
-            + escape(draft.get("reason", "") if draft else '') + '</textarea></label>'
+            + inputs + '<label>为什么改（玩家看得到，可以不写）<input name="reason" maxlength="500" value="'
+            + escape(draft.get("reason", "") if draft else '', quote=True) + '"></label>'
             '<label class="checkbox-row"><input type="checkbox" name="player_agreement_confirmed" value="true" required>'
             '已经和玩家说好</label>'
             '<input type="hidden" name="amendment_confirmed" value="true" />'

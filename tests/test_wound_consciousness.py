@@ -140,7 +140,7 @@ def test_only_keeper_can_confirm_and_form_exists_in_full_queue(table: Table, mon
         }, headers={'origin': LOCAL_ORIGIN}, follow_redirects=False).status_code == 403
     for path in ('keeper', f'keeper/prompts?prompt={pid}'):
         html = table[1].get(f'/app/sessions/{table[3]}/{path}').text
-        assert '确认并进行重伤意识检定' in html
+        assert '替他掷体质' in html
         assert '不能孤注一掷或消耗幸运' not in html
         assert f'value="{pid}"' in html
     assert calls == [] and _state(table) == before

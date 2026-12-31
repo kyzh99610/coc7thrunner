@@ -102,7 +102,7 @@ def test_worked_time_survives_midnight_restart_and_two_interruptions(
 def test_pause_frees_one_slot_but_resume_cannot_double_book_or_replay(client: TestClient) -> None:
     sid = begin(client, 1)
     initial = state(client, sid)
-    for invalid in ({"reason": ""}, {"reason": REASON, "confirmed": "false"}, {"reason": REASON, "stopped_at": "5"}):
+    for invalid in ({"reason": "长" * 301}, {"reason": REASON, "confirmed": "false"}, {"reason": REASON, "stopped_at": "5"}):
         assert _post(client, initial, "suspend", **invalid).status_code == 400
     assert state(client, sid) == initial
     assert _post(client, initial, "suspend", reason=REASON).status_code == 303

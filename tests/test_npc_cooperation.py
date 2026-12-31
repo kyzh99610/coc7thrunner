@@ -65,7 +65,7 @@ def test_author_can_pair_two_people_and_keep_legacy_solo_format(client: TestClie
     uploaded = client.post("/app/scenarios/import", files={
         "scenario_file": ("pair.json", draft.model_dump_json().encode(), "application/json"),
     })
-    assert "双人查访 · 方舟协作" in uploaded.text
+    assert "方舟一起去" in uploaded.text
     values = EditorForm(uploaded.text).values
     assert values["search_8_partner"] == "2" and parse_draft(values) == draft
     saved = client.post("/app/scenarios/workcopies/save", data=story(values))

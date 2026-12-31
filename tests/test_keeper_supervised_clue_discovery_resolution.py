@@ -811,7 +811,7 @@ def test_pending_ai_draft_and_open_push_workflow_block_clue_resolution(
     assert "孤注一掷" in blocked_push.text
     assert _snapshot(client, push_session_id) == before_push
     keeper_page = client.get(f"/app/sessions/{push_session_id}/keeper")
-    assert "等你处理的孤注一掷" in keeper_page.text
+    assert "孤注一掷" in keeper_page.text
 
 
 def test_luck_receipt_is_the_only_effective_clue_resolution_receipt(

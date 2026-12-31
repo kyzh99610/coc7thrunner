@@ -128,9 +128,8 @@ def _promise_selector(
     if not options:
         return ""
     return (
-        '<label>当面答应的查访（只有主持人看得到）<select name="investigation_plan_id">'
+        '<label>答应去查什么（只有主持人看得到）<select name="investigation_plan_id">'
         f'<option value="">和查访无关</option>{options}</select></label>'
-        '<p class="helper">他真的答应了才选「约定」。在场的人只听到原话。之后要另外开始查访。</p>'
     )
 
 
@@ -161,7 +160,7 @@ def render_npc_approaches(session: SessionState, cues: list[ApproachCue]) -> str
             if cue.needs_clock:
                 blockers.append('<a href="#keeper-world-time">先设好剧情时间，再按剧本等候</a>')
             if cue.waiting_minutes:
-                blockers.append(f'还要等 {cue.waiting_minutes} 个游戏分钟。'
+                blockers.append(f'还要等 {cue.waiting_minutes} 分钟。'
                                 '<a href="#keeper-world-time">查看时间和推进计划</a>')
             if cue.needs_stance:
                 blockers.append(f"他对这位调查员的态度要是「{escape(draft.personal_stance or '')}」")
@@ -189,20 +188,17 @@ def render_npc_approaches(session: SessionState, cues: list[ApproachCue]) -> str
     )
 
 
-def _listener_selector(snapshot: dict[str, Any]) -> str:
+def _audience(snapshot: dict[str, Any]) -> str:
+    """Who heard it: everyone here who knows the speaker, one person alone, or nobody but the Keeper."""
     available = snapshot.get("private_listener_choices") or {}
-    if not available:
-        return ""
     names = {npc["npc_id"]: npc["name"] for npc in snapshot["scenario"]["npcs"]}
-    options = []
+    alone = []
     for actor in snapshot["participants"]:
-        known = [names[key] for key, actors in available.items() if actor["actor_id"] in actors]
-        if known:
-            options.append(f'<option value="{escape(actor["actor_id"])}">{escape(actor["display_name"])}'
-                           f'（可与{escape("、".join(known))}交谈）</option>')
-    return ('<label>只跟一人说（可选）<select name="private_listener_id"><option value="">不指定</option>'
-            + "".join(options) + '</select></label>'
-            '<p class="helper">选了一个人，就只有他和主持人能看到。</p>')
+        speakers = "、".join(names[key] for key, actors in available.items() if actor["actor_id"] in actors)
+        if speakers:
+            alone.append(f'<option value="{escape(actor["actor_id"], quote=True)}">只有{escape(actor["display_name"])}（{escape(speakers)}能单独找他）</option>')
+    return ('<label>谁听到了<select name="heard_by"><option value="here">这里认识他的人</option>'
+            f'{"".join(alone)}<option value="">只记给自己</option></select></label>')
 
 
 def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -> str:
@@ -222,17 +218,16 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     creation_form = ""
     if active and npc_options:
         creation_form = f"""
-          <details id="keeper-record-npc-conversation"><summary>记录证言或约定</summary>
+          <details id="keeper-record-npc-conversation"{"" if records else " open"}><summary>记一句话或一个约定</summary>
             <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations">
               {identity_fields}
-              <label>人物<select name="npc_id" aria-label="人物" required>{npc_options}</select></label>
-              <label>类型<select name="kind" aria-label="类型"><option value="statement">证言（还没核实）</option><option value="promise">约定（以后再问有没有做到）</option></select></label>
-              <label>人物原话 / 约定内容<textarea name="text" maxlength="600" rows="3" required></textarea></label>
-              {_promise_selector(snapshot)}
-              {_listener_selector(snapshot)}
-              <label class="checkbox-row"><input type="checkbox" name="publish_to_witnesses" value="true" /> 让这里认识他的调查员听到（不勾选就只有主持人看得到）</label>
+              <div class="field-grid"><label>谁说的<select name="npc_id" required>{npc_options}</select></label>
+                <label>这是<select name="kind"><option value="statement">一句证言</option><option value="promise">一个约定</option></select></label>
+                {_audience(snapshot)}</div>
+              <label>原话<textarea name="text" maxlength="600" rows="2" required></textarea></label>
+              <div data-when="kind=promise">{_promise_selector(snapshot)}</div>
               <input type="hidden" name="record_confirmed" value="true" />
-              <button class="button-button secondary" type="submit">确认记录对话</button>
+              <button class="button-button secondary" type="submit">记下来</button>
             </form>
           </details>
         """
@@ -244,7 +239,7 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
     clues = {row["clue_id"]: row["title"] for row in (snapshot.get("scenario") or {}).get("clues") or []}
     for record in reversed(records):
         witnesses = "、".join(names[actor_id] for actor_id in record.heard_by_actor_ids if actor_id in names)
-        audience = f"原听众：{witnesses}" if witnesses else "只有主持人看得到（当时听到的人都不在）"
+        audience = f"{witnesses}听到了" if witnesses else "只有你知道"
         follow_up_form = ""
         if active and not (record.is_pledge_exchange or record.recognition or record.encounter):
             status_options = "".join(
@@ -252,17 +247,17 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
                 for status in allowed_conversation_statuses(record.kind)
             )
             follow_up_form = f"""
-              <details><summary>追问 / 更新核实结果</summary>
+              <details><summary>后来怎么样了</summary>
                 <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations/{escape(record.record_id)}/follow-up">
                   {identity_fields}
-                  <label>跟进状态<select name="status" aria-label="跟进状态">{status_options}</select></label>
-                  <label>依据，或怎么处理的<textarea name="note" maxlength="600" rows="2" required></textarea></label>
+                  <label>结果<select name="status">{status_options}</select></label>
+                  <label>怎么知道的<textarea name="note" maxlength="600" rows="2" required></textarea></label>
                   <input type="hidden" name="follow_up_confirmed" value="true" />
-                  <button class="button-button secondary" type="submit">确认对话跟进</button>
+                  <button class="button-button secondary" type="submit">保存</button>
                 </form>
               </details>
             """
-        provenance = "上一场记录" if record.source_session_id != session_id else "本场记录"
+        provenance = "上一场" if record.source_session_id != session_id else "这一场"
         if record.pledged_words and record.status == "open":
             follow_up_form = '<p class="helper">等玩家提起这个约定，再在上面回答里决定。</p>'
         if record.private_address:
@@ -285,21 +280,21 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
         share_cards: list[str] = []
         for share in reversed(record.shares):
             targets = "、".join(names.get(actor_id, actor_id) for actor_id in share.target_actor_ids)
-            decision_label = {"pending": "等主持人确认", "approved": "已批准转述", "rejected": "未批准"}[share.decision]
+            decision_label = {"pending": "等你同意", "approved": "转告了", "rejected": "没同意"}[share.decision]
             decision_form = ""
             if active and share.decision == "pending":
                 decision_form = f"""
                   <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-conversations/{escape(record.record_id)}/shares/{escape(share.share_id)}/decision">
                     {identity_fields}
                     <input type="hidden" name="decision_confirmed" value="true" />
-                    <div class="toolbar"><button class="button-button secondary" type="submit" name="decision" value="approve">批准转述</button>
-                    <button class="button-button ghost" type="submit" name="decision" value="reject">不批准转述</button></div>
+                    <div class="toolbar"><button class="button-button secondary" type="submit" name="decision" value="approve">同意转告</button>
+                    <button class="button-button ghost" type="submit" name="decision" value="reject">不同意</button></div>
                   </form>
                 """
             share_cards.append(
                 f'<article class="list-card npc-conversation-share" data-share-id="{escape(share.share_id, quote=True)}">'
                 f'<h4>{escape(share.source_actor_name)} → {escape(targets)}</h4><p>{decision_label}</p>'
-                f'{_conversation_body(share.snapshot)}<p class="helper">这是提出时的内容，后来改了也不会显示。</p>{decision_form}</article>'
+                f'{_conversation_body(share.snapshot)}<p class="helper">这是当时的内容。</p>{decision_form}</article>'
             )
         cards.append(
             f'<article class="list-card" id="npc-conversation-{escape(record.record_id, quote=True)}" data-conversation-id="{escape(record.record_id, quote=True)}">'
@@ -308,14 +303,13 @@ def render_keeper_npc_conversations(session_id: str, snapshot: dict[str, Any]) -
             f'{follow_up_form}{"".join(share_cards)}</article>'
         )
     return f"""
-      <article id="keeper-npc-conversations" class="list-card">
-        <p class="helper">记住谁说过什么、答应过什么。只有当时在场的玩家能翻到，下一场也还在。</p>
+      <section id="keeper-npc-conversations">
         {render_keeper_npc_dialogue(session_id, snapshot)}
         {snapshot.get("encounter_controls", "")}
         {snapshot.get("recognition_controls", "")}
         {creation_form}
-        <div class="card-list">{''.join(cards) or '<p class="empty">还没有记录的人物对话。</p>'}</div>
-      </article>
+        <div class="card-list">{''.join(cards)}</div>
+      </section>
     """
 
 
@@ -429,7 +423,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         if showing:
             referenced_npc = showing.npc_id
         if referenced_npc not in eligible_npc_ids and (len(options) > 1 or referenced_npc is not None):
-            options.insert(0, '<option value="" selected>请选择实际回应的人物</option>')
+            options.insert(0, '<option value="" selected>选一个人</option>')
         if source.action_id in batch.pending_draft_source_ids:
             response_form = '<p class="helper">这条行动有一份草稿还没处理，先采用或退回。</p>'
         else:
@@ -440,7 +434,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                     render_keeper_clue_review(source.structured_action, session)
                     + '<label class="checkbox-row"><input type="checkbox" name="clue_seen" value="true" /> '
                     f'确认 {escape(showing.name)} 看过「{titles}」'
-                    '（不勾选则只记回答，不视为看过）</label>'
+                    '</label>'
                     + _briefing_hints(session, quote)
                 )
             reminder = (
@@ -448,7 +442,7 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                 + "".join(reminders) + '</ul></aside>'
             ) if reminders else ""
             stance = ""
-            kinds = '<option value="statement">证言（还没核实）</option><option value="promise">约定（等待后续履行）</option>'
+            kinds = '<option value="statement">一句证言</option><option value="promise">一个约定</option>'
             if offer or prior:
                 kinds = '<option value="statement">只答话，不改变私约</option>'
                 if offer:
@@ -483,21 +477,21 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
                     )
                     kinds += '<option value="reunite">当面认出 · 记录这次碰面</option>'
             kind_selector = (_favor_selector(session, source.actor_id, favor["npc_id"], quote) if favor else
-                             f'<label>回答类型<select name="kind" aria-label="回答类型">{kinds}</select></label>')
+                             f'<label>这是<select name="kind">{kinds}</select></label>')
             response_form = f"""
               <form class="form-stack npc-dialogue-response-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npc-dialogue-resolution">
                 <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
                 <input type="hidden" name="expected_state_version" value="{session.state_version}" />
                 <input type="hidden" name="source_player_action_id" value="{escape(source.action_id, quote=True)}" />
-                <label>回应人物与听众<select name="npc_id" aria-label="回应人物与听众" required>{"".join(options)}</select></label>
+                <label>谁来回答<select name="npc_id" required>{"".join(options)}</select></label>
                 {reminder}
                 {show_control}
                 {kind_selector}
-                <label>人物的回答<textarea name="text" aria-label="人物的回答" maxlength="600" rows="3" required></textarea></label>
+                <label>回答<textarea name="text" maxlength="600" rows="3" required></textarea></label>
                 {'' if favor or offer or prior else _promise_selector(snapshot, speakers=eligible_npc_ids, invitation=invitation)}
                 {stance}
                 <input type="hidden" name="dialogue_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">确认回答并结束提问</button>
+                <button class="button-button secondary" type="submit">回答</button>
               </form>
             """
         header = f' 私下拜托 {escape(favor["name"])} 优先查访' if favor else '的行动'
@@ -510,7 +504,6 @@ def render_keeper_npc_dialogue(session_id: str, snapshot: dict[str, Any]) -> str
         return ""
     return (
         '<section id="keeper-npc-dialogue"><h4>回答玩家的提问</h4>'
-        '<p class="helper">玩家在和人说话时才用。写下对方的回答，玩家可以接着问。</p>'
         f'<div class="card-list">{"".join(cards)}</div></section>'
     )
 

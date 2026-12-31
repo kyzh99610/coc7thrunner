@@ -66,7 +66,7 @@ def test_remaining_clock_plan_survives_two_stops_and_restart(client: TestClient)
     sid = setup(client)
     original = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper")
-    assert "按计划耗时推进" in page.text
+    assert "过一段长时间，有事就停" in page.text
     start = plan(client, sid, "start", hours=10, minutes=20, label=PRIVATE_PLAN)
     assert start.status_code == 303, start.text
     at_first = state(client, sid)
@@ -84,8 +84,8 @@ def test_remaining_clock_plan_survives_two_stops_and_restart(client: TestClient)
     with TestClient(create_app(client.app.state.settings)) as resumed:
         assert state(resumed, sid) == at_first
         held_html = resumed.get(f"/app/sessions/{sid}/keeper").text
-        assert "还剩 1 小时 50 分钟" in held_html and "&lt;keep&gt;" in held_html and PRIVATE_PLAN not in held_html
-        assert "继续剩余计划</button>" not in held_html
+        assert "还有 1 小时 50 分钟没走完" in held_html and "&lt;keep&gt;" in held_html and PRIVATE_PLAN not in held_html
+        assert "接着走</button>" not in held_html
         skip(resumed, sid, 0)
         resume_request = payload(resumed, sid, "resume")
         assert resumed.post(path(sid), data=resume_request, follow_redirects=False).status_code == 303

@@ -111,8 +111,7 @@ def test_no_script_injection_or_hidden_approval_in_retained_copy(client: TestCli
     attack = '\n</textarea><img src=x onerror="alert(1)"><script>alert(1)</script>'
     response = client.post(f"/app/sessions/{sid}/keeper/narration", data=_data(
         client, sid, source, narration_text=attack, npc_outcome_stance=attack,
-        beat_outcome_override_reason=attack, npc_outcome_confirmed="true",
-        beat_outcome_confirmed="true", beat_outcome_override_confirmed="true",
+        beat_outcome_override_reason=attack,
     ))
     assert "<img src=x" not in response.text and "<script>alert(1)</script>" not in response.text
     assert response.status_code == 400

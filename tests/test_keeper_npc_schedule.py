@@ -318,6 +318,7 @@ def test_web_registration_and_execution_errors_preserve_text_and_clear_confirmat
     payload = _payload(client, sid, title="未完成的行程", keeper_note="<script>PRIVATE_FORM</script>", registration_confirmed=False)
     values = {key:str(value) for key,value in payload.items()}
     values["registration_confirmed"] = "false"
+    values["time"] = f"{int(values.pop('hour')):02d}:{int(values.pop('minute')):02d}"
     page = client.post(f"/app/sessions/{sid}/keeper/npc-schedule", data=values)
     assert page.status_code == 400
     assert 'value="未完成的行程"' in page.text and "&lt;script&gt;PRIVATE_FORM&lt;/script&gt;" in page.text
@@ -335,6 +336,23 @@ def test_web_registration_and_execution_errors_preserve_text_and_clear_confirmat
     assert 'value="保留执行说明"' in page.text and "保留离场说明" in page.text and "保留到场说明" in page.text
     assert 'name="relocation_confirmed" value="true" checked' not in page.text
     assert _state(client, sid) == before
+
+
+def test_the_form_plans_from_wherever_the_person_is_now(client: TestClient) -> None:
+    sid = _setup(client)
+    _clock(client, sid)
+    state = _state(client, sid)
+    values = {"operator_id": state.keeper_id, "expected_state_version": str(state.state_version), "npc_id": NPC,
+              "expected_origin_scene_id": "@now", "target_scene_id": PUBLIC_ARCHIVE_ID, "game_day": "2",
+              "time": "07:05", "title": "去档案馆", "keeper_note": "", "registration_confirmed": "true"}
+    url = f"/app/sessions/{sid}/keeper/npc-schedule"
+    refused = client.post(url, data=values | {"time": "25:00"})
+    assert refused.status_code == 400 and "例如 08:30" in refused.text and 'value="去档案馆"' in refused.text
+    assert _state(client, sid) == state
+    assert client.post(url, data=values, follow_redirects=False).status_code == 303
+    entry, = _state(client, sid).npc_schedule
+    assert (entry.game_day, entry.minute_of_day) == (2, 7 * 60 + 5)
+    assert entry.expected_origin_scene_id == state.canonical_state.npc_runtime[NPC].active_scene_id
 
 
 def test_bad_web_fields_and_duplicate_fields_do_not_create_plans(client: TestClient) -> None:
@@ -364,13 +382,14 @@ def test_real_role_and_origin_guards_cover_new_api_and_web_forms(tmp_path: Path)
         state = _state(keeper,sid)
         assert keeper.post(f"/app/sessions/{sid}/keeper/world-time/initialize", data={
             "operator_id":state.keeper_id,"expected_state_version":str(state.state_version),
-            "game_day":"1","hour":"23","minute":"30","reason":"开场已是深夜","time_position_confirmed":"true",
+            "game_day":"1","time":"23:30","reason":"开场已是深夜","time_position_confirmed":"true",
         }, follow_redirects=False).status_code == 303
         keeper.get(f"/app/sessions/{sid}/keeper")
         scenario = _state(keeper,sid).scenario
         payload = _payload(keeper,sid,npc_id=scenario.npcs[0].npc_id,expected_origin_scene_id=None,target_scene_id=scenario.scenes[1].scene_id)
         values = {key:"" if value is None else str(value) for key,value in payload.items()}
         values["registration_confirmed"] = "true"
+        values["time"] = f"{int(values.pop('hour')):02d}:{int(values.pop('minute')):02d}"
         assert keeper.post(f"/app/sessions/{sid}/keeper/npc-schedule",data=values,follow_redirects=False).status_code == 303
         entry = _state(keeper,sid).npc_schedule[-1]
         with network() as player, network() as stranger:

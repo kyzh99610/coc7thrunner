@@ -54,6 +54,25 @@ def _move_actor(client: TestClient, sid: str, actor: str, **extra: Any) -> None:
     ))
 
 
+@pytest.mark.parametrize("count", [1, 3])
+def test_a_person_can_simply_leave_and_nobody_knows_where_to(client: TestClient, count: int) -> None:
+    sid = _setup(client, count)
+    page = client.get(f"/app/sessions/{sid}/keeper").text
+    assert '<option value="__away__">离开，去向不明</option>' in page
+    before = _state(client, sid)
+    form = {"operator_id": KEEPER_ID, "expected_state_version": str(before.state_version),
+            "target_scene_id": "__away__", "departure_note": DEPARTURE, "relocation_confirmed": "true"}
+    url = f"/app/sessions/{sid}/keeper/npcs/{NPC}/location"
+    assert client.post(url, data=form, follow_redirects=False).status_code == 303
+    after = _state(client, sid)
+    gone, was = after.canonical_state.npc_runtime[NPC], before.canonical_state.npc_runtime[NPC]
+    assert not gone.present_in_scene and gone.stance == was.stance and gone.known_to_investigators
+    for number in range(1, count + 1):
+        assert DEPARTURE in client.get(f"/app/sessions/{sid}/investigator/investigator-{number}").text
+    assert client.post(url, data=form, follow_redirects=False).status_code == 409
+    assert client.post(url.replace(NPC, "npc.nobody"), data=form | {"expected_state_version": str(after.state_version)}).status_code == 404
+
+
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
 @pytest.mark.parametrize("status", ["planned", "active", "paused"])
 def test_keeper_can_relocate_npc_without_moving_party_or_focus(
@@ -304,7 +323,6 @@ def test_lifecycle_and_unresolved_rule_flows_block_movement(client: TestClient) 
     before = _state(client, sid)
     assert _relocate(client, sid, departure_note=DEPARTURE, witness_notes_confirmed=True).status_code == 400
     assert _state(client, sid) == before
-    assert 'name="witness_notes_confirmed" value="true" disabled' in client.get(f"/app/sessions/{sid}/keeper").text
     state.status = SessionStatus.COMPLETED
     _save(client, sid, state)
     before = _state(client, sid)

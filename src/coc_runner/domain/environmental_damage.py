@@ -44,7 +44,7 @@ class KeeperEnvironmentalDamageRequest(KeeperLiveControlRequest):
     armor_mode: Literal["apply", "ignore"]
     dice_source: Literal["server", "table"] = "server"
     damage_total: int | None = Field(default=None, ge=0, le=2000, strict=True)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     damage_confirmed: bool = Field(strict=True)
 
     @field_validator("damage_expression", mode="before")

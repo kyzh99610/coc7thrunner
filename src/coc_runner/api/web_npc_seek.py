@@ -19,18 +19,16 @@ def _at(minute: int) -> str:
 
 
 def _arrange(form: str, options: str) -> str:
-    return ('<details><summary>让同伴主动找人</summary>'
-            '<p>从两人上次见面算起，没见过就从出发算起。'
-            '</p>'
-            f'{form}<label>找谁<select name="recipient" required><option value="">选择一位调查员</option>'
+    return ('<details><summary>让他去找某个调查员</summary>'
+            f'{form}<label>找谁<select name="recipient" required><option value="">请选择</option>'
             f'{options}</select></label>'
-            '<label>至少间隔几分钟<input type="number" name="interval" min="0" max="1440" value="60" required></label>'
-            '<label>现场条件<select name="alone"><option value="yes">等对方落单</option>'
-            '<option value="no">其他调查员在场也可私聊</option></select></label>'
-            '<p>每日可碰面时段，可跨午夜。两项都填 00:00 表示不限时。</p>'
-            '<label>最早从<input type="time" name="start" value="00:00" required></label>'
-            '<label>到几点为止<input type="time" name="end" value="00:00" required></label>'
-            + _confirm("到时候提醒我。", "记下找人安排") + '</details>')
+            '<label>离上次见面至少几分钟<input type="number" name="interval" min="0" max="1440" value="60" required></label>'
+            '<label>要不要避开别人<select name="alone"><option value="yes">等他一个人的时候</option>'
+            '<option value="no">有别人在也行</option></select></label>'
+            '<p class="helper">一天里什么时候能去找他。两个都是 00:00 就是不限。</p>'
+            '<label>从<input type="time" name="start" value="00:00" required></label>'
+            '<label>到<input type="time" name="end" value="00:00" required></label>'
+            + _confirm("", "到时候提醒我") + '</details>')
 
 
 def _invite(session: SessionState, task: NpcInvestigation, cue: VisitCue, form: str, draft: str) -> str:
@@ -44,14 +42,14 @@ def _invite(session: SessionState, task: NpcInvestigation, cue: VisitCue, form: 
             attachment = ('<label class="checkline"><input type="checkbox" name="enclose_clue" value="true">'
                           f'听完后会收到：{escape(clue.title)}</label><p>{escape(clue.text)}</p>')
     else:
-        attachment = '<p>检定没成功。可以说遇到的麻烦、请人帮忙或指个方向，不给线索。</p>'
+        attachment = '<p>没查到。可以说遇到的麻烦，或指个方向。</p>'
     return (f'{form}<input type="hidden" name="scene_id" value="{escape(cue.scene_id)}">'
             f'<input type="hidden" name="recipient" value="{escape(task.seek.recipient)}">{travel}'
-            '<label>对方愿意听时才说的原话<textarea name="message" rows="3" maxlength="600" required>'
+            '<label>对方愿意听的话，他说<textarea name="message" rows="3" maxlength="600" required>'
             f'{escape(draft)}</textarea></label>{attachment}'
             '<label class="checkline"><input type="checkbox" name="record_statement" value="true">'
-            '听完会记成证言，之后可以追问。</label>'
-            + _confirm("只邀他一个人谈，他听了才会收到内容。旁边的人可能看见同伴。", "让同伴上前邀谈"))
+            '记下来，玩家以后可以追问</label>'
+            + _confirm("他愿意听，才会收到这些话。旁边的人可能看见他们。", "去找他"))
 
 
 def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> dict[str, Any]:
@@ -83,28 +81,25 @@ def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> d
         name = names.get(task.npc_id, "同伴")
         who = people[plan.recipient]
         if task.status == "reported":
-            controls[task.task_id] = f'<p>{who} 已听取回报。</p>{_message(plan.invitation)}'
+            controls[task.task_id] = f'<p>{who} 听过了。</p>{_message(plan.invitation)}'
             continue
         window = "不限时" if plan.start == plan.end else f"{_at(plan.start)} 至 {_at(plan.end)}"
-        conditions = "等对方落单" if plan.alone else "可在其他人面前私聊"
-        body = f'<h4>{name} 想找 {who}</h4><p>{window} · {conditions} · 至少间隔 {plan.interval} 分钟</p>'
+        conditions = "等他一个人的时候" if plan.alone else "有别人在也行"
+        body = f'<h4>{name} 想找 {who}</h4><p>{window} · {conditions} · 离上次见面至少 {plan.interval} 分钟</p>'
         if plan.invitation:
-            label = "等本人回应"
-            body += ('<p>时间过了、有人离开或情况变了，这次邀谈就不算了。</p>'
+            label = "等他回应"
+            body += ('<p>谁走开了，或时间过了，就算没谈成。</p>'
                      + _message(plan.invitation))
             if plan.invitation.enclosure:
-                body += '<p>听完后同时收到线索。</p>'
-            if plan.invitation.record_statement:
-                body += '<p>听取后才记为证言。</p>'
+                body += '<p>听完还会拿到线索。</p>'
         else:
             cue = cues[task.task_id]
             if plan.outcome == "interrupted":
-                body += '<p>上次没谈成，话和东西都没有给出去。要再谈就重新安排。</p>'
-            label = cue.blocker or (f'{format_elapsed_minutes(cue.minutes)}后再看' if cue.minutes else "可上前邀谈")
+                body += '<p>上次没谈成，什么都没说出去。</p>'
+            label = cue.blocker or (f'{format_elapsed_minutes(cue.minutes)}后再看' if cue.minutes else "可以去找他了")
             if not cue.blocker:
-                since = ("按查访出发时刻计" if cue.since_contact is None else
-                         f"距上次当面交流 {cue.since_contact} 分钟")
-                body += f'<p>{since}。</p>'
+                if cue.since_contact is not None:
+                    body += f'<p>上次见面是 {cue.since_contact} 分钟前。</p>'
                 if cue.ready:
                     place = next(s.title for s in session.scenario.scenes if s.scene_id == cue.scene_id)
                     label += " · " + place
@@ -114,9 +109,9 @@ def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> d
                 body += _invite(session, task, cue, form("invite"), draft)
         if session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
             notices.append(f'<li><a href="#{task.task_id}">{name} 找 {who} · {escape(label)}</a></li>')
-            body += form("dismiss") + _confirm("结束安排，收回还没给出的内容。已经移动和掷骰的不变。", "结束找人安排")
+            body += form("dismiss") + _confirm("", "不找了")
         controls[task.task_id] = body
-    notice = ('<section class="surface"><h3>同伴找人</h3><ul>' + "".join(notices) + '</ul></section>'
+    notice = ('<section class="surface"><h3>有人想找调查员谈</h3><ul>' + "".join(notices) + '</ul></section>'
               if notices else "")
     return {"npc_visit_controls": controls, "npc_visit_notice": notice, "npc_visit_pause": next_visit_pause(cues)}
 

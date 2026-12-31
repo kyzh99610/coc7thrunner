@@ -17,7 +17,7 @@ class KeeperNpcProfileRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     combat_profile: NpcCombatPreparation
     initial_hit_points: int | None = Field(default=None, ge=0, le=99)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     profile_confirmed: StrictBool
     resources_confirmed: StrictBool
 

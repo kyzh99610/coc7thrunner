@@ -36,7 +36,7 @@ class SanityCondition(BaseModel):
     confirmed_at: datetime
     updated_at: datetime
     manifestation: str = Field(min_length=1, max_length=300)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     temporary_hours: int | None = Field(default=None, ge=1, le=10)
     recovery_basis: RecoveryBasis | None = None
 

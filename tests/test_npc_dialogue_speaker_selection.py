@@ -14,13 +14,13 @@ from tests.test_keeper_supervised_npc_dialogue import _reply
 from tests.test_keeper_supervised_npc_registration import _register
 
 
-CHOICE_LABEL = "请选择实际回应的人物"
+CHOICE_LABEL = "选一个人"
 
 
 def _pair(client: TestClient, count: int = 4, *, second_name: str = "封箱护工") -> tuple[str, str]:
     first = _setup(client, count)
     assert _register(client, SOURCE_ID, expected_state_version=_snapshot(client)["state_version"],
-        operator_id=KEEPER_ID, name=second_name, introduce_now=True, introduction_confirmed=True,
+        operator_id=KEEPER_ID, name=second_name, introduce_now=True,
     ).status_code == 200
     second = next(npc["npc_id"] for npc in _snapshot(client)["scenario"]["npcs"] if npc["name"] == second_name)
     return first, second

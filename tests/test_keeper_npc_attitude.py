@@ -113,11 +113,8 @@ def test_rejected_adjustment_is_atomic(client: TestClient, changes: dict, code: 
     assert _state(client, sid) == before
 
 
-def test_notes_require_actual_witnesses_and_witnesses_require_safe_note(client: TestClient) -> None:
+def test_a_note_needs_someone_who_sees_it_and_a_changed_stance(client: TestClient) -> None:
     sid = _setup(client)
-    before = _state(client, sid)
-    assert _adjust(client, sid).status_code == 400
-    assert _state(client, sid) == before
     assert _relocate(client, sid).status_code == 201
     before = _state(client, sid)
     assert _adjust(client, sid, public_note=NOTE, witness_note_confirmed=True).status_code == 400

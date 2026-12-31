@@ -81,7 +81,7 @@ def test_authoring_forward_references_survive_portable_and_incomplete_drafts(cli
     fields = EditorForm(uploaded.text).values
     assert parse_draft(fields) == draft
     preview = client.post("/app/scenarios/preview", data=story(fields))
-    assert preview.status_code == 200 and "接续「核对候船厅时刻」" in preview.text
+    assert preview.status_code == 200 and "在「核对候船厅时刻」之后" in preview.text
     assert "没掷过的话" in preview.text
     fields["search_4_after_result"] = ""
     assert client.post("/app/scenarios/preview", data=story(fields)).status_code == 400

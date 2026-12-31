@@ -91,10 +91,10 @@ def test_keeper_confirms_or_adjusts_night_opening_before_using_timed_event(clien
     assert not initial.canonical_state.world_time_state.clock_configured and not initial.timed_plot
     activate(client, sid)
     fields = clock_form(client, sid)
-    assert (fields["game_day"], fields["hour"], fields["minute"]) == ("1", "20", "30")
+    assert (fields["game_day"], fields["time"]) == ("1", "20:30")
     before = state(client, sid)
     assert not before.canonical_state.world_time_state.clock_configured and not before.timed_plot
-    fields.update(minute=str(minute), time_position_confirmed="false")
+    fields.update(time=f"20:{minute}", time_position_confirmed="false")
     assert client.post(path + "/world-time/initialize", data=fields, follow_redirects=False).status_code == 400
     assert state(client, sid) == before
     fields["time_position_confirmed"] = "true"
@@ -118,5 +118,5 @@ def test_continuation_does_not_prefill_a_new_timeline(client: TestClient) -> Non
     child = _create_follow_up(client, parent, _form(client, parent) | {"suggested_opening_time": "20:30"})
     assert state(client, child).scenario.authoring_source.suggested_opening_time == "20:30"
     activate(client, child)
-    assert clock_form(client, child)["hour"] == "8"
+    assert clock_form(client, child)["time"] == "08:00"
     assert not state(client, child).canonical_state.world_time_state.clock_configured

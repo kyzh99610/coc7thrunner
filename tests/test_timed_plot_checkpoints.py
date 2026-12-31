@@ -56,7 +56,7 @@ def test_only_flagged_events_must_be_resolved_at_the_clock_boundary(client: Test
     arrived = state(client, sid)
     assert arrived.canonical_state.world_time_state.elapsed_minutes_total == 510
     assert arrived.timed_plot == before.timed_plot and arrived.character_states == before.character_states
-    assert "到了要停下来的时间" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "处理这件定时事件</a>，时间才能往前走" in client.get(f"/app/sessions/{sid}/keeper").text
     assert advance(client, sid, 1).status_code == 409 and state(client, sid) == arrived
     assert client.post(event_path(arrived, 0), json=request_data(arrived, decision="skip", text="现场未触发。")).status_code == 201
     assert advance(client, sid, 1).status_code == 201

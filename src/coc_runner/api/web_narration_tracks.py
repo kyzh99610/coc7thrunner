@@ -13,55 +13,44 @@ from coc_runner.domain.scenario_investigator_tracks import (
 
 
 _DELTA = "track_delta__"
-_CONFIRM = "track_confirm__"
-TRACK_FIELDS = (_DELTA, _CONFIRM)
-MAX_TRACK_FIELDS = 2 * 5 * MAX_INVESTIGATOR_TRACKS
+TRACK_FIELDS = (_DELTA,)
+MAX_TRACK_FIELDS = 5 * MAX_INVESTIGATOR_TRACKS
 
 
 def parse_track_settlement(form: Mapping[str, str]) -> NarrationTrackSettlement | None:
     changes = []
     for field, value in form.items():
-        if not field.startswith(TRACK_FIELDS):
-            continue
-        target = field.split("__", 1)[1]
-        if field.startswith(_CONFIRM):
-            if value != "true" or not form.get(_DELTA + target):
-                raise ValueError("勾选的计数请填变化多少，不改的不要勾选。")
-            continue
-        if not value:
+        if not field.startswith(_DELTA) or not value:
             continue
         if not re.fullmatch(r"[+-]?[0-9]{1,3}", value):
-            raise ValueError("计数增减量要为非零整数，例如 2 或 -1。")
-        match = re.fullmatch(r"(personal|keeper|public):([1-9]):([0-9]{1,3}):(.{0,80})", target)
+            raise ValueError("计数变化要写整数，例如 2 或 -1。")
+        match = re.fullmatch(r"(personal|keeper|public):([1-9]):([0-9]{1,3}):(.{0,80})", field.removeprefix(_DELTA))
         if not match:
             raise ValueError("请重新选要改的计数。")
         scope, key, before, actor = match.groups()
         changes.append(NarrationTrackChange(
             scope=scope, track_key=int(key), expected_value=int(before), actor_id=actor or None,
-            delta=int(value), confirmed=form.get(_CONFIRM + target) == "true",
+            delta=int(value), confirmed=True,
         ))
     reason = form.get("track_reason", "").strip()
     if not changes:
         if reason:
             raise ValueError("写了原因，但没有选要改哪个计数。")
         return None
-    return NarrationTrackSettlement(changes=changes, keeper_reason=reason)
+    return NarrationTrackSettlement(changes=changes, keeper_reason=reason or "随这次行动改的")
 
 
 def _row(spec: ScenarioTrack, before: int, scope: TrackScope, *, actor: str = "", name: str = "") -> str:
     target = escape(f"{scope}:{spec.key}:{before}:{actor}", quote=True)
     label = escape(f"{name} · {spec.title}" if actor else spec.title)
-    audience = {"personal": "只有本人和主持人看得到", "keeper": "只有主持人看得到", "public": "向全桌公布变化"}[scope]
-    group = "个人计数" if actor else "全桌计数"
+    audience = {"personal": "本人看得到", "keeper": "只有主持人看得到", "public": "全桌看得到"}[scope]
     return f"""
-      <div class="list-card" data-track-before="{before}">
-        <label>{group} · <strong>{label}</strong> · 现在 {before} / {spec.maximum}
+      <div data-track-before="{before}">
+        <label>{label}：现在 {before}（最多 {spec.maximum}，{audience}）
           <input type="number" name="{_DELTA}{target}" step="1" min="{-before}" max="{spec.maximum - before}"
-                 placeholder="增减量，留空不改" autocomplete="off" />
+                 placeholder="加 2 或 -1，不改就空着" autocomplete="off" />
         </label>
         <output aria-live="polite"></output>
-        <label class="checkbox-row"><input type="checkbox" name="{_CONFIRM}{target}" value="true" />
-          确认调整「{label}」 · {audience}</label>
       </div>"""
 
 
@@ -87,13 +76,10 @@ def render_narration_tracks(session: SessionState) -> str:
                              name=person.display_name) for item in source.investigator_tracks)
     return f"""
       <details class="list-card" id="keeper-narration-tracks">
-        <summary>调整计数（可选）</summary>
-        <p>先勾选他的行动。填变化多少：加两点填 2，扣一点填 -1。不改就留空。</p>
-        <p class="helper">公开的计数要用全桌能看到的叙述。幕后的数值和原因玩家看不到。</p>
-        {''.join(rows)}
-        <label>计数原因（只有主持人看得到）<textarea name="track_reason" maxlength="300" rows="2"
-               placeholder="有调整时填写，例如：看过了码头的接应记录"></textarea></label>
-        <p class="helper">和叙述一起保存。有一项填错就都不会保存。</p>
+        <summary>改计数</summary>
+        <p class="helper">先在上面勾他的行动。全桌的计数，要发全桌看得到的叙述才能改。</p>
+        <div class="field-grid">{''.join(rows)}</div>
+        <label>为什么（只给主持人，可以不写）<input name="track_reason" maxlength="300" /></label>
       </details>"""
 
 

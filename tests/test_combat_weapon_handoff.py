@@ -217,7 +217,7 @@ def test_only_current_action_is_consumed_and_keeper_must_advance_before_next_act
     after = service.repository.get(sid)
     assert client.post(f'/sessions/{sid}/keeper/combat/weapon-transfer', json=payload).status_code == 409
     html = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '战斗装备交接' in html
+    assert 'id="keeper-combat-weapon-transfer"' in html
     assert f'action="/app/sessions/{sid}/keeper/combat/weapon-transfer"' not in html
     service.advance_combat_turn(sid, AdvanceCombatTurnRequest(
         operator_id=KEEPER_ID, expected_state_version=after.state_version,
@@ -268,7 +268,7 @@ def test_web_form_is_explicit_escaped_and_keeps_private_receipt_scoped(client: T
     state.state_version += 1
     service.repository.save(state, expected_version=version, reason='synthetic_escaping')
     html = client.get(f'/app/sessions/{sid}/keeper').text
-    assert '战斗装备交接' in html and '从 调查员1 处取用' in html
+    assert '从调查员1那里拿' in html
     assert '&lt;script&gt;secret_weapon&lt;/script&gt;' in html
     assert '<script>secret_weapon' not in html
     payload = _combat_request(client, sid)

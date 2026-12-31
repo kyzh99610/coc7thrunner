@@ -65,12 +65,12 @@ def test_offer_waits_for_personal_reply_then_separate_departure_and_scoped_repor
     cue, = approach_cues(before)
     assert cue.waiting_minutes == 5 and cue.listener_id == A
     assert invite(client, before) == 400 and state(client, sid) == before
-    assert "还要等 5 个游戏分钟" in client.get(keeper).text
+    assert "还要等 5 分钟" in client.get(keeper).text
     assert plan(client, sid, "start", hours=0, minutes=25, label="找第二张纸").status_code == 303
     paused = state(client, sid)
     assert paused.pending_clock_plan.remaining_minutes == 20 and not paused.npc_investigations
     page = client.get(keeper).text
-    assert "看人物交谈机会" in page and task.approach.line in page
+    assert "有人物想和调查员说话" in page and task.approach.line in page
     assert invite(client, paused, B) == 400
     assert address(client, paused, npc_id=npc, kind="promise", investigation_plan_id=task.plan_id) == 400
     assert _start(client, paused).status_code == 400

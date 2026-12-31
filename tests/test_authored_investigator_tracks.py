@@ -98,7 +98,7 @@ def test_keeper_change_is_private_and_does_not_execute_rules(client: TestClient)
 
 
 @pytest.mark.parametrize("bad", [
-    {"confirmed": ""}, {"reason": ""}, {"value": "-1"}, {"value": "13"}, {"value": "2"},
+    {"confirmed": ""}, {"reason": "长" * 301}, {"value": "-1"}, {"value": "13"}, {"value": "2"},
     {"track_key": "2"}, {"actor_id": "investigator-not-on-table"},
 ])
 def test_invalid_keeper_update_changes_no_rows(client: TestClient, bad: dict[str, str]) -> None:

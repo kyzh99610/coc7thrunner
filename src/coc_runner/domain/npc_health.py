@@ -31,7 +31,7 @@ class NpcHealthRulingRecord(BaseModel):
     max_hit_points: int = Field(ge=1, le=99)
     status_before: NpcCombatStatus
     status_after: NpcCombatStatus
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     survival_confirmed: bool
     recorded_at: datetime
 

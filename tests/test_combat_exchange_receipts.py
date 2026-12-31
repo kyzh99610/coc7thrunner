@@ -13,7 +13,7 @@ from tests.helpers import shown_result
 from tests.test_attack_declaration_receipts import _setup, _submit
 from tests.test_gameplay_submission_navigation import _snapshot
 from tests.test_high_risk_gameplay_receipts import _assert_reads_only, _post_keeper
-from tests.test_keeper_supervised_npc_combat import KEEPER_ID, NPC_ID, NPC_SECRET
+from tests.test_keeper_supervised_npc_combat import KEEPER_ID, NPC_ID
 from tests.test_keeper_world_control_refresh import _database_rows
 
 
@@ -87,7 +87,6 @@ def test_combat_exchange_refresh_restart_duplicate_and_historical_rolls(
         assert set(event["roll"]) == {"total", "outcome"}
         assert "20" in receipt and "80" in receipt
         assert f"{event['final_damage']} 点伤害" in receipt
-    assert NPC_SECRET not in client.get(location).text
     assert '<img src="https://invalid.test/npc">' not in client.get(location).text
     wrong_kind = "npc-attack-declared" if kind != "declaration" else "npc-melee-defense-resolved"
     assert not shown_result(client.get(parsed.path, params={**query, "done": wrong_kind}))

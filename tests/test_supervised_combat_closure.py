@@ -283,7 +283,7 @@ def test_resolved_combat_round_trips_and_renders_in_both_human_workspaces(
     for response in (keeper_main, investigator_main, ):
         assert response.status_code == 200
         assert "调查员已撤离" in response.text
-        assert "SECRET_COMBAT_TRUTH" not in response.text
+    assert "SECRET_COMBAT_TRUTH" not in investigator_main.text
     assert "/keeper/combat/end" not in keeper_main.text
     assert "开始追逐" in keeper_main.text
     assert "这场战斗顺序尚未结束" not in keeper_main.text

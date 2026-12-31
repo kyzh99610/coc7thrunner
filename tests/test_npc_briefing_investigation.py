@@ -49,7 +49,7 @@ def test_editor_preserves_prerequisite_separately_from_reward(client: TestClient
     assert loaded.status_code == 200
     rendered = EditorForm(loaded.text).values
     assert parse_draft(rendered) == authored
-    assert "当面出示「" in client.post("/app/scenarios/preview", data=story(rendered)).text
+    assert "出发前要给" in client.post("/app/scenarios/preview", data=story(rendered)).text
     assert client.post("/app/scenarios/workcopies/save", data=story(rendered)).status_code == 200
     for invalid in ["9", "x"]:
         failed = client.post("/app/scenarios/preview", data=story(rendered | {"search_8_briefing_clue": invalid}))
@@ -66,7 +66,7 @@ def test_a_promise_or_showing_someone_else_does_not_qualify(client: TestClient) 
     current = state(client, sid)
     keeper = f"/app/sessions/{sid}/keeper"
     page = client.get(keeper).text
-    assert "等待当面出示材料" in page and prepared_path(current, -1) not in page
+    assert "要先给他看材料" in page and prepared_path(current, -1) not in page
     assert start(client, current, -1).status_code == 400
     assert improvise(client, current, npc_id=ALAN, clue_id=LEDGER).status_code == 400
     assert state(client, sid) == current

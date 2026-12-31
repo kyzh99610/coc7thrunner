@@ -137,7 +137,7 @@ def render_keeper_notebook_shares(session_id: str, snapshot: dict[str, Any]) -> 
               <button type="submit" class="button-button">告诉他们</button></form>
               <details><summary>不同意</summary><form class="form-stack" method="post" action="{escape(path, quote=True)}">{hidden}
               <input type="hidden" name="decision" value="reject" />
-              <label>原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>
+              <label>为什么（可以不写）<input name="reason" maxlength="400" /></label>
               <input type="hidden" name="decision_confirmed" value="true" />
               <button type="submit" class="button-button secondary">不同意</button></form></details>'''
         cards.append(f'<article class="list-card" data-share-id="{escape(record.share_id, quote=True)}">'

@@ -64,9 +64,9 @@ def test_explicit_introduction_keeps_current_stance_prompts_and_pending_actions(
 
 @pytest.mark.parametrize("changes", [{"stance": "guarded"}, {"stance": "无条件交出所有记录"}])
 def test_introduction_and_state_change_are_mutually_exclusive(changes: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match="只介绍人物时不改态度。要改态度，请取消“只介绍”。"):
+    with pytest.raises(ValueError, match="只介绍他的时候，不能同时改态度。"):
         KeeperNarrationNpcOutcome.model_validate(_outcome(**changes))
-    with pytest.raises(ValueError, match="写下人物现在怎样，或选“只是第一次登场”。"):
+    with pytest.raises(ValueError, match="写下他现在怎样。"):
         KeeperNarrationNpcOutcome.model_validate(_outcome(introduction_only=False))
 
 
@@ -158,12 +158,11 @@ def test_web_can_introduce_without_copying_internal_stance_and_refresh_never_ree
     before = _state(client, sid)
     monkeypatch.setattr(client.app.state.local_llm_service, "generate_assistant", lambda *a, **k: pytest.fail("no provider"))
     html = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'name="npc_introduction_only"' in html and "只介绍他登场，态度不变" in html
+    assert "第一次介绍他，可以不写他怎样" in html
     fields = {"operator_id": before.keeper_id, "expected_state_version": str(before.state_version),
               "narration_text": TEXT, "visibility_scope": "shared_subset", "narration_confirmed": "true",
               "narration_recipient__investigator-1": "true", "narration_recipient__investigator-2": "true",
-              "npc_outcome_id": NPC, "npc_outcome_stance": "", "npc_introduction_only": "true",
-              "npc_outcome_present": "true", "npc_outcome_confirmed": "true"}
+              "npc_outcome_id": NPC, "npc_outcome_stance": "", "npc_outcome_present": "true"}
     response = client.post(f"/app/sessions/{sid}/keeper/narration", data=fields, follow_redirects=False)
     assert response.status_code == 303, response.text
     after = _state(client, sid)
@@ -172,17 +171,3 @@ def test_web_can_introduce_without_copying_internal_stance_and_refresh_never_ree
     assert _state(client, sid) == after
     assert client.post(f"/app/sessions/{sid}/keeper/narration", data=fields).status_code == 409
     assert _state(client, sid) == after
-
-
-def test_web_ambiguous_mode_retains_text_but_never_replays_confirmation(client: TestClient) -> None:
-    sid, _ = _split_table(client)
-    before = _state(client, sid)
-    fields = {"operator_id": before.keeper_id, "expected_state_version": str(before.state_version),
-              "narration_text": TEXT, "visibility_scope": "shared_subset", "narration_confirmed": "true",
-              "narration_recipient__investigator-1": "true", "narration_recipient__investigator-2": "true",
-              "npc_outcome_id": NPC, "npc_outcome_stance": "不能悄悄改写的态度", "npc_introduction_only": "true",
-              "npc_outcome_present": "true", "npc_outcome_confirmed": "true"}
-    response = client.post(f"/app/sessions/{sid}/keeper/narration", data=fields)
-    assert response.status_code == 400
-    assert 'name="npc_introduction_only" value="true" checked' not in response.text
-    assert _state(client, sid) == before

@@ -50,7 +50,7 @@ def _source(client: TestClient, count: int = 2, *, hidden: bool = False) -> tupl
     split = _snapshot(client, SOURCE_ID)
     result = _register(
         client, SOURCE_ID, expected_state_version=split["state_version"],
-        operator_id=KEEPER_ID, introduce_now=not hidden, introduction_confirmed=not hidden,
+        operator_id=KEEPER_ID, introduce_now=not hidden,
     )
     assert result.status_code == 200, result.text
     registered = _snapshot(client, SOURCE_ID)

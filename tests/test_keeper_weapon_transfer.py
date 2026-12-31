@@ -264,7 +264,7 @@ def test_web_ui_escapes_weapon_names_and_updates_both_views(client: TestClient) 
     service.repository.save(state, expected_version=version, reason='synthetic_weapon_escape')
     page = client.get(f'/app/sessions/{sid}/keeper')
     assert page.status_code == 200
-    assert 'id="keeper-weapon-transfer"' in page.text
+    assert f'/keeper/investigators/{SOURCE}/weapon-transfer' in page.text
     assert '&lt;img src=x onerror=alert(1)&gt;' in page.text and '<img src=x' not in page.text
     request = _request(client, sid)
     request['transfer_confirmed'] = 'true'
@@ -272,7 +272,7 @@ def test_web_ui_escapes_weapon_names_and_updates_both_views(client: TestClient) 
     assert result.status_code == 200, result.text
     source = client.get(f'/app/sessions/{sid}/investigator/{SOURCE}').text
     destination = client.get(f'/app/sessions/{sid}/investigator/{DEST}').text
-    assert '装填 3 · 备用 2' in destination
+    assert '枪里 3 发，备用 2 发' in destination
     assert '<img src=x' not in destination
 
 
@@ -288,8 +288,8 @@ def test_split_party_must_reunite_before_weapon_transfer(client: TestClient) -> 
     assert _transfer(client, sid).status_code == 400
     assert service.repository.get(sid) == before
     page = client.get(f'/app/sessions/{sid}/keeper').text
-    transfer_section = page.split('id="keeper-weapon-transfer"', 1)[1].split('</article>', 1)[0]
-    assert f'value="{DEST}" disabled' in transfer_section and '异地，需先汇合' in transfer_section
+    card = page.split(f'id="keeper-person-{SOURCE}"', 1)[1].split('id="keeper-person-', 1)[0]
+    assert '调查员2不在这里，碰面后才能交东西' in card and f'value="{DEST}"' not in card
     service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
         operator_id=KEEPER_ID, expected_state_version=before.state_version,
         actor_ids=[DEST], target_scene_id='scene.firearm-test',

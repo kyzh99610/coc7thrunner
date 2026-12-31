@@ -105,7 +105,8 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
         review_midway_reply(service, session_id, task_id, KeeperMidwayReplyRequest.model_validate({**fields, **common}))
     elif step in {"care", "rest-rule"}:
         model = KeeperCompanionCareRequest if step == "care" else KeeperCompanionRuleRequest
-        review_companion_care(service, session_id, model.model_validate({**fields, **common}))
+        review_companion_care(service, session_id, model.model_validate(
+            {**fields, **common, **({"reason": fields.get("reason", "").strip() or "主持人决定"} if step == "care" else {})}))
     elif step == "start":
         start_npc_investigation(service, session_id, KeeperNpcInvestigationStartRequest.model_validate({
             **fields, **common, "skill_value": int(fields.get("skill_value", "0")),
@@ -117,7 +118,7 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
     elif step == "dispatch":
         plans = tuple(key.removeprefix("assign__") for key in fields if key.startswith("assign__"))
         if not plans:
-            raise ValueError("请至少勾选一位同伴，再确认分头出发。")
+            raise ValueError("先勾选谁出发。")
         dispatch_npc_searches(service, session_id, KeeperNpcDispatchRequest(**common, plan_ids=plans))
     elif step in {"prioritize", "unprioritize"}:
         set_search_priority(service, session_id, task_id, KeeperNpcInvestigationDecisionRequest(**common),
@@ -136,14 +137,15 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
     elif step in {"cancel", "withhold", "suspend"}:
         decide = {"cancel": cancel_npc_investigation, "withhold": withhold_npc_investigation,
                   "suspend": suspend_npc_investigation}[step]
-        decide(service, session_id, task_id, KeeperNpcInvestigationReasonRequest(**common, reason=fields.get("reason", "")))
+        reason = fields.get("reason", "").strip() or {"cancel": "不查了", "withhold": "先不告诉玩家", "suspend": "先停下"}[step]
+        decide(service, session_id, task_id, KeeperNpcInvestigationReasonRequest(**common, reason=reason))
     else:
         delivery = fields.get("delivery", "")
         meeting = delivery.startswith("rendezvous:")
         report_npc_investigation(service, session_id, task_id, KeeperNpcInvestigationReportRequest.model_validate({
             **common, "delivery": "rendezvous" if meeting else delivery, "narration": fields.get("narration", ""),
             "meeting_scene_id": delivery.removeprefix("rendezvous:") if meeting else None,
-            "arrival_confirmed": fields.get("arrival_confirmed") == "true",
+            "arrival_confirmed": meeting,
             "record_statement": fields.get("record_statement") == "true",
             "share_linked_clue": fields.get("share_linked_clue") == "true",
             "recipient_actor_ids": recipients,

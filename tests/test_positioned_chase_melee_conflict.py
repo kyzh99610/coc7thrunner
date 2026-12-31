@@ -407,7 +407,6 @@ def test_chase_melee_is_playable_from_investigator_and_keeper_workspaces(
     assert resolved.status_code == 200, resolved.text
     assert 'value="confirm_caught"' in resolved.text
     assert "用徒手攻击" in part(resolved.text, "keeper-chase-control")
-    assert NPC_SECRET not in resolved.text
 
 
 def test_investigator_quarry_never_exposes_npc_melee_path(

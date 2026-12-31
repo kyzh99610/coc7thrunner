@@ -65,7 +65,7 @@ def test_lan_report_only_notifies_keeper_and_clears_on_explicit_return(table) ->
     assert sent.character_states == absent.character_states and sent.investigator_scenes == absent.investigator_scenes
     assert sent.canonical_state == absent.canonical_state
     assert report(owner, version).status_code == 303 and saved(keeper) == sent
-    assert "本人回来了，等你确认。" in keeper.get(SESSION + "/keeper").text
+    assert "玩家说他回来了。" in keeper.get(SESSION + "/keeper").text
 
     settings = keeper.app.state.settings.model_copy(deep=True)
     with _network_client(create_app(settings)) as restarted:

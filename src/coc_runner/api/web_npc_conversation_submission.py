@@ -15,7 +15,7 @@ ENCOUNTER_FIELDS = {"peer_npc_id": 120, "encounter_manner": 12, "encounter_confi
 FORM_LIMITS = {
     "record": {**COMMON_LIMITS, **ENCOUNTER_FIELDS, "npc_id": 120, "kind": 20, "text": 600,
                "publish_to_witnesses": 5, "record_confirmed": 5, "investigation_plan_id": 160,
-               "private_listener_id": 80, "approach_plan_id": 160, "recognition_change": 16,
+               "private_listener_id": 80, "heard_by": 80, "approach_plan_id": 160, "recognition_change": 16,
                "memory_record_id": 80, "recognition_confirmed": 5},
     "reply": {**COMMON_LIMITS, "npc_id": 120, "source_player_action_id": 80,
               "favor_plan_id": 160,

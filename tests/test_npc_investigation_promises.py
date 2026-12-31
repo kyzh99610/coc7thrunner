@@ -179,7 +179,7 @@ def test_withdrawal_stops_roll_and_later_report_without_consuming_another_roll(
     assert _post(client, due, "roll").status_code == 409
     assert _post(client, stopped, "roll").status_code == 400
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "约定暂停" in page and "结算 NPC 调查检定" not in page
+    assert "约定变了，停下了" in page and "查完了，掷骰" not in page
     assert calls == [] and state(client, sid) == stopped
     assert follow(client, stopped, "open", "人已离开，他同意继续。").status_code == 303
     assert _post(client, state(client, sid), "roll").status_code == 303

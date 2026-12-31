@@ -42,7 +42,7 @@ class KeeperUnopposedNpcAttackRequest(KeeperLiveControlRequest):
     attack_roll_mode: Literal['roll', 'keeper_no_roll'] = 'roll'
     unable_defense_confirmed: bool
     attack_confirmed: bool
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
 
 
 class UnopposedStrike(BaseModel):

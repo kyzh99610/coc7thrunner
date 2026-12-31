@@ -83,7 +83,7 @@ def test_deliveries_are_personal_across_midnight_restart_and_rollback(client: Te
     give(client, sid, 1)
     unclocked = state(client, sid)
     keeper = f"/app/sessions/{sid}/keeper"
-    assert "请先确认游戏时钟" in client.get(keeper).text
+    assert "先设好剧情时间" in client.get(keeper).text
     assert send(client, unclocked, A).status_code == 400
     assert clock(client, sid).status_code == 201
     ready = state(client, sid)

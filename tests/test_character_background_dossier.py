@@ -89,7 +89,7 @@ def test_history_preserves_corrections_explicit_clear_and_legacy_notes(client: T
     assert 'name="background_fears_and_weaknesses"' in page.text
 
 
-@pytest.mark.parametrize("change", ["no_player_agreement", "no_keeper_confirmation", "short_reason", "long_text", "missing_field", "wrong_operator", "unknown_actor", "stale", "same"])
+@pytest.mark.parametrize("change", ["no_player_agreement", "no_keeper_confirmation", "long_reason", "long_text", "missing_field", "wrong_operator", "unknown_actor", "stale", "same"])
 def test_invalid_or_stale_edit_has_no_writes_and_retains_text(client: TestClient, change: str) -> None:
     _start_source(client)
     form = _form(client)
@@ -98,8 +98,8 @@ def test_invalid_or_stale_edit_has_no_writes_and_retains_text(client: TestClient
         form.pop("player_agreement_confirmed")
     elif change == "no_keeper_confirmation":
         form.pop("amendment_confirmed")
-    elif change == "short_reason":
-        form["reason"] = "    "
+    elif change == "long_reason":
+        form["reason"] = "长" * 1001
     elif change == "long_text":
         form["background_traits"] = "人" * 601
     elif change == "missing_field":

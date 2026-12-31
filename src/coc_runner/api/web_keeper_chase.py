@@ -47,7 +47,7 @@ def render_keeper_chase(session_id: str, snapshot: dict[str, Any]) -> str:
             f'<p class="meta-line">上一场追逐：{escape(str(chase.get("quarry_name") or "对方"))}，{escape(chase_result_label(chase))}。</p>'
             if chase else ""
         )
-        return f'<article id="keeper-chase-control" class="list-card">{previous}{_start_form(session_id, snapshot)}</article>'
+        return f'<section id="keeper-chase-control">{previous}{_start_form(session_id, snapshot)}</section>'
 
     names = chase_names(chase, snapshot.get("participants") or [])
     escaping = chase.get("direction") == ChaseDirection.ESCAPE.value
@@ -297,7 +297,7 @@ def _start_form(session_id: str, snapshot: dict[str, Any]) -> str:
         for candidate_id, label in candidate_options
     )
     investigator_choices = "".join(
-        f'<label><input type="checkbox" name="chase_actor_{escape(str(item["actor_id"]), quote=True)}" '
+        f'<label class="checkbox-row"><input type="checkbox" name="chase_actor_{escape(str(item["actor_id"]), quote=True)}" '
         f'value="true" checked />{escape(str(item.get("display_name") or "调查员"))}</label>'
         for item in snapshot.get("participants") or []
         if item.get("kind") == "human" and str(
@@ -314,59 +314,62 @@ def _start_form(session_id: str, snapshot: dict[str, Any]) -> str:
         start_disabled_reason = "这里没有可以追的人。"
     return (
         f"""
-        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
+        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-          <label>谁追谁
-            <select name="direction">
-              <option value="pursuit">调查员追别人</option>
-              <option value="escape">有人在追调查员（只能用简化规则）</option>
-            </select>
-          </label>
-          <label>对方是谁<select name="quarry_id">{option_html}</select></label>
-          <p class="helper">有人追调查员时，对方要已经登场，而且还能行动。</p>
+          <div class="field-grid">
+            <label>谁追谁
+              <select name="direction">
+                <option value="pursuit">调查员追他</option>
+                <option value="escape">他追调查员</option>
+              </select>
+            </label>
+            <label>对方是谁<select name="quarry_id">{option_html}</select></label>
+          </div>
           <input type="hidden" name="participant_selection" value="explicit" />
-          <fieldset><legend>哪些调查员参加</legend>{investigator_choices}</fieldset>
-          <label>玩家看到的目标<input name="public_stage_goal" maxlength="120" value="追上目标" required /></label>
-          <label>眼前的障碍<input name="obstacle_label" maxlength="120" value="拥挤的街道" required /></label>
-          <label>障碍难度
-            <select name="difficulty">
-              <option value="regular">普通</option>
-              <option value="hard">困难</option>
-              <option value="extreme">极难</option>
-            </select>
-          </label>
+          <fieldset><legend>哪些调查员参加</legend><div class="people-choice">{investigator_choices}</div></fieldset>
+          <div class="field-grid">
+            <label>眼前的障碍<input name="obstacle_label" maxlength="120" value="拥挤的街道" required /></label>
+            <label>有多难过去
+              <select name="difficulty">
+                <option value="regular">普通</option>
+                <option value="hard">困难</option>
+                <option value="extreme">极难</option>
+              </select>
+            </label>
+            <label data-when="direction=pursuit">怎么算
+              <select name="rules_profile">
+                <option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>简单：每人每轮掷一次，拉开或追近</option>
+                <option value="{ChaseRulesProfile.POSITIONED_COC7.value}">详细：一格一格跑，用行动点</option>
+              </select>
+            </label>
+          </div>
+          <div data-when="direction=pursuit"><div class="field-grid" data-when="rules_profile={ChaseRulesProfile.POSITIONED_COC7.value}">
+            <label>对方的敏捷<input name="quarry_dexterity" type="number" min="1" max="99" value="50" /></label>
+            <label>对方跑得怎么样
+              <select name="quarry_speed_check_adjustment">
+                <option value="0">正常：移动力不变</option>
+                <option value="1">特别快：移动力 +1</option>
+                <option value="-1">慢了：移动力 -1</option>
+              </select>
+            </label>
+            <label>没过障碍会怎样
+              <select name="obstacle_kind">
+                <option value="{ChaseObstacleKind.HAZARD.value}">还是过去了，但丢掉 1D3 个行动点</option>
+                <option value="{ChaseObstacleKind.BARRIER.value}">停在前一格</option>
+              </select>
+            </label>
+          </div></div>
           <details>
-            <summary>改距离、速度和轮数</summary>
+            <summary>改目标、距离、速度和轮数</summary>
+            <div class="field-grid">
+            <label>玩家看到的目标<input name="public_stage_goal" maxlength="120" value="追上目标" required /></label>
             <label>对方的移动力<input name="quarry_movement_rate" type="number" min="1" max="12" value="{STANDARD_MOVEMENT_RATE}" required /></label>
-            <label>一开始领先几格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
+            <label>一开始差几格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
             <label>拉开几格算逃掉<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
             <label>最多几轮<input name="max_rounds" type="number" min="1" max="20" value="6" required /></label>
+            </div>
           </details>
-          <details>
-            <summary>改用完整规则（位置、行动点、按敏捷行动）</summary>
-            <label>规则
-              <select name="rules_profile">
-                <option value="{ChaseRulesProfile.LEGACY_GAP.value}" selected>简化：每人每轮掷一次，拉开或缩短距离</option>
-                <option value="{ChaseRulesProfile.POSITIONED_COC7.value}">完整：逐格移动，花行动点</option>
-              </select>
-            </label>
-            <label>对方的敏捷<input name="quarry_dexterity" type="number" min="1" max="99" value="50" /></label>
-            <label>对方的速度检定
-              <select name="quarry_speed_check_adjustment">
-                <option value="0">普通或困难成功：移动力不变</option>
-                <option value="1">极难或大成功：移动力 +1</option>
-                <option value="-1">失败或大失败：移动力 -1</option>
-              </select>
-            </label>
-            <label>障碍的类型
-              <select name="obstacle_kind">
-                <option value="{ChaseObstacleKind.HAZARD.value}">险境：失败也能过去，但损失 1D3 行动点</option>
-                <option value="{ChaseObstacleKind.BARRIER.value}">障碍：失败就停在前一格</option>
-              </select>
-            </label>
-          </details>
-          <p class="helper">追逐中的检定不能孤注一掷。追上还是逃掉，最后由你确认。</p>
           <button class="button-button secondary" type="submit">开始追逐</button>
         </form>
         """
@@ -416,7 +419,7 @@ def _course(session_id: str, snapshot: dict[str, Any]) -> str:
                 <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}">
                 <input type="hidden" name="chase_id" value="{escape(chase['chase_id'], quote=True)}">
                 <input type="hidden" name="obstacle_id" value="{escape(obstacle['obstacle_id'], quote=True)}">
-                <label>怎么清掉的（只有主持人看得到）<textarea name="reason" maxlength="300" required></textarea></label>
+                <label>怎么清掉的（可以不写）<input name="reason" maxlength="300"></label>
                 <input type="hidden" name="removal_confirmed" value="true" />
                 <button class="button-button" type="submit">清掉</button></form>''')
     return ''.join(parts) + '</section>'

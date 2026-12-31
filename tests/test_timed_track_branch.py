@@ -95,7 +95,7 @@ def test_personal_branches_use_delivery_value_and_never_broadcast(client: TestCl
     assert client.post(_route(sid), data=_change(first, value="3"), follow_redirects=False).status_code == 303
     changed = state(client, sid)
     assert not changed.timed_plot[0].personal_receipts
-    panel = client.get(url).text.split('id="keeper-timed-plot"', 1)[1].split("</section>", 1)[0]
+    panel = client.get(url).text.split('id="keeper-timed-plot"', 1)[1].split('id="keeper-npc-schedule"', 1)[0]
     assert "调查员 1 · 潮引 3（达到 3）" in panel and "潮痕暗记&lt;仅主持&gt;" in panel
     assert "调查员 2 · 潮引 2（不到 3）" in panel and "岸上核对旧钟声" in panel
     assert panel.count('name="expected_track_value"') == 2 and "<仅主持>" not in panel

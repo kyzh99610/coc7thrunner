@@ -45,7 +45,7 @@ def test_skill_override_and_private_notes_are_not_background_or_campaign_rulings
         build_manual_investigator_source(draft)
 
 
-@pytest.mark.parametrize("confirmed,reason", [(False, REASON), (True, None), (True, "短")])
+@pytest.mark.parametrize("confirmed,reason", [(False, REASON), (True, None), (True, "  ")])
 def test_background_exception_needs_its_own_confirmation_and_reason(confirmed: bool, reason: str | None) -> None:
     draft = _draft().model_copy(update={"core_motivation": None,
         "keeper_background_override": confirmed, "keeper_background_override_reason": reason})

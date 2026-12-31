@@ -52,7 +52,7 @@ def profile_request(values: Mapping[str, str]) -> KeeperNpcProfileRequest:
     return KeeperNpcProfileRequest(
         operator_id=values.get("operator_id", ""),
         expected_state_version=int(values.get("expected_state_version") or 0),
-        combat_profile=profile, reason=values.get("reason", ""),
+        combat_profile=profile, reason=values.get("reason", "").strip() or "主持人调整了战斗资料",
         initial_hit_points=int(values["initial_hit_points"]) if values.get("initial_hit_points", "").strip() else None,
         profile_confirmed=values.get("profile_confirmed") == "true",
         resources_confirmed=values.get("resources_confirmed") == "true",
@@ -102,13 +102,13 @@ def render_keeper_npc_profile(
         <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
         <input type="hidden" name="expected_state_version" value="{escape(str(values.get('expected_state_version', session.state_version) if values is not None else session.state_version), quote=True)}" />
         {render_npc_profile_editor(fields, 1, revision=True)}
-        {('<label>现在的生命（可选）<input type="number" name="initial_hit_points" min="0" max="99" value="'
+        {('<label>现在的生命（可以不写）<input type="number" name="initial_hit_points" min="0" max="99" value="'
           + escape(values.get('initial_hit_points', '') if values else '', quote=True)
-          + '" /></label><p>不填就按满生命算。受过伤请填现在的数值。</p>') if npc.combat_profile is None else ''}
-        <label>为什么改（只有主持人看得到）<textarea name="reason" minlength="5" maxlength="300" required>{escape(values.get('reason', '') if values else '')}</textarea></label>
+          + '" /></label><p class="helper">不填就按满生命算。</p>') if npc.combat_profile is None else ''}
+        <label>为什么改（可以不写）<input name="reason" maxlength="300" value="{escape(values.get('reason', '') if values else '', quote=True)}" /></label>
         <input type="hidden" name="profile_confirmed" value="true" />
         <input type="hidden" name="resources_confirmed" value="true" />
-        <button type="submit" class="button-button">保存原人物战斗资料</button>
+        <button type="submit" class="button-button">保存战斗资料</button>
       </form>'''
     failure = (f'<p class="notice">没有保存，写的字还在。再交一次就行。'
                f'<a href="{escape(npc_profile_href(session.session_id, npc_id), quote=True)}" target="_blank" rel="noopener">'

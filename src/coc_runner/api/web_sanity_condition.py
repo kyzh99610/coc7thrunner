@@ -63,7 +63,7 @@ def render_condition_confirm_form(session: SessionState, prompt_id: str) -> str:
             f'<input type="hidden" name="source_prompt_id" value="{escape(prompt.prompt_id, quote=True)}" />'
             f'<input type="hidden" name="kind" value="{kind}" />'
             '<label>发作的样子<input name="manifestation" maxlength="300" required placeholder="例如：抱着头缩在墙角，谁也认不出来" /></label>'
-            '<div class="field-grid"><label>因为什么<input name="reason" minlength="5" maxlength="300" required value="'
+            '<div class="field-grid"><label>因为什么<input name="reason" maxlength="300" required value="'
             f'{escape(f"{prompt.san_source_label}（失去 {prompt.san_loss_applied} 点理智）", quote=True)}" /></label>'
         )
         if kind == "temporary":

@@ -128,7 +128,7 @@ def test_introduce_at_another_groups_place_without_changing_focus(
     ))
     before = _get_snapshot(client, sid)
     response = _prepare(client, sid, target_scene_id=ARCHIVE_SCENE_ID,
-                        introduce_now="true", introduction_confirmed="true", public_note=NOTE)
+                        introduce_now="true", public_note=NOTE)
     assert response.status_code == 200, response.text
     after = _get_snapshot(client, sid)
     _assert_unchanged_world(before, after)
@@ -165,8 +165,7 @@ def test_invalid_preparation_and_introduction_are_atomic(client: TestClient) -> 
         ({"target_scene_id": ARCHIVE_SCENE_ID, "registration_confirmed": "false"}, 400),
         ({"target_scene_id": ARCHIVE_SCENE_ID, "expected_state_version": before["state_version"] - 1}, 409),
         ({"target_scene_id": ARCHIVE_SCENE_ID, "introduce_now": "true", "public_note": NOTE}, 400),
-        ({"target_scene_id": ARCHIVE_SCENE_ID, "introduce_now": "true",
-          "introduction_confirmed": "true", "public_note": NOTE}, 400),
+        ({"target_scene_id": ARCHIVE_SCENE_ID, "introduce_now": "true", "public_note": NOTE}, 400),
         ({"target_scene_id": ARCHIVE_SCENE_ID, "public_note": NOTE}, 400),
     ]
     for payload, status in cases:
@@ -239,7 +238,7 @@ def test_planned_preparation_does_not_allow_introduction_and_completed_rejects_a
         session.state_version += 1
         service.repository.save(session, expected_version=expected, reason="test_preparation_status")
         before = _get_snapshot(client, sid)
-        response = _prepare(client, sid, introduce_now="true", introduction_confirmed="true", public_note=NOTE)
+        response = _prepare(client, sid, introduce_now="true", public_note=NOTE)
         assert response.status_code == 400, response.text
         if status == SessionStatus.COMPLETED:
             assert _prepare(client, sid).status_code == 400
@@ -299,7 +298,7 @@ def test_off_focus_private_place_and_later_arrival_do_not_broaden_introduction(c
         reason="私下前往电台", transition_confirmed=True, keeper_override_confirmed=True,
     ))
     introduced = _prepare(client, sid, target_scene_id=ARCHIVE_SCENE_ID,
-                          introduce_now="true", introduction_confirmed="true", public_note=NOTE)
+                          introduce_now="true", public_note=NOTE)
     assert introduced.status_code == 200, introduced.text
     before_arrival = _get_snapshot(client, sid)
     npc_id = _created(before_arrival)["npc_id"]

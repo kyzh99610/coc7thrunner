@@ -201,9 +201,9 @@ def test_card_uses_current_cash_and_only_sanity_lifecycle_label(client: TestClie
     service.repository.save(state, expected_version=original, reason="synthetic_cash_and_condition")
     card = client.get(_card_path(sid) + ".json").json()
     assert card["finances"]["cash"] == "$1.23"
-    assert card["sanity_condition"] == "临时疯狂 · 潜在疯狂（未康复）"
+    assert card["sanity_condition"] == "临时疯狂 · 潜伏着，还没好"
     page = client.get(_card_path(sid)).text
-    assert "临时疯狂 · 潜在疯狂（未康复）" in page
+    assert "临时疯狂 · 潜伏着，还没好" in page
     assert "PRIVATE-MANIFESTATION" not in page and "PRIVATE-RULING-REASON" not in page
 
 

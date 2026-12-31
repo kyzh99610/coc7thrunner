@@ -134,8 +134,6 @@ def plan_npc_attitude(
         actor for actor in present_investigators_at_scene(session, scene_id)
         if is_npc_known_to_investigator(runtime, actor)
     ) if scene_id else ()
-    if witnesses and public_note is None:
-        raise ValueError("所在地有已认识此人的在场调查员，请填写并确认现场可见说明。")
     if public_note is not None and not witnesses:
         raise ValueError("那里没有认识他的调查员，请把说明留空。")
     updated = runtime.model_copy(deep=True)

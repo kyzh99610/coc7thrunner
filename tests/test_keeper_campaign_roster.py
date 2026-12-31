@@ -209,10 +209,28 @@ def test_retirement_does_not_bypass_global_pending_draft(client: TestClient) -> 
     assert response.status_code == 409 and '还有草稿没审' in response.text
 
 
+def test_people_who_cannot_go_on_are_already_set_to_leave(client: TestClient) -> None:
+    source = completed_source(client)
+    service = client.app.state.session_service
+    session = service.repository.get(source['session_id'])
+    session.character_states['investigator-1'].current_sanity = 0
+    version = session.state_version
+    session.state_version += 1
+    service.repository.save(session, reason='test_lost_mind', expected_version=version)
+    html = client.get(f"/app/sessions/{source['session_id']}/keeper").text
+    gone = html.split('name="roster_investigator-1"', 1)[1].split('</select>', 1)[0]
+    stays = html.split('name="roster_investigator-2"', 1)[1].split('</select>', 1)[0]
+    assert 'value="continue"' not in gone and 'value="continue" selected' in stays
+    assert 'name="retirement_reason_investigator-1" maxlength="300" value="理智归零"' in html
+    retirements, new = parse_follow_up_roster({'roster_investigator-1': 'retire', 'replacement_count': '0'}, session)
+    assert retirements[0].keeper_reason and new == []
+
+
 def test_form_has_explicit_roster_choices_and_safe_new_identity(client: TestClient) -> None:
     source = completed_source(client)
     html = client.get(f"/app/sessions/{source['session_id']}/keeper").text
     assert 'name="replacement_1_name"' in html and 'name="replacement_4_name"' in html
+    assert 'data-when="replacement_count=1|2|3|4"' in html and 'data-when="replacement_count=4"' in html
     assert 'name="roster_investigator-1"' in html
     form = {'scenario_template': 'midnight_archive', 'roster_investigator-1': 'retire',
             'retirement_reason_investigator-1': '只有主持人看得到可知的手工退场', 'replacement_1_name': '新人',

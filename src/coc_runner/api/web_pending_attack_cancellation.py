@@ -20,7 +20,7 @@ def render_keeper_pending_attack_cancellations(session_id: str, snapshot: dict[s
           <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/conflict-action/cancel">
             {hidden}<input type="hidden" name="operator_id" value="{escape(str(snapshot['keeper_id']), quote=True)}">
             <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}">
-            <label>为什么收回（只有主持人看得到）<textarea name="reason" minlength="5" maxlength="300" required></textarea></label>
+            <label>为什么收回（可以不写）<input name="reason" maxlength="300"></label>
             <input type="hidden" name="cancel_confirmed" value="true" />
             <button class="button-button secondary" type="submit">收回攻击</button>
           </form></article>''')

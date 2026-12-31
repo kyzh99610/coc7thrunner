@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from html import escape
 from typing import Any
+from urllib.parse import quote
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 
@@ -38,105 +40,66 @@ def render_weapon_inventory(character: dict[str, Any], state: dict[str, Any]) ->
                     card_skill_value=weapon["card_skill_value"],
                 ))
             except ValueError:
-                skill = "还没看"
+                skill = "不会用"
             note = f"{weapon['skill_name']} {skill}"
             if field == "weapons":
                 runtime = (state.get("weapon_states") or {}).get(weapon["weapon_id"])
                 if runtime is None:
-                    note += " · 弹药等你看"
+                    note += " · 弹药没有记录"
                 else:
-                    note += f" · 装填 {runtime['loaded_ammo']} · 备用 {runtime['reserve_ammo']}"
+                    note += f" · 枪里 {runtime['loaded_ammo']} 发，备用 {runtime['reserve_ammo']} 发"
                     if runtime.get("malfunctioned"):
-                        note += " · 故障，不能射击"
+                        note += " · 坏了，打不响"
             rows.append(
                 f'<li data-weapon-id="{escape(weapon["weapon_id"], quote=True)}">'
                 f'<strong>{escape(weapon["name"])}</strong> · {escape(note)}</li>'
             )
-    return (
-        '<section class="weapon-custody-summary"><h3>武器</h3>'
-        '<ul class="meta-list">' + ("".join(rows) or '<li>没有武器</li>')
-        + '</ul></section>'
-    )
+    return f'<ul class="meta-list weapon-custody-summary">{"".join(rows) or "<li>没有武器</li>"}</ul>'
 
 
-def render_keeper_weapon_transfers(session_id: str, snapshot: dict[str, Any]) -> str:
-    participants = [p for p in snapshot.get("participants") or [] if p.get("kind") == "human"]
-    placements = snapshot.get("investigator_scenes") or {}
-    current = snapshot.get("current_scene") or {}
-    states = snapshot.get("character_states") or {}
-    chase = snapshot.get("chase_context") or {}
-    blocked = (
-        "请先开始或继续本局。" if snapshot.get("status") != "active" else
-        "追逐中不开放幕外交接；请先结束，不能绕过行动消耗。" if chase.get("status") in {
-            "setup", "active", "awaiting_keeper_resolution",
-        } else "战斗中请使用下方战斗装备交接，不能绕过行动消耗。"
-        if (snapshot.get("combat_context") or {}).get("status") == "active" else None
-    )
-    cards: list[str] = []
-    for source in participants:
-        actor_id = source["actor_id"]
-        character = source.get("character") or {}
-        forms: list[str] = []
-        for kind, field, model in (
-            ("firearm", "weapons", CharacterWeaponProfile),
-            ("melee", "melee_weapons", CharacterMeleeWeaponProfile),
-        ):
-            for raw in character.get(field) or []:
-                weapon = model.model_validate(raw)
-                options: list[str] = []
-                eligible = 0
-                for other in participants:
-                    if other["actor_id"] == actor_id:
-                        continue
-                    note = ""
-                    if (placements.get(actor_id) or current).get("scene_id") != (placements.get(other["actor_id"]) or current).get("scene_id"):
-                        note = "异地，需先汇合"
-                    else:
-                        try:
-                            skill = recipient_weapon_skill(weapon, _skills(
-                                other.get("character") or {}, states.get(other["actor_id"]) or {},
-                            ))
-                            note = f"{weapon.skill_name} {skill}"
-                        except ValueError:
-                            note = "先看看对方会不会用"
-                    allowed = note not in {"异地，需先汇合", "先看看对方会不会用"}
-                    eligible += int(allowed)
-                    options.append(
-                        f'<option value="{escape(other["actor_id"], quote=True)}"{" disabled" if not allowed else ""}>'
-                        f'{escape(str(other.get("display_name") or other["actor_id"]))} · {escape(note)}</option>'
-                    )
-                if blocked:
-                    forms.append(f'<p class="helper">{escape(weapon.name)}：{escape(blocked)}</p>')
-                elif eligible == 0:
-                    forms.append(f'<p class="helper">{escape(weapon.name)}：旁边没有会用它的人。</p>')
-                else:
-                    forms.append(f'''
-                      <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id)}/weapon-transfer">
-                        <input type="hidden" name="operator_id" value="{escape(snapshot['keeper_id'], quote=True)}" />
-                        <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
-                        <input type="hidden" name="weapon_kind" value="{kind}" />
-                        <input type="hidden" name="weapon_id" value="{escape(weapon.weapon_id, quote=True)}" />
-                        <label>接收{escape(weapon.name)}的调查员<select name="destination_actor_id" required><option value="">给谁</option>{''.join(options)}</select></label>
-                        <label>交接原因（只向双方与主持人显示）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
-                        <input type="hidden" name="transfer_confirmed" value="true" />
-                        <button class="button-button secondary" type="submit">确认转交{escape(weapon.name)}</button>
-                      </form>''')
-        if forms:
-            cards.append(
-                f'<article class="list-card"><h4>{escape(str(source.get("display_name") or actor_id))}</h4>'
-                + render_weapon_inventory(character, states.get(actor_id) or {}) + "".join(forms) + '</article>'
-            )
-    return (
-        '<article id="keeper-weapon-transfer" class="list-card">'
-        '<p>弹药和故障跟着武器走，接手的人用自己的技能。</p>'
-        + ("".join(cards) or '<p class="empty">没有人带着武器。</p>') + '</article>'
-    )
+def render_weapon_transfer_forms(snapshot: Mapping[str, Any], source: Mapping[str, Any]) -> str:
+    """Give one of this investigator's weapons to someone standing next to them who can use it."""
+    if snapshot.get("status") != "active":
+        return ""
+    fighting = (snapshot.get("combat_context") or {}).get("status") == "active"
+    chasing = (snapshot.get("chase_context") or {}).get("status") in {"setup", "active", "awaiting_keeper_resolution"}
+    if fighting or chasing:
+        return f'<p class="helper">{"战斗中递武器要用掉行动，去「战斗与追逐」里递" if fighting else "追逐结束后才能递武器"}。</p>'
+    current, places = snapshot.get("current_scene") or {}, snapshot.get("investigator_scenes") or {}
+    actor_id, character = str(source["actor_id"]), source.get("character") or {}
+    here = (places.get(actor_id) or current).get("scene_id")
+    near = [p for p in snapshot.get("participants") or [] if p.get("kind") == "human" and p["actor_id"] != actor_id
+            and (places.get(p["actor_id"]) or current).get("scene_id") == here]
+    forms: list[str] = []
+    for kind, field, model in (("firearm", "weapons", CharacterWeaponProfile), ("melee", "melee_weapons", CharacterMeleeWeaponProfile)):
+        for raw in character.get(field) or []:
+            weapon = model.model_validate(raw)
+            options: list[str] = []
+            for other in near:
+                state = (snapshot.get("character_states") or {}).get(other["actor_id"]) or {}
+                try:
+                    skill = recipient_weapon_skill(weapon, _skills(other.get("character") or {}, state))
+                except ValueError:
+                    continue
+                options.append(f'<option value="{escape(str(other["actor_id"]), quote=True)}">'
+                               f'{escape(str(other.get("display_name")))}（{escape(weapon.skill_name)} {skill}）</option>')
+            if not options:
+                continue
+            url = f'/app/sessions/{quote(str(snapshot["session_id"]), safe="")}/keeper/investigators/{quote(actor_id, safe="")}/weapon-transfer'
+            forms.append(f'''<form class="form-stack" method="post" action="{escape(url, quote=True)}">
+                <input type="hidden" name="operator_id" value="{escape(str(snapshot["keeper_id"]), quote=True)}">
+                <input type="hidden" name="expected_state_version" value="{int(snapshot["state_version"])}">
+                <input type="hidden" name="weapon_kind" value="{kind}"><input type="hidden" name="transfer_confirmed" value="true">
+                <input type="hidden" name="weapon_id" value="{escape(weapon.weapon_id, quote=True)}">
+                <div class="form-line"><label>把{escape(weapon.name)}交给<select name="destination_actor_id" required>{"".join(options)}</select></label>
+                  <button class="button-button secondary" type="submit">交过去</button></div></form>''')
+    return "".join(forms)
 
 
 def _combat_transfer_form(session: SessionState, plan: WeaponTransferPlan) -> str:
     giving = plan.combat_action_actor_id == plan.source.actor_id
-    label = (f"递交{plan.weapon.name}给 {plan.destination.display_name}" if giving else
-             f"从 {plan.source.display_name} 处取用{plan.weapon.name}")
+    label = (f"把{plan.weapon.name}递给{plan.destination.display_name}" if giving else
+             f"从{plan.source.display_name}那里拿{plan.weapon.name}")
     fields = {
         "operator_id": session.keeper_id, "expected_state_version": str(session.state_version),
         "source_actor_id": plan.source.actor_id, "destination_actor_id": plan.destination.actor_id,
@@ -149,18 +112,17 @@ def _combat_transfer_form(session: SessionState, plan: WeaponTransferPlan) -> st
         for name, value in fields.items()
     )
     runtime = plan.weapon_state
-    ammo = (f" · 装填 {runtime.loaded_ammo} · 备用 {runtime.reserve_ammo}"
+    ammo = (f" · 枪里 {runtime.loaded_ammo} 发，备用 {runtime.reserve_ammo} 发"
             + (" · 还是坏的" if runtime.malfunctioned else "")) if runtime else ""
     return f'''
       <details class="list-card combat-weapon-transfer-option"><summary>{escape(label)}</summary>
-        <p>对方的技能：{escape(plan.weapon.skill_name)} {plan.destination_skill_value}{escape(ammo)}。不额外补弹、不解除故障。</p>
+        <p>拿到的人：{escape(plan.weapon.skill_name)} {plan.destination_skill_value}{escape(ammo)}</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session.session_id, quote=True)}/keeper/combat/weapon-transfer">
           {hidden}
-          <label>为什么可以这样做（双方和主持人能看到）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
-          <label class="checkbox-line"><input type="checkbox" name="reach_confirmed" value="true" required /><span>两个人碰得到，武器也拿得到</span></label>
+          <input type="hidden" name="reach_confirmed" value="true" />
           <input type="hidden" name="full_action_confirmed" value="true" />
           <input type="hidden" name="transfer_confirmed" value="true" />
-          <button class="button-button secondary" type="submit">确认{escape(label)} · 消耗完整行动</button>
+          <button class="button-button secondary" type="submit">{escape(label)}（用掉这一轮）</button>
         </form>
       </details>'''
 
@@ -188,8 +150,8 @@ def render_keeper_combat_weapon_transfers(session_id: str, snapshot: dict[str, A
                     except ValueError as exc:
                         blocked = str(exc)
     return (
-        '<article id="keeper-combat-weapon-transfer" class="list-card">'
-        '<p>可以把武器递给同伴，也可以从身边的同伴那里拿（对方倒下了也行）。用掉一个行动，不能同时攻击。</p>'
+        '<section id="keeper-combat-weapon-transfer">'
+        '<p>两个人要碰得到。对方倒下了也能从他身上拿。</p>'
         + ("".join(_combat_transfer_form(session, plan) for plan in plans)
-           or f'<p class="empty">{escape(blocked)}</p>') + '</article>'
+           or f'<p class="empty">{escape(blocked)}</p>') + '</section>'
     )

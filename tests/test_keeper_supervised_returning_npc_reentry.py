@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest
 from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
-from tests.helpers import part
 from tests.test_keeper_supervised_campaign_world_memory import (
     KEEPER_ID,
     SECRET_LOCATION_NOTE,
@@ -122,7 +121,7 @@ def test_keeper_explicitly_adopts_latest_returning_npc_baseline_without_placing_
 
     planned_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert planned_page.status_code == 200
-    assert "等开场" in part(planned_page.text, "keeper-campaign-npc-reentry")
+    assert "开场之后，才能把这些事和人加进本局" in planned_page.text
     assert 'name="campaign_reentry_confirmed"' not in planned_page.text
 
     active = _activate(client, child)

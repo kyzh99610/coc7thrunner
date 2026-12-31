@@ -11,12 +11,12 @@ PROFILE_LABELS = {
     "combat_profile": "战斗资料", "firearm_profile": "枪械资料",
     "strength": "力量", "constitution": "体质", "size": "体型", "dexterity": "敏捷",
     "fighting_brawl": "格斗（斗殴）", "dodge": "闪避", "armor_value": "护甲",
-    "attack_label": "近战攻击名称", "damage_expression": "近战伤害（db 是伤害加值）",
-    "firearm_name": "枪械名称", "firearm_skill_name": "射击技能名称", "firearm_skill_value": "射击技能值",
-    "firearm_damage": "枪械伤害", "firearm_range": "射程（码）", "firearm_attacks": "每轮射击次数",
-    "firearm_capacity": "装弹容量", "firearm_loaded": "初始装填弹药", "firearm_reserve": "初始备用弹药",
-    "firearm_malfunction": "故障值", "firearm_auto_skill_name": "全自动技能名称（不用则留空）",
-    "firearm_auto_skill_value": "全自动技能值（不用则留空）", "firearm_source": "资料出处（可空）",
+    "attack_label": "近战武器", "damage_expression": "近战伤害（db 是伤害加值）",
+    "firearm_name": "枪的名字", "firearm_skill_name": "射击技能", "firearm_skill_value": "射击技能值",
+    "firearm_damage": "枪的伤害", "firearm_range": "射程（码）", "firearm_attacks": "每轮能打几枪",
+    "firearm_capacity": "弹匣容量", "firearm_loaded": "枪里的子弹", "firearm_reserve": "备用子弹",
+    "firearm_malfunction": "故障值", "firearm_auto_skill_name": "全自动技能（没有就空着）",
+    "firearm_auto_skill_value": "全自动技能值", "firearm_source": "备注（可以不写）",
 }
 CORE_FIELDS = ("strength", "constitution", "size", "dexterity", "fighting_brawl", "dodge", "armor_value", "attack_label", "damage_expression")
 GUN_FIELDS = {
@@ -84,7 +84,9 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
                 + ('checked ' if values.get(f'npc_{number}_{field}') == 'true' else '') + f'/>{label}</label>')
 
     def control(field: str) -> str:
-        defaults = {"armor_value": "0", "attack_label": "格斗（斗殴）", "damage_expression": "1d3+db"}
+        defaults = {"armor_value": "0", "attack_label": "格斗（斗殴）", "damage_expression": "1d3+db",
+                    "firearm_skill_name": "射击（手枪）", "firearm_attacks": "1", "firearm_reserve": "0",
+                    "firearm_malfunction": "100"}
         raw = values.get(f'npc_{number}_{field}', defaults.get(field, ''))
         value = escape(raw, quote=True)
         attrs = ''
@@ -96,27 +98,20 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
                 attrs = ' type="text" inputmode="numeric"'
         return f'<label>{PROFILE_LABELS[field]}<input name="npc_{number}_{field}" value="{value}" maxlength="{NPC_COMBAT_LIMITS[field]}"{attrs} /></label>'
 
-    enabled = values.get(f'npc_{number}_combat_enabled') == 'true'
-    gun_controls = ''.join(control(field) for field in NPC_COMBAT_FIELDS if field in PROFILE_LABELS and field.startswith('firearm_'))
-    weapon_id = escape(values.get(f'npc_{number}_firearm_weapon_id', ''), quote=True)
-    explanation = ('生命值会按体质和体型算好。'
-                   if live else '开新团时按体质和体型算生命，不影响已经开的团。')
+    core = "".join(control(field) for field in CORE_FIELDS)
+    gun = "".join(control(field) for field in NPC_COMBAT_FIELDS if field in PROFILE_LABELS and field.startswith("firearm_"))
+    weapon_id = escape(values.get(f"npc_{number}_firearm_weapon_id", ""), quote=True)
+    about = ("第一次填时按体质和体型算生命。以后再改，不会补满生命和弹药，也不能换枪。" if revision else
+             "生命值会按体质和体型算好。" if live else "开团时按体质和体型算生命，不影响已经开的团。")
+    fields = (f'<p class="helper">{about}</p><div class="field-grid">{core}</div>'
+              + checkbox("melee_impaling", "这件武器能贯穿") + checkbox("firearm_enabled", "他带枪")
+              + f'<div data-when="npc_{number}_firearm_enabled=true"><p class="helper">霰弹枪的伤害和射程按距离写三段：4d6/2d6/1d6 和 10/20/50。</p>'
+              f'<input type="hidden" name="npc_{number}_firearm_weapon_id" value="{weapon_id}" />'
+              f'<div class="field-grid">{gun}</div>{checkbox("firearm_impaling", "子弹能贯穿")}</div>')
     if revision:
-        explanation = ('第一次填时会按体质和体型算生命。以后再改，不会补满生命和弹药，也不能换枪。')
-    continuation = ('这是原人物的资料修订，不会新建、介绍或移动人物。' if revision else
-                    '')
-    heading = '战斗资料（只有主持人看得到）' if revision else '战斗资料（不打架可不填）'
-    return (f'<details class="list-card" {"open" if enabled or revision else ""}><summary>{heading}</summary>'
-            '<p>不打架的人不用填。' + explanation
-            + '' + continuation + '</p>'
-            + checkbox('combat_enabled', '这个人会参加战斗')
-            + f'<div class="form-grid">{"".join(control(field) for field in CORE_FIELDS)}</div>'
-            + checkbox('melee_impaling', '这件武器能贯穿')
-            + '<details><summary>枪械与初始弹药（可选）</summary><p>照人物卡的武器栏填。霰弹枪写成 4d6/2d6/1d6 和 10/20/50。枪不加伤害加值。</p>'
-            + checkbox('firearm_enabled', '枪和弹药都填对了')
-            + f'<input type="hidden" name="npc_{number}_firearm_weapon_id" value="{weapon_id}" />'
-            + f'<div class="form-grid">{gun_controls}</div>' + checkbox('firearm_impaling', '能贯穿')
-            + '</details></details>')
+        return f'<input type="hidden" name="npc_{number}_combat_enabled" value="true">{fields}'
+    return (checkbox("combat_enabled", "他可能会参加战斗")
+            + f'<div class="list-card" data-when="npc_{number}_combat_enabled=true">{fields}</div>')
 
 
 def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
@@ -124,15 +119,15 @@ def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
         return '<p>没有战斗资料。</p>'
     rows = [('开场时的生命', str(profile.max_hit_points))] + [(PROFILE_LABELS[field], str(getattr(profile, field))) for field in CORE_FIELDS]
     if profile.melee_impaling:
-        rows.append(('近战贯穿', '看过了，可贯穿'))
+        rows.append(('近战贯穿', '能'))
     gun = profile.firearm_profile
     if gun is not None:
         damage, distance = format_firearm_damage_profile(damage_expression=gun.damage_expression,
             base_range_yards=gun.base_range_yards, range_damage_bands=gun.range_damage_bands)
-        rows += [('枪械', gun.name), ('射击技能', f'{gun.skill_name} {gun.skill_value}'), ('枪械伤害 / 射程（码）', f'{damage} / {distance}'),
-                 ('初始装填 / 容量 / 备用', f'{gun.starting_loaded_ammo} / {gun.magazine_capacity} / {gun.starting_reserve_ammo}'),
+        rows += [('枪械', gun.name), ('射击技能', f'{gun.skill_name} {gun.skill_value}'), ('伤害 / 射程（码）', f'{damage} / {distance}'),
+                 ('枪里 / 容量 / 备用', f'{gun.starting_loaded_ammo} / {gun.magazine_capacity} / {gun.starting_reserve_ammo}'),
                  ('每轮 / 故障 / 贯穿', f'{gun.attacks_per_round} / {gun.malfunction_threshold} / {"是" if gun.impaling else "否"}')]
         if gun.full_auto_skill_name is not None:
             rows.append(('全自动技能', f'{gun.full_auto_skill_name} {gun.full_auto_skill_value}'))
-    return '<details open><summary>战斗资料（只有主持人看得到，初始配置）</summary><dl class="manual-facts">' + ''.join(
+    return '<details open><summary>战斗资料</summary><dl class="manual-facts">' + ''.join(
         f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in rows) + '</dl></details>'

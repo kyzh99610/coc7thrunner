@@ -123,11 +123,11 @@ def test_case_relative_inclusive_departure_only(client: TestClient, elapsed: int
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert "最早 第 5 天 23:31" in page and "最晚 第 5 天 23:35" in page
     if elapsed == 0:
-        assert "查访提醒 · 第 5 天 23:31（还差 1 分钟）" in page
+        assert "第 5 天 23:31（1 分钟后）" in page
     if elapsed == 1:
-        assert "查访提醒 · 第 5 天 23:35（还差 4 分钟）" in page
+        assert "第 5 天 23:35（4 分钟后）" in page
     if elapsed == 5:
-        assert "或快截止了" in page
+        assert "或快来不及了" in page
     assert (prepared_path(initial, 1) in page) == allowed
     assert start(client, initial, 1, reply_delay_minutes="0").status_code == 400
     forged = _start(client, initial, assignment=initial.scenario.npc_investigation_plans[1].assignment, clue_id="")
@@ -146,7 +146,7 @@ def test_single_minute_window_after_midnight_escapes_private_clock_hint(client: 
     sid = mail_case(client, title="<script>private</script>", earliest_start=point, latest_start=point)
     before = state(client, sid)
     hint = render_investigation_clock_hint(before.model_dump(mode="json"))
-    assert "第 6 天 00:02" in hint and "还差 32 分钟" in hint and hint.count("只能这时出发") == 1
+    assert "第 6 天 00:02" in hint and "（32 分钟后）" in hint and hint.count("只能这时出发") == 1
     assert "<script>" not in hint and "&lt;script&gt;" in hint
     assert start(client, before, 1).status_code == 400
     _advance(client, sid, minutes=32)
@@ -164,8 +164,8 @@ def test_reply_survives_restart_and_is_not_an_automatic_report(
     assert attention(sent) == 0
     keeper_url = f"/app/sessions/{sid}/keeper"
     waiting = client.get(keeper_url).text
-    assert "等待回信" in waiting and "还需 30 分钟" in waiting
-    assert "查访提醒 · 第 6 天 00:11（还差 30 分钟）" in waiting
+    assert "等待回信" in waiting and "还要等 30 分钟" in waiting
+    assert "第 6 天 00:11（30 分钟后）" in waiting
     assert f"{first.task_id}/report" not in waiting and f"{first.task_id}/withhold" not in waiting
     assert "后续方向：" not in waiting
     assert all(prepared_path(sent, i) not in waiting for i in (0, 2))
@@ -210,7 +210,7 @@ def test_separate_errand_while_awaiting_reply_and_autosave_resume(
     assert _start(client, sent, assignment="趁空问问搬运工", clue_id="", duration_minutes="20").status_code == 303
     current = state(client, sid)
     assert [task.status for task in current.npc_investigations] == ["rolled", "pending"]
-    assert "还差 20 分钟" in render_investigation_clock_hint(current.model_dump(mode="json"))
+    assert "（20 分钟后）" in render_investigation_clock_hint(current.model_dump(mode="json"))
     save = SessionAutosaveService(client.app.state.session_service).list_page(sid).items[0]
     path, fields = restore_form(client, sid, "autosave", save.snapshot_id)
     restored = client.post(path, data=fields | {"expected_snapshot_version": str(save.version)}, follow_redirects=False)
@@ -219,7 +219,7 @@ def test_separate_errand_while_awaiting_reply_and_autosave_resume(
     assert copy_id != sid
     _advance(client, copy_id, minutes=1079)
     hint = render_investigation_clock_hint(state(client, copy_id).model_dump(mode="json"))
-    assert "1 项查访到时间了" in hint and "还差 1 分钟" in hint
+    assert "1 件查访到时间了" in hint and "（1 分钟后）" in hint
     assert report(client, state(client, copy_id)) == 400
     _advance(client, copy_id, minutes=1)
     assert report(client, state(client, copy_id)) == 303

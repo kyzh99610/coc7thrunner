@@ -82,7 +82,7 @@ def test_solo_web_report_is_confirmed_without_moving_the_player_and_persists(cli
     sid = current.session_id
     beat_id, = current.scenario.conclusions[0].required_completed_beat_ids
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "实际接到回报的调查员" in page
+    assert "是人物带话回来的" in page
     no_receipt = record(client, current, confirmed_beat_id=None, beat_outcome_confirmed=False,
                         beat_outcome_report=None, visibility_scope="public", recipient_actor_ids=[],
                         narration_text="有人声称灯已经亮了，但还未核对。")
@@ -95,8 +95,8 @@ def test_solo_web_report_is_confirmed_without_moving_the_player_and_persists(cli
     result = client.post(f"/app/sessions/{sid}/keeper/narration", data={
         "operator_id": pre_confirmation.keeper_id, "expected_state_version": pre_confirmation.state_version,
         "narration_text": PUBLIC_NARRATION, "narration_confirmed": "true", "visibility_scope": "investigator_private",
-        "recipient_actor_id": "investigator-1", "confirmed_beat_id": beat_id, "beat_outcome_confirmed": "true",
-        "beat_report_receiver": "investigator-1", "beat_report_note": PRIVATE_NOTE, "beat_report_confirmed": "true",
+        "recipient_actor_id": "investigator-1", "confirmed_beat_id": beat_id,
+        "beat_report_receiver": "investigator-1", "beat_report_note": PRIVATE_NOTE,
     }, follow_redirects=False)
     assert result.status_code == 303, result.text[:900]
     finished = state(client, sid)

@@ -51,33 +51,33 @@ def _review_forms(
         if snapshot.get("status") == "completed":
             parts.append('<p>本局结束了，没有送到。</p>')
             continue
-        reason = snapshot.get("midway_reply_blockers", {}).get(reply.revision, "请检查身份和最新进度。")
-        options = '<option value="missed">没能送到</option>'
+        reason = snapshot.get("midway_reply_blockers", {}).get(reply.revision, "现在送不到。")
+        options = '<option value="missed">没送到</option>'
         if not reason:
-            options += '<option value="delivered">送达，不改变检定</option>'
+            options += '<option value="delivered">送到了</option>'
             if task.can_reward_reply:
-                options += (f'<option value="helped">有帮助 · 加 1 个奖励骰'
-                            f'（净奖惩 {task.dice_modifier:+} → {task.dice_modifier + 1:+}）</option>')
+                options += (f'<option value="helped">送到了，还帮上了忙（加 1 个奖励骰）'
+                            f'</option>')
             else:
-                reason = "奖励骰已经用上了，别的回信还能送到。"
+                reason = "奖励骰已经加过一次了。"
         draft = current.get("feedback", "") if current.get("revision") == reply.revision else ""
         parts.append(
             f'<form method="post" class="form-stack" action="{action}/reply" data-review-midway>{hidden}'
             f'<input type="hidden" name="revision" value="{reply.revision}">'
-            f'<p>{escape(reason or "查访结束前才能帮忙，最多算一次。")}</p>'
-            f'<label>回信赶上了吗？<select name="decision" required><option value="">请检查联络</option>{options}</select></label>'
-            f'<label>私下告诉{name}发生了什么<textarea name="feedback" maxlength="400" required rows="2" '
-            f'placeholder="若加骰，说明这句话如何帮上了忙。不要提前透露结果。">{escape(draft)}</textarea></label>'
+            f'<p class="helper">{escape(reason or "")}</p>'
+            f'<label>回信赶上了吗？<select name="decision" required><option value="">请选择</option>{options}</select></label>'
+            f'<label>告诉{name}后来怎么样了<textarea name="feedback" maxlength="400" required rows="2" '
+            f'placeholder="例如：他照你说的绕开了后门。">{escape(draft)}</textarea></label>'
             f'<input type="hidden" name="confirmed" value="true" />'
-            f'<button class="button-button secondary" type="submit">处理{name}的回信</button></form>'
+            f'<button class="button-button secondary" type="submit">就这样</button></form>'
         )
     return "".join(parts)
 
 
 def midway_field(field: str, value: str) -> str:
-    return (f'<label>中途报信草稿（可空，只有主持人看得到）<textarea name="{escape(field)}" '
+    return (f'<label>半路上捎回来的话（可以不写）<textarea name="{escape(field)}" '
             f'maxlength="400" rows="2">{escape(value)}</textarea></label>'
-            '<p class="helper">写一句路上的见闻或问题，走到一半时可以发出去。不填就跳过。不掷骰，也不给线索。</p>')
+            '<p class="helper">走到一半时提醒你发出去。写见闻或问题，不用给线索。</p>')
 
 
 def render_midway(
@@ -87,39 +87,38 @@ def render_midway(
     if not task.midway_message:
         return ""
     draft = current.get("message") if current.get("step") == "midway" else None
-    saved = (f'<p>这次没有发送，请检查未发出的文字：</p><blockquote>{escape(draft)}</blockquote>'
+    saved = (f'<p>还没有发出去，写的字在这里：</p><blockquote>{escape(draft)}</blockquote>'
              if draft else "")
     names = {p["actor_id"]: p["display_name"] for p in snapshot["participants"]}
     if receipt := task.midway_receipt:
         people = "、".join(names[key] for key in receipt.recipients)
-        return (saved + f'<p>中途来信已送给 {escape(people)}，不代表查访结果。</p>'
+        return (saved + f'<p>捎了句话给{escape(people)}：</p>'
                 f'<blockquote>{escape(receipt.text)}</blockquote>'
                 + _review_forms(task, snapshot, names, action, hidden, current))
     if not clock or not enabled:
         return saved
     wait = task.halfway_minutes - task.worked_minutes(clock.elapsed_minutes_total)
     if wait > 0:
-        return saved + f'<p>再过 {format_elapsed_minutes(wait)} 可中途报信。</p>'
+        return saved + f'<p>再过 {format_elapsed_minutes(wait)} 能捎话回来。</p>'
     if not task.can_send_midway(clock):
         return saved
     audience = snapshot.get("midway_choices", {}).get(task.task_id)
     if audience is None:
-        return saved + '<p>现在不能报信，看看同伴在哪。</p>'
+        return saved + '<p>现在捎不了话。</p>'
     if not audience:
-        return saved + '<p>现在没有认识他、又能收信的调查员。</p>'
+        return saved + '<p>现在没有人能收到。</p>'
     choices = "".join(
         f'<label class="checkbox-line"><input type="checkbox" name="recipient__{escape(key)}" value="true" />'
         f'{escape(names[key])}</label>' for key in audience
     )
     return (
         f'<form method="post" action="{action}/midway" class="form-stack" data-midway-message>{hidden}'
-        '<fieldset><legend>途中报信 · 收件人</legend>' + choices + '</fieldset>'
-        '<label>同伴捎来的话<textarea name="message" rows="3" required maxlength="400">'
+        '<fieldset><legend>捎话给谁</legend>' + choices + '</fieldset>'
+        '<label>他说<textarea name="message" rows="3" required maxlength="400">'
         + escape(draft if draft is not None else task.midway_message) + '</textarea></label>'
-        '<p class="helper">还没有检定结果。可以不发，照常推进到查访结束。</p>'
         '<input type="hidden" name="contact_confirmed" value="true" />'
         '<input type="hidden" name="confirmed" value="true" />'
-        '<button class="button-button secondary" type="submit">只向选中的人报信</button></form>'
+        '<button class="button-button secondary" type="submit">捎给他们</button></form>'
     )
 
 
@@ -151,7 +150,7 @@ def personal_reply_controls(session: SessionState, actor: str, url: str) -> dict
         form = f'<form action="{escape(url)}/midway-reply" method="post" autocomplete="off" class="form-stack">{hidden}'
         if reply:
             label = "改写或撤回" if can_write else "撤回回信"
-            content += (f'<p>等主持人决定 · 还没送到</p>'
+            content += (f'<p>还没送到</p>'
                         f'<details class="list-card"><summary>{label}</summary>')
         if can_write:
             content += (
@@ -186,5 +185,5 @@ def render_midway_letters(view: Mapping[str, Any]) -> str:
         return ""
     return (f'<details class="surface" id="midway-letters" data-midway-letters {"open" if recent else ""}>'
             f'<summary>同伴来信 · {len(letters)} 条</summary>'
-            '<p>这是途中捎来的话，不是最终结果。你可以据此调整下一步行动。</p>'
+            '<p>他还在路上，这不是最后的结果。</p>'
             + "".join(letters) + '</details>')

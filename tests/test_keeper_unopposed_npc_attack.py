@@ -201,7 +201,7 @@ def test_browser_path_requires_keeper_and_never_replays_on_refresh(table: Table,
     request = _request(table[1], table[3], attack_roll_mode='keeper_no_roll')
     payload = request.model_dump(mode='json', exclude_none=True)
     page = table[1].get(f'/app/sessions/{table[3]}/keeper')
-    assert '主持人决定：对方没法防' in page.text
+    assert '对方昏过去了，没法防' in page.text
     assert '对方没法防，先处理这次攻击' in page.text
     assert '调查员1 尚需回应已保存的攻击或战技' not in page.text
     path = f'/app/sessions/{table[3]}/keeper/combat/unopposed-attack'

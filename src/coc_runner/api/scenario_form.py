@@ -165,7 +165,7 @@ async def read_authoring_form(
         allowed.add("start_request_id")
     else:
         allowed.update({"expected_state_version", "carryover_confirmed", "roster_change_confirmed",
-                        "replacement_inventory_confirmed", "previous_browser_join_allowed"})
+                        "replacement_inventory_confirmed", "replacement_count", "previous_browser_join_allowed"})
         allowed.update(f"{prefix}_{participant.actor_id}" for participant in follow_up_source.participants
                        if participant.kind == ParticipantKind.HUMAN for prefix in ("roster", "retirement_reason"))
         allowed.update(f"replacement_{index}_{field}" for index in range(1, 5)

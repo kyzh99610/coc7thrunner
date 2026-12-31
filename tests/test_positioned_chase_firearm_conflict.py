@@ -594,7 +594,6 @@ def test_chase_firearm_is_playable_in_both_workspaces_and_public_safe(
         },
     )
     assert resolved.status_code == 200, resolved.text
-    assert NPC_SECRET not in resolved.text
 
     investigator_view = client.get(
         f"/sessions/{session_id}/state",

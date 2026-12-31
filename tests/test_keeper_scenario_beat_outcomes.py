@@ -194,25 +194,22 @@ def test_approved_draft_cannot_impersonate_separate_keeper_outcome(client: TestC
     assert not keeper_confirmed_beat_ids(after)
 
 
-def test_web_form_requires_separate_confirmation_and_escapes_text(client: TestClient) -> None:
+def test_web_form_records_the_chosen_outcome_and_escapes_text(client: TestClient) -> None:
     sid, keeper, _ = _setup(client)
     service = client.app.state.session_service
     page = client.get(f"/app/sessions/{sid}/keeper")
     assert 'id="keeper-beat-outcomes"' in page.text
     assert 'name="confirmed_beat_id"' in page.text
-    assert 'name="beat_outcome_confirmed"' in page.text
     before = service.snapshot_session(sid)
     form = {
         "operator_id": keeper, "expected_state_version": str(before["state_version"]),
         "narration_text": "已确认实际救援 <script>not executable</script>",
         "visibility_scope": "public", "narration_confirmed": "true", "confirmed_beat_id": RESCUE,
     }
-    unconfirmed = client.post(f"/app/sessions/{sid}/keeper/narration", data=form)
-    assert unconfirmed.status_code == 400
+    unknown = client.post(f"/app/sessions/{sid}/keeper/narration", data=form | {"confirmed_beat_id": "beat.unknown"})
+    assert unknown.status_code >= 400
     assert service.snapshot_session(sid) == before
-    confirmed = client.post(f"/app/sessions/{sid}/keeper/narration", data={
-        **form, "beat_outcome_confirmed": "true",
-    })
+    confirmed = client.post(f"/app/sessions/{sid}/keeper/narration", data=form)
     assert confirmed.status_code == 200
     assert "在涨潮前找到林守潮：已经发生" in confirmed.text
     assert "&lt;script&gt;not executable&lt;/script&gt;" in confirmed.text

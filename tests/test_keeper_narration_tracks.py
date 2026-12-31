@@ -43,8 +43,8 @@ def _form(game: SessionState, source: str) -> dict[str, str]:
         "narration_text": "值班员把时间表又核了一遍。", "narration_confirmed": "true",
         "visibility_scope": "investigator_private", "recipient_actor_id": A,
         f"resolve_player_action__{source}": "true", "track_reason": NOTE,
-        "track_delta__keeper:1:67:": "-33", "track_confirm__keeper:1:67:": "true",
-        f"track_delta__personal:1:2:{A}": "1", f"track_confirm__personal:1:2:{A}": "true",
+        "track_delta__keeper:1:67:": "-33",
+        f"track_delta__personal:1:2:{A}": "1",
         "track_delta__public:2:6:": "",
     }
 
@@ -54,7 +54,7 @@ def test_keeper_form_links_private_and_shared_changes_without_expanding_the_acti
     sid = game.session_id
     url = f"/app/sessions/{sid}/keeper"
     panel = client.get(url).text.split('id="keeper-narration-tracks"', 1)[1].split("</details>", 1)[0]
-    assert "全桌计数" in panel and "个人计数" in panel and "向全桌公布变化" in panel
+    assert "全桌看得到" in panel and "本人看得到" in panel and "只有主持人看得到" in panel
     assert f"personal:1:2:{A}" in panel and f"personal:1:2:{B}" not in panel
     form = _form(game, source)
     with _network_client(client.app) as player:
@@ -143,8 +143,7 @@ def test_invalid_form_retains_only_safe_prose_and_never_rechecks_changes(client:
     path = f"/app/sessions/{game.session_id}/keeper/narration"
     form = _form(game, source)
     for field, value in [
-        ("track_confirm__keeper:1:67:", "false"), ("track_delta__keeper:1:67:", ""),
-        ("track_delta__keeper:1:67:", "2.5"), ("track_reason", " "), ("track_delta__public:2:6:", "-1"),
+        ("track_delta__keeper:1:67:", "2.5"), ("track_delta__keeper:1:67:", "0"), ("track_delta__public:2:6:", "-1"),
     ]:
         response = client.post(path, data=form | {field: value})
         assert response.status_code == 400

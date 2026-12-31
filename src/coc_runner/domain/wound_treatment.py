@@ -42,7 +42,7 @@ class WoundTreatmentRecord(BaseModel):
     pushed: bool = False
     cooperative_first_aid: bool = False
     dice_source: Literal["server", "table"]
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     recorded_at: datetime
 
 

@@ -38,8 +38,8 @@ def validate_creation_background(
 ) -> None:
     missing = missing_creation_background(values)
     if override_confirmed:
-        if len((override_reason or "").strip()) < 8:
-            raise ValueError("请写明为什么可以不填完背景（至少 8 个字）。")
+        if not (override_reason or "").strip():
+            raise ValueError("请写明为什么可以不填完背景。")
     elif missing:
         raise ValueError("人物背景还缺：" + "、".join(missing)
                          + "。没写完可以先留着草稿。")
@@ -72,7 +72,7 @@ class BackgroundAmendmentRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     expected_state_version: int = Field(ge=1)
     final: CharacterBackground
-    reason: str = Field(min_length=5, max_length=500)
+    reason: str = Field(min_length=1, max_length=500)
     player_agreement_confirmed: bool = False
     amendment_confirmed: bool = False
 
@@ -92,7 +92,7 @@ class BackgroundRevision(BaseModel):
     created_at: datetime
     language_preference: Literal["zh-CN", "en-US"] = "zh-CN"
     final: CharacterBackground
-    reason: str = Field(min_length=5, max_length=500)
+    reason: str = Field(min_length=1, max_length=500)
     player_agreement_confirmed: Literal[True] = True
 
 

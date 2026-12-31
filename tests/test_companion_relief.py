@@ -197,7 +197,7 @@ def test_joint_failure_needs_a_different_companion_and_no_fumble(client: TestCli
     assert clock(client, sid).status_code == 201
     current = state(client, sid)
     _register(client, sid, expected_state_version=current.state_version, operator_id=current.keeper_id,
-              introduce_now=True, introduction_confirmed=True)
+              introduce_now=True)
     helper = next(n for n in state(client, sid).scenario.npcs if n.name == "旧电台值班员")
     source = _declare_action(client, sid, text="我和值班员一起核对邮戳。")
     form = _form(client, sid, source) | dict(

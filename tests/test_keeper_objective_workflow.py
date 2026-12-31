@@ -99,7 +99,7 @@ def test_default_keeper_can_complete_and_reopen_without_revealing_or_resolving_a
 
 
 @pytest.mark.parametrize("change", [
-    {"objective_confirmed": ""}, {"objective_confirmed": "yes"}, {"reason": "短"},
+    {"objective_confirmed": ""}, {"objective_confirmed": "yes"},
     {"reason": "X" * 301}, {"expected_state_version": ""}, {"expected_state_version": "abc"},
     {"expected_state_version": "２"}, {"expected_state_version": "0"}, {"expected_state_version": "1"},
     {"operator_id": "wrong-keeper"}, {"override": "true"},

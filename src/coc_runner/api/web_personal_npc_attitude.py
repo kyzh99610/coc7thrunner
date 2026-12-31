@@ -88,7 +88,7 @@ def keeper_attitude_controls(session: SessionState) -> dict[str, str]:
                 <label>对他的态度（他在场时才看得到）
                   <input name="stance" maxlength="120" placeholder="例如：肯替你看日期，但不外借账本" /></label>
                 {reset}
-                <label>这次改变的依据（只有主持人看得到）<textarea name="reason" rows="2" maxlength="300" required></textarea></label>
+                <label>备注（可以不写）<input name="reason" maxlength="300"></label>
                 <input type="hidden" name="confirmed" value="true" />
                 <button class="button-button secondary" type="submit">保存态度</button>
               </form>"""

@@ -39,7 +39,7 @@ def test_only_the_named_listener_gets_a_private_invitation(client: TestClient, c
     sid, keeper, actors = _create_session(client, *(f"受邀者{i}" for i in range(count)))
     _start(client, sid, keeper)
     meet(client, sid)
-    assert 'name="private_listener_id"' in client.get(f"/app/sessions/{sid}/keeper").text
+    assert 'name="heard_by"' in client.get(f"/app/sessions/{sid}/keeper").text
     current = state(client, sid)
     for invalid in ({"npc_id": SHEN}, {"publish_to_witnesses": "true"}, {"private_listener_id": "not-here"},
                     {"record_confirmed": "false"}):

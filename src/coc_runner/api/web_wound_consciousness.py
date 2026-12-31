@@ -23,4 +23,4 @@ def render_wound_consciousness(
         f'<input type="hidden" name="prompt_id" value="{escape(str(prompt["prompt_id"]), quote=True)}" />'
         '<h3>重伤后的意识</h3><p class="helper">掷体质看他会不会昏过去。只掷一次，不能重掷，也不能花幸运。</p>'
         '<input type="hidden" name="check_confirmed" value="true" />'
-        '<button class="button-button secondary" type="submit">确认并进行重伤意识检定</button></form>')
+        '<button class="button-button secondary" type="submit">替他掷体质</button></form>')

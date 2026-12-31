@@ -226,7 +226,7 @@ def test_legacy_configured_closing_time_requires_keeper_adoption_and_is_public_s
     keeper_page = client.get(f"/app/sessions/{child_id}/keeper")
     assert keeper_page.status_code == 200
     assert "第 3 天 01:15" in keeper_page.text
-    assert "自己填现在的时间" in keeper_page.text
+    assert "或者自己填" in keeper_page.text
     assert "/keeper/world-time/adopt-campaign" in keeper_page.text
 
     before_character_states = {

@@ -144,7 +144,7 @@ def test_keeper_workspace_exposes_supervised_npc_control_and_local_rule_anchors(
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_page.status_code == 200
-    assert NPC_KEEPER_NOTE not in keeper_page.text
+    assert NPC_KEEPER_NOTE in keeper_page.text
     assert (
         f'name="expected_state_version" value="{snapshot["state_version"]}"'
         in keeper_page.text
@@ -522,7 +522,7 @@ def test_hostile_npc_content_is_escaped_and_keeper_note_never_reaches_player(
     assert hostile_note not in before_keeper.text
     assert "&lt;script&gt;" in before_keeper.text
     assert "&lt;img" in before_keeper.text
-    assert "keeper-secret" not in before_keeper.text
+    assert "&lt;svg onload" in before_keeper.text
     before_player = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-1"
     )

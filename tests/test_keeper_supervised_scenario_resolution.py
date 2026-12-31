@@ -374,7 +374,7 @@ def test_complete_six_round_run_resolves_and_rollback_restores_active_state(
         maxsplit=1,
     )[1].split("</form>", maxsplit=1)[0]
     assert 'name="override_reason"' not in full_form
-    assert '<button class="button-button danger" type="submit">' in full_form
+    assert 'data-confirm=' in full_form and ' disabled' not in full_form
     response = client.post(
         f"/sessions/{session_id}/keeper/scenario-resolution",
         json={

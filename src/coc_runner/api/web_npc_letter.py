@@ -41,15 +41,15 @@ def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str
     for task in session.npc_investigations:
         action = f'{prefix}/{quote(task.task_id, safe="")}'
         if letter := task.letter:
-            status = "已签收" if task.status == "reported" else (
-                "可在现场拆信" if can_open(session, task, letter.recipient) else "现在还不能拿，看看地点和条件"
+            status = "取走了" if task.status == "reported" else (
+                "他就在那里，可以拆开" if can_open(session, task, letter.recipient) else "还没去拿"
             )
-            attachment = " · 附相关线索" if letter.enclosure else " · 只有信"
+            attachment = " · 附了线索" if letter.enclosure else ""
             body = (f'<p><strong>致 {people[letter.recipient]} · {status}</strong>{attachment}</p>'
                     f'<p class="meta-line">{_stamp(letter, sites[letter.scene_id])}</p>{_message(letter)}')
             if task.status == "rolled" and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
                 body += (f'<form method="post" action="{action}/recall" autocomplete="off">{hidden}'
-                         + _confirm("收回之后，检定还算数，可以重新留信或换个办法。", "撤回留信"))
+                         + _confirm("", "收回这封信"))
             controls[task.task_id] = body
             continue
         options = deposit_options(session, task)
@@ -57,7 +57,7 @@ def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str
             continue
         site, recipients = options
         current = values if values.get("task_id") == task.task_id and values.get("step") == "seal" else {}
-        choices = '<option value="">选择一位收件人</option>'
+        choices = '<option value="">请选择</option>'
         for actor in recipients:
             selected = " selected" if actor == current.get("recipient") else ""
             choices += f'<option value="{escape(actor)}"{selected}>{people[actor]}</option>'
@@ -66,20 +66,20 @@ def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str
             clue = next((c for c in session.scenario.clues if c.clue_id == task.clue_id), None)
             if clue:
                 enclosure = ('<label class="checkline"><input type="checkbox" name="enclose_clue" value="true"> '
-                             f'随信交给本人：{escape(clue.title)}</label>'
+                             f'把线索也放进去：{escape(clue.title)}</label>'
                              f'<p class="meta-line">{escape(clue.text)}</p>')
         elif not task.succeeded:
-            enclosure = '<p>检定没成功，不能给线索。可以写遇到的麻烦或下一步往哪查。</p>'
+            enclosure = '<p>没查到。可以写遇到的麻烦，或指个方向。</p>'
         expanded = " open" if current else ""
         controls[task.task_id] = (
-            f'<details{expanded}><summary>在{escape(sites[site])}留信，等本人回来</summary>'
-            '<p>留了信就可以走。收信人到了那里拆开才看得到，之前可以收回。</p>'
+            f'<details{expanded}><summary>在{escape(sites[site])}给某个人留封信</summary>'
+            '<p>收信人到了那里拆开才看得到，在那之前可以收回。</p>'
             f'<form method="post" action="{action}/seal" autocomplete="off">{hidden}'
             f'<input type="hidden" name="scene_id" value="{escape(site)}">'
-            f'<label>收件人<select name="recipient" required>{choices}</select></label>'
-            '<label>信中原话<textarea name="message" rows="3" maxlength="600" required>'
+            f'<label>给谁<select name="recipient" required>{choices}</select></label>'
+            '<label>信里写<textarea name="message" rows="3" maxlength="600" required>'
             f'{escape(current.get("message", ""))}</textarea></label>{enclosure}'
-            + _confirm("", "封好留信") + '</details>'
+            + _confirm("", "留下信") + '</details>'
         )
     return controls
 
@@ -103,14 +103,14 @@ def investigator_letters(session: SessionState, actor: str) -> tuple[str, str]:
                 if (clue and is_clue_known_to_investigator(clue, actor_id=actor)
                         and enclosure_digest(clue) == letter.enclosure):
                     note = (f'<a href="{url}/recap#investigator-recap-clues">'
-                            f'查看随信线索：{escape(clue.title)}</a>')
+                            f'看附上的线索：{escape(clue.title)}</a>')
             opened[task.report_event_id] = f'<article class="list-card"><h3>{stamp}</h3>{_message(letter)}{note}</article>'
         else:
             pending.append(
                 f'<form method="post" action="{url}/open-letter" autocomplete="off"><p>{stamp}</p>'
                 f'<input type="hidden" name="letter_id" value="{letter.letter_id}">'
                 f'<input type="hidden" name="expected_state_version" value="{session.state_version}">'
-                + _confirm("", "拆开留信")
+                + _confirm("", "拆开看")
             )
     if not pending and not opened:
         return "", ""
@@ -118,8 +118,8 @@ def investigator_letters(session: SessionState, actor: str) -> tuple[str, str]:
     if opened:
         # A player can open an older letter last, even within the same game minute.
         received = [opened[e.event_id] for e in reversed(session.timeline) if e.event_id in opened]
-        recap = '<section class="surface" id="my-letters"><h2>我收到的留信</h2>' + "".join(received) + '</section>'
-        recent = (f'<details open><summary>已签收 · {len(received)} 封</summary>{received[0]}'
-                  f'<a href="{url}/recap#my-letters">回看全部留信</a></details>')
-    return ('<section class="surface" id="my-letters"><h2>给我的留信</h2>'
+        recap = '<section class="surface" id="my-letters"><h2>我收到的信</h2>' + "".join(received) + '</section>'
+        recent = (f'<details open><summary>看过的 · {len(received)} 封</summary>{received[0]}'
+                  f'<a href="{url}/recap#my-letters">看全部</a></details>')
+    return ('<section class="surface" id="my-letters"><h2>给我的信</h2>'
             + "".join(pending) + recent + '</section>', recap)

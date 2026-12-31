@@ -234,12 +234,11 @@ def test_start_form_uses_post_redirect_get_and_keeps_reason_private(client: Test
     assert result.status_code == 303
     saved = _state(client, sid).model_dump(mode="json")
     page = client.get(result.headers["location"]).text
-    assert "计时进行中" in page and "剩余 180 分钟" in page
+    assert "正在计时" in page and "还剩 180 分钟" in page
     assert _state(client, sid).model_dump(mode="json") == saved
     assert SECRET not in client.get(f"/app/sessions/{sid}/investigator/{investigator}").text
     _advance(client, sid, keeper, 180)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'name="beat_outcome_override_confirmed"' in page
     assert 'name="beat_outcome_override_reason"' in page
 
 

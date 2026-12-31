@@ -53,11 +53,11 @@ def test_only_a_published_batch_unlocks_the_ending_and_preserves_each_audience(c
     sid = gates(client, 4)
     split_gates(client, sid, 4)
     before = state(client, sid)
-    assert "单独确认后" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "在这里先选了" in client.get(f"/app/sessions/{sid}/keeper").text
     lines = ("只听到「妈，今天」。", "只听到「我自己走」。")
     form = editor(client, sid) | {"text_0": lines[0], "text_1": lines[1]}
     partial = client.post(path(sid), data=form | {"beat_1": ""})
-    assert "现在发送将错过这个结局" in partial.text and "还缺西门磅房" in partial.text
+    assert "现在就发，会错过这个结局" in partial.text and "还缺西门磅房" in partial.text
     assert "都写好了，发送之后才算" in client.post(path(sid), data=form).text
     assert state(client, sid) == before
     confirm = preview(client, sid, form)

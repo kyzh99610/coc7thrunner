@@ -58,7 +58,7 @@ def test_typed_preparation_round_trips_form_workcopy_compile_export_and_import(c
     assert ScenarioAuthoringDraft.model_validate_json(exported) == draft
     imported = client.post('/app/scenarios/import', files={'scenario_file':('mine.json', exported, 'application/json')})
     assert imported.status_code == 200, imported.text
-    assert '战斗资料（只有主持人看得到，初始配置）' in imported.text and '开场时的生命' in imported.text
+    assert '他可能会参加战斗' in imported.text and '开场时的生命' in imported.text
     assert 'name="npc_1_combat_enabled" value="true" checked' in imported.text
     assert client.app.state.session_service.repository.list_session_ids() == []
 

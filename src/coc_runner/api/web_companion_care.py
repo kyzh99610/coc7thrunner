@@ -66,7 +66,7 @@ def _condition_card(
         controls = (f'<input type="hidden" name="evidence_id" value="{escape(pending.evidence_id, quote=True)}">'
                     '<label>这次怎么处理？<select name="choice" required><option value="">请选择</option>'
                     + option + '<option value="waive">不记伤，另行处理</option></select></label>'
-                    '<label>怎么处理的（不记伤时要写）<input name="reason" maxlength="300"></label>')
+                    '<label>怎么处理的（可以不写）<input name="reason" maxlength="300"></label>')
     else:
         if remaining:
             body = f'<p>休息中 · 还剩 {format_elapsed_minutes(remaining)}，预计 {_recovery(clock, remaining)} 恢复。</p>'
@@ -76,9 +76,9 @@ def _condition_card(
             body = '<p>未在休息。</p>'
         if remaining or marks:
             controls = ('<input type="hidden" name="choice" value="clear">'
-                        '<label>提前解除休息并清零轻伤的原因<input name="reason" maxlength="300" required></label>')
+                        '<label>为什么（可以不写）<input name="reason" maxlength="300"></label>')
     if active and controls:
-        button = "确认" if pending else "解除休息并清零轻伤"
+        button = "就这样" if pending else "不用再休息，轻伤也清掉"
         form = (f'<form method="post" action="{prefix}/care" class="form-stack">{hidden}'
                 f'<input type="hidden" name="npc_id" value="{escape(npc_id, quote=True)}">{controls}'
                 '<input type="hidden" name="confirmed" value="true" />'
@@ -93,24 +93,24 @@ def render_companion_care(
     *, prefix: str, hidden: str, active: bool,
 ) -> str:
     if not clock or not clock.clock_configured:
-        return '<p>使用同伴伤势与休息规则前，请先设置团内时钟。</p>' if suggestion else ""
+        return ""
     selected = care.rule if care else suggestion
-    title = REST_LABELS[care.rule] if care else "未启用"
+    title = REST_LABELS[care.rule] if care else "没用"
     body = ""
     if suggestion in REST_LABELS and (not care or suggestion != care.rule):
-        body += f"<p>剧本建议：{REST_LABELS[suggestion]}。按本团的约定来。</p>"
+        body += f"<p>剧本建议：{REST_LABELS[suggestion]}。</p>"
     if care:
         body += "".join(_condition_card(npc_id, condition, care.rule, clock, prefix=prefix, hidden=hidden, active=active)
                         for npc_id, condition in care.conditions.items())
     if active and (not care or care.can_change_rule(clock.elapsed_minutes_total)):
         body += (f'<form class="form-stack" method="post" action="{prefix}/rest-rule">{hidden}'
-                 '<label>本团约定<select name="rule"><option value="off">关闭</option>'
+                 '<label>用哪种<select name="rule"><option value="off">不用</option>'
                  + rest_rule_options(selected) + '</select></label>'
                  '<input type="hidden" name="confirmed" value="true" />'
-                 '<button type="submit" class="button-button secondary">用这个约定</button></form>')
+                 '<button type="submit" class="button-button secondary">就这样</button></form>')
     elif active:
-        body += '<p>先处理完轻伤和休息，再换约定。</p>'
-    return (f'<details id="keeper-companion-care" class="list-card"{" open" if care else ""}>'
-            f'<summary>同伴伤势与休息 · {title}</summary>'
-            '<p>同伴自己大失败才算轻伤。攒满了就休息两小时，期间不能帮忙。</p>'
+        body += '<p>有人在养伤，养好了才能改。</p>'
+    return (f'<details id="keeper-companion-care" class="list-card"{" open" if care and care.conditions else ""}>'
+            f'<summary>同伴受伤与休息（{title}）</summary>'
+            '<p>同伴自己掷出大失败算一次轻伤，攒满了要休息两小时。</p>'
             + body + '</details>')

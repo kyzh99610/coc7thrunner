@@ -40,7 +40,7 @@ def test_one_private_opening_after_confirmed_wait_is_not_permission_to_depart(cl
     early = state(client, sid)
     assert address(client, early, approach_plan_id=SHIFT) == 400
     page = client.get(keeper).text
-    assert "还要等 1 个游戏分钟" in page and "data-npc-approach" not in page
+    assert "还要等 1 分钟" in page and "data-npc-approach" not in page
     assert not early.npc_investigations and state(client, sid) == early
     _advance(client, sid, 1)
     edited = "我刚才只敢说一半，你看见交接簿上的红章了吗？"

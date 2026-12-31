@@ -167,7 +167,7 @@ def test_use_actual_fumble_grade_and_allow_only_explicit_scoped_rulings(client: 
     assert not _attempt(client, sid, 97, score=60).companion_care.conditions
     s = _attempt(client, sid, 100, actor="investigator-2")
     for change in ({"evidence_id": "false"}, {"npc_id": "false"}, {"choice": "mark"}, {"confirmed": "false"},
-                   {"remaining": 0}, {"operator_id": ACTOR}, {"choice": "waive"}, {"choice": "clear"}):
+                   {"remaining": 0}, {"operator_id": ACTOR}, {"choice": "clear", "reason": "长" * 401}):
         assert _decide(client, s, **({"choice": "rest"} | change)).status_code in (400, 403, 409, 422)
     assert state(client, sid) == s
     assert _decide(client, s, "waive", reason=PRIVATE).status_code == 303
@@ -201,7 +201,6 @@ def test_independent_investigation_cannot_bypass_rest_or_repeat_roll(
     assert _post(client, resting, "roll").status_code == 400
     assert _post(client, resting, "report", delivery="in_person", narration="没能查清时间。",
                  **{"recipient__investigator-1": "true"}).status_code == 400
-    assert _decide(client, resting, "clear").status_code == 400
     assert _decide(client, resting, "clear", reason="核对后确认改判。").status_code == 303
     assert _start(client, state(client, sid)).status_code == 303
 

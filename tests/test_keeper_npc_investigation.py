@@ -90,7 +90,7 @@ def test_npc_cross_day_check_and_report_are_separate_and_scoped(client: TestClie
     _advance(client, sid, minutes=30)
     due = state(client, sid)
     assert due.npc_investigations[0].roll is None
-    assert "到时间了，等你处理" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert "到时间了" in client.get(f"/app/sessions/{sid}/keeper").text
     assert _post(client, due, "roll").status_code == 303
     rolled = state(client, sid)
     assert calls == [60] and rolled.npc_investigations[0].succeeded

@@ -374,7 +374,7 @@ def test_keeper_workspace_renders_final_receipt_and_web_form_closes_turn(
     assert keeper_page.status_code == 200
     for expected in ("已经掷过", "说服 30/60 · 困难成功"):
         assert expected in keeper_page.text
-    assert NPC_KEEPER_NOTE not in keeper_page.text
+    assert NPC_KEEPER_NOTE in keeper_page.text
     assert f'value="{receipt["action_id"]}"' in keeper_page.text
 
     web_response = client.post(
@@ -628,7 +628,7 @@ def test_pending_draft_and_open_push_workflow_block_resolution(
     assert "孤注一掷" in blocked_push.text
     assert _snapshot(client, push_session_id) == before_push_attempt
     keeper_page = client.get(f"/app/sessions/{push_session_id}/keeper")
-    assert "等你处理的孤注一掷" in keeper_page.text
+    assert "孤注一掷" in keeper_page.text
 
 
 def test_luck_receipt_replaces_initial_failure_for_ui_and_resolution(

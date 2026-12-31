@@ -223,10 +223,9 @@ class ManualInvestigatorDraft(BaseModel):
             )
             raise ValueError(f"技能名称重复：{'、'.join(duplicates)}")
         if self.keeper_skill_rule_override and (
-            self.keeper_skill_rule_override_reason is None
-            or len(self.keeper_skill_rule_override_reason) < 8
+            not (self.keeper_skill_rule_override_reason or "").strip()
         ):
-            raise ValueError("要破例，请写清理由（至少 8 个字）。")
+            raise ValueError("要破例，请写明理由。")
         if (
             not self.keeper_skill_rule_override
             and self.keeper_skill_rule_override_reason is not None
@@ -1074,8 +1073,8 @@ def build_manual_investigator_source(
         allocation = InvestigatorPointBuy.model_validate(draft.point_buy_allocation.model_dump())
         if not draft.keeper_point_buy_review_confirmed:
             raise ValueError("用点数买的属性要主持人看过才能用。")
-        if draft.attributes != allocation.attributes and len(draft.point_buy_current_values_reason or "") < 8:
-            raise ValueError("属性和买的时候不一样了，请写明原因（至少 8 个字）。")
+        if draft.attributes != allocation.attributes and not (draft.point_buy_current_values_reason or "").strip():
+            raise ValueError("属性和买的时候不一样了，请写明原因。")
     fingerprint = _draft_fingerprint(draft)
     financial_profile = preview.financial_profile
     public_background = preview.public_background

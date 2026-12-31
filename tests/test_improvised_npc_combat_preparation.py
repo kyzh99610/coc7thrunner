@@ -164,7 +164,7 @@ def test_improvised_npc_can_fight_and_returns_with_actual_wounds_and_ammo(client
     service.update_keeper_session_lifecycle(sid,UpdateSessionLifecycleRequest(operator_id=current.keeper_id,
         expected_state_version=current.state_version,target_status='active'))
     if count==4: move(client,sid,['investigator-4'],2)
-    result=post(client,sid,introduce_now='true',introduction_confirmed='true',public_note='巡守在候船厅亮出旧手枪。')
+    result=post(client,sid,introduce_now='true',public_note='巡守在候船厅亮出旧手枪。')
     assert result.status_code==303,result.text
     current=state(client,sid)
     npc=current.scenario.npcs[-1]
@@ -176,7 +176,7 @@ def test_improvised_npc_can_fight_and_returns_with_actual_wounds_and_ammo(client
         expected_state_version=current.state_version,npc_actor_ids=[npc.npc_id],starting_actor_id=npc.npc_id,
         npc_distance_feet={npc.npc_id:15}))
     context=state(client,sid).combat_context
-    assert post(client,sid,name='战斗旁观者',introduce_now='true',introduction_confirmed='true',public_note='旁观者留在门边。').status_code==303
+    assert post(client,sid,name='战斗旁观者',introduce_now='true',public_note='旁观者留在门边。').status_code==303
     assert state(client,sid).combat_context==context
     now=state(client,sid)
     declared=service.declare_keeper_npc_attack(sid,KeeperNpcAttackDeclarationRequest(operator_id=now.keeper_id,

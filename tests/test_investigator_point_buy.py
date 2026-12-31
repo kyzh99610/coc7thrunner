@@ -68,7 +68,7 @@ def test_range_and_integer_checks_are_not_bypassed_by_exception(value: object) -
 def test_low_size_or_intelligence_requires_documented_exception(name: str) -> None:
     attributes = _allocation().attributes.model_copy(update={name: 35})
     budget = sum(attributes.model_dump().values())
-    with pytest.raises(ValidationError, match="特例理由"):
+    with pytest.raises(ValidationError, match="写明为什么可以"):
         InvestigatorPointBuy(budget=budget, attributes=attributes)
     allocation = InvestigatorPointBuy(budget=budget, attributes=attributes, minimum_exception_reason=PRIVATE)
     assert allocation.minimum_exception_reason == PRIVATE

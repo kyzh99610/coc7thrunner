@@ -160,7 +160,8 @@
     for (const part of parts) {
       const [, name, not, value] = part.dataset.when.match(/^(.+?)(!?)=(.*)$/);
       const field = part.closest("form")?.elements.namedItem(name);
-      part.hidden = Boolean(field) && value.split("|").includes(field.value) === Boolean(not);
+      const chosen = field?.type === "checkbox" ? (field.checked ? field.value : "") : field?.value;
+      part.hidden = Boolean(field) && value.split("|").includes(chosen) === Boolean(not);
     }
     for (const part of parts) {
       part.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = Boolean(field.closest("[data-when][hidden]")); });

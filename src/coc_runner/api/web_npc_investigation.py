@@ -88,8 +88,8 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     if priority and not any(at == now + priority["minutes"] for at, *_ in points):
         points.append((now + priority["minutes"], "keeper-npc-agenda", priority["title"], priority["reason"]))
     due = sum(at <= now for at, *_ in points)
-    hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 项查访到时间了，或快截止了</a>，'
-            '请先看。</p>' if due else "")
+    hint = (f'<p class="helper"><a href="#keeper-npc-investigation">{due} 件查访到时间了，或快来不及了</a>。</p>'
+            if due else "")
     if any(t.midway_receipt and t.midway_receipt.has_pending and t.status == "pending"
            and t.in_midway_window(now) for t in tasks):
         hint += ('<p class="helper"><a href="#keeper-npc-investigation">还有调查员的回信没处理</a>。'
@@ -106,15 +106,12 @@ def render_investigation_clock_hint(snapshot: Mapping[str, Any]) -> str:
     links = "、".join(f'<a href="#{anchor}">{escape(title)} · {label}</a>'
                      for at, anchor, title, label in points if at == nearest)
     if priority.get("minutes") == nearest - now:
-        note = '按计划推进会在这里停下，<a href="#keeper-npc-agenda">看优先待办</a>。'
-    elif snapshot.get("joint_pause_minutes") == nearest - now:
-        note = "按计划推进会在多线协同时刻停下；直接推进可能错过同步。"
-    elif next_investigation_pause(clock, tasks) == nearest - now:
-        note = "按计划推进会在这里停下；直接推进可能错过报信。"
+        note = '这是你<a href="#keeper-npc-agenda">记着先办的事</a>。'
+    elif nearest - now in (snapshot.get("joint_pause_minutes"), next_investigation_pause(clock, tasks)):
+        note = "别直接走过去，会错过。"
     else:
         note = ""
-    return (hint + f'<p class="helper">查访提醒 · {when}（还差 {format_elapsed_minutes(nearest - now)}）：'
-            f'{links}。{note}</p>')
+    return (hint + f'<p class="helper">{when}（{format_elapsed_minutes(nearest - now)}后）：{links}。{note}</p>')
 
 
 def _progress_row(task: NpcInvestigation, now: int, name: str, label: str) -> tuple[int, str]:
@@ -137,8 +134,7 @@ def _options(values: Mapping[str, str], selected: str) -> str:
                    f'{escape(label)}</option>' for key, label in values.items())
 
 
-def _confirm(label: str) -> str:
-    return f'<input type="hidden" name="confirmed" value="true" />'
+_CONFIRMED = '<input type="hidden" name="confirmed" value="true" />'
 
 
 def _dice_note(modifier: int) -> str:
@@ -166,37 +162,37 @@ def render_npc_investigation_plan(
     clue_titles: Mapping[str, str], clock: WorldTimeState | None = None,
 ) -> str:
     npc = npcs[plan.npc_id]
-    condition = '<p>要当面说好：他要亲口答应。好感和社交检定不能代替。</p>' if plan.requires_witnessed_promise else ""
+    condition = '<li>要他当面亲口答应，光有好感不算。</li>' if plan.requires_witnessed_promise else ""
     if plan.partner_id:
-        condition += (f'<p><strong>双人查访 · {escape(npcs[plan.partner_id])}协作</strong>。两人都要在场，'
-                      f'任一人提前离开就暂停。只由{escape(npc)}检定和回报。</p>')
+        condition += f'<li>{escape(npcs[plan.partner_id])}一起去。两人都要在那里，谁先走了就停下。</li>'
     if plan.briefing_paths:
-        condition += f'<p>出发前须向{escape(npc)}当面出示{briefing_options(plan.briefing_paths, clue_titles)}。</p>'
+        condition += f'<li>出发前要给{escape(npc)}看{briefing_options(plan.briefing_paths, clue_titles)}。</li>'
+    replies = ""
     if plan.ready_reply:
-        condition += ('<details><summary>只有主持人看得到 · 交涉备选回答</summary>'
-                      f'<p>材料不足：{escape(plan.guarded_reply)}</p><p>材料齐备：{escape(plan.ready_reply)}</p></details>')
+        replies = ('<details><summary>他会怎么回答</summary>'
+                   f'<p>还没看过材料：{escape(plan.guarded_reply)}</p><p>看过之后：{escape(plan.ready_reply)}</p></details>')
     if plan.approach:
         stance = plan.approach.personal_stance
         if plan.personal_invitation:
-            extra = '并亲自出示过齐备组合中的材料' if plan.briefing_paths else ''
-            condition += (f'<p>只能找他守过约的人{extra}的调查员。'
-                          f'条件满足后等 {plan.approach.wait_minutes} 分钟。玩家提起这次邀约并回应后，才能记成答应。')
+            extra = '、也给他看过材料' if plan.briefing_paths else ''
+            condition += (f'<li>{plan.approach.wait_minutes} 分钟后，他会私下找一个守过约{extra}的调查员。对方接了话才算答应')
         else:
-            condition += f'<p>看齐材料 {plan.approach.wait_minutes} 分钟后，可主动找出示者私下交谈。'
-        condition += (f'只在他对个人的态度是「{escape(stance)}」的人。' if stance else '') + '</p>'
+            condition += f'<li>看过材料 {plan.approach.wait_minutes} 分钟后，他可能私下找给他看的人'
+        condition += (f'，只找他「{escape(stance)}」的人' if stance else '') + '。</li>'
     if plan.midway_message:
-        condition += (f'<details><summary>出发 {plan.halfway_minutes} 分钟后可报信 · 只有主持人看得到</summary>'
-                      f'<blockquote>{escape(plan.midway_message)}</blockquote></details>')
+        replies += (f'<details><summary>走了 {plan.halfway_minutes} 分钟后能捎句话回来</summary>'
+                    f'<blockquote>{escape(plan.midway_message)}</blockquote></details>')
     route = ""
     if plan.previous_plan_id and plan.after_result:
         prior = escape(titles[plan.previous_plan_id])
-        route = f'<p><strong>接续「{prior}」</strong> · {BRANCH_LABELS[plan.after_result]}</p>'
+        route = f'<li>在「{prior}」之后（{BRANCH_LABELS[plan.after_result]}）。</li>'
     bounds = [f"{label} {point.label(clock)}" for label, point in
               (("最早", plan.earliest_start), ("最晚", plan.latest_start)) if point]
-    window = f'<p>出发时段：{"，".join(bounds)}（含当分钟）</p>' if bounds else ""
-    return (f'{route}{window}<p>{escape(npc)} · {escape(place)} · {_check_parameters(plan)}</p>'
-            f'<p>相关线索：{escape(clue or "无，按实际情况回报")}</p>'
-            f'<p>只给主持人看：{escape(plan.assignment)}</p>{condition}')
+    window = f'<li>出发时间：{"，".join(bounds)}。</li>' if bounds else ""
+    conditions = f'<ul class="meta-list">{route}{window}{condition}</ul>' if route or window or condition else ""
+    return (f'<p class="meta-line">{escape(npc)} · {escape(place)} · {_check_parameters(plan)}'
+            f'{f" · 可能查到「{escape(clue)}」" if clue else ""}</p>'
+            f'<p class="keeper-only">{escape(plan.assignment)}</p>{conditions}{replies}')
 
 
 def _promise_link(record: NpcConversationRecord) -> str:
@@ -207,12 +203,9 @@ def _promise_link(record: NpcConversationRecord) -> str:
 
 def _priority_form(action: str, hidden: str, previous: str | None, selected: bool) -> str:
     step = "unprioritize" if selected else "prioritize"
-    button = "撤下优先待办" if selected else "设为优先待办"
-    note = f"替换「{escape(previous)}」" if previous and not selected else "改待办和提醒"
-    return (f'<details><summary>{button}</summary>'
-            f'<form class="form-stack" method="post" action="{action}/{step}">{hidden}'
-            + _confirm(f"{note}，同伴还没答应")
-            + f'<button class="button-button secondary" type="submit">{button}</button></form></details>')
+    button = "不提醒了" if selected else f"换成先办这件（现在是「{escape(previous)}」）" if previous else "记着先办这件"
+    return (f'<form method="post" action="{action}/{step}">{hidden}{_CONFIRMED}'
+            f'<button class="button-button ghost" type="submit">{button}</button></form>')
 
 
 def _favor_links(snapshot: Mapping[str, Any]) -> dict[str, str]:
@@ -255,10 +248,9 @@ def _agenda(
     choices = '<ul class="assignment-list">' + "".join(items) + '</ul>'
     if any(not row["blocker"] for row in rows.values()):
         choices = (f'<form class="form-stack" method="post" action="{prefix}/dispatch" data-npc-dispatch>'
-                   + hidden + choices + _confirm("他们都愿意去，现在出发")
-                   + '<button class="button-button" type="submit">让选中的同伴出发</button></form>')
-    return ('<section id="keeper-npc-agenda" aria-label="同伴下一步" style="overflow-wrap:anywhere"><h4>同伴下一步</h4>'
-            '<p class="helper">每人最多一项。到了出发的时间会提醒你。</p>'
+                   + hidden + choices + _CONFIRMED
+                   + '<button class="button-button" type="submit">选中的人出发</button></form>')
+    return ('<section id="keeper-npc-agenda" aria-label="记着先办的事" style="overflow-wrap:anywhere"><h4>记着先办的事</h4>'
             + choices + '</section>')
 
 
@@ -281,33 +273,29 @@ def _prepared_cards(
         blocker = (plan.start_blocker(clock) or investigation_branch_blocker(plan, used, plans=plans, clock=clock)
                    or investigation_promise_blocker(plan, promise))
         if plan.plan_id in used:
-            label = "本场已记录"
+            label = "已经去过了"
         elif plan.npc_id in recovering:
             label = "同伴在休息，或伤势还没处理"
         elif proof.missing:
-            label = "等待当面出示材料"
+            label = "要先给他看材料"
         elif blocker:
             label = blocker
         elif not can_start:
-            label = "现在不能加，请先设剧情时间"
+            label = "先设好剧情时间"
         elif runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
-            label = "等人物实际到达查访地点"
+            label = f"等{npcs[plan.npc_id]}到{scenes.get(plan.scene_id, {}).get('title', '那里')}"
         elif plan.npc_id not in placed:
-            label = "等人物可用并完成手头查访"
+            label = "他手上还有事"
         elif plan.plan_id in partner_blocks:
             label = partner_blocks[plan.plan_id]
         else:
             label = ""
         allowed = not label
-        label = label or "可以记录了"
+        label = label or "可以出发"
         plan_id = quote(plan.plan_id, safe="")
-        confirm = "人物的地点和条件都对，按剧本安排"
-        if plan.partner_id:
-            confirm = f"我已确认{escape(npcs[plan.npc_id])}和{escape(npcs[plan.partner_id])}都在场，愿意一起查访"
         button = (
             f'<form method="post" action="{prefix}/{plan_id}/prepared" class="form-stack">{hidden}'
-            + _confirm(confirm)
-            + '<button type="submit" class="button-button secondary">按剧本安排查访</button></form>'
+            + _CONFIRMED + f'<button type="submit" class="button-button">让{escape(npcs[plan.npc_id])}出发</button></form>'
             if allowed else ""
         )
         detail = render_npc_investigation_plan(
@@ -316,32 +304,32 @@ def _prepared_cards(
             clue_titles=clue_titles,
         )
         for number, record_id in enumerate(proof.record_ids, start=1):
-            detail += f'<p><a href="#npc-conversation-{escape(record_id)}">已看过材料 · 看当面问答 {number}</a></p>'
+            detail += f'<p><a href="#npc-conversation-{escape(record_id)}">他看过材料了，看当时的对话{number if len(proof.record_ids) > 1 else ""}</a></p>'
         if proof.missing:
-            detail += f'<p>还需出示：{briefing_options(proof.missing, clue_titles)}。</p>'
-            detail += ('<p>请让持有材料的调查员在行动中选择线索和出示对象。'
-                       '<a href="#keeper-npc-conversations">回应时确认对方确实看过</a>；只引用材料不算。</p>')
+            if proof.record_ids:
+                detail += f'<p>还差：{briefing_options(proof.missing, clue_titles)}。</p>'
+            detail += '<p class="helper">玩家在行动里选「给他看」，你在回答时勾上「他看过了」就行。</p>'
         if not blocker and plan.plan_id not in used and runtime.get(plan.npc_id, {}).get("active_scene_id") != plan.scene_id:
-            detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">看人物位置与行程</a></p>'
+            detail += f'<p><a href="#keeper-npc-card-{escape(plan.npc_id)}">去移动他</a></p>'
         if plan.partner_id and plan.plan_id not in used:
             detail += (f'<p><a href="#keeper-npc-card-{escape(plan.partner_id)}">'
-                       f'看{escape(npcs[plan.partner_id])}的去向与意愿</a></p>')
+                       f'看{escape(npcs[plan.partner_id])}在哪里</a></p>')
         if plan.requires_witnessed_promise:
             stance = runtime.get(plan.npc_id, {}).get("stance")
             if stance and stance != "neutral":
-                detail += f'<p>现在的态度：{escape(npc_attitude_text(stance))}</p>'
+                detail += f'<p>他现在{escape(npc_attitude_text(stance))}。</p>'
             if reminders := notes.get(plan.npc_id):
-                detail += '<p>只有主持人看得到 · 动机与底线：' + escape("；".join(reminders)) + '</p>'
+                detail += f'<p class="keeper-only">{escape("；".join(reminders))}</p>'
             detail += (_promise_link(promise) if promise else
-                       '<p><a href="#keeper-npc-conversations">回应提问或记录现场约定</a>，选中这项查访。</p>')
+                       '<p class="helper">他答应了的话，<a href="#keeper-npc-conversations">记一个约定</a>，选这件事。</p>')
         opened = "open" if allowed or values.get("task_id") == plan.plan_id else ""
         if active and plan.plan_id not in used:
             prior = priorities.get(plan.npc_id)
             detail += _priority_form(f"{prefix}/{plan_id}", hidden, titles.get(prior or ""), prior == plan.plan_id)
-        cards.append(f'<details class="list-card" id="npc-plan-{plan_id}" {opened}>'
-                     f'<summary>{escape(plan.title)} · {escape(label)}</summary>{detail}{button}</details>')
-    return ('<h4>剧本准备好的查访</h4>'
-            '' + "".join(cards))
+        cards.append((not allowed, f'<details class="keeper-entry" id="npc-plan-{plan_id}" {opened}>'
+                     f'<summary><strong>{escape(plan.title)}</strong><span class="tag{" success" if allowed else ""}">{escape(label)}</span></summary>'
+                     f'<div class="keeper-entry-body">{detail}{button}</div></details>'))
+    return '<h4>剧本里准备好的</h4>' + "".join(card for _, card in sorted(cards, key=lambda item: item[0]))
 
 
 def _break_history(task: NpcInvestigation, clock: WorldTimeState | None) -> str:
@@ -357,7 +345,7 @@ def _break_history(task: NpcInvestigation, clock: WorldTimeState | None) -> str:
         resumed = f'，{stamp(gap.resumed_at)} 续办' if gap.resumed_at is not None else ""
         rows.append(f'<li>{stamp(gap.stopped_at)} 暂停{resumed}：{escape(gap.reason)}</li>')
     opened = "open" if task.status == "suspended" else ""
-    return (f'<details {opened}><summary>中断经过 · 只有主持人看得到</summary>'
+    return (f'<details {opened}><summary>中间停过</summary>'
             f'<ul style="overflow-wrap:anywhere">{"".join(rows)}</ul></details>')
 
 
@@ -366,30 +354,25 @@ def _suspend_form(action: str, hidden: str, current: Mapping[str, str]) -> str:
     reason = escape(current.get("reason", "")) if editing else ""
     return (f'<details {"open" if editing else ""}><summary>暂停，稍后接着查</summary>'
             f'<form method="post" action="{action}/suspend" class="form-stack" data-suspend-search>{hidden}'
-            f'<label>中断原因（只有主持人看得到）<input name="reason" maxlength="300" value="{reason}" required /></label>'
-            '<p class="helper">查过的时间会保留。要接着查，得先回到这里。</p>'
-            + _confirm("只暂停这项查访，不推进时间")
-            + '<button type="submit" class="button-button secondary">暂停查访</button></form></details>')
+            f'<label>为什么停（可以不写）<input name="reason" maxlength="300" value="{reason}" /></label>'
+            '<p class="helper">查过的时间会留着。要接着查，得先回到那里。</p>'
+            + _CONFIRMED + '<button type="submit" class="button-button secondary">停下</button></form></details>')
 
 
 def _close_form(action: str, hidden: str, current: Mapping[str, str], *, withhold: bool = False) -> str:
     step = "withhold" if withhold else "cancel"
-    summary, reason, confirm, button = (
-        ("只自己留着，不告诉玩家", "留档理由", "留着掷骰结果，但不告诉玩家，也不给线索", "只留给自己")
-        if withhold else ("取消这次查访", "取消理由", "确认取消，不掷骰，也没有回报", "取消查访")
-    )
+    summary, button = ("不告诉玩家", "只留给自己") if withhold else ("不查了", "取消查访")
     active = current.get("step") == step
     reason_value = escape(current.get("reason", ""), quote=True) if active else ""
     return (f'<details {"open" if active else ""}><summary>{summary}</summary>'
             f'<form method="post" action="{action}/{step}" class="form-stack">{hidden}'
-            f'<label>只给主持人看：{reason}<input name="reason" maxlength="300" value="{reason_value}" required /></label>'
-            + _confirm(confirm) + f'<button type="submit" class="button-button secondary">{button}</button></form></details>')
+            f'<label>为什么（可以不写）<input name="reason" maxlength="300" value="{reason_value}" /></label>'
+            + _CONFIRMED + f'<button type="submit" class="button-button secondary">{button}</button></form></details>')
 
 
 def render_reply_delay(field: str, value: str) -> str:
-    return (f'<label>办完后等回信（游戏分钟，可空）<input type="number" name="{escape(field)}" min="0" '
-            f'max="{MAX_REPLY_DELAY}" value="{escape(value)}" placeholder="0" /></label>'
-            '<p class="helper">例如寄信后等 18 小时，就填 1080。等的时候同伴可以做别的事。</p>')
+    return (f'<label>办完后还要等多久回信（分钟，可以不填）<input type="number" name="{escape(field)}" min="0" '
+            f'max="{MAX_REPLY_DELAY}" value="{escape(value)}" placeholder="例如：1080 就是 18 小时" /></label>')
 
 
 def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[str, str], values: Mapping[str, str]) -> str:
@@ -397,21 +380,22 @@ def _start_form(prefix: str, hidden: str, placed: dict[str, str], clues: dict[st
         return escape(values.get(key, default), quote=True)
 
     return (
-        f'<details class="list-card" {"open" if values else ""}><summary>新的分头调查</summary>'
-        f'<form method="post" action="{prefix}/start" class="form-stack">{hidden}'
-        f'<label>执行人物<select name="npc_id" required>{_options({"": "请选一位在那里的人物", **placed}, values.get("npc_id", ""))}</select></label>'
-        f'<label>只给主持人看：查访内容<textarea name="assignment" rows="3" maxlength="600" required>{value("assignment")}</textarea></label>'
-        f'<label>技能名称<input name="skill" maxlength="80" value="{value("skill")}" required /></label>'
-        f'<label>人物技能值<input type="number" name="skill_value" min="1" max="99" value="{value("skill_value")}" required /></label>'
+        f'<details class="list-card" {"open" if values else ""}><summary>让一个人去查点什么</summary>'
+        f'<form method="post" action="{prefix}/start" class="form-stack">{hidden}{_CONFIRMED}'
+        '<div class="field-grid">'
+        f'<label>谁去<select name="npc_id" required>{_options({"": "请选择", **placed}, values.get("npc_id", ""))}</select></label>'
+        f'<label>要多久（分钟）<input type="number" name="duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" required /></label>'
+        f'<label>可能查到<select name="clue_id">{_options({"": "没有指定的线索", **clues}, values.get("clue_id", ""))}</select></label></div>'
+        f'<label>去做什么<textarea name="assignment" rows="2" maxlength="600" required>{value("assignment")}</textarea></label>'
+        '<div class="field-grid">'
+        f'<label>用什么技能<input name="skill" maxlength="80" value="{value("skill")}" required /></label>'
+        f'<label>他的技能值<input type="number" name="skill_value" min="1" max="99" value="{value("skill_value")}" required /></label>'
         f'<label>难度<select name="difficulty">{_options({"regular": "常规", "hard": "困难", "extreme": "极难"}, values.get("difficulty", "regular"))}</select></label>'
-        f'<label>奖励骰或惩罚骰<select name="dice_modifier">{_options({"0": "无", "1": "1 个奖励骰", "2": "2 个奖励骰", "-1": "1 个惩罚骰", "-2": "2 个惩罚骰"}, values.get("dice_modifier", "0"))}</select></label>'
-        f'<label>调查耗时（游戏分钟）<input type="number" name="duration_minutes" min="1" max="1440" value="{value("duration_minutes", "30")}" required /></label>'
+        f'<label>奖励骰或惩罚骰<select name="dice_modifier">{_options({"0": "没有", "1": "1 个奖励骰", "2": "2 个奖励骰", "-1": "1 个惩罚骰", "-2": "2 个惩罚骰"}, values.get("dice_modifier", "0"))}</select></label></div>'
+        f'<details{" open" if values.get("midway_message") or values.get("reply_delay_minutes") else ""}><summary>捎话和回信</summary>'
         + midway_field("midway_message", values.get("midway_message", ""))
         + render_reply_delay("reply_delay_minutes", values.get("reply_delay_minutes", ""))
-        + f'<label>选一条线索<select name="clue_id">{_options({"": "不选线索，只记录叙事", **clues}, values.get("clue_id", ""))}</select></label>'
-        '<p>只能选他所在地点能查到的线索。</p>'
-        + _confirm("他是自己愿意去的，地点和检定也都对")
-        + '<button type="submit" class="button-button secondary">安排查访</button></form></details>'
+        + '</details><button type="submit" class="button-button secondary">出发</button></form></details>'
     )
 
 
@@ -436,49 +420,44 @@ def _report_form(
                 continue
             field = f"recipient__{actor}"
             scene_id = positions.get(actor, {}).get("scene_id", default_scene)
-            label = f'{participant["display_name"]} · {scenes.get(scene_id, "位置等你看")}'
+            label = f'{participant["display_name"]} · {scenes.get(scene_id, "不知道在哪里")}'
             if npc_scene and npc_scene == scene_id:
-                label += "（同伴现在的位置）"
+                label += "（同一个地方）"
             elif npc_scene and scene_id in scenes:
                 meetings.setdefault(scene_id, []).append(participant["display_name"])
             labels.append(f'<label class="checkbox-line"><input type="checkbox" name="{escape(field, quote=True)}" '
                           f'value="true" {"checked" if values.get(field) == "true" else ""} />{escape(label)}</label>')
     if not labels:
-        return '<p>还没有能收到消息的调查员。先让他们认识这个人。</p>'
-    options = {"": "请选择", "in_person": "当面回报", "remote": "已经联系上"}
+        return '<p>还没有调查员认识他，先介绍一下。</p>'
+    options = {"": "请选择", "in_person": "当面说", "remote": "打电话、写信"}
     meeting = ""
     if meetings and busy:
-        meeting = '<p class="helper">还有别的查访没办完，现在赶不过去。</p>'
+        meeting = '<p class="helper">他手上还有事，赶不过来。</p>'
     elif meetings:
         for scene_id, names in meetings.items():
-            options[f"rendezvous:{scene_id}"] = f'赶到{scenes[scene_id]}碰面 · {"、".join(names)}'
+            options[f"rendezvous:{scene_id}"] = f'去{scenes[scene_id]}找{"、".join(names)}'
         meeting = (
-            '<p class="helper">同伴可以来找调查员。只勾选那个地点的人。旁边认识他的人看得到他，但听不到说什么。</p>'
-            '<label class="checkbox-line"><input type="checkbox" name="arrival_confirmed" value="true" '
-            + ('checked ' if values.get("arrival_confirmed") == "true" else '')
-            + '/>当面说时勾选：同伴已经走到那里，把他移过去</label>'
+            '<p class="helper">去找人的话，只勾那个地方的人。旁边认识他的人看得到他，听不到说什么。</p>'
         )
     share = ""
     if task.succeeded and clue:
         checked = "checked" if values.get("share_linked_clue") == "true" else ""
         share = (f'<label class="checkbox-line"><input type="checkbox" name="share_linked_clue" value="true" {checked} />'
-                 f'同时把完整线索「{escape(clue["title"])}」交给选中的调查员</label>')
+                 f'把线索「{escape(clue["title"])}」也给他们</label>')
     fallback = ""
     if not task.succeeded:
-        suggestion = f' 备选提示（只有主持人看得到）：{escape(str(clue["fail_forward_text"]))}' if clue and clue.get("fail_forward_text") else ""
-        fallback = f'<p>检定没成功。写下他看到的方向或付出的代价，线索还可以从别处查到。{suggestion}</p>'
+        suggestion = f'<p class="keeper-only">{escape(str(clue["fail_forward_text"]))}</p>' if clue and clue.get("fail_forward_text") else ""
+        fallback = f'<p>没查到。写下他看到的方向，或付出的代价。</p>{suggestion}'
     return (
-        f'{fallback}<form method="post" action="{action}/report" class="form-stack">{hidden}'
-        f'<label>回报方式<select name="delivery" required>{_options(options, values.get("delivery", ""))}</select></label>'
+        f'{fallback}<form method="post" action="{action}/report" class="form-stack">{hidden}{_CONFIRMED}'
+        f'<label>怎么告诉他们<select name="delivery" required>{_options(options, values.get("delivery", ""))}</select></label>'
         f'{meeting}'
-        f'<fieldset><legend>谁收到（在场而且认识他的玩家）</legend>{"".join(labels)}</fieldset>'
-        f'<label>给玩家的回报<textarea name="narration" maxlength="1200" rows="3" required>{escape(values.get("narration", ""))}</textarea></label>'
+        f'<fieldset><legend>告诉谁</legend>{"".join(labels)}</fieldset>'
+        f'<label>他怎么说<textarea name="narration" maxlength="1200" rows="3" required>{escape(values.get("narration", ""))}</textarea></label>'
         '<label class="checkbox-line"><input type="checkbox" name="record_statement" value="true" '
         f'{"checked" if values.get("record_statement") == "true" else ""} />'
-        '这是同伴的原话，对方听到后还需要核实</label>'
-        '<p class="helper">只写亲口说的话（最多 600 字），玩家可以接着问。转述或书信不要勾选。</p>'
-        + share + _confirm("只告诉选中的调查员")
-        + '<button type="submit" class="button-button secondary">把结果告诉他们</button></form>'
+        '这是他的原话，玩家以后可以追问（最多 600 字）</label>'
+        + share + '<button type="submit" class="button-button">告诉他们</button></form>'
     )
 
 
@@ -515,7 +494,7 @@ def render_keeper_npc_investigations(
     placed = {npc: f'{name} · {scenes[runtime[npc]["active_scene_id"]]["title"]}' for npc, name in npcs.items()
               if npc in runtime and runtime[npc].get("active_scene_id") in scenes and npc not in pending_npcs
               and runtime[npc].get("combat_status") != "defeated" and npc not in recovering}
-    labels = {"rolled": "查完了，还没告诉玩家", "reported": "已回报", "cancelled": "已取消", "withheld": "只自己留着",
+    labels = {"rolled": "查完了，还没说", "reported": "说过了", "cancelled": "已取消", "withheld": "没告诉玩家",
               "suspended": "已暂停"}
     statements = {r["source_event_id"]: r["record_id"] for r in snapshot.get("npc_conversations") or []
                   if r.get("report_delivery")}
@@ -525,27 +504,27 @@ def render_keeper_npc_investigations(
     progress = []
     for task in reversed(tasks):
         due = npc_investigation_is_due(clock, task)
-        label = labels.get(task.status, "到时间了，等你处理" if due else "调查中")
+        label = labels.get(task.status, "到时间了" if due else "调查中")
         waiting = task.status == "rolled" and task.awaiting_reply(clock)
         if task.status == "rolled" and task.reply_delay_minutes:
-            label = "等待回信" if waiting else "回信已到，等你看"
+            label = "等待回信" if waiting else "回信到了"
         plan = plans_by_id.get(task.source_plan_id or "")
         promise = promises.get(task.source_plan_id or "")
         blocker = investigation_promise_blocker(plan, promise) if plan and task.status in {"pending", "rolled"} else None
         if task.npc_id in recovering and task.status in {"pending", "rolled"} and not task.letter:
-            blocker = "同伴在休息，或伤势还没处理"
-            label = "伤势暂停 · " + label
+            blocker = "他在休息，或伤势还没处理"
+            label = "因伤停下了"
         elif blocker:
-            label = "约定暂停 · " + label
+            label = "约定变了，停下了"
         elif task.task_id in snapshot.get("active_partner_blockers", {}):
             blocker = snapshot["active_partner_blockers"][task.task_id]
-            label = "等你看协作人 · " + label
+            label = "搭档不在，停下了"
         current = values if values.get("task_id") == task.task_id else {}
         clue = clues.get(task.clue_id) if task.clue_id else None
         action = f"{prefix}/{task.task_id}"
         midway = task.can_send_midway(clock)
         if midway and not blocker:
-            label = "可中途报信"
+            label = "能捎句话回来"
         at = format_world_time(game_day=task.due_day, minute_of_day=task.due_minute)
         if task.status == "suspended" and clock:
             remaining = format_elapsed_minutes(task.duration_minutes - task.worked_minutes(clock.elapsed_minutes_total))
@@ -556,24 +535,22 @@ def render_keeper_npc_investigations(
             at = task.reply_label()
         place = scenes.get(task.scene_id, {}).get("title", "原调查地点")
         task_info = (f'<p>{escape(place)} · {_check_parameters(task)}</p>'
-                     f'<p>只给主持人看：{escape(task.assignment)}</p>')
+                     f'<p class="keeper-only">{escape(task.assignment)}</p>')
         task_info += _break_history(task, clock)
         if task.partner_id:
-            task_info += (f'<p>执行人：{escape(npcs[task.npc_id])} · '
-                          f'<a href="#keeper-npc-card-{escape(task.partner_id)}">'
-                          f'协作人：{escape(npcs[task.partner_id])}</a></p>')
+            task_info += (f'<p>和<a href="#keeper-npc-card-{escape(task.partner_id)}">{escape(npcs[task.partner_id])}</a>一起。</p>')
         if task.reply_delay_minutes and task.status not in {"cancelled", "suspended"}:
             task_info += f'<p>预计回信：{task.reply_label()}。</p>'
             if waiting and clock:
                 left = format_elapsed_minutes(task.reply_elapsed - clock.elapsed_minutes_total)
-                task_info += f'<p>还需 {left}。可以换一位同伴去；要等这封回信的查访先别开始。</p>'
+                task_info += f'<p>还要等 {left}。</p>'
         task_info += favors.get(task.source_plan_id or "", "")
         if promise:
             task_info += _promise_link(promise)
         task_info += render_midway(task, snapshot, clock, action=action, hidden=hidden, current=current,
                                    enabled=active and task.status == "pending" and not blocker)
         if record_id := statements.get(task.report_event_id):
-            task_info += f'<p><a href="#npc-conversation-{escape(record_id, quote=True)}">看原话和核实经过</a></p>'
+            task_info += f'<p><a href="#npc-conversation-{escape(record_id, quote=True)}">看原话</a></p>'
         if blocker:
             task_info += f'<p>{escape(blocker)}。</p>'
         if task.roll:
@@ -594,27 +571,24 @@ def render_keeper_npc_investigations(
                 task_info += _suspend_form(action, hidden, current)
             if due and not blocker:
                 task_info += (f'<form method="post" action="{action}/roll" class="form-stack">{hidden}'
-                              + _confirm("他已经查完了，现在掷一次检定，先不公开结果")
-                              + '<button type="submit" class="button-button secondary">掷查访检定</button></form>')
+                              + _CONFIRMED + '<button type="submit" class="button-button">查完了，掷骰</button></form>')
             task_info += _close_form(action, hidden, current)
         if active and task.status == "suspended":
             reason = snapshot.get("resume_blockers", {}).get(task.task_id, "请刷新后看看同伴。")
             if reason:
                 task_info += (f'<p>{escape(reason)} '
-                              f'<a href="#keeper-npc-card-{escape(task.npc_id)}">看同伴去向</a></p>')
+                              f'<a href="#keeper-npc-card-{escape(task.npc_id)}">看他在哪里</a></p>')
             else:
-                who = "两位同伴都" if task.partner_id else "同伴"
                 task_info += (f'<form method="post" action="{action}/resume" class="form-stack" data-resume-search>{hidden}'
-                              + _confirm(f"看过了{who}回到{escape(place)}，愿意接着查。{at}。")
-                              + '<button type="submit" class="button-button secondary">续办查访</button></form>')
+                              + _CONFIRMED + f'<button type="submit" class="button-button">接着查（{at}）</button></form>')
             task_info += _close_form(action, hidden, current)
         if task.letter:
-            label = "留了信 · 等本人来取" if task.status == "rolled" else "留信已签收"
+            label = "留了信，等他来取" if task.status == "rolled" else "信取走了"
         task_info += (snapshot.get("npc_letter_controls") or {}).get(task.task_id, "")
         task_info += (snapshot.get("npc_visit_controls") or {}).get(task.task_id, "")
         if task.seek:
-            label = ("已当面交谈" if task.status == "reported" else
-                     "等本人回应" if task.seek.invitation else "同伴找人")
+            label = ("说过了" if task.status == "reported" else
+                     "等他回应" if task.seek.invitation else "在找人")
         if active and task.status == "rolled" and not waiting and not task.letter and not task.seek:
             if not blocker:
                 report_values = current if current.get("step") == "report" else {}
@@ -624,20 +598,21 @@ def render_keeper_npc_investigations(
         show_replies = False
         if active and correspondence and correspondence.replies:
             if correspondence.has_pending:
-                label += " · 有回信没处理"
+                label += "，有回信"
             elif task.status == "pending":
-                label += " · 回信处理过了"
+                label += "，回信看过了"
             show_replies = correspondence.has_pending or task.status == "pending"
         opened = "open" if current or show_replies or (active and (midway or due or task.status in {"rolled", "suspended"})) else ""
         title = plan.title if plan else None
-        npc_name = npcs.get(task.npc_id, "NPC")
+        npc_name = npcs.get(task.npc_id, "他")
         name = npc_name
         if title:
             name = title if title.startswith(npc_name) else f"{npc_name} · {title}"
         if active and clock and clock.clock_configured and task.status in {"pending", "rolled", "suspended"}:
             progress.append(_progress_row(task, clock.elapsed_minutes_total, name, label))
-        cards.append(f'<details class="list-card" id="{task.task_id}" {opened}>'
-                     f'<summary>{escape(name)} · {escape(at)} · {label}</summary>{task_info}</details>')
+        cards.append(f'<details class="keeper-entry" id="{task.task_id}" {opened}>'
+                     f'<summary><strong>{escape(name)}</strong><span class="helper">{escape(at)}</span><span class="tag">{label}</span></summary>'
+                     f'<div class="keeper-entry-body">{task_info}</div></details>')
     start = ""
     can_start = bool(active and clock and clock.clock_configured and len(tasks) < MAX_NPC_INVESTIGATIONS)
     if can_start and placed:
@@ -648,8 +623,10 @@ def render_keeper_npc_investigations(
                     clue_places.setdefault(clue_id, []).append(scenes[scene_id]["title"])
         clue_options = {key: f'{clues[key]["title"]} · {" / ".join(places)}' for key, places in clue_places.items()}
         start = _start_form(prefix, hidden, placed, clue_options, values if values.get("step") == "start" else {})
-    elif active:
-        start = '<p>先设剧情时间，再让人物到调查的地点。每人同时只能查一件事。</p>'
+    elif can_start:
+        start = '<p class="helper">现在没有人能出去查。先在上面的「登场人物」里给他安排一个地点。</p>'
+    elif active and len(tasks) < MAX_NPC_INVESTIGATIONS:
+        start = '<p class="helper">先<a href="#keeper-world-time">设好剧情时间</a>，再让人出去查。每人一次只能查一件事。</p>'
     agenda = snapshot.get("npc_search_agenda", {}) if active else {}
     prepared = _prepared_cards(plans_by_id, registered, clock=clock, prefix=prefix, hidden=hidden, can_start=can_start, placed=placed,
                                agenda=agenda, active=active, partner_blocks=snapshot.get("npc_partner_blockers", {}),
@@ -661,10 +638,8 @@ def render_keeper_npc_investigations(
     panel = render_companion_care(care, suggestion, clock, prefix=prefix, hidden=hidden, active=active)
     timeline = ""
     if progress:
-        timeline = ('<nav aria-label="分头查访进度"><h4>分头查访进度</h4><ol>'
+        timeline = ('<nav aria-label="正在外面查的"><h4>正在外面查的</h4><ol>'
                     + "".join(row for _, row in sorted(progress, key=lambda item: item[0]))
-                    + '</ol><a href="#keeper-world-time">看游戏时钟与剩余计划</a></nav>')
-    return (panel + '<section class="list-card" id="keeper-npc-investigation">'
-            '<p class="helper">玩家忙别的时，让同伴去查另一处。到时间后由你掷骰，再决定他带回什么。</p>'
-            + timeline + _agenda(agenda, plans_by_id, npcs, scenes, prefix=prefix, hidden=hidden, favors=favors)
-            + prepared + start + "".join(cards) + '</section>')
+                    + '</ol><a href="#keeper-world-time">推进时间</a></nav>')
+    return (panel + '<section id="keeper-npc-investigation">' + timeline + _agenda(agenda, plans_by_id, npcs, scenes, prefix=prefix, hidden=hidden, favors=favors)
+            + "".join(cards) + prepared + start + '</section>')

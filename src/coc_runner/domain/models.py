@@ -3985,7 +3985,7 @@ class ScenarioResolutionRecord(BaseModel):
     satisfied_outcome_route_numbers: list[Annotated[int, Field(ge=1, le=MAX_ENDING_OUTCOME_ROUTES, strict=True)]] = Field(
         default_factory=list, max_length=MAX_ENDING_OUTCOME_ROUTES, exclude_if=lambda value: not value,
     )
-    override_reason: str | None = Field(default=None, min_length=5, max_length=600)
+    override_reason: str | None = Field(default=None, min_length=1, max_length=600)
     resolved_by_operator_id: str = Field(min_length=1, max_length=80)
     resolved_at: datetime = Field(default_factory=utc_now)
     resolved_at_state_version: int = Field(ge=1)
@@ -5100,7 +5100,7 @@ class InvestigatorRetirementDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     actor_id: str = Field(min_length=1, max_length=80)
-    keeper_reason: str = Field(min_length=5, max_length=300)
+    keeper_reason: str = Field(min_length=1, max_length=300)
 
 
 class KeeperFollowUpSessionRequest(BaseModel):
@@ -5593,7 +5593,7 @@ class InvestigatorAttributeCheckResponse(BaseModel):
 class InvestigatorPushCheckRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
-    justification: str = Field(min_length=3, max_length=300)
+    justification: str = Field(min_length=1, max_length=300)
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
 
@@ -7706,9 +7706,9 @@ class KeeperNarrationNpcOutcome(BaseModel):
     def validate_introduction_mode(self) -> "KeeperNarrationNpcOutcome":
         if self.introduction_only:
             if self.stance is not None:
-                raise ValueError("只介绍人物时不改态度。要改态度，请取消“只介绍”。")
+                raise ValueError("只介绍他的时候，不能同时改态度。")
         elif self.stance is None:
-            raise ValueError("写下人物现在怎样，或选“只是第一次登场”。")
+            raise ValueError("写下他现在怎样。")
         return self
 
 
@@ -8154,7 +8154,7 @@ class KeeperObjectiveControlRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     expected_state_version: int = Field(ge=1)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     objective_confirmed: bool
 
     @model_validator(mode="after")
@@ -8170,7 +8170,7 @@ class KeeperObjectiveCreateRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1, strict=True)
     target_scene_id: str = Field(min_length=1, max_length=160)
     objective_text: str = Field(min_length=1, max_length=400)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     registration_confirmed: bool = Field(strict=True)
 
     @model_validator(mode="after")
@@ -8194,7 +8194,7 @@ class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
     stability_elapsed_minutes: int | None = Field(default=None, ge=0, le=525600)
     pushed: bool = False
     cooperative_first_aid: bool = False
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     dice_source: Literal["server", "table"] = "server"
     roll_total: int | None = Field(default=None, ge=1, le=100)
     healing_roll: int | None = Field(default=None, ge=1, le=3)
@@ -8224,7 +8224,7 @@ class KeeperSanityConditionRequest(KeeperLiveControlRequest):
 
     expected_state_version: int = Field(ge=1)
     operation: Literal["confirm", "finish_bout", "recover"]
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     condition_confirmed: bool
     source_prompt_id: str | None = None
     expected_condition_id: str | None = None
@@ -8246,7 +8246,7 @@ class KeeperSanityTreatmentRequest(KeeperLiveControlRequest):
     month: str
     month_confirmed: bool
     treatment_confirmed: bool
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     therapist_id: str | None = Field(default=None, min_length=1, max_length=80)
     therapist_skill: int | None = Field(default=None, ge=1, le=99)
     difficulty: Literal["regular", "hard"] = "regular"
@@ -8274,7 +8274,7 @@ class KeeperSanityTreatmentRulingRequest(KeeperLiveControlRequest):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     expected_state_version: int = Field(ge=1)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     ruling_confirmed: bool
 
 
@@ -8296,7 +8296,7 @@ class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):
         min_length=1,
         max_length=120,
     )
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     adjustment_confirmed: bool
 
     @field_validator(
@@ -8355,7 +8355,7 @@ class KeeperInventoryAdjustmentRequest(KeeperLiveControlRequest):
         min_length=1,
         max_length=80,
     )
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     adjustment_confirmed: bool
 
     @field_validator("item_name", "destination_actor_id", "reason")
@@ -8377,7 +8377,7 @@ class KeeperWeaponTransferRequest(KeeperLiveControlRequest):
     weapon_kind: Literal["firearm", "melee"]
     weapon_id: str = Field(min_length=1, max_length=120)
     destination_actor_id: str = Field(min_length=1, max_length=80)
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     transfer_confirmed: bool
 
     @field_validator("weapon_id", "destination_actor_id", "reason", mode="before")
@@ -8443,7 +8443,7 @@ class KeeperScenarioResolutionRequest(KeeperLiveControlRequest):
     public_epilogue: str = Field(min_length=1, max_length=1200)
     personal_epilogues: PersonalEpilogues = Field(default_factory=dict, exclude_if=lambda value: not value)
     keeper_note: str | None = Field(default=None, min_length=1, max_length=1200)
-    override_reason: str | None = Field(default=None, min_length=5, max_length=600)
+    override_reason: str | None = Field(default=None, min_length=1, max_length=600)
     resolution_confirmed: bool
     override_confirmed: bool = False
 
@@ -8625,14 +8625,14 @@ class KeeperNpcRelocationRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def validate_witness_notes(self) -> "KeeperNpcRelocationRequest":
         if bool(self.departure_note or self.arrival_note) != self.witness_notes_confirmed:
-            raise ValueError("目击说明需要确认；没有说明时不要勾选公开确认。")
+            raise ValueError("写了旁边的人看到什么，才能一起告诉他们。")
         if self.arrival_listener_id or self.arrival_words or self.arrival_conversation_confirmed:
             if not (self.schedule_id and self.arrival_listener_id and self.arrival_words
                     and self.arrival_conversation_confirmed):
-                raise ValueError("要单独交谈，先选定一个人，写下说了什么，再勾选确认。")
+                raise ValueError("要单独说话，先选跟谁说，再写说了什么。")
             if any(note and conversation_text(self.arrival_words) == conversation_text(note)
                    for note in (self.departure_note, self.arrival_note)):
-                raise ValueError("请勿将单独交谈的原话同时填入目击说明。")
+                raise ValueError("单独说的话，不能又写进旁边的人看到的内容里。")
         return self
 
 
@@ -8910,7 +8910,7 @@ class KeeperNpcHealthRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     hit_points: int = Field(ge=0, le=99)
     kind: NpcHealthRulingKind
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
     ruling_confirmed: bool
     survival_confirmed: bool = False
 

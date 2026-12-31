@@ -137,8 +137,8 @@ def test_same_and_opposite_personal_endings_remain_private_across_reopen_and_con
         current = state(reopened, sid)
         assert investigator_personal_ending_choices(current) == choices
         keeper = reopened.get(f"/app/sessions/{sid}/keeper").text
-        assert f"已经发生：{escape(names[actors[0]])}、{escape(names[actors[1]])}。" in keeper
-        assert f"已经发生：{escape(names[actors[2]])}。" in keeper
+        assert f"已经选过：{escape(names[actors[0]])}、{escape(names[actors[1]])}。" in keeper
+        assert f"已经选过：{escape(names[actors[2]])}。" in keeper
         result = conclude(reopened, current)
         assert result.status_code == 201, result.text
         assert state(reopened, sid).scenario_resolution.conclusion_id == shared.conclusion_id

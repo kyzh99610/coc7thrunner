@@ -76,7 +76,7 @@ def render_keeper_sanity_treatments(*, snapshot: dict[str, Any]) -> str:
         form = ""
         if editable and treatment and treatment.recovery_suspended:
             form = f'''<form class="form-stack" method="post" action="{base}/sanity-treatment-ruling">{hidden}
-              <label>为什么可以继续恢复<input name="reason" minlength="5" maxlength="300" required placeholder="例如：换了一家可靠的疗养院"></label>
+              <label>为什么可以继续恢复（可以不写）<input name="reason" maxlength="300" placeholder="例如：换了一家可靠的疗养院"></label>
               <input type="hidden" name="ruling_confirmed" value="true">
               <button class="button-button secondary" type="submit">破例让他们继续恢复</button></form>'''
         elif editable:

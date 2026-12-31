@@ -104,14 +104,14 @@ def test_party_splits_sender_leaves_and_only_recipient_opens_after_restart(
         assert done.canonical_state.npc_runtime[task.npc_id].active_scene_id == target
         assert done.timeline[-1].visible_to == [A] and done.timeline[-1].text.endswith(MESSAGE)
         assert done.npc_conversations == arrived.npc_conversations and calls == [60]
-        assert "留信已签收" in host.get(desk(sid)).text
+        assert "信取走了" in host.get(desk(sid)).text
         assert _post(host, done, "recall").status_code == 400
         for actor in (A, B, C, D):
             with seat(host, sid, actor) as p:
                 for path in ("", "/recap"):
                     page = p.get(root(sid, actor) + path)
                     assert page.status_code == 200 and (escape(MESSAGE) in page.text) == (actor == A)
-                    assert (("查看随信线索：" + escape(done.scenario.clues[0].title)) in page.text) == (actor == A)
+                    assert (("看附上的线索：" + escape(done.scenario.clues[0].title)) in page.text) == (actor == A)
                     assert not any(t in page.text for t in (MESSAGE, PRIVATE, task.letter.letter_id, "拆开留信"))
         public = host.get(f"/app/sessions/{sid}/recap/export?scope=public&format=json")
         assert public.status_code == 200 and MESSAGE not in str(public.json())

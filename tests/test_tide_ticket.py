@@ -24,7 +24,7 @@ def opening_tickets(client: TestClient) -> str:
     })
     activate(client, sid)
     time = clock_form(client, sid)
-    assert (time["hour"], time["minute"]) == ("18", "50")
+    assert time["time"] == "18:50"
     response = client.post(f"/app/sessions/{sid}/keeper/world-time/initialize",
                            data=time | {"time_position_confirmed": "true"}, follow_redirects=False)
     assert response.status_code == 303

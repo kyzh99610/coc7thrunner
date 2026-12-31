@@ -200,7 +200,7 @@ def test_missing_original_blocks_old_and_new_full_share_but_not_rejection(client
     lost = change(client, pending, "lose")
     query = urlencode({"source": "collaboration", "prompt": f"clue_share:{ref}"})
     for suffix in ("", "/prompts?" + query):
-        assert "请先找回原件" in client.get(desk(sid) + suffix).text
+        assert "先找回来" in client.get(desk(sid) + suffix).text
     with seat(client, sid, A) as p:
         assert f'action="{url}"' not in p.get(root(sid, A)).text
         stale = p.post(url, data=form, follow_redirects=False)

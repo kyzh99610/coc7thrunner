@@ -57,7 +57,8 @@ async def resolve_plot_form(session_id: str, plan_id: str, request: Request,
             "expected_track_value", "expected_shared_value", "recall_revision",
         }))
         payload = KeeperTimedPlotRequest.model_validate({
-            **values, "expected_state_version": int(values.get("expected_state_version", "0")),
+            **values, "text": values.get("text") or ("这次用不上" if values.get("decision") == "skip" else ""),
+            "expected_state_version": int(values.get("expected_state_version", "0")),
             "expected_track_value": int(values["expected_track_value"]) if "expected_track_value" in values else None,
             "expected_shared_value": int(values["expected_shared_value"]) if "expected_shared_value" in values else None,
             "confirmed": values.get("confirmed") == "true",
@@ -109,13 +110,13 @@ async def clock_plan_form(session_id: str, request: Request,
         if decision == "start":
             hours, minutes = int(values.get("hours", "")), int(values.get("minutes", ""))
             if not (0 <= hours <= 168 and 0 <= minutes <= 59):
-                raise ValueError("小时填 0 到 23，分钟填 0 到 59。")
+                raise ValueError("小时填 0 到 168，分钟填 0 到 59。")
             planned = hours * 60 + minutes
         elif supplied_duration:
             raise ValueError("继续或放弃时不能另填时长。")
         payload = KeeperClockPlanRequest.model_validate({
             "operator_id": values.get("operator_id"), "expected_state_version": int(values.get("expected_state_version", "0")),
-            "decision": decision, "confirmed": values.get("confirmed") == "true", "label": values.get("label"),
+            "decision": decision, "confirmed": values.get("confirmed") == "true", "label": values.get("label") or ("时间往前走" if decision == "start" else None),
             "planned_minutes": planned,
         })
         result = service.apply_keeper_clock_plan(session_id, payload)

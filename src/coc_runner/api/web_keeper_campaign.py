@@ -17,13 +17,13 @@ from coc_runner.domain.scenario_runtime import (
 )
 
 _OPEN = {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
-_NOT_OPEN = "开场之后再带过来。"
 
 
 def render_keeper_campaign_reference(snapshot: dict[str, Any], *, expanded: bool = False) -> str:
+    waiting = '<p class="notice">开场之后，才能把这些事和人加进本局。</p>' if snapshot.get("status") == SessionStatus.PLANNED.value else ""
     return render_keeper_tool(
         "上一场和后续",
-        _loose_ends(snapshot) + _people(snapshot) + _world(snapshot) + _personal(snapshot),
+        waiting + _loose_ends(snapshot) + _people(snapshot) + _world(snapshot) + _personal(snapshot),
         hint="上一场留下的人物、记忆和没做完的事；要用哪些由你决定",
         expanded=expanded, anchor="keeper-tools-campaign-history",
     )
@@ -41,18 +41,18 @@ def _case_title(memory: dict[str, Any]) -> str:
     return str(memory.get("scenario_title") or "上一场")
 
 
-def _section(anchor: str, title: str, hint: str, cards: str) -> str:
-    return (
-        f'<section id="{anchor}" class="surface"><h3>{title}</h3><p class="helper">{hint}</p>'
-        f'<div class="card-list">{cards}</div></section>'
-    )
+def _section(anchor: str, title: str, hint: str, cards: str, *, folded: bool = False) -> str:
+    body = f'<p class="helper">{hint}</p><div class="card-list">{cards}</div>'
+    if folded:
+        return f'<details id="{anchor}"><summary>{title}</summary>{body}</details>'
+    return f'<section id="{anchor}"><h3>{title}</h3>{body}</section>'
 
 
 def _card(css: str, title: str, tag: str, tone: str, facts: list[str], body: str) -> str:
     return (
         f'<article class="list-card {css}"><div class="list-head"><h4>{escape(title)}</h4>'
-        f'<span class="tag {tone}">{escape(tag)}</span></div>'
-        f'<ul class="meta-list">{"".join(f"<li>{escape(fact)}</li>" for fact in facts)}</ul>{body}</article>'
+        + (f'<span class="tag {tone}">{escape(tag)}</span>' if tag else "")
+        + f'</div><p class="meta-line">{escape(" · ".join(facts))}</p>{body}</article>'
     )
 
 
@@ -100,7 +100,7 @@ def _loose_ends(snapshot: dict[str, Any]) -> str:
             continue
         public = bool(thread.get("public_to_investigators"))
         place = str(thread.get("source_scene_title") or thread.get("source_beat_title") or "")
-        facts = [f"《{_case_title(memory)}》" + (f" · {place}" if place else ""), "玩家知道这件事" if public else "只有你知道"]
+        facts = [f"《{_case_title(memory)}》" + (f" · {place}" if place else ""), "玩家知道" if public else "只有你知道"]
         tag, tone, body = "可以接着查", "success", ""
         if objective in taken:
             tag, tone = {
@@ -108,7 +108,7 @@ def _loose_ends(snapshot: dict[str, Any]) -> str:
                 "completed": ("查完了", "success"), "dismissed": ("不查了", ""),
             }.get(prompts.get(taken[objective], ""), ("已经加进来了", ""))
         elif snapshot.get("status") not in _OPEN:
-            tag, tone, body = "等开场", "warn", '<p class="helper">开场之后再加进来。</p>'
+            tag = tone = ""
         else:
             note = _public_note("例如：那封信的寄件人还没找到。") if public else ""
             body = _form(
@@ -117,7 +117,7 @@ def _loose_ends(snapshot: dict[str, Any]) -> str:
         cards.append(_card("keeper-campaign-thread-continuation", str(thread.get("text") or "没写名字的事"), tag, tone, facts, body))
     if not cards:
         return ""
-    return _section("keeper-campaign-thread-continuation", "上一场没做完的事", "想接着查的，加到本局。", "".join(cards))
+    return _section("keeper-campaign-thread-continuation", "没做完的事", "想接着查的，加到本局。", "".join(cards))
 
 
 # ---- people ----
@@ -138,7 +138,7 @@ def _people(snapshot: dict[str, Any]) -> str:
             cards.append(_recall(snapshot, case, memory))
     if not cards:
         return ""
-    return _section("keeper-campaign-npc-reentry", "上一场的人物", "带过来之后，什么时候登场由你决定。", "".join(cards))
+    return _section("keeper-campaign-npc-reentry", "见过的人", "带过来之后，什么时候登场由你决定。", "".join(cards))
 
 
 def _who_knows(snapshot: dict[str, Any], memory: CampaignNpcMemory) -> tuple[list[str], str]:
@@ -198,7 +198,7 @@ def _returning(
     elif aligned:
         tag, tone = "和上一场一样", "success"
     elif snapshot.get("status") not in _OPEN:
-        tag, tone, body = "等开场", "warn", f'<p class="helper">{_NOT_OPEN}</p>'
+        tag = tone = ""
     else:
         tag, tone = "可以带过来", "success"
         body = _form(
@@ -251,7 +251,7 @@ def _recall(snapshot: dict[str, Any], case: dict[str, Any], memory: CampaignNpcM
     elif any(_name_key(npc.get("name")) == _name_key(memory.name) for npc in _dicts((snapshot.get("scenario") or {}).get("npcs"))):
         body = '<p class="helper">本局已经有同名的人物，不能再带一个过来。</p>'
     elif snapshot.get("status") not in _OPEN:
-        body = f'<p class="helper">{_NOT_OPEN}</p>'
+        body = ""
     else:
         body = _form(
             snapshot, f"npcs/{quote(memory.source_npc_id, safe='')}/recall",
@@ -272,7 +272,7 @@ def _world(snapshot: dict[str, Any]) -> str:
     more = f'<p><a class="button-link ghost" href="{link}">查找全部 {len(history)} 场的记录</a></p>'
     return _section(
         "keeper-campaign-world-memory", "上一场的记录", "只有你看得到，里面有玩家不知道的事。",
-        render_world_memory_cards(history, limit=WORLD_HISTORY_PAGE_SIZE) + more)
+        render_world_memory_cards(history, limit=WORLD_HISTORY_PAGE_SIZE) + more, folded=True)
 
 
 def _personal(snapshot: dict[str, Any]) -> str:
@@ -292,4 +292,4 @@ def _personal(snapshot: dict[str, Any]) -> str:
         )
     if not cards:
         return ""
-    return _section("keeper-campaign-memory", "每位调查员记得的事", "上一场结束时他们各自知道什么，别说给不知道的人听。", "".join(cards))
+    return _section("keeper-campaign-memory", "每位调查员记得的事", "上一场结束时他们各自知道什么，别说给不知道的人听。", "".join(cards), folded=True)

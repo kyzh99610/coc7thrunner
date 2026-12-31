@@ -74,7 +74,7 @@ def test_environmental_damage_has_scoped_receipt_and_does_not_resolve_action(cli
 
 
 @pytest.mark.parametrize("change", [
-    {"damage_confirmed": ""}, {"damage_confirmed": "yes"}, {"reason": "短"},
+    {"damage_confirmed": ""}, {"damage_confirmed": "yes"},
     {"damage_expression": "100000000d6"}, {"damage_expression": "1d3+db"}, {"damage_expression": "1d0"},
     {"damage_total": "4"}, {"damage_total": "-1"}, {"damage_total": "true"}, {"damage_total": ""},
     {"dice_source": "server", "damage_total": "2"}, {"armor_mode": ""},

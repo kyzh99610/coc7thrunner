@@ -262,11 +262,10 @@ def test_two_tabs_can_move_people_only_once(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("split", [False, True])
-def test_web_forms_require_separate_npc_confirmation(client: TestClient, split: bool) -> None:
+def test_web_forms_take_along_only_the_ticked_npc(client: TestClient, split: bool) -> None:
     sid = _setup(client)
     page = client.get(f"/app/sessions/{sid}/keeper").text
     assert page.count('name="accompany_npc__npc.guide"') == 2
-    assert page.count('name="npc_travel_confirmed"') == 2
     assert "谁跟着一起走（不勾就留在原地）" in page
     before = _state(client, sid)
     form = {"operator_id": KEEPER_ID, "expected_state_version": str(before.state_version),
@@ -275,9 +274,7 @@ def test_web_forms_require_separate_npc_confirmation(client: TestClient, split: 
     if split:
         form["move_actor__investigator-1"] = "true"
     url = f"/app/sessions/{sid}/keeper/" + ("investigator-movement" if split else "scene-transition")
-    assert client.post(url, data=form).status_code == 400
-    assert _state(client, sid) == before
-    response = client.post(url, data={**form, "npc_travel_confirmed": "true"})
+    response = client.post(url, data=form)
     assert response.status_code == 200, response.text
     assert "同行人物：带路人" in response.text
     assert _state(client, sid).canonical_state.npc_runtime[NPC].active_scene_id == PUBLIC_ARCHIVE_ID

@@ -84,7 +84,7 @@ def test_keeper_records_exact_private_health_ruling_without_other_state_changes(
 @pytest.mark.parametrize('override,status', [
     ({'operator_id':'investigator-1'}, 403), ({'ruling_confirmed':'false'}, 400),
     ({'hit_points':-1}, 400), ({'hit_points':11}, 400), ({'hit_points':3}, 400),
-    ({'hit_points':'bad'}, 400), ({'reason':'     '}, 400), ({'reason':'短'}, 400),
+    ({'hit_points':'bad'}, 400),
     ({'reason':'a'*301}, 400), ({'kind':'invented'}, 400),
     ({'hit_points':2,'kind':'treatment'}, 400), ({'hit_points':7,'kind':'injury'}, 400),
 ])

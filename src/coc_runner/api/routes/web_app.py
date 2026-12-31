@@ -37,6 +37,7 @@ from coc_runner.domain.session_restore_copy import RestoreCopyConflict, RestoreC
 from coc_runner.api.web_keeper_clue_correction import (
     clue_correction_href, read_clue_correction_form, render_clue_correction,
 )
+from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.clue_correction import KeeperClueCorrectionRequest
 
 from coc_runner.domain.chase_time_action import KeeperChaseNoRollActionRequest
@@ -50,7 +51,7 @@ from coc_runner.api.web_character_background import (
 )
 
 from coc_runner.api.web_weapon_transfer import (
-    render_keeper_weapon_transfers, render_weapon_inventory, render_keeper_combat_weapon_transfers,
+    render_weapon_inventory, render_keeper_combat_weapon_transfers,
 )
 from coc_runner.domain.models import ClueProgressState, KeeperWeaponTransferRequest, KeeperCombatWeaponTransferRequest
 
@@ -121,12 +122,13 @@ from coc_runner.domain.combat_withdrawal import combat_rescue_candidates
 from coc_runner.api.web_combat_start import (
     combat_start_selection, read_combat_start_form,
 )
-from coc_runner.api.web_npc_health import render_keeper_npc_health
+from coc_runner.api.web_keeper_party import render_keeper_party
+from coc_runner.api.web_keeper_npcs import AWAY, render_keeper_npcs
 from coc_runner.api.web_npc_profile_revision import (
     npc_profile_href, profile_request, read_profile_form, render_keeper_npc_profile,
 )
 from coc_runner.api.web_keeper_npc_registration import (
-    read_npc_registration_form, registration_error_copy, registration_profile, render_npc_registration,
+    read_npc_registration_form, registration_error_copy, registration_profile,
 )
 from coc_runner.api.keeper_prompt_submission import read_keeper_prompt_form, keeper_prompt_version
 from coc_runner.api.keeper_collaboration_queue import collaboration_queue_items, read_collaboration_queue_form
@@ -311,7 +313,7 @@ from coc_runner.api.routes.character_sheet_review import router as character_she
 from coc_runner.api.routes.setup_seat_card import router as setup_seat_card_router
 from coc_runner.api.scenario_form import parse_draft, problems
 from coc_runner.api.scenario_writer_access import writer_token
-from coc_runner.api.setup_scenarios import SETUP_SCENARIOS, find_setup_scenario
+from coc_runner.api.setup_scenarios import SETUP_SCENARIOS, SetupScenario, find_setup_scenario
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_workcopy import SavedScenarioWorkCopy
 from coc_runner.api.web_library import render_library, render_note_editor, render_rule_search
@@ -351,7 +353,6 @@ from coc_runner.domain.automatic_fire import (
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind, clue_discovery_available
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
-from coc_runner.domain.development import cthulhu_mythos_skill_value
 from coc_runner.domain.chase import (
     ChaseActionType,
     ChaseDirection,
@@ -374,7 +375,7 @@ from coc_runner.domain.npc_social import (
 )
 from coc_runner.domain.location_state import LocationAccessState
 from coc_runner.domain.game_calendar import game_calendar_date
-from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
+from coc_runner.domain.world_time import clock_time, format_elapsed_minutes, format_world_time
 from coc_runner.api.web_npc_schedule import render_keeper_npc_schedule, render_npc_schedule_notice, npc_schedule_due_count
 from coc_runner.api.web_timed_plot import (
     event_time_html, missing_timed_plot_reason, render_clock_checkpoint_hint, render_clock_plan_completion_notice,
@@ -2185,7 +2186,7 @@ def _render_keeper_world_time_controls(
     configured = bool(world_time.get("clock_configured"))
     current_label = _world_time_label(world_time)
     total_elapsed = int(world_time.get("elapsed_minutes_total") or 0)
-    last_reason = str(world_time.get("last_advance_reason") or "还没有推进说明")
+    last_reason = str(world_time.get("last_advance_reason") or "")
     pressure_html = ""
     if (snapshot.get("scenario") or {}).get("pressure_clock"):
         pressure_html = render_keeper_scenario_pressure(SessionState.model_validate(snapshot))
@@ -2211,47 +2212,41 @@ def _render_keeper_world_time_controls(
             adoption_html = f"""
               <section class="subsection keeper-campaign-time-adoption">
                 <h4>接着上一场结束的时间</h4>
-                <p class="meta-line">{escape(str(latest_memory.get('scenario_title') or '上一场'))} · {escape(archived_label)} · 之前的记录 {escape(format_elapsed_minutes(int(latest_memory.get('elapsed_minutes_total') or 0)))}</p>
-                <p class="helper">只接着用上一场结束时的时间。</p>
+                <p class="meta-line">{escape(str(latest_memory.get('scenario_title') or '上一场'))} · {escape(archived_label)} </p>
                 <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/adopt-campaign">
                   <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
                   <input type="hidden" name="source_session_id" value="{escape(str(latest_memory.get('source_session_id') or ''))}" />
-                  <label>这段时间在做什么（全桌看得到）<input type="text" name="reason" value="接着上一场结束的时间" maxlength="200" required /></label>
+                  <input type="hidden" name="reason" value="接着上一场结束的时间" />
                   <input type="hidden" name="adoption_confirmed" value="true" />
-                  <button class="button-button secondary" type="submit">接着上一场结束的时间</button>
+                  <button class="button-button secondary" type="submit">从这时接着玩</button>
                 </form>
               </section>
             """
         elif latest_memory is not None:
             adoption_html = (
                 '<p class="helper keeper-campaign-time-unavailable">'
-                "上一场没有设剧情时间，请手动填。"
+                "上一场没有设剧情时间，自己填一个。"
                 "</p>"
             )
         draft = (snapshot.get("scenario") or {}).get("authoring_source") or {}
         suggestion = draft.get("suggested_opening_time") if latest_memory is None else None
         suggested_date = draft.get("suggested_opening_date") if latest_memory is None else None
         hour, minute = suggestion.split(":") if suggestion else ("08", "00")
-        opening_notice = (f'<p class="helper">按剧本预填第 1 天 {escape(suggestion)}，可以改。</p>'
-                          if suggestion else '')
         manual_form = f"""
-          <section class="subsection">
-            <h4>自己填现在的时间</h4>
-            {opening_notice}
+          <section{' class="subsection"' if adoption_html else ''}>
+            {'<h4>或者自己填</h4>' if adoption_html else ''}
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/initialize">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <div class="field-grid compact">
-              <label>游戏日<input type="number" name="game_day" value="1" min="1" max="9999" required /></label>
-              <label>小时<input type="number" name="hour" value="{int(hour)}" min="0" max="23" required /></label>
-              <label>分钟<input type="number" name="minute" value="{int(minute)}" min="0" max="59" required /></label>
+            <div class="field-grid">
+              <label>第几天<input type="number" name="game_day" value="1" min="1" max="9999" required /></label>
+              <label>几点<input type="time" name="time" value="{int(hour):02d}:{int(minute):02d}" required /></label>
+              <label>哪一天（可以不写）<input type="date" name="calendar_date" value="{escape(suggested_date or '', quote=True)}" /></label>
             </div>
-            <label>剧情里是哪一天（可选）<input type="date" name="calendar_date" value="{escape(suggested_date or '', quote=True)}" /></label>
-            <p class="helper">全桌都能看到日期。不填就用“第几日”。</p>
-            <label>这段时间在做什么（全桌看得到）<input type="text" name="reason" value="开场时间" maxlength="200" required /></label>
+            <input type="hidden" name="reason" value="开场时间" />
             <input type="hidden" name="time_position_confirmed" value="true" />
-            <button class="button-button secondary" type="submit">设置游戏内时钟</button>
+            <button class="button-button secondary" type="submit">从这时开始</button>
           </form>
           </section>
         """
@@ -2260,7 +2255,7 @@ def _render_keeper_world_time_controls(
         anchor_html = "" if world_time.get("calendar_day_one") else f"""
           <details class="subsection">
             <summary>补上日期</summary>
-            <p class="helper">只能补一次。全桌会看到这个日期，之前的记录不变。</p>
+            <p class="helper">全桌都看得到。补上以后不能再改。</p>
             <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/calendar">
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{state_version}" />
@@ -2274,31 +2269,34 @@ def _render_keeper_world_time_controls(
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <div class="field-grid compact">
-              <label>小时<input type="number" name="elapsed_hours" value="0" min="0" max="168" required /></label>
-              <label>分钟<input type="number" name="elapsed_minutes_remainder" value="0" min="0" max="59" required /></label>
+            <div class="field-grid">
+              <label>过了几小时<input type="number" name="elapsed_hours" value="0" min="0" max="168" required /></label>
+              <label>几分钟<input type="number" name="elapsed_minutes_remainder" value="30" min="0" max="59" required /></label>
+              <label>大家在做什么（全桌看得到）<input type="text" name="reason" value="调查与移动" maxlength="200" required /></label>
             </div>
-                        <label>这段时间在做什么（全桌看得到）<input type="text" name="reason" value="调查与移动" maxlength="200" required /></label>
             <input type="hidden" name="elapsed_interval_confirmed" value="true" />
             <button class="button-button secondary" type="submit">时间过去</button>
           </form>
           {render_next_timed_plot_advance(session_id, snapshot, operator_id=operator_id)}
         """
         form_html = (
-            anchor_html + render_clock_checkpoint_hint(snapshot) + render_investigation_clock_hint(snapshot) + manual_advance
-            + render_keeper_clock_plan(session_id, snapshot, operator_id=operator_id)
+            render_clock_checkpoint_hint(snapshot) + render_investigation_clock_hint(snapshot) + manual_advance
+            + render_keeper_clock_plan(session_id, snapshot, operator_id=operator_id) + anchor_html
         )
-    return f"""
-      <article id="keeper-world-time" class="list-card">
-        <div class="list-head"><h3>游戏内时钟</h3><span class="tag">{escape(current_label)}</span></div>
-        <p class="meta-line">已经过去 {escape(format_elapsed_minutes(total_elapsed))} · {escape(last_reason)}</p>
-        {form_html}
-      </article>
-      {pressure_html}
-      {render_keeper_shared_tracks(session_id, snapshot, operator_id=operator_id)}
-      {render_keeper_npc_schedule(session_id, snapshot, values=schedule_values, movement_blocker=blocked_reason)}
-      {render_keeper_timed_plot(session_id, snapshot, operator_id=operator_id, values=timed_plot_values)}
-    """
+    passed = (f'<p class="meta-line">从开场到现在 {escape(format_elapsed_minutes(total_elapsed))}'
+              f'{f" · 上次：{escape(last_reason)}" if last_reason else ""}</p>') if configured and total_elapsed else ""
+    tool = render_keeper_tool
+    return (
+        tool("剧情时间", f'<section id="keeper-world-time">{passed}{form_html}</section>',
+             hint=current_label if configured else "还没设", expanded=True)
+        + pressure_html
+        + tool("全桌计数", render_keeper_shared_tracks(session_id, snapshot, operator_id=operator_id))
+        + tool("定时事件", render_keeper_timed_plot(session_id, snapshot, operator_id=operator_id, values=timed_plot_values),
+               count=timed_plot_due_count(snapshot), expanded=bool(timed_plot_values))
+        + tool("人物日程", render_keeper_npc_schedule(
+            session_id, snapshot, values=schedule_values, movement_blocker=blocked_reason),
+               count=npc_schedule_due_count(snapshot), expanded=bool(schedule_values))
+    )
 
 
 def _render_keeper_npc_travel_controls(snapshot: dict[str, Any]) -> str:
@@ -2328,7 +2326,6 @@ def _render_keeper_npc_travel_controls(snapshot: dict[str, Any]) -> str:
     return f"""
       <fieldset class="keeper-npc-travel"><legend>谁跟着一起走（不勾就留在原地）</legend>
         {''.join(choices)}
-                <label class="checkbox-row"><input type="checkbox" name="npc_travel_confirmed" value="true" />勾选的人确实同行</label>
       </fieldset>
     """
 
@@ -2674,7 +2671,7 @@ def _render_keeper_narration_controls(
     side_effects = beat_outcome_fields + npc_outcome_fields + track_fields
     audience_consent = (
         '<label class="checkbox-row"><input type="checkbox" name="audience_expansion_confirmed" value="true" />'
-        '有人没听到原话或不在场时：我同意让他们也知道这个结果</label>'
+        '没听到、不在场的人也可以知道这个结果</label>'
     )
     split_party = len(set(scene_title_by_actor.values())) > 1
     audience_check = audience_consent if restricted or split_party else ""
@@ -3078,9 +3075,9 @@ def _render_keeper_clue_discovery_resolution_controls(
             cards.append(
                 f"""
                 <article class="list-card keeper-clue-discovery-card">
-                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag warn">等你处理的孤注一掷</span></div>
+                  <div class="list-head"><h4>{escape(actor_name)}</h4><span class="tag">{escape(check_summary)}</span></div>
                   <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
-                  <p class="helper">先处理完孤注一掷。</p>
+                  <p class="helper">他想孤注一掷，先处理那个。</p>
                 </article>
                 """
             )
@@ -3195,12 +3192,12 @@ def _render_keeper_clue_discovery_resolution_controls(
 
 def _npc_social_outcome_options(mode: NpcSocialCheckMode) -> str:
     labels = {
-        NpcSocialOutcomeKind.NO_CHANGE: "态度不变，只记下反应",
-        NpcSocialOutcomeKind.LIMITED_COOPERATION: "有限配合",
-        NpcSocialOutcomeKind.OPPORTUNITY_OPENED: "打开机会",
+        NpcSocialOutcomeKind.NO_CHANGE: "态度不变",
+        NpcSocialOutcomeKind.LIMITED_COOPERATION: "愿意帮一点",
+        NpcSocialOutcomeKind.OPPORTUNITY_OPENED: "松了口，可以再谈",
         NpcSocialOutcomeKind.REFUSED: "拒绝",
-        NpcSocialOutcomeKind.BACKFIRED: "反感或恶化",
-        NpcSocialOutcomeKind.INSIGHT_OBTAINED: "获得洞察",
+        NpcSocialOutcomeKind.BACKFIRED: "惹恼了他",
+        NpcSocialOutcomeKind.INSIGHT_OBTAINED: "看出了点什么",
     }
     outcomes = (
         (
@@ -3310,14 +3307,14 @@ def _render_keeper_npc_social_resolution_controls(
         if str(actor_scene.get("scene_id") or "") != current_scene_id:
             cards.append(f"""
                 <article class="list-card keeper-npc-social-card" data-source-action-id="{escape(source_action_id, quote=True)}">
-                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">另一组的互动</span></div>
+                  <div class="list-head"><h4>{escape(actor_name)}</h4><span class="tag">{escape(check_summary)}</span></div>
                   <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
-                  <p class="helper">这名调查员位于 {escape(str(actor_scene.get('title') or '未指定地点'))}。先换到那一组，再选人物。</p>
+                  <p class="helper">他在{escape(str(actor_scene.get('title') or '别的地方'))}。先换到那边。</p>
                   <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-focus">
                     <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
                     <input type="hidden" name="expected_state_version" value="{state_version}" />
                     <input type="hidden" name="actor_id" value="{escape(actor_id, quote=True)}" />
-                    <button class="button-button secondary" type="submit" name="focus_confirmed" value="true">只看这名调查员</button>
+                    <button class="button-button secondary" type="submit" name="focus_confirmed" value="true">换到那边</button>
                   </form>
                 </article>
             """)
@@ -3326,14 +3323,19 @@ def _render_keeper_npc_social_resolution_controls(
             cards.append(
                 f"""
                 <article class="list-card keeper-npc-social-card">
-                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag warn">等你处理的孤注一掷</span></div>
+                  <div class="list-head"><h4>{escape(actor_name)}</h4><span class="tag">{escape(check_summary)}</span></div>
                   <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
-                  <p class="helper">先处理完孤注一掷。</p>
+                  <p class="helper">他想孤注一掷，先处理那个。</p>
                 </article>
                 """
             )
             continue
         target_forms: list[str] = []
+        said = str(source_action.get("text") or "")
+        likely_target = next(
+            (str(npc["npc_id"]) for npc, _ in eligible_npcs if str(npc.get("name") or "\0") in said),
+            str(eligible_npcs[0][0]["npc_id"]) if len(eligible_npcs) == 1 else "",
+        )
         for npc, runtime in eligible_npcs:
             npc_id = str(npc.get("npc_id") or "")
             if runtime.get("visibility_scope") == "shared_subset" and actor_id not in runtime.get("visible_to", []):
@@ -3345,40 +3347,37 @@ def _render_keeper_npc_social_resolution_controls(
             general = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
             personal = snapshot.get("personal_npc_attitudes", {}).get(npc_id, {}).get(actor_id)
             stance = personal or general
-            history = f"之前对他：{escape(personal)}" if personal else "之前和对别人一样"
+            history = escape(f"对{actor_name}：{personal}" if personal else f"现在{npc_attitude_text(general)}")
             if check_mode == NpcSocialCheckMode.INSIGHT:
                 stance_control = (
                     f'<input type="hidden" name="stance" value="{escape(stance, quote=True)}" />'
-                    f'<p class="helper">心理学只记录洞察；人物态度保持为 <strong>{escape(npc_attitude_text(stance))}</strong>。</p>'
                 )
-                mode_copy = "洞察"
             else:
                 stance_control = f"""
-                  <label>之后只对 {escape(actor_name)} 的态度
+                  <label>以后对{escape(actor_name)}的态度
                     <input type="text" name="stance" value="{escape(npc_attitude_text(stance), quote=True)}" maxlength="120" required />
                   </label>
                 """
-                mode_copy = "社交影响"
             target_forms.append(
                 f"""
+                <details class="keeper-npc-social-target"{" open" if npc_id == likely_target else ""}>
+                <summary>对{escape(npc_name)}说（{history}）</summary>
                 <form class="form-stack keeper-npc-social-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/social-resolution">
                   <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
                   <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
                   <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt_action_id, quote=True)}" />
                   <input type="hidden" name="stance_scope" value="personal" />
-                  <div class="list-head"><h5>目标：{escape(npc_name)}</h5><span class="tag">{escape(mode_copy)}</span></div>
-                  <p class="helper">一般态度：{escape(general)} · {history}。个人态度只给当事人看，不改变一般态度。</p>
-                  <label>结果
+                  <div class="field-grid"><label>结果
                     <select name="outcome" required>{_npc_social_outcome_options(check_mode)}</select>
                   </label>
-                  {stance_control}
-                  <label>人物的反应（在场的人看得到）
-                    <textarea name="public_response" maxlength="600" rows="3" placeholder="只写人物此刻可见、可听的回应；不要写动机、秘密或私密标签。" required></textarea>
+                  {stance_control}</div>
+                  <label>{escape(npc_name)}的反应（在场的人看得到）
+                    <textarea name="public_response" maxlength="600" rows="2" placeholder="只写看得见、听得到的。" required></textarea>
                   </label>
                   <input type="hidden" name="resolution_confirmed" value="true" />
-                  <button class="button-button secondary" type="submit">确认</button>
-                </form>
+                  <button class="button-button secondary" type="submit">就这样</button>
+                </form></details>
                 """
             )
         target_html = (
@@ -3389,26 +3388,21 @@ def _render_keeper_npc_social_resolution_controls(
         cards.append(
             f"""
             <article class="list-card keeper-npc-social-card" data-source-action-id="{escape(source_action_id, quote=True)}">
-              <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">已经掷过</span></div>
+              <div class="list-head"><h4>{escape(actor_name)}</h4><span class="tag">{escape(check_summary)}</span></div>
               <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
-              <p class="helper">掷骰结果供你参考，对方怎么反应由你决定。</p>
               <div class="card-list">{target_html}</div>
             </article>
             """
         )
 
     if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
-        cards_html = '<p class="meta-line">现在不能处理人物互动。</p>'
+        cards_html = '<p class="helper">开场之后才用得上。</p>'
     else:
         cards_html = "".join(cards) or (
-            '<p class="empty">现在没有社交行动在等结果。玩家做完取悦、话术、恐吓、说服或心理学检定后会出现在这里。</p>'
+            '<p class="empty">玩家对人用过取悦、话术、恐吓、说服或心理学之后，在这里决定对方怎么反应。</p>'
         )
     return f"""
-      <article id="keeper-npc-social-resolution" class="list-card">
-        <p>选一条玩家的行动和一个在场人物，决定对方怎么回应、态度变不变。</p>
-        <p class="meta-line">取悦、话术、恐吓和说服可以争取合作；心理学只能看出端倪。</p>
-        <div class="card-list">{cards_html}</div>
-      </article>
+      <section id="keeper-npc-social-resolution"><div class="card-list">{cards_html}</div></section>
     """
 
 
@@ -3560,415 +3554,6 @@ def _render_keeper_location_state_controls(
     """
 
 
-def _render_keeper_npc_state_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    registration_values: Mapping[str, str] | None = None,
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_status = str(snapshot.get("status") or "")
-    scenario = snapshot.get("scenario") or {}
-    current_scene = snapshot.get("current_scene") or {}
-    current_scene_id = str(current_scene.get("scene_id") or "")
-    canonical = snapshot.get("canonical_state") or {}
-    runtime_by_id = canonical.get("npc_runtime") or {}
-    participant_names = {
-        str(participant.get("actor_id") or ""): str(
-            participant.get("display_name") or participant.get("actor_id") or ""
-        )
-        for participant in snapshot.get("participants") or []
-        if isinstance(participant, dict)
-    }
-    cards: list[str] = []
-    for npc in scenario.get("npcs") or []:
-        if not isinstance(npc, dict):
-            continue
-        npc_id = str(npc.get("npc_id") or "")
-        if not npc_id:
-            continue
-        name = str(npc.get("name") or npc_id)
-        role = str(npc.get("role") or "身份还没标注")
-        runtime = runtime_by_id.get(npc_id) or {}
-        stance = str(
-            runtime.get("stance")
-            or npc.get("initial_attitude")
-            or "neutral"
-        )
-        known = bool(runtime.get("known_to_investigators"))
-        locally_known = known and runtime.get("visibility_scope") == "shared_subset"
-        known_to = (
-            [
-                participant_names.get(str(actor_id), str(actor_id))
-                for actor_id in runtime.get("visible_to") or []
-            ]
-            if locally_known else []
-        )
-        present = bool(runtime.get("present_in_scene")) and (
-            not runtime.get("active_scene_id")
-            or str(runtime.get("active_scene_id")) == current_scene_id
-        )
-        if locally_known:
-            visibility_badge = f'<span class="tag warn">{len(known_to)} 名玩家认识</span>'
-        elif known:
-            visibility_badge = '<span class="tag success">玩家认识</span>'
-        else:
-            visibility_badge = ""
-        presence_badge = '<span class="tag success">在场</span>' if present else ""
-        registered_scene = next(
-            (scene for scene in scenario.get("scenes") or []
-             if isinstance(scene, dict) and scene.get("scene_id") == runtime.get("active_scene_id")),
-            None,
-        )
-        location_copy = (
-            f'<p class="meta-line">在场地点：{escape(str(registered_scene.get("title") or registered_scene["scene_id"]))}</p>'
-            if runtime.get("present_in_scene") and registered_scene else ""
-        )
-        if session_status not in {
-            SessionStatus.ACTIVE.value,
-            SessionStatus.PAUSED.value,
-        }:
-            controls = '<p class="meta-line">开场之后、结束之前才能更新人物。</p>'
-        else:
-            known_control = (
-                """
-                <input type="hidden" name="known_to_investigators" value="true" />
-                <label class="checkbox-row"><input type="checkbox" checked disabled /> 玩家已经认识这个人</label>
-                """
-                if known
-                else """
-                <label class="checkbox-row"><input type="checkbox" name="known_to_investigators" value="true" /> 介绍给玩家</label>
-                """
-            )
-            controls = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/state">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <label>现在的态度
-                  <input type="text" name="stance" value="{escape(npc_attitude_text(stance), quote=True)}" maxlength="120" required />
-                </label>
-                {known_control}
-                <label class="checkbox-row"><input type="checkbox" name="present_in_current_scene" value="true" {'checked' if present else ''} /> 现在就在这里</label>
-                <label>玩家看到的说明（玩家认识他时必填）
-                  <textarea name="public_note" maxlength="300" rows="2" placeholder="只写看得见的神态、言行，不写动机。" {'required' if known else ''}></textarea>
-                </label>
-                <input type="hidden" name="update_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">保存</button>
-              </form>
-            """
-        if (session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
-                and runtime.get("present_in_scene") and not present):
-            controls = f"""
-              <form class="form-stack keeper-npc-attitude" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/attitude">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{state_version}" />
-                <p class="helper">这个人在别的地点，这里只改态度。</p>
-                <label>对玩家的态度<input name="stance" value="{escape(npc_attitude_text(stance), quote=True)}" maxlength="120" required /></label>
-                <label>为什么变了（只给主持人）<textarea name="reason" maxlength="300" rows="2" required></textarea></label>
-                <label>旁边的人看到什么（有认识他的玩家在场时必填）<textarea name="public_note" maxlength="300" rows="2"></textarea></label>
-                                <label class="checkbox-row"><input type="checkbox" name="witness_note_confirmed" value="true" /> 把这段说明发给在场的玩家</label>
-                <input type="hidden" name="adjustment_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">保存态度</button>
-              </form>
-            """
-        relocation_controls = ""
-        if session_status != SessionStatus.COMPLETED.value:
-            relocation_options = "".join(
-                f'<option value="{escape(str(scene["scene_id"]), quote=True)}"'
-                f'{" selected" if scene["scene_id"] == runtime.get("active_scene_id") else ""}>'
-                f'{escape(str(scene.get("title") or scene["scene_id"]))}'
-                f'{" · 还没公开" if not scene.get("revealed") else ""}</option>'
-                for scene in scenario.get("scenes") or []
-                if isinstance(scene, dict) and scene.get("scene_id")
-            )
-            witness_disabled = ' disabled' if session_status == SessionStatus.PLANNED.value else ''
-            relocation_controls = f"""
-              <details class="web-shell-advanced keeper-npc-relocation">
-                <summary>让他去别的地方</summary>
-                {escape(snapshot.get("departure_warnings", {}).get(npc_id, ""))}
-                <p class="helper">只移动这个人物。没看见的调查员仍以为他在原处。</p>
-                <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/location">
-                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                  <input type="hidden" name="expected_state_version" value="{state_version}" />
-                  <label>去哪里<select name="target_scene_id" required>{relocation_options}</select></label>
-                  <label>为什么（只给主持人）<textarea name="reason" maxlength="300" rows="2" required></textarea></label>
-                  <label>离开时别人看到什么（可不填）<textarea name="departure_note" maxlength="300" rows="2"{witness_disabled}></textarea></label>
-                  <label>到达时别人看到什么（可不填）<textarea name="arrival_note" maxlength="300" rows="2"{witness_disabled}></textarea></label>
-                                    <label class="checkbox-row"><input type="checkbox" name="witness_notes_confirmed" value="true"{witness_disabled} /> 把上面的说明发给在场、认识他的玩家</label>
-                  <input type="hidden" name="relocation_confirmed" value="true" />
-                  <button class="button-button secondary" type="submit">移动</button>
-                </form>
-              </details>
-            """
-        cards.append(
-            render_keeper_entry(name, f"""
-              {snapshot.get("personal_attitude_controls", {}).get(npc_id, "")}
-              {location_copy}
-              {f'<p class="meta-line">认识这个人的有：{escape("、".join(known_to))}。</p>' if locally_known else ''}
-              {controls}
-              {relocation_controls}
-              <a class="button-link ghost" href="{escape(npc_profile_href(session_id, npc_id), quote=True)}">{'修正战斗资料' if npc.get('combat_profile') else '补齐战斗资料'}</a>
-            """, summary=f"{role} · {npc_attitude_text(stance)}", tags=visibility_badge + presence_badge,
-                css="keeper-npc-state-card", data={"npc-id": npc_id}, anchor=f"keeper-npc-card-{npc_id}",
-                expanded=bool(snapshot.get("personal_attitude_controls", {}).get(npc_id)))
-        )
-    cards_html = "".join(cards) or '<p class="empty">这个剧本没有人物。</p>'
-    registration_controls = render_npc_registration(session_id, snapshot, registration_values)
-    return f"""
-      <article id="keeper-npc-state-control" class="list-card">
-        <p class="helper">队伍分开时，只有现在的地点的玩家会看到他登场。介绍过的人不能再藏回去，要撤回只能读档。</p>
-        {registration_controls}
-        <div class="card-list">{cards_html}</div>
-      </article>
-    """
-
-
-def _render_keeper_character_state_adjustment_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    participant_by_id: dict[str, dict[str, Any]],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_status = str(snapshot.get("status") or "")
-    character_states = snapshot.get("character_states") or {}
-    cards: list[str] = []
-    for actor_id, participant in participant_by_id.items():
-        if str(participant.get("kind") or "") != "human":
-            continue
-        state = character_states.get(actor_id) or {}
-        character = participant.get("character") or {}
-        attributes = character.get("attributes") or {}
-        max_hit_points = int(
-            character.get("max_hit_points")
-            or (int(attributes.get("constitution") or 0) + int(attributes.get("size") or 0))
-            // 10
-            or 1
-        )
-        max_magic_points = int(
-            character.get("max_magic_points")
-            or int(attributes.get("power") or 0) // 5
-            or 1
-        )
-        maximum_sanity = max(
-            0,
-            99
-            - cthulhu_mythos_skill_value(
-                {
-                    str(name): int(value)
-                    for name, value in (character.get("skills") or {}).items()
-                }
-            ),
-        )
-        current_hit_points = int(
-            state.get("current_hit_points")
-            if state.get("current_hit_points") is not None
-            else max_hit_points
-        )
-        current_magic_points = int(
-            state.get("current_magic_points")
-            if state.get("current_magic_points") is not None
-            else max_magic_points
-        )
-        current_sanity = int(
-            state.get("current_sanity")
-            if state.get("current_sanity") is not None
-            else int(attributes.get("power") or 0)
-        )
-        current_luck = int(state.get("current_luck") or 0)
-        status_effects = [
-            str(value)
-            for value in state.get("status_effects") or []
-            if str(value).strip()
-        ]
-        temporary_conditions = [
-            str(value)
-            for value in state.get("temporary_conditions") or []
-            if str(value).strip()
-        ]
-        state_labels = [
-            *[f"常驻：{value}" for value in status_effects],
-            *[f"临时：{value}" for value in temporary_conditions],
-        ]
-        state_copy = " · ".join(state_labels)
-        wound_workflow_active = any(
-            bool(state.get(field_name))
-            for field_name in (
-                "heavy_wound_active",
-                "is_unconscious",
-                "is_dying",
-                "is_stable",
-                "rescue_window_open",
-                "death_confirmed",
-            )
-        )
-        workflow_note = (
-            '<p class="notice warn">伤势还没处理完，生命不能直接改。请用「伤势与治疗」。</p>'
-            if wound_workflow_active
-            else ""
-        )
-        if session_status not in {
-            SessionStatus.ACTIVE.value,
-            SessionStatus.PAUSED.value,
-        }:
-            controls = '<p class="meta-line">开场之后、结束之前才能改人物数值。</p>'
-        else:
-            controls = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id, quote=True)}/character-state">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <div class="form-grid compact-form-grid">
-                  <label>生命（上限 {escape(str(max_hit_points))}）
-                    <input type="number" name="target_hit_points" value="{escape(str(current_hit_points), quote=True)}" min="0" max="{escape(str(max_hit_points), quote=True)}" required />
-                  </label>
-                  <label>理智（上限 {escape(str(maximum_sanity))}）
-                    <input type="number" name="target_sanity" value="{escape(str(current_sanity), quote=True)}" min="0" max="{escape(str(maximum_sanity), quote=True)}" required />
-                  </label>
-                  <label>魔法（上限 {escape(str(max_magic_points))}）
-                    <input type="number" name="target_magic_points" value="{escape(str(current_magic_points), quote=True)}" min="0" max="{escape(str(max_magic_points), quote=True)}" required />
-                  </label>
-                  <label>幸运（0–99）
-                    <input type="number" name="target_luck" value="{escape(str(current_luck), quote=True)}" min="0" max="99" required />
-                  </label>
-                </div>
-                <div class="form-grid compact-form-grid">
-                  <label>添加常驻状态（可选）
-                    <input type="text" name="add_status_effect" maxlength="120" placeholder="例如：脚踝扭伤" />
-                  </label>
-                  <label>移除常驻状态（可选）
-                    <input type="text" name="remove_status_effect" maxlength="120" placeholder="填写现有状态的完整名称" />
-                  </label>
-                  <label>添加临时状态（可选）
-                    <input type="text" name="add_temporary_condition" maxlength="120" placeholder="例如：被雨水浸透" />
-                  </label>
-                  <label>移除临时状态（可选）
-                    <input type="text" name="remove_temporary_condition" maxlength="120" placeholder="填写现有状态的完整名称" />
-                  </label>
-                </div>
-                <label>为什么改（这位玩家看得到）
-                  <textarea name="reason" minlength="5" maxlength="300" rows="2" required placeholder="例如：录入人物卡时生命少记了 1 点；按刚才说好的改。"></textarea>
-                </label>
-                <input type="hidden" name="adjustment_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">保存</button>
-              </form>
-            """
-        cards.append(
-            render_keeper_entry(str(participant.get("display_name") or actor_id), f"""
-              {f'<p class="meta-line">{escape(state_copy)}</p>' if state_labels else ''}
-              {workflow_note}
-              {controls}
-              <p><a href="{escape(investigator_href(session_id, actor_id), quote=True)}/character-card">打印人物卡</a> ·
-              <a href="{escape(background_href(session_id, actor_id), quote=True)}">改人物背景</a></p>
-            """, css="keeper-character-state-card", data={"actor-id": actor_id},
-                summary=f"生命 {current_hit_points}/{max_hit_points} · 理智 {current_sanity}/{maximum_sanity}"
-                        f" · 魔法 {current_magic_points}/{max_magic_points} · 幸运 {current_luck}")
-        )
-    cards_html = "".join(cards) or '<p class="empty">本局没有可修正的玩家。</p>'
-    return f"""
-      <article id="keeper-character-state-adjustment" class="list-card keeper-character-state-control">
-        <p class="helper">只有你和本人看得到。有伤害或理智检定没处理完时，那项数值不能改。</p>
-        <div class="card-list keeper-character-state-grid">{cards_html}</div>
-      </article>
-    """
-
-
-def _render_keeper_inventory_adjustment_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    participant_by_id: dict[str, dict[str, Any]],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    session_completed = (
-        str(snapshot.get("status") or "") == SessionStatus.COMPLETED.value
-    )
-    character_states = snapshot.get("character_states") or {}
-    current_scene = snapshot.get("current_scene") or {}
-    placements = snapshot.get("investigator_scenes") or {}
-    human_participants = [
-        (actor_id, participant)
-        for actor_id, participant in participant_by_id.items()
-        if str(participant.get("kind") or "") == "human"
-    ]
-    cards: list[str] = []
-    for actor_id, participant in human_participants:
-        display_name = str(participant.get("display_name") or actor_id)
-        actor_scene = placements.get(actor_id) or current_scene
-        actor_scene_id = str(actor_scene.get("scene_id") or "")
-        actor_scene_title = str(actor_scene.get("title") or "未指定地点")
-        state = character_states.get(actor_id) or {}
-        inventory = [
-            str(item)
-            for item in state.get("inventory") or []
-            if str(item).strip()
-        ]
-        inventory_html = "".join(
-            f"<li>{escape(item)}</li>" for item in inventory
-        )
-        destination_options: list[str] = []
-        for other_actor_id, other in human_participants:
-            if other_actor_id == actor_id:
-                continue
-            other_scene = placements.get(other_actor_id) or current_scene
-            same_scene = actor_scene_id == str(other_scene.get("scene_id") or "")
-            other_name = str(other.get("display_name") or other_actor_id)
-            location_note = "" if same_scene else " · 异地，需先汇合"
-            destination_options.append(
-                f'<option value="{escape(other_actor_id, quote=True)}"'
-                f'{"" if same_scene else " disabled"}>'
-                f"{escape(other_name + location_note)}</option>"
-            )
-        if session_completed:
-            controls = '<p class="meta-line">本局已结束。</p>'
-        else:
-            controls = f"""
-              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id, quote=True)}/inventory">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <div class="form-grid compact-form-grid">
-                  <label>怎么变
-                    <select name="operation" required>
-                      <option value="add">拿到</option>
-                      <option value="remove">用掉或丢掉</option>
-                      <option value="transfer">交给别人</option>
-                    </select>
-                  </label>
-                  <label>物品名称
-                    <input type="text" name="item_name" maxlength="120" required placeholder="例如：便携相机（胶卷 2 卷）" />
-                  </label>
-                  <label>交给谁（交给别人时选）
-                    <select name="destination_actor_id">
-                      <option value="">不适用</option>
-                      {''.join(destination_options)}
-                    </select>
-                  </label>
-                </div>
-                <label>怎么回事（当事玩家看得到）
-                  <textarea name="reason" minlength="5" maxlength="300" rows="2" required placeholder="例如：在码头储物柜拾取；使用后消耗；当面交给同伴保管。"></textarea>
-                </label>
-                <input type="hidden" name="adjustment_confirmed" value="true" />
-                <button class="button-button secondary" type="submit">保存</button>
-              </form>
-            """
-        cards.append(
-            render_keeper_entry(display_name, f"""
-              {f'<ul class="meta-list keeper-inventory-list">{inventory_html}</ul>' if inventory else ''}
-              {controls}
-            """, css="keeper-inventory-card", data={"actor-id": actor_id},
-                summary=f"{actor_scene_title} · " + (f"{len(inventory)} 件物品" if inventory else "没有随身物品"))
-        )
-    cards_html = "".join(cards) or '<p class="empty">本局没有玩家。</p>'
-    return f"""
-      <article id="keeper-inventory-adjustment" class="list-card keeper-inventory-control">
-        <p class="helper">同样的东西有好几件，请在名称里写明数量。两人在同一地点才能转交。</p>
-        <div class="card-list keeper-inventory-grid">{cards_html}</div>
-      </article>
-    """
-
-
 def _render_review_decision_feedback_panel(action_result: dict[str, Any] | None) -> str:
     if (action_result or {}).get("kind") != "draft_review":
         return ""
@@ -4016,7 +3601,7 @@ def _render_confirmed_ending(
     guidance = (
         "下一场已经建好，这一场只能回看。成长请到下一场处理。"
         if snapshot.get("follow_up_sessions") or snapshot.get("follow_up_unavailable")
-        else "要给调查员做成长，请打开「时间」里的「幕间成长」。"
+        else ""
     )
     epilogues = render_saved_personal_epilogues(
         resolution.get("personal_epilogues"), human_ending_recipients(snapshot),
@@ -4028,7 +3613,7 @@ def _render_confirmed_ending(
         {f'<p><strong>之后：</strong>{escape(follow_up)}</p>' if follow_up else ''}
         {f'<h3>只有主持人看得到</h3><ul class="meta-list">{notes}</ul>' if notes else ''}
         {epilogues}
-        <p class="helper">{guidance}</p>
+        {f'<p class="helper">{guidance}</p>' if guidance else ''}
       </article>
     """
 
@@ -4099,7 +3684,7 @@ def _render_simultaneous_ending_note(session: SessionState, conclusion: Any, ass
         tip = f"需要至少 {len(keys)} 名玩家守在不同地点，这桌人数不够，请选别的结局。"
     else:
         href = f"/app/sessions/{escape(quote(session.session_id, safe=''))}/keeper/simultaneous-narration"
-        tip = f'需要至少 {len(keys)} 名玩家守在不同地点。各组都说好之后，用<a href="{href}">分队同时揭晓</a>。'
+        tip = f'需要至少 {len(keys)} 名玩家守在不同地点。各组都说好之后，用<a href="{href}">分头同时揭晓</a>。'
     return f"<p><strong>{escape(' ＋ '.join(beats.get(key, key) for key in keys))}</strong>：{tip}</p>"
 
 
@@ -4127,10 +3712,9 @@ def _render_ending_option(
         exception = '<p class="helper">不能替分头行动的人填战果。先把他们的部分玩完，或选别的结局。</p>'
     elif not assessment.eligible and not assessment.missing_simultaneous_outcomes:
         exception = """
-          <label>条件不全，为什么仍选这个结局（只有主持人看得到）
-            <textarea name="override_reason" rows="2" maxlength="600" required></textarea></label>
-          <label class="checkbox-row"><input type="checkbox" name="override_confirmed" value="true" required />
-            我知道条件不全，就这样收尾。</label>
+          <input type="hidden" name="override_confirmed" value="true" />
+          <label>条件不全也选它，为什么（只有你看得到，可以不写）
+            <input name="override_reason" maxlength="600" /></label>
         """
     if allow_personal_epilogues:
         personal = render_personal_epilogue_fields(
@@ -4157,16 +3741,15 @@ def _render_ending_option(
             {render_joint_progress(session, assessment.joint_progress)}
             {f'<p>走通的路径：{route_numbers}</p>' if route_numbers else ''}
             {f'<div class="toolbar">{links}</div>' if links else ''}
-            {f'<details><summary>剧本备注（只给主持人）</summary><ul class="meta-list">{notes}</ul></details>' if notes else ''}
+            {f'<div class="keeper-only"><ul class="meta-list">{notes}</ul></div>' if notes else ''}
             <label>念给大家听的尾声
               <textarea name="public_epilogue" rows="5" maxlength="1200" required>{escape(conclusion.public_epilogue)}</textarea></label>
             {personal}
-            <details><summary>写一句主持人备注</summary>
-              <label>备注（只有主持人看得到）<textarea name="keeper_note" rows="2" maxlength="1200"></textarea></label></details>
+            <details><summary>给自己记一句</summary>
+              <label>备注（只有你看得到）<textarea name="keeper_note" rows="2" maxlength="1200"></textarea></label></details>
             {exception}
-            <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required />
-              就用这个结局，结束本局。</label>
-            <button class="button-button danger" type="submit"{' disabled' if disabled or blocked else ''}>就用这个结局，结束本局</button>
+            <input type="hidden" name="resolution_confirmed" value="true" />
+            <button class="button-button danger" type="submit" data-confirm="再点一次，本局就结束了"{' disabled' if disabled or blocked else ''}>就用这个结局，结束本局</button>
           </form>
         </div>
       </details>
@@ -4207,7 +3790,7 @@ def _render_keeper_scenario_resolution_controls(
     return f"""
       <article id="keeper-scenario-resolution" class="surface">
         <h2>选一个结局</h2>
-        <p>由你决定故事怎么收尾。条件不全也能选，写明理由就行；要玩家自己同意的结局除外。</p>
+        <p>故事怎么收尾由你决定，条件不全也能选。</p>
         {f'<div class="notice-panel warn"><h2>先处理完这些才能结束</h2><ul>{blockers}</ul></div>' if blockers else ''}
         {clock_notice}
         {render_personal_pledges(session) if allow_personal_epilogues else ''}
@@ -4265,11 +3848,17 @@ def _render_keeper_follow_up_session_controls(
         f"<li>{escape(blocker_label(code, names))}</li>" for code in blockers
     )
     current_title = str((snapshot.get("scenario") or {}).get("title") or "")
-    options_html = "".join(
-        f'<option value="{item.template_id}"{" selected" if values.get("scenario_template") == item.template_id else ""}>'
-        f"{escape(item.title)} · {escape(item.era_label)}</option>"
-        for item in SETUP_SCENARIOS if item.title != current_title
-    )
+    era = session.campaign_settings.era if session.campaign_settings else CampaignEra.NINETEEN_EIGHTIES
+
+    def scenario_options(items: list[SetupScenario]) -> str:
+        return "".join(
+            f'<option value="{item.template_id}"{" selected" if values.get("scenario_template") == item.template_id else ""}>'
+            f"{escape(item.title)} · {escape(item.era_label)}</option>" for item in items)
+
+    others = [item for item in SETUP_SCENARIOS if item.title != current_title]
+    same, different = [item for item in others if item.era == era], [item for item in others if item.era != era]
+    options_html = scenario_options(same) + (
+        f'<optgroup label="跟这队人的年代不一样">{scenario_options(different)}</optgroup>' if different else "")
     notice = (
         f'<div class="notice-panel warn"><h3>先处理完这些</h3><ul>{blocker_html}</ul>'
         + ("" if global_blockers else "<p>也可以让这名调查员退场，再建下一场。</p>") + "</div>"
@@ -4331,154 +3920,14 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
     )
 
 
-def _render_keeper_participant_attendance_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    attendance_by_id = snapshot.get("participant_attendance") or {}
-    cards: list[str] = []
-    for participant in snapshot.get("participants") or []:
-        if (
-            not isinstance(participant, dict)
-            or str(participant.get("kind") or "") != ParticipantKind.HUMAN.value
-        ):
-            continue
-        actor_id = str(participant.get("actor_id") or "")
-        if not actor_id:
-            continue
-        display_name = str(participant.get("display_name") or actor_id)
-        attendance = attendance_by_id.get(actor_id) or {}
-        status = str(
-            attendance.get("status") or ParticipantAttendanceStatus.PRESENT.value
-        )
-        absent = status == ParticipantAttendanceStatus.ABSENT.value
-        proxy_enabled = bool(
-            attendance.get("keeper_npc_sweep_defense_proxy_enabled")
-        )
-        absence_reason = str(attendance.get("absence_reason") or "")
-        status_copy = "暂时缺席" if absent else "在场"
-        return_notice = ('<p class="notice">本人回来了，等你确认。</p>'
-                         if absent and attendance.get("return_requested_at") else "")
-        mark_present_form = (
-            f"""
-            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/participants/{escape(actor_id)}/attendance">
-              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-              <input type="hidden" name="status" value="present" />
-              <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-              <button class="button-button secondary" type="submit">回来了</button>
-            </form>
-            """
-            if absent
-            else ""
-        )
-        cards.append(
-            render_keeper_entry(display_name, f"""
-              {return_notice}
-              {mark_present_form}
-              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/participants/{escape(actor_id)}/attendance" class="form-stack">
-                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-                <input type="hidden" name="status" value="absent" />
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
-                <label>原因（只有你和本人看得到）
-                  <input type="text" name="absence_reason" maxlength="240" value="{escape(absence_reason, quote=True)}" placeholder="例如：临时断线，预计稍后返回" required />
-                </label>
-                <label class="checkbox-row"><input type="checkbox" name="keeper_npc_sweep_defense_proxy_enabled" value="true"{' checked' if proxy_enabled else ''} /> 有人朝大家扫射时，由我替他决定怎么躲</label>
-                <button class="button-button ghost" type="submit">标为暂时缺席</button>
-              </form>
-            """, summary=absence_reason if absent else "",
-                tags=f'<span class="tag {"warn" if absent else ""}">{status_copy}</span>'
-                + ('<span class="tag">扫射时由你代答</span>' if proxy_enabled else ""), expanded=absent)
-        )
-    return f"""
-      <article id="keeper-participant-attendance" class="list-card keeper-attendance-control">
-        <p class="helper">缺席的人不会被催行动，你也不能替他行动。</p>
-        <div class="card-list keeper-attendance-grid">{''.join(cards) or '<p class="empty">还没有玩家。</p>'}</div>
-      </article>
-    """
-
-
-def _render_keeper_purchase_controls(
-    *,
-    session_id: str,
-    snapshot: dict[str, Any],
-    participant_by_id: dict[str, dict[str, Any]],
-) -> str:
-    operator_id = _keeper_operator_id(snapshot)
-    state_version = int(snapshot.get("state_version") or 0)
-    character_states = snapshot.get("character_states") or {}
-    financial_entries: list[tuple[str, str, dict[str, Any]]] = []
-    for actor_id, participant in participant_by_id.items():
-        state = character_states.get(actor_id) or {}
-        financial_state = state.get("financial_state")
-        if not isinstance(financial_state, dict):
-            continue
-        financial_entries.append(
-            (
-                actor_id,
-                str(participant.get("display_name") or actor_id),
-                financial_state,
-            )
-        )
-
-    summary_items = "".join(
-        "<li>"
-        f"<strong>{escape(display_name)}</strong> · "
-        f"信用评级 {escape(str(finance.get('credit_rating') or 0))} · "
-        f"{escape(str(finance.get('living_standard_label') or '未标注'))} · "
-        f"现金 {escape(format_usd_cents(int(finance.get('current_cash_cents') or 0)))} · "
-        f"消费水平 {escape(format_usd_cents(int(finance.get('spending_level_cents') or 0)))}"
-        "</li>"
-        for _, display_name, finance in financial_entries
-    )
-    target_options = "".join(
-        f'<option value="{escape(actor_id, quote=True)}">{escape(display_name)}</option>'
-        for actor_id, display_name, _ in financial_entries
-    )
-    if not target_options:
-        form_html = (
-            '<p class="empty">人物卡上没有信用评级，请主持人先补上。</p>'
-        )
-    elif str(snapshot.get("status") or "") == SessionStatus.COMPLETED.value:
-        form_html = '<p class="empty">本局已结束。</p>'
-    else:
-        form_html = f"""
-          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/purchases" class="form-stack">
-            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <label>目标调查员<select name="actor_id" required>{target_options}</select></label>
-            <label>购买项目<input name="item_name" maxlength="120" required placeholder="例如：便携相机" /></label>
-            <label>价格（美元）<input name="price_usd" inputmode="decimal" required value="0.00" placeholder="例如 12.50" /></label>
-            <label class="checkbox-row"><input type="checkbox" name="consistent_with_living_standard" value="true" /> 在平时消费以内，不扣现金</label>
-            <label class="checkbox-row"><input type="checkbox" name="add_to_inventory" value="true" checked /> 同时放进他的随身物品</label>
-            <button class="button-button secondary" type="submit">确认购买</button>
-          </form>
-        """
-    return f"""
-      <article id="keeper-investigator-purchase" class="list-card">
-        <div class="list-head">
-          <h3>调查员财务与购买</h3>
-          <span class="tag">主持人决定</span>
-        </div>
-        <ul class="meta-list">{summary_items or '<li>人物卡上没有写钱和资产。</li>'}</ul>
-        {form_html}
-        <p class="helper">符合生活水平的小额支出可以由你口头带过，不必逐笔记。</p>
-        <p class="helper">现金不够时，由你决定能不能变卖东西、要多久。</p>
-      </article>
-    """
-
-
 def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     history_html = render_keeper_development_history(snapshot)
     if snapshot.get("follow_up_sessions") or snapshot.get("follow_up_unavailable"):
         return f"""
-          <article id="keeper-development-phase" class="list-card">
-            <div class="list-head"><h3>幕间成长</h3><span class="tag">本场只读</span></div>
+          <section id="keeper-development-phase">
             <p>下一场已经开始，人物成长请到下一场处理。</p>
             {history_html}
-          </article>
+          </section>
         """
     operator_id = _keeper_operator_id(snapshot)
     state_version = int(snapshot.get("state_version") or 0)
@@ -4503,19 +3952,18 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/development/open" class="form-stack">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <label>这次是什么时候<input name="interval_label" maxlength="120" required value="{label_value}" placeholder="例如：下一章调查结束" /></label>
+                <label>给这次成长起个名字<input name="interval_label" maxlength="120" required value="{label_value}" placeholder="例如：下一章调查结束" /></label>
                 <input type="hidden" name="interval_confirmed" value="true" />
-                <label class="checkbox-row"><input type="checkbox" name="luck_recovery_enabled" value="true" /> 今天的聚会也结束了，让每位调查员恢复一次幸运（可选规则）</label>
+                <label class="checkbox-row"><input type="checkbox" name="luck_recovery_enabled" value="true" /> 今天玩到这里，每个人也恢复一次幸运（可选规则）</label>
                 <button class="button-button secondary" type="submit">{open_label}</button>
               </form>
             """
         return f"""
-          <article id="keeper-development-phase" class="list-card">
-            <h3>幕间成长</h3>
+          <section id="keeper-development-phase">
             {history_html}
             <p>{f"有 {total_marks} 项技能可以做成长检定。" if total_marks else "目前没有打勾的技能。"}</p>
             {action_html}
-          </article>
+          </section>
         """
 
     eligible_actor_ids = [str(value) for value in phase.get("eligible_actor_ids") or []]
@@ -4534,9 +3982,8 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
             "</li>"
         )
     return f"""
-      <article id="keeper-development-phase" class="list-card">
-        <div class="list-head"><h3>幕间成长</h3><span class="tag success">进行中</span></div>
-        <p><strong>{escape(str(phase.get('interval_label') or '没有写名字'))}</strong></p>
+      <section id="keeper-development-phase">
+        <p><span class="tag success">进行中</span> <strong>{escape(str(phase.get('interval_label') or '没有写名字'))}</strong></p>
         <ul class="meta-list">{''.join(actor_rows) or '<li>没有调查员需要成长。</li>'}</ul>
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/development/close" class="form-stack">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
@@ -4546,7 +3993,7 @@ def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, 
         </form>
         <p class="helper">关闭之后才能继续游戏。</p>
         {history_html}
-      </article>
+      </section>
     """
 
 
@@ -4583,17 +4030,17 @@ def _render_keeper_clue_share_controls(
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/clue-share-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision" class="form-stack">
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-              <label>主持人备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
+              <label>备注（可以不写）<input name="keeper_note" maxlength="300" /></label>
               {render_clue_remote_contact(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []))}
               {render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id, target_actor_ids=list(item.get('target_actor_ids') or []), requested_scene_ids=item.get('requested_scene_ids'))}
-              <button class="button-button secondary" type="submit" name="decision" value="approve"{" disabled" if unavailable else ""}>{"请先找回原件" if unavailable else "批准定向分享"}</button>
+              <button class="button-button secondary" type="submit" name="decision" value="approve"{" disabled" if unavailable else ""}>{"原件丢了，先找回来" if unavailable else "同意"}</button>
             </form>
-            <details><summary>拒绝这次分享</summary>
+            <details><summary>不同意</summary>
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/clue-share-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision" class="form-stack">
                 <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
                 <input type="hidden" name="expected_state_version" value="{state_version}" />
-                <label>主持人备注（可选）<input name="keeper_note" maxlength="300" /></label>
-                <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝分享</button>
+                <label>为什么（可以不写）<input name="keeper_note" maxlength="300" /></label>
+                <button class="button-button ghost" type="submit" name="decision" value="reject">不同意</button>
               </form>
             </details>
             """
@@ -4603,29 +4050,17 @@ def _render_keeper_clue_share_controls(
         cards.append(
             f"""
             <article class="list-card">
-              <div class="list-head">
-                <h4>{escape(source_name)} · {escape(str(item.get('clue_title') or '未命名线索'))}</h4>
-                <span class="tag warn">等你决定</span>
-              </div>
-              <p><strong>请求分享给：</strong>{escape('、'.join(target_names) or '未指定')}</p>
-              <p><strong>调查员说明：</strong>{escape(str(item.get('share_note') or '未补充说明'))}</p>
+              <h4>{escape(source_name)}想把「{escape(str(item.get('clue_title') or '一条线索'))}」告诉{escape('、'.join(target_names) or '别人')}</h4>
+              {f"<blockquote>{escape(str(item['share_note']))}</blockquote>" if item.get('share_note') else ''}
               {render_clue_handout(handouts.get(item.get('clue_id')), keeper_preview=True)}
-              <p class="helper">批准后对方才看得到这条线索。</p>
               {decision_form}
             </article>
             """
         )
     return f"""
-      <article id="keeper-clue-share-control" class="list-card">
-        <div class="list-head">
-          <div>
-            <h3>线索定向分享审批</h3>
-          </div>
-          <span class="tag">{escape(str(len(pending_requests)))} 条待决定</span>
-        </div>
-        <p>玩家想把线索告诉别人时，在这里批准。</p>
+      <section id="keeper-clue-share-control">
         <div class="card-list">{''.join(cards) or '<p class="empty">没有人想分享线索。</p>'}</div>
-      </article>
+      </section>
     """
 
 
@@ -4777,6 +4212,9 @@ def _render_keeper_workspace_page(
         split_navigation,
     ])
     tool = render_keeper_tool
+    ended = snapshot.get("status") == SessionStatus.COMPLETED.value
+    development = tool("幕间成长", _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
+                       expanded=ended, hint="提高用过的技能")
     fighting = (snapshot.get("combat_context") or {}).get("status") == CombatStatus.ACTIVE.value
     chasing = (snapshot.get("chase_context") or {}).get("status") in {"setup", "active", "awaiting_keeper_resolution"}
     tabs = [
@@ -4815,34 +4253,23 @@ def _render_keeper_workspace_page(
                  count=len(opposed_prompts), hint="和对手比一比"),
         )), len(san_prompts) + len(combined_prompts) + len(opposed_prompts) + push_waiting),
         PageTab("keeper-tools-npcs", "人物", "".join((
-            tool("人物说的话与约定", render_keeper_npc_conversations(session_id, snapshot),
-                 hint="记下证言，之后能翻出来"),
+            tool("登场人物", render_keeper_npcs(snapshot, npc_registration_values), expanded=True, hint="介绍、态度、去向、生命"),
             tool("交涉结果", _render_keeper_npc_social_resolution_controls(
-                session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow), hint="魅惑、说服、恐吓之后"),
-            tool("态度、位置与登场", _render_keeper_npc_state_controls(
-                session_id=session_id, snapshot=snapshot, registration_values=npc_registration_values),
-                 expanded=bool(npc_registration_values)),
+                session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow), hint="取悦、说服、恐吓之后"),
+            tool("说过的话和约定", render_keeper_npc_conversations(session_id, snapshot),
+                 hint="记下来，之后能翻到"),
             tool("人物分头行动", render_keeper_npc_investigations(
                 session_id, snapshot, operator_id=operator_id, values=npc_investigation_values),
                  count=investigation_count + companion_pending, expanded=bool(npc_investigation_values)),
-            tool("人物生命值", render_keeper_npc_health(session_id, snapshot)),
-            tool("玩家笔记", render_keeper_notebooks(session_id, snapshot)),
-            tool("笔记转交", render_keeper_notebook_shares(session_id, snapshot)),
         )), investigation_count + companion_pending),
         PageTab("keeper-tools-party", "队伍", "".join((
-            tool("出席与代管", _render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot),
-                 hint="有人临时离开或回来"),
-            tool("线索分享", _render_keeper_clue_share_controls(
+            tool("调查员", render_keeper_party(snapshot), expanded=True, hint="物品、花钱、改数值、临时离开"),
+            tool("想告诉队友的线索", _render_keeper_clue_share_controls(
                 session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=share_workflow),
-                 count=share_requests),
-            tool("随身物品", _render_keeper_inventory_adjustment_controls(
-                session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)),
-            tool("武器交接", render_keeper_weapon_transfers(session_id, snapshot)),
-            tool("花钱", _render_keeper_purchase_controls(
-                session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)),
+                 count=share_requests) if share_requests else "",
+            tool("想告诉队友的话", render_keeper_notebook_shares(session_id, snapshot)),
+            tool("玩家笔记", render_keeper_notebooks(session_id, snapshot)),
             tool("剧本计数", render_keeper_investigator_tracks(session_id, snapshot, operator_id=operator_id)),
-            tool("修正人物数值", _render_keeper_character_state_adjustment_controls(
-                session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id), hint="记错了才用"),
         )), share_requests),
         PageTab("keeper-tools-combat", "战斗与追逐", "".join((
             "" if fighting else tool("开始战斗", render_keeper_combat(session_id, snapshot), expanded=True),
@@ -4863,13 +4290,13 @@ def _render_keeper_workspace_page(
             _render_keeper_world_time_controls(
                 session_id=session_id, snapshot=snapshot, schedule_values=npc_schedule_values,
                 timed_plot_values=timed_plot_values),
-            tool("幕间成长", _render_keeper_development_controls(session_id=session_id, snapshot=snapshot),
-                 expanded=snapshot.get("status") == SessionStatus.COMPLETED.value),
+            "" if ended else development,
         )), timed_plot_count + schedule_count),
         PageTab("keeper-tools-ending", "结局", "".join((
             _render_keeper_scenario_resolution_controls(
                 session_id=session_id, snapshot=snapshot,
                 allow_personal_epilogues=snapshot.get("personal_epilogue_available") is True),
+            development if ended else "",
             _render_keeper_follow_up_session_controls(
                 session_id=session_id, snapshot=snapshot, form_values=follow_up_form_values),
         ))),
@@ -5821,7 +5248,7 @@ def _render_investigator_push_check_controls(
               <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/push-check-requests">
                 <input type="hidden" name="rule_check_receipt_action_id" value="{escape(str(item.get('action_id') or ''), quote=True)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <label>你打算如何冒险重试？<textarea name="justification" minlength="3" maxlength="300" required placeholder="例如：我不再远看，而是冒险翻过湿滑栏杆，贴近检查刻痕。"></textarea></label>
+                <label>你打算如何冒险重试？<textarea name="justification" maxlength="300" required placeholder="例如：我不再远看，而是冒险翻过湿滑栏杆，贴近检查刻痕。"></textarea></label>
                 <button class="button-button secondary" type="submit">请求孤注一掷</button>
               </form>
             </article>
@@ -7802,7 +7229,7 @@ def web_app_keeper_workspace(
     if follow_up_created:
         session = service.repository.get(session_id)
         if session is not None and session.continuity is not None and session.status == SessionStatus.PLANNED:
-            notice = f"连续团第 {session.continuity.sequence_number} 场已创建；请由主持人开始新场次。"
+            notice = f"第 {session.continuity.sequence_number} 场建好了。人到齐以后，就开始本局。"
     return _render_app_keeper_from_service(
         service=service,
         session_id=session_id,
@@ -8939,9 +8366,8 @@ async def web_app_keeper_scenario_resolution(
                 keeper_note=(
                     normalize_form_text(form.get("keeper_note")) or None
                 ),
-                override_reason=(
-                    normalize_form_text(form.get("override_reason")) or None
-                ),
+                override_reason=normalize_form_text(form.get("override_reason")) or (
+                    "主持人决定这样收尾" if form.get("override_confirmed") == "true" else None),
                 resolution_confirmed=(
                     normalize_form_text(form.get("resolution_confirmed"))
                     == "true"
@@ -9014,7 +8440,7 @@ async def web_app_keeper_objective_registration(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             objective_form_values={**form, "operation": "register"},
             notice="目标没有保存。你写的字还在，请再提交一次。",
-            detail=({"message": "请填写地点、目标和至少 5 个字的理由。"}
+            detail=({"message": "请填好地点和目标。"}
                     if isinstance(exc, ValidationError) else explain(exc)),
             status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
@@ -9043,7 +8469,7 @@ async def web_app_keeper_objective_control(
             objective_form_values={**form, "objective_id": objective_id, "operation": operation},
             notice=("目标没有改成功。你写的字还在，请再提交一次。"
                     if form.get("reason", "").strip() else "目标没有改成功，请再试一次。"),
-            detail=({"message": "请写至少 5 个字的理由。"}
+            detail=({"message": "这次没有保存。请刷新页面再试。"}
                     if isinstance(exc, ValidationError) else explain(exc)),
             status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
@@ -9705,7 +9131,8 @@ async def web_app_keeper_sanity_treatment_ruling(
     try:
         service.override_keeper_sanity_treatment_suspension(session_id, actor_id, KeeperSanityTreatmentRulingRequest(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
-            expected_state_version=form.get("expected_state_version"), reason=normalize_form_text(form.get("reason")) or "",
+            expected_state_version=form.get("expected_state_version"),
+            reason=normalize_form_text(form.get("reason")) or "主持人决定可以继续",
             ruling_confirmed=form.get("ruling_confirmed") == "true",
         ))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="sanity-treatment-ruling-recorded", fragment="keeper-sanity-treatments")
@@ -9961,7 +9388,8 @@ async def web_app_keeper_unopposed_attack(
 ) -> Response:
     form = await read_form_payload(request)
     try:
-        service.resolve_keeper_unopposed_npc_attack(session_id, KeeperUnopposedNpcAttackRequest.model_validate(dict(form)))
+        service.resolve_keeper_unopposed_npc_attack(session_id, KeeperUnopposedNpcAttackRequest.model_validate(
+            {**form, "reason": (form.get("reason") or "").strip() or "对方没法防"}))
         return _redirect_with_result(f'/app/sessions/{session_id}/keeper', result='unopposed-attack-returned',
                                    fragment='keeper-live-controls')
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
@@ -9975,7 +9403,7 @@ async def web_app_keeper_cancel_npc_attack(
 ) -> Response:
     form = await read_form_payload(request)
     try:
-        values: dict[str, Any] = dict(form)
+        values: dict[str, Any] = {**form, "reason": (form.get("reason") or "").strip() or "主持人收回了"}
         values['round_number'] = int(values.get('round_number') or 0)
         values['target_actor_ids'] = json.loads(str(values.get('target_actor_ids') or 'null'))
         service.cancel_keeper_npc_attack(session_id, KeeperNpcAttackCancelRequest.model_validate(values))
@@ -9992,7 +9420,7 @@ async def web_app_keeper_cancel_pending_attack(
 ) -> Response:
     form = await read_form_payload(request)
     try:
-        values: dict[str, Any] = dict(form)
+        values: dict[str, Any] = {**form, "reason": (form.get("reason") or "").strip() or "主持人收回了"}
         values['round_number'] = int(values.get('round_number') or 0)
         service.cancel_keeper_pending_attack(session_id, KeeperPendingAttackCancelRequest.model_validate(values))
         return _redirect_with_result(f'/app/sessions/{session_id}/keeper', result='pending-attack-returned',
@@ -11011,7 +10439,7 @@ async def web_app_keeper_chase_obstacle_remove(
             expected_state_version=int(form.get('expected_state_version') or 0),
             chase_id=normalize_form_text(form.get('chase_id')) or '',
             obstacle_id=normalize_form_text(form.get('obstacle_id')) or '',
-            reason=normalize_form_text(form.get('reason')) or '',
+            reason=normalize_form_text(form.get('reason')) or '主持人清掉了障碍',
             removal_confirmed=form.get('removal_confirmed') == 'true',
         ))
         return _redirect_with_result(f'/app/sessions/{session_id}/keeper', result='conflict-control-recorded',
@@ -11346,16 +10774,17 @@ async def web_app_keeper_world_time_initialize(
 ) -> Response:
     form = await read_form_payload(request)
     try:
+        hour, minute = clock_time(form.get("time", ""))
         response = service.initialize_keeper_world_time(
             session_id,
             KeeperWorldTimeInitializeRequest(
                 operator_id=normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 game_day=int(form.get("game_day") or 0),
-                hour=int(form.get("hour") or 0),
-                minute=int(form.get("minute") or 0),
+                hour=hour,
+                minute=minute,
                 calendar_date=normalize_form_text(form.get("calendar_date")) or None,
-                reason=normalize_form_text(form.get("reason")) or "",
+                reason=normalize_form_text(form.get("reason")) or "开场时间",
                 time_position_confirmed=(
                     normalize_form_text(form.get("time_position_confirmed")) == "true"
                 ),
@@ -11447,7 +10876,7 @@ async def web_app_keeper_scenario_clock_start(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             deadline_minutes=int(form.get("deadline_minutes") or 0),
-            reason=normalize_form_text(form.get("reason")) or "",
+            reason=normalize_form_text(form.get("reason")) or "从现在开始计时",
             clock_start_confirmed=form.get("clock_start_confirmed") == "true",
         ))
         return RedirectResponse(url=f"/app/sessions/{session_id}/keeper#keeper-scenario-pressure", status_code=303)
@@ -11977,7 +11406,7 @@ async def web_app_keeper_clue_correction_submit(
         form = await read_clue_correction_form(request)
         event = service.correct_keeper_clue(session_id, clue_id, KeeperClueCorrectionRequest(
             operator_id=form.get("operator_id", ""), expected_state_version=keeper_prompt_version(form),
-            text=form.get("text", ""), reason=form.get("reason", ""), correction_confirmed=True,
+            text=form.get("text", ""), reason=form.get("reason", "").strip() or "更正", correction_confirmed=True,
         ))
         return RedirectResponse(clue_correction_href(session_id, clue_id) + '?' + urlencode({'saved_event': event.event_id}), status_code=303)
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
@@ -12051,7 +11480,7 @@ async def web_app_keeper_scene_transition(
                     _selected_player_turn_resolution_source_ids(form)
                 ),
                 accompanying_npc_ids=_selected_accompanying_npc_ids(form),
-                npc_travel_confirmed=form.get("npc_travel_confirmed") == "true",
+                npc_travel_confirmed=bool(_selected_accompanying_npc_ids(form)),
                 transition_confirmed=(
                     normalize_form_text(form.get("transition_confirmed")) == "true"
                 ),
@@ -12238,7 +11667,7 @@ async def web_app_keeper_investigator_movement(
                 public_summary=normalize_form_text(form.get("public_summary")) or None,
                 source_player_action_ids=_selected_player_turn_resolution_source_ids(form),
                 accompanying_npc_ids=_selected_accompanying_npc_ids(form),
-                npc_travel_confirmed=form.get("npc_travel_confirmed") == "true",
+                npc_travel_confirmed=bool(_selected_accompanying_npc_ids(form)),
                 transition_confirmed=form.get("transition_confirmed") == "true",
                 keeper_override_confirmed=form.get("keeper_override_confirmed") == "true",
             ),
@@ -12396,12 +11825,12 @@ async def web_app_simultaneous_narration(
     session_id: str, request: Request, service: SessionService = Depends(get_session_service),
 ) -> Response:
     url = f"/app/sessions/{session_id}/keeper"
-    title = "分队同时揭晓"
+    title = "分头同时揭晓"
     heading = _page_head(
-        eyebrow="同时揭晓", title=title,
-        summary="每人一条行动。分开写，同时揭晓。",
-        actions=[("回到主持台", f"{url}#keeper-manual-narration", "ghost"),
-                 ("重新看现场", f"{url}/simultaneous-narration", "ghost")],
+        eyebrow="主持台", title=title,
+        summary="各组的结果分开写，一起发。每组只看到自己的。",
+        actions=[("← 回到主持台", f"{url}#keeper-manual-narration", "ghost"),
+                 ("刷新", f"{url}/simultaneous-narration", "ghost")],
     )
     snapshot = None
     status_code = 200
@@ -12498,28 +11927,25 @@ async def web_app_keeper_narration(
                     normalize_form_text(form.get("audience_expansion_confirmed")) == "true"
                 ),
                 confirmed_beat_id=normalize_form_text(form.get("confirmed_beat_id")) or None,
-                beat_outcome_confirmed=(form.get("beat_outcome_confirmed") == "true"),
+                beat_outcome_confirmed=bool(normalize_form_text(form.get("confirmed_beat_id"))),
                 track_settlement=parse_track_settlement(form),
                 beat_outcome_report=(
                     KeeperOutcomeReportRequest(
                         receiver_actor_id=normalize_form_text(form.get("beat_report_receiver")) or "",
-                        keeper_note=normalize_form_text(form.get("beat_report_note")) or "",
-                        confirmed=form.get("beat_report_confirmed") == "true",
-                    ) if any(form.get(key) for key in ("beat_report_receiver", "beat_report_note", "beat_report_confirmed")) else None
+                        keeper_note=normalize_form_text(form.get("beat_report_note")) or "他当面带话回来",
+                        confirmed=True,
+                    ) if any(form.get(key) for key in ("beat_report_receiver", "beat_report_note")) else None
                 ),
-                beat_outcome_override_confirmed=(form.get("beat_outcome_override_confirmed") == "true"),
+                beat_outcome_override_confirmed=bool(normalize_form_text(form.get("beat_outcome_override_reason"))),
                 beat_outcome_override_reason=normalize_form_text(form.get("beat_outcome_override_reason")) or None,
                 npc_outcome=(
                     KeeperNarrationNpcOutcome(
                         npc_id=normalize_form_text(form.get("npc_outcome_id")) or "",
                         stance=normalize_form_text(form.get("npc_outcome_stance")) or None,
-                        introduction_only=form.get("npc_introduction_only") == "true",
+                        introduction_only=not normalize_form_text(form.get("npc_outcome_stance")),
                         present_in_current_scene=form.get("npc_outcome_present") == "true",
-                        update_confirmed=form.get("npc_outcome_confirmed") == "true",
-                    )
-                    if any(form.get(key) for key in (
-                        "npc_outcome_id", "npc_outcome_stance", "npc_outcome_present", "npc_outcome_confirmed", "npc_introduction_only",
-                    )) else None
+                        update_confirmed=True,
+                    ) if form.get("npc_outcome_id") or form.get("npc_outcome_stance") else None
                 ),
             ),
         )
@@ -12690,7 +12116,7 @@ async def web_app_keeper_set_investigator_track(
             operator_id=form.get("operator_id", ""), actor_id=form.get("actor_id", ""),
             expected_state_version=int(form.get("expected_state_version") or "0"),
             track_key=int(form.get("track_key") or "0"), value=int(form.get("value") or "-1"),
-            reason=form.get("reason", ""), confirmed=form.get("confirmed") == "true",
+            reason=form.get("reason", "").strip() or "主持人改的", confirmed=form.get("confirmed") == "true",
         ))
         return _redirect_with_result(
             f"/app/sessions/{session_id}/keeper", result="keeper-investigator-track-recorded",
@@ -12718,6 +12144,8 @@ async def web_app_keeper_adjust_character_state(
 ) -> Response:
     form = await read_form_payload(request)
     try:
+        added, kind = normalize_form_text(form.get("add_state")) or None, form.get("add_state_kind")
+        removed_kind, _, removed = form.get("remove_state", "").partition(":")
         response = service.adjust_keeper_character_state(
             session_id,
             actor_id,
@@ -12728,21 +12156,11 @@ async def web_app_keeper_adjust_character_state(
                 target_magic_points=int(form.get("target_magic_points") or 0),
                 target_sanity=int(form.get("target_sanity") or 0),
                 target_luck=int(form.get("target_luck") or 0),
-                add_status_effect=(
-                    normalize_form_text(form.get("add_status_effect")) or None
-                ),
-                remove_status_effect=(
-                    normalize_form_text(form.get("remove_status_effect")) or None
-                ),
-                add_temporary_condition=(
-                    normalize_form_text(form.get("add_temporary_condition"))
-                    or None
-                ),
-                remove_temporary_condition=(
-                    normalize_form_text(form.get("remove_temporary_condition"))
-                    or None
-                ),
-                reason=normalize_form_text(form.get("reason")) or "",
+                add_status_effect=added if kind == "lasting" else None,
+                add_temporary_condition=added if kind != "lasting" else None,
+                remove_status_effect=removed if removed_kind == "lasting" else None,
+                remove_temporary_condition=removed if removed_kind == "passing" else None,
+                reason=normalize_form_text(form.get("reason")) or "主持人修正了数值",
                 adjustment_confirmed=(
                     normalize_form_text(form.get("adjustment_confirmed")) == "true"
                 ),
@@ -12750,7 +12168,7 @@ async def web_app_keeper_adjust_character_state(
         )
         return _redirect_with_result(
             f"/app/sessions/{session_id}/keeper", result="keeper-character-state-recorded",
-            fragment="keeper-live-controls", receipt_event_id=response.authoritative_event.event_id,
+            fragment=f"keeper-person-{actor_id}", receipt_event_id=response.authoritative_event.event_id,
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -12775,20 +12193,20 @@ async def web_app_keeper_adjust_inventory(
 ) -> HTMLResponse:
     form = await read_form_payload(request)
     try:
+        operation = InventoryAdjustmentOperation(form.get("operation") or "")
         response = service.adjust_keeper_inventory(
             session_id,
             actor_id,
             KeeperInventoryAdjustmentRequest(
                 operator_id=normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
-                operation=InventoryAdjustmentOperation(
-                    normalize_form_text(form.get("operation")) or ""
-                ),
+                operation=operation,
                 item_name=normalize_form_text(form.get("item_name")) or "",
                 destination_actor_id=(
                     normalize_form_text(form.get("destination_actor_id")) or None
                 ),
-                reason=normalize_form_text(form.get("reason")) or "",
+                reason=normalize_form_text(form.get("reason")) or {
+                    "add": "在调查中得到", "remove": "用掉了或丢掉了", "transfer": "当面交给同伴"}[operation.value],
                 adjustment_confirmed=(
                     normalize_form_text(form.get("adjustment_confirmed"))
                     == "true"
@@ -12832,7 +12250,7 @@ async def web_app_keeper_transfer_weapon(
             weapon_kind=normalize_form_text(form.get("weapon_kind")) or "",
             weapon_id=normalize_form_text(form.get("weapon_id")) or "",
             destination_actor_id=normalize_form_text(form.get("destination_actor_id")) or "",
-            reason=normalize_form_text(form.get("reason")) or "",
+            reason=normalize_form_text(form.get("reason")) or "当面交给同伴",
             transfer_confirmed=normalize_form_text(form.get("transfer_confirmed")) == "true",
         ))
         return _render_app_keeper_from_service(
@@ -12865,7 +12283,7 @@ async def web_app_keeper_transfer_combat_weapon(
             weapon_kind=normalize_form_text(form.get("weapon_kind")) or "",
             weapon_id=normalize_form_text(form.get("weapon_id")) or "",
             destination_actor_id=normalize_form_text(form.get("destination_actor_id")) or "",
-            reason=normalize_form_text(form.get("reason")) or "",
+            reason=normalize_form_text(form.get("reason")) or "在战斗中递过去",
             transfer_confirmed=normalize_form_text(form.get("transfer_confirmed")) == "true",
             reach_confirmed=normalize_form_text(form.get("reach_confirmed")) == "true",
             full_action_confirmed=normalize_form_text(form.get("full_action_confirmed")) == "true",
@@ -12970,9 +12388,7 @@ async def web_app_keeper_create_npc(
                 introduce_now=(
                     normalize_form_text(form.get("introduce_now")) == "true"
                 ),
-                introduction_confirmed=(
-                    normalize_form_text(form.get("introduction_confirmed")) == "true"
-                ),
+                introduction_confirmed=normalize_form_text(form.get("introduce_now")) == "true",
                 public_note=normalize_form_text(form.get("public_note")) or None,
                 registration_confirmed=(
                     normalize_form_text(form.get("registration_confirmed")) == "true"
@@ -13088,11 +12504,11 @@ async def web_app_keeper_npc_health(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             hit_points=int(form.get("hit_points") or ""), kind=form.get("kind") or "",
-            reason=form.get("reason") or "", ruling_confirmed=form.get("ruling_confirmed") == "true",
+            reason=normalize_form_text(form.get("reason")) or "主持人改的", ruling_confirmed=form.get("ruling_confirmed") == "true",
             survival_confirmed=form.get("survival_confirmed") == "true",
         ))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="keeper-npc-health-recorded",
-                                   fragment="keeper-npc-health")
+                                   fragment=f"keeper-npc-card-{npc_id}")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(service=service, session_id=session_id,
             local_llm_service=local_llm_service, detail=explain(exc), status_code=_exception_status_code(exc))
@@ -13117,8 +12533,9 @@ async def web_app_keeper_record_npc_conversation(
                 operator_id=normalize_form_text(form.get("operator_id")) or "",
                 expected_state_version=int(form.get("expected_state_version") or 0),
                 kind=form.get("kind") or "", text=form.get("text") or "",
-                publish_to_witnesses=form.get("publish_to_witnesses") == "true",
-                private_listener_id=form.get("private_listener_id") or None,
+                publish_to_witnesses=form.get("publish_to_witnesses") == "true" or form.get("heard_by") == "here",
+                private_listener_id=(form.get("private_listener_id")
+                                     or (form["heard_by"] if form.get("heard_by") not in {None, "", "here"} else None)),
                 approach_plan_id=form.get("approach_plan_id") or None,
                 recognition={"kind": form["recognition_change"], "memory_id": form["memory_record_id"]}
                 if form.get("recognition_change") else None,
@@ -13263,7 +12680,8 @@ async def web_app_keeper_notebook_share_decision(
             raise ValueError("不同意的话，不用写要给出的内容。")
         service.decide_notebook_share(session_id, share_id, NotebookShareDecision(
             operator_id=form.get("operator_id", ""), expected_state_version=share_version(form),
-            decision=form.get("decision", ""), final=final, reason=form.get("reason", ""),
+            decision=form.get("decision", ""), final=final,
+            reason=form.get("reason", "").strip() or ("主持人没有同意" if form.get("decision") == "reject" else ""),
             decision_confirmed=form.get("decision_confirmed") == "true"))
         if queue_query:
             return RedirectResponse(queue_href(session_id, queue_query, prompt=f"notebook_share:{share_id}") + '#keeper-prompt-detail', status_code=303)
@@ -13375,19 +12793,28 @@ async def web_app_keeper_relocate_npc(
     try:
         form = await read_form_payload(request, reject_duplicates=True)
         listener = normalize_form_text(form.get("arrival_listener_id")) or None
+        departure = normalize_form_text(form.get("departure_note")) or None
+        arrival = normalize_form_text(form.get("arrival_note")) or None
+        words = normalize_form_text(form.get("arrival_words")) or None
+        if form.get("target_scene_id") == AWAY:
+            runtime = service.get_keeper_workspace(session_id)[0].canonical_state.npc_runtime[npc_id]
+            service.update_keeper_npc_state(session_id, npc_id, KeeperNpcStateRequest(
+                operator_id=normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0), stance=runtime.stance,
+                known_to_investigators=True, present_in_current_scene=False,
+                public_note=departure or "离开了这里。", update_confirmed=form.get("relocation_confirmed") == "true"))
+            return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="keeper-npc-relocated",
+                                         fragment="keeper-npc-state-control")
         service.relocate_keeper_npc(session_id, npc_id, KeeperNpcRelocationRequest(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             target_scene_id=normalize_form_text(form.get("target_scene_id")) or "",
-            reason=normalize_form_text(form.get("reason")) or "",
-            departure_note=normalize_form_text(form.get("departure_note")) or None,
-            arrival_note=normalize_form_text(form.get("arrival_note")) or None,
-            witness_notes_confirmed=form.get("witness_notes_confirmed") == "true",
+            reason=normalize_form_text(form.get("reason")) or "主持人安排",
+            departure_note=departure, arrival_note=arrival, witness_notes_confirmed=bool(departure or arrival),
             relocation_confirmed=form.get("relocation_confirmed") == "true",
             schedule_id=normalize_form_text(form.get("schedule_id")) or None,
             arrival_listener_id=listener,
-            arrival_words=normalize_form_text(form.get("arrival_words")) or None,
-            arrival_conversation_confirmed=form.get("arrival_conversation_confirmed") == "true",
+            arrival_words=words, arrival_conversation_confirmed=bool(listener or words),
         ))
         result = "npc-schedule-executed" if form.get("schedule_id") else "keeper-npc-relocated"
         return _redirect_with_result(
@@ -13426,7 +12853,7 @@ async def web_app_keeper_personal_npc_attitude(
                 expected_state_version=version,
                 investigator_id=form.get("investigator_id", ""),
                 stance=normalize_form_text(form.get("stance")) or None,
-                reason=form.get("reason", ""),
+                reason=form.get("reason", "").strip() or "主持人决定",
                 confirmed=form.get("confirmed") == "true",
                 reset_to_general=form.get("reset_to_general") == "true",
             )
@@ -13458,9 +12885,9 @@ async def web_app_keeper_adjust_npc_attitude(
             operator_id=normalize_form_text(form.get("operator_id")) or "",
             expected_state_version=int(form.get("expected_state_version") or 0),
             stance=normalize_form_text(form.get("stance")) or "",
-            reason=normalize_form_text(form.get("reason")) or "",
+            reason=normalize_form_text(form.get("reason")) or "主持人决定",
             public_note=normalize_form_text(form.get("public_note")) or None,
-            witness_note_confirmed=form.get("witness_note_confirmed") == "true",
+            witness_note_confirmed=bool(normalize_form_text(form.get("public_note"))),
             adjustment_confirmed=form.get("adjustment_confirmed") == "true",
         ))
         return _redirect_with_result(

@@ -401,9 +401,7 @@ def test_keeper_and_owner_workspaces_render_private_finance_and_escape_items(
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
 
     assert keeper_before.status_code == 200
-    assert "调查员财务与购买" in keeper_before.text
-    assert "确认购买" in keeper_before.text
-    assert "价格（美元）" in keeper_before.text
+    assert "买什么" in keeper_before.text and "多少钱（美元）" in keeper_before.text
 
     purchased = client.post(
         f"/app/sessions/{session_id}/keeper/purchases",

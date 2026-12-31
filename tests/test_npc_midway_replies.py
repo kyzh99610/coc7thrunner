@@ -73,7 +73,7 @@ def test_private_help_on_a_split_search_survives_restart_and_only_affects_its_ro
         assert pending.npc_investigations[0].effective_modifier == 1 and not calls
         html = client.get(keeper).text
         assert escape(WORDS) in html and WORDS not in html and "data-review-midway" in html
-        assert "还有调查员的回信没处理" in html and "净奖惩 +1 → +2" in html
+        assert "还有调查员的回信没处理" in html
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as host:
         assert state(host, sid) == pending
         assert decide(host, pending).status_code == 403

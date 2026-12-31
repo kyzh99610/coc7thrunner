@@ -59,7 +59,7 @@ def test_other_group_can_confirm_their_result_without_advancing_conflict(client:
         "operator_id": before.keeper_id, "expected_state_version": before.state_version,
         "narration_text": RESULT_TEXT, "narration_confirmed": "true", "visibility_scope": "shared_subset",
         "narration_recipient__investigator-2": "true", "narration_recipient__investigator-4": "true",
-        "confirmed_beat_id": outcome_id, "beat_outcome_confirmed": "true",
+        "confirmed_beat_id": outcome_id,
         **{f"resolve_player_action__{source}": "true" for source in sources},
     }, follow_redirects=False)
     assert result.status_code == 303 and "keeper-narration-recorded" in result.headers["location"], result.text

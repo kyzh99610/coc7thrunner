@@ -42,11 +42,11 @@ def test_inn_parallel_tasks_two_private_deliveries_one_shared_clock(
     before = state(client, sid)
     keeper = f"/app/sessions/{sid}/keeper"
     page = client.get(keeper).text
-    progress = page.split('aria-label="分头查访进度"')[1].split("</nav>")[0]
+    progress = page.split('aria-label="正在外面查的"')[1].split("</nav>")[0]
     assert progress.index("阿岚") < progress.index("沈青")
     assert "阿岚 · 阿岚" not in progress and "沈青 · 沈青" not in progress
     assert "8 分钟后中途报信" in progress and "13 分钟后中途报信" in progress
-    assert "下一个查访停点在 8 分钟后" in page and 'id="keeper-clock-plan"' in page
+    assert "8 分钟后停下，看查访" in page and 'id="keeper-clock-plan"' in page
     assert plan(client, sid, "start", hours=0, minutes=35, label=PRIVATE_PLAN).status_code == 303
     first = state(client, sid)
     assert first.pending_clock_plan.remaining_minutes == 27
@@ -98,7 +98,7 @@ def test_authored_private_note_round_trip_and_window(client: TestClient) -> None
     assert client.post("/app/scenarios/workcopies/save", data=story(rendered)).status_code == 200
     page = client.post("/app/scenarios/preview", data=story(rendered))
     assert page.status_code == 200 and escape(PRIVATE) in page.text and PRIVATE not in page.text
-    assert "出发 5 分钟后可报信" in page.text
+    assert "走了 5 分钟后能捎句话回来" in page.text
     fields = draft_form_values(authored)
     assert parse_draft(fields | {"search_8_midway_message": ""}) == old
     for bad in ({"search_8_duration_minutes": "1"}, {"search_8_midway_message": "问" * 401}):

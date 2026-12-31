@@ -26,8 +26,8 @@ def test_priority_window_is_inclusive_and_only_holds_remaining_time(client: Test
     ready = state(client, sid)
     key = ready.scenario.npc_investigation_plans[1].plan_id
     html = client.get(url).text
-    assert "优先待办：" + escape(title) in html and title not in html
-    assert "下一个查访停点在 1 分钟后" in html
+    assert "先看：" + escape(title) in html and title not in html
+    assert "1 分钟后停下，看查访" in html
     assert f'name="assign__{key}"' not in html
     assert dispatch(client, ready, key).status_code == 400
     assert plan(client, sid, "start", hours=0, minutes=15, label="等对岸来电").status_code == 303

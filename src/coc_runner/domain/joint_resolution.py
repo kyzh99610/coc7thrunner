@@ -87,7 +87,7 @@ def assess_fronts(session: SessionState, fronts: JointFronts) -> tuple[FrontProg
     now = dialogue_time(session)
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if not now or not clock:
-        return tuple(FrontProgress(key, result == "met", "先确认游戏时钟") for key, result in fronts.searches.items())
+        return tuple(FrontProgress(key, result == "met", "先设好剧情时间") for key, result in fronts.searches.items())
     ids = {key for t in tasks.values() for key in (t.resolution_event_id, t.report_event_id, t.withheld_event_id)
            if key}
     ids.update(starts[t.task_id].event_id for t in tasks.values() if t.task_id in starts)

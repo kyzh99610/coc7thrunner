@@ -11,7 +11,9 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
+from coc_runner.api.web_npc_schedule import HERE, whereabouts
 from coc_runner.api.web_problems import explain
+from coc_runner.domain.world_time import clock_time
 
 
 router = APIRouter()
@@ -56,7 +58,7 @@ async def _read_form(request: Request, *, cancel: bool = False) -> dict[str, str
     except (ValueError, UnicodeError) as exc:
         raise ValueError("这次没有保存。请刷新页面再试。") from exc
     allowed = ({"reason", "cancellation_confirmed"} if cancel else
-               {"npc_id", "expected_origin_scene_id", "target_scene_id", "game_day", "hour", "minute", "title", "keeper_note", "registration_confirmed"})
+               {"npc_id", "expected_origin_scene_id", "target_scene_id", "game_day", "time", "title", "keeper_note", "registration_confirmed"})
     allowed |= {"operator_id", "expected_state_version"}
     if len({key for key, _ in pairs}) != len(pairs) or any(key not in allowed for key, _ in pairs):
         raise ValueError("这次没有保存。请刷新页面再试。")
@@ -69,12 +71,16 @@ async def web_register_schedule(session_id: str, request: Request, service: Sess
     values: dict[str, str] = {}
     try:
         values = await _read_form(request)
+        origin = values.get("expected_origin_scene_id")
+        if origin == HERE:
+            origin = whereabouts(service.get_keeper_workspace(session_id)[0], values.get("npc_id", ""))
+        hour, minute = clock_time(values.get("time", ""))
         service.register_keeper_npc_schedule(session_id, KeeperNpcScheduleRequest(
             operator_id=values.get("operator_id", ""), expected_state_version=int(values.get("expected_state_version", "0")),
-            npc_id=values.get("npc_id", ""), expected_origin_scene_id=values.get("expected_origin_scene_id") or None,
+            npc_id=values.get("npc_id", ""), expected_origin_scene_id=origin or None,
             target_scene_id=values.get("target_scene_id", ""), game_day=int(values.get("game_day", "0")),
-            hour=int(values.get("hour", "-1")), minute=int(values.get("minute", "-1")), title=values.get("title", ""),
-            keeper_note=values.get("keeper_note", ""), registration_confirmed=values.get("registration_confirmed") == "true",
+            hour=hour, minute=minute, title=values.get("title", ""),
+            keeper_note=values.get("keeper_note", "").strip() or "按计划过去", registration_confirmed=values.get("registration_confirmed") == "true",
         ))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="npc-schedule-registered", fragment="keeper-npc-schedule")
     except (ValueError, ValidationError, LookupError, PermissionError, ConflictError) as exc:
@@ -90,7 +96,7 @@ async def web_cancel_schedule(session_id: str, schedule_id: str, request: Reques
         values = await _read_form(request, cancel=True)
         service.cancel_keeper_npc_schedule(session_id, schedule_id, KeeperNpcScheduleCancelRequest(
             operator_id=values.get("operator_id", ""), expected_state_version=int(values.get("expected_state_version", "0")),
-            reason=values.get("reason", ""), cancellation_confirmed=values.get("cancellation_confirmed") == "true",
+            reason=values.get("reason") or "计划有变", cancellation_confirmed=values.get("cancellation_confirmed") == "true",
         ))
         return _redirect_with_result(f"/app/sessions/{session_id}/keeper", result="npc-schedule-cancelled", fragment="keeper-npc-schedule")
     except (ValueError, ValidationError, LookupError, PermissionError, ConflictError) as exc:

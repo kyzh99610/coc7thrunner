@@ -58,7 +58,7 @@ def test_late_visit_does_not_move_the_keeper_or_include_bystanders(client: TestC
     desk = f"/app/sessions/{sid}/keeper"
     before = state(client, sid)
     page = client.get(desk).text
-    assert "人物日程停点" in page and "40 分钟后" in page and "按计划耗时推进" in page
+    assert "（40 分钟后）停下" in page and "过一段长时间，有事就停" in page
     assert 'name="arrival_listener_id"' not in page
     assert plan(client, sid, "start", hours=2, minutes=0, label="等夜班").status_code == 303
     now = state(client, sid)
@@ -68,12 +68,12 @@ def test_late_visit_does_not_move_the_keeper_or_include_bystanders(client: TestC
     page = client.get(desk).text
     choices = page.split('name="arrival_listener_id"', 1)[1].split("</select>", 1)[0]
     assert A in choices and (B in choices) == (n >= 2) and C not in choices
-    arrival = page.split("目的地目击说明（可空）", 1)[1].split("</span>", 1)[0]
+    arrival = page.split("到的时候，那里的人看到什么", 1)[1].split("</span>", 1)[0]
     assert "工友1" in arrival and ("工友2" in arrival) == (n >= 2) and "工友3" not in arrival
     if n > 2:
-        departure = page.split("出发地目击说明（可空）", 1)[1].split("</span>", 1)[0]
+        departure = page.split("走的时候，那里的人看到什么", 1)[1].split("</span>", 1)[0]
         assert "工友3" in departure and "工友1" not in departure
-    assert "只移动，不搭话" in choices
+    assert ">不说</option>" in choices
     assert all(TITLE not in scoped(client, sid, actor) for actor in SEATS[:n])
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restored:
         saved = arrive(restored, now, entry, arrival_note=PUBLIC, witness_notes_confirmed="true")
@@ -174,12 +174,12 @@ def test_listener_is_rechecked_and_dialogue_is_never_downgraded_to_just_movement
     _advance(client, sid, 40)
     before = state(client, sid)
     for wrong in ({"arrival_listener_id": C}, {"arrival_listener_id": ""}, {"arrival_words": " "},
-                  {"arrival_conversation_confirmed": "false"}, {"schedule_id": ""},
+                  {"relocation_confirmed": "false"}, {"schedule_id": ""},
                   {"arrival_note": LINE, "witness_notes_confirmed": "true"}):
         res = arrive(client, before, entry, **wrong)
         assert res.status_code == 400 and LINE not in res.text
-        if "arrival_conversation_confirmed" in wrong:
-            assert escape(LINE) in res.text and 'name="arrival_conversation_confirmed" value="true" checked' not in res.text
+        if "relocation_confirmed" in wrong:
+            assert escape(LINE) in res.text
     assert state(client, sid) == before
     move(client, before, A, 2)
     changed = state(client, sid)

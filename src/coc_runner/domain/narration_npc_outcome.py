@@ -71,7 +71,7 @@ def narration_npc_effect(
     if runtime is None or not any(npc.npc_id == outcome.npc_id for npc in session.scenario.npcs):
         raise LookupError("没有找到这个人物。")
     if outcome.introduction_only and not is_initial_local_npc_introduction(session, outcome, scope, visible_to):
-        raise ValueError("只能介绍一个在场、而且玩家还不认识的人物。")
+        raise ValueError("写下他现在怎样。只有第一次介绍就在这里的人，才能空着。")
     participants = [actor.actor_id for actor in session.participants]
     audience = (
         set(participants) if scope == VisibilityScope.PUBLIC else
@@ -81,7 +81,7 @@ def narration_npc_effect(
     if runtime.known_to_investigators:
         known = set(runtime.visible_to) if runtime.visibility_scope == CanonicalVisibilityScope.SHARED_SUBSET else set(participants)
     if not known <= audience:
-        raise ValueError("这次叙事未覆盖所有已认识这个人物 的调查员，不能静默改写他们可见的状态。请扩大本次接收范围，或另记私密对话而不更新人物状态。")
+        raise ValueError("还有认识他的人听不到这段叙述，不能悄悄改掉他们知道的事。请让他们也看到，或者这次先不改他。")
     return NpcStateEffect(
         npc_id=outcome.npc_id, stance=runtime.stance if outcome.introduction_only else outcome.stance,
         known_to_investigators=bool(audience),

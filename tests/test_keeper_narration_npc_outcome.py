@@ -178,22 +178,22 @@ def test_scoped_current_npc_state_reaches_context_summary_and_envelope(client: T
         allowed = actor.actor_id in {"investigator-1", "investigator-2"}
 
 
-def test_web_form_requires_confirmation_and_redirect_refresh_is_read_only(client: TestClient) -> None:
+def test_web_form_saves_the_person_with_the_narration_and_refresh_is_read_only(client: TestClient) -> None:
     sid = _setup(client)
     state = _state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'name="npc_outcome_confirmed"' in page
+    assert 'data-when="npc_outcome_id!="' in page
     form = {"operator_id": state.keeper_id, "expected_state_version": state.state_version,
             "narration_text": "救援完成。", "visibility_scope": "public", "narration_confirmed": "true",
             "npc_outcome_id": NPC, "npc_outcome_stance": RESULT, "npc_outcome_present": "true"}
-    assert client.post(f"/app/sessions/{sid}/keeper/narration", data=form).status_code == 400
+    assert client.post(f"/app/sessions/{sid}/keeper/narration", data=form | {"npc_outcome_id": ""}).status_code == 400
     assert _state(client, sid) == state
-    response = client.post(f"/app/sessions/{sid}/keeper/narration", data={**form, "npc_outcome_confirmed": "true"}, follow_redirects=False)
+    response = client.post(f"/app/sessions/{sid}/keeper/narration", data=form, follow_redirects=False)
     assert response.status_code == 303
     saved = _state(client, sid).model_dump(mode="json")
     assert RESULT in client.get(response.headers["location"]).text
     assert _state(client, sid).model_dump(mode="json") == saved
-    assert client.post(f"/app/sessions/{sid}/keeper/narration", data={**form, "npc_outcome_confirmed": "true"}).status_code == 409
+    assert client.post(f"/app/sessions/{sid}/keeper/narration", data=form).status_code == 409
     assert _state(client, sid).model_dump(mode="json") == saved
 
 

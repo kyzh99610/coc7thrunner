@@ -54,7 +54,7 @@ def test_keeper_reply_records_statement_and_closes_only_question_atomically(clie
     npc_id, record_id, source_id = _prepare(client, count)
     before = _snapshot(client)
     page = client.get(f"/app/sessions/{SOURCE_ID}/keeper")
-    assert "确认回答并结束提问" in page.text
+    assert "回答玩家的提问" in page.text
     assert _reply(client, npc_id, source_id).status_code == 200
     after = _snapshot(client)
     assert after["state_version"] == before["state_version"] + 1

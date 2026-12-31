@@ -92,20 +92,20 @@ def _advanced(values: Mapping[str, Any]) -> str:
     wide = values.get("confirmed_investigation_rule") == InvestigationRule.WIDE.value
     changed = era != AUTO or finance != AUTO or wide or bool(values.get("playtest_group"))
     references = {AUTO: "随故事时代自动选择（推荐）"}
-    references.update({key.value: f"{label}美元参考表" for key, label in INVESTIGATOR_FINANCIAL_ERA_LABELS.items()})
+    references.update({key.value: f"{label}的美国物价" for key, label in INVESTIGATOR_FINANCIAL_ERA_LABELS.items()})
     return f"""
       <details{" open" if changed else ""} id="setup-advanced"><summary>时代、财务与检定约定</summary>
         <div class="field-grid">
           <label>故事时代<select name="campaign_era">{options(_ERA_CHOICES, era)}</select></label>
-          <label>财务参考表<select name="financial_reference">{options(references, finance)}</select></label>
+          <label>现金和物价<select name="financial_reference">{options(references, finance)}</select></label>
           <label>归到哪个团（可选）
             <input type="text" name="playtest_group" maxlength="120" value="{escape(str(values.get('playtest_group') or ''), quote=True)}" placeholder="例如：周五晚上的团" /></label>
         </div>
-        <p class="helper" style="margin-top:8px">财务参考表只决定人物开局的现金和消费水平。
-          改动时代后，请自己看看剧本、职业和装备还合不合适。</p>
+        <p class="helper" style="margin-top:8px">只影响人物开局有多少钱。
+          改了时代，请自己看看剧本、职业和装备还合不合适。</p>
         <label class="checkbox-line"><input type="checkbox" name="confirmed_investigation_rule"
           value="{InvestigationRule.WIDE.value}"{" checked" if wide else ""} />
-          <span>改用宽松约定：{WIDE_LABEL}。不勾选则按规则书：{investigation_rule_label(InvestigationRule.STANDARD)}</span></label>
+          <span>用宽松的：{WIDE_LABEL}。不勾就按规则书：{investigation_rule_label(InvestigationRule.STANDARD)}</span></label>
       </details>"""
 
 

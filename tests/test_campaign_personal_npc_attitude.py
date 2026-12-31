@@ -28,7 +28,7 @@ from tests.test_web_session_role_access import LOCAL_ORIGIN, _network_client
 def _finish(client: TestClient, count: int = 2, *, stance: str = TRUST) -> tuple[dict, str]:
     sid = _start_source(client, participant_count=count)
     result = _register(client, sid, expected_state_version=_state(client, sid).state_version,
-                       operator_id=KEEPER_ID, introduce_now=True, introduction_confirmed=True)
+                       operator_id=KEEPER_ID, introduce_now=True)
     assert result.status_code == 200
     npc = next(n.npc_id for n in _state(client, sid).scenario.npcs if n.name == NPC_NAME)
     assert _adjust(client, sid, npc, stance=stance) == 303

@@ -221,7 +221,7 @@ def _npc(row: _Fields, prefix: str) -> str:
         + row.text("boundary", "不会轻易承认的事（只给主持人）", large=True, rows=2)
         + _pair(row.pick("initial_scene", "一开始在哪里", empty="开团后由主持人安排",
                          hint="只是安排位置，要由主持人介绍后玩家才认识。"),
-                row.text("initial_attitude", "表面上的态度", example="例如：客气但防备"))
+                row.text("initial_attitude", "表面上的态度（玩家看得到）", example="例如：客气但防备"))
         + render_npc_profile_editor(dict(row.values), row.number)
     )
 

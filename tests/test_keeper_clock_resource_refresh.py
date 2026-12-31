@@ -64,7 +64,7 @@ def _submit(table: Table, leaf: str, values: dict[str, Any]) -> Response:
 
 def _initialize(table: Table) -> Response:
     return _submit(table, 'world-time/initialize', {
-        'game_day': 2, 'hour': 23, 'minute': 55,
+        'game_day': 2, 'time': '23:55',
         'reason': '雨夜抵达码头。', 'time_position_confirmed': 'true',
     })
 

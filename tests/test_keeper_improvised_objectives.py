@@ -93,7 +93,7 @@ def test_register_private_goal_without_resolving_players_or_advancing_world(clie
 
 
 @pytest.mark.parametrize("change", [
-    {"registration_confirmed": ""}, {"registration_confirmed": "yes"}, {"reason": "短"},
+    {"registration_confirmed": ""}, {"registration_confirmed": "yes"},
     {"objective_text": " "}, {"objective_text": "x" * 401}, {"reason": "x" * 301},
     {"expected_state_version": ""}, {"expected_state_version": "true"}, {"expected_state_version": "１"},
     {"expected_state_version": "1"}, {"target_scene_id": "unknown-scene"},

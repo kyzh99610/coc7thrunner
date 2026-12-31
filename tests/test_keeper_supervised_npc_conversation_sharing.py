@@ -68,7 +68,7 @@ def test_keeper_approval_shares_frozen_secondhand_copy_not_original_witnesses_or
     assert STATEMENT not in json.dumps(_known(client), ensure_ascii=False)
     assert "pending_npc_conversation_share" in collect_scenario_resolution_runtime_blockers(_session(client))
     assert inspect_player_turn(_session(client)).source_actions == ()
-    assert "批准转述" in client.get(f"/app/sessions/{SOURCE_ID}/keeper").text
+    assert "同意转告" in client.get(f"/app/sessions/{SOURCE_ID}/keeper").text
     assert _decide(client, record_id).status_code == 200
     after = _snapshot(client)
     assert after["state_version"] == before["state_version"] + 2
@@ -256,7 +256,7 @@ def test_pending_requests_restart_and_approved_transfers_survive_cross_session_w
     record_id = _prepare(client)
     assert _share(client, record_id).status_code == 200
     with TestClient(create_app(client.app.state.settings)) as restarted:
-        assert "批准转述" in restarted.get(f"/app/sessions/{SOURCE_ID}/keeper").text
+        assert "同意转告" in restarted.get(f"/app/sessions/{SOURCE_ID}/keeper").text
         assert not _known(restarted).get("visible_npc_conversations")
         assert _decide(restarted, record_id).status_code == 200
     original = _resolve(client, SOURCE_ID)

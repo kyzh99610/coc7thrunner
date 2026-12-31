@@ -126,7 +126,7 @@ def test_three_turn_thread_survives_restart_and_follow_up_case(client: TestClien
 def test_different_npc_answer_does_not_claim_the_original_speaker_changed_their_story(client: TestClient) -> None:
     npc, original, action = _prepare(client)
     assert _register(client, SOURCE_ID, expected_state_version=_snapshot(client)["state_version"],
-        name="港务职员", operator_id=KEEPER_ID, introduce_now=True, introduction_confirmed=True).status_code == 200
+        name="港务职员", operator_id=KEEPER_ID, introduce_now=True).status_code == 200
     other = next(item["npc_id"] for item in _snapshot(client)["scenario"]["npcs"] if item["name"] == "港务职员")
     assert other != npc
     assert _reply(client, other, action).status_code == 200

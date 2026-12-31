@@ -72,6 +72,14 @@ class WorldTimeAdvanceResolution:
     elapsed_minutes_total_after: int
 
 
+def clock_time(text: str) -> tuple[int, int]:
+    """Hours and minutes from a browser time field."""
+    found = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])", text.strip())
+    if not found:
+        raise ValueError("几点几分没有写对，例如 08:30。")
+    return int(found[1]), int(found[2])
+
+
 def validate_world_time_position(*, game_day: int, hour: int, minute: int) -> int:
     if game_day < 1:
         raise ValueError("game_day must be at least 1")

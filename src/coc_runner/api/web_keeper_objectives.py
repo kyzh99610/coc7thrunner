@@ -41,7 +41,7 @@ def objective_request(values: Mapping[str, str]) -> KeeperObjectiveControlReques
         raise ValueError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
     return KeeperObjectiveControlRequest(
         operator_id=values.get("operator_id", ""), expected_state_version=int(version),
-        reason=values.get("reason", ""), objective_confirmed=values.get("objective_confirmed") == "true",
+        reason=values.get("reason", "").strip() or "主持人决定", objective_confirmed=values.get("objective_confirmed") == "true",
     )
 
 
@@ -52,7 +52,7 @@ def objective_creation_request(values: Mapping[str, str]) -> KeeperObjectiveCrea
     return KeeperObjectiveCreateRequest(
         operator_id=values.get("operator_id", ""), expected_state_version=int(version),
         target_scene_id=values.get("target_scene_id", ""), objective_text=values.get("objective_text", ""),
-        reason=values.get("reason", ""), registration_confirmed=values.get("registration_confirmed") == "true",
+        reason=values.get("reason", "").strip() or "玩家想出的新方向", registration_confirmed=values.get("registration_confirmed") == "true",
     )
 
 
@@ -80,7 +80,7 @@ def _registration_form(snapshot: Mapping[str, Any], values: Mapping[str, str]) -
         <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
         <label>在哪个地点<select name="target_scene_id" required>{options}</select></label>
         <label>目标<textarea name="objective_text" rows="3" maxlength="400" required>{escape(values.get('objective_text', ''))}</textarea></label>
-        <label>为什么加（只给主持人）<textarea name="reason" rows="2" minlength="5" maxlength="300" required>{escape(values.get('reason', ''))}</textarea></label>
+        <label>备注（可以不写）<input name="reason" maxlength="300" value="{escape(values.get('reason', ''), quote=True)}" /></label>
         <input type="hidden" name="registration_confirmed" value="true" />
         <button class="button-button secondary" type="submit">加入</button>
       </form></details>"""
@@ -124,7 +124,7 @@ def render_keeper_objectives(
             <input type="hidden" name="operator_id" value="{escape(str(snapshot['keeper_id']), quote=True)}" />
             <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
             <fieldset{' disabled' if not enabled else ''}>
-              <label>依据（只有主持人看得到）<textarea name="reason" rows="2" minlength="5" maxlength="300" required>{escape(reason)}</textarea></label>
+              <label>备注（可以不写）<input name="reason" maxlength="300" value="{escape(reason, quote=True)}" /></label>
               <input type="hidden" name="objective_confirmed" value="true" />
               <button class="button-button secondary" type="submit">{label}</button>
             </fieldset>

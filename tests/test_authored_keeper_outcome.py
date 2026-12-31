@@ -143,7 +143,6 @@ def test_four_investigators_confirm_only_on_site_and_require_explicit_ending(cli
         "narration_text": "两边的信号都已经核实。", "narration_confirmed": "true", "visibility_scope": "shared_subset",
         "narration_recipient__investigator-2": "true", "narration_recipient__investigator-4": "true",
         "confirmed_beat_id": one_done.scenario.conclusions[0].required_completed_beat_ids[1],
-        "beat_outcome_confirmed": "true",
     }, follow_redirects=False)
     assert result.status_code == 303, result.text[:500]
     ready = state(client, sid)

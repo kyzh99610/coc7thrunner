@@ -484,8 +484,7 @@ def test_web_workspaces_render_escaped_human_review_flow(
     target_pending = client.get(
         f"/app/sessions/{session_id}/investigator/investigator-2"
     )
-    assert "线索定向分享审批" in keeper.text
-    assert "等你决定" in keeper.text
+    assert "想告诉队友的线索" in keeper.text
     assert "桌面说明 &lt;script&gt;alert(2)&lt;/script&gt;" in keeper.text
     assert "桌面说明 <script>" not in keeper.text
     assert "桌面说明" not in target_pending.text

@@ -135,7 +135,7 @@ def test_split_groups_keep_their_own_declarations_and_resolve_one_ending_after_r
         first = keeper.post(f"/app/sessions/{sid}/keeper/narration", data={
             "operator_id": ready.keeper_id, "expected_state_version": ready.state_version,
             "narration_text": RESULTS[0], "narration_confirmed": "true", "visibility_scope": "shared_subset",
-            "audience_expansion_confirmed": "true", "beat_outcome_confirmed": "true",
+            "audience_expansion_confirmed": "true",
             "confirmed_beat_id": ready.scenario.conclusions[0].required_completed_beat_ids[0],
             **{f"narration_recipient__{actor}": "true" for actor in SEATS[:2]},
             **{f"resolve_player_action__{source}": "true" for source in sources[:2]},

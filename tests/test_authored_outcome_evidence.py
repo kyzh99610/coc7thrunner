@@ -217,7 +217,7 @@ def test_npc_report_needs_evidence_known_to_the_actual_receiver(client: TestClie
     sid = start(client, data=data, count=2)
     discover(client, sid, SEATS[1], 1, "我私下核对守灯记录。")
     before = state(client, sid)
-    assert "可以由知道证据的人物带回消息" in keeper_option(client, before)
+    assert "可以让人物带话回来" in keeper_option(client, before)
     denied = record(client, before, **report_options())
     assert denied.status_code == 409 and "还缺少证据" in str(denied.json())
     assert state(client, sid) == before

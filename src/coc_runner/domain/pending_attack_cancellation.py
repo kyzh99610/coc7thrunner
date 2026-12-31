@@ -33,7 +33,7 @@ class KeeperPendingAttackCancelRequest(PendingAttackBinding, KeeperLiveControlRe
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     expected_state_version: int = Field(ge=1)
     cancel_confirmed: bool
-    reason: str = Field(min_length=5, max_length=300)
+    reason: str = Field(min_length=1, max_length=300)
 
 
 def pending_attack_choices(session: SessionState) -> list[dict[str, object]]:

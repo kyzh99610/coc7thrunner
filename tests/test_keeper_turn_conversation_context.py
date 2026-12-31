@@ -150,7 +150,7 @@ def test_named_old_npc_and_quoted_reply_keep_relevant_history_within_budget(clie
     reply = _snapshot(client)["npc_conversations"][-1]["record_id"]
     assert _register(client, SOURCE_ID, operator_id=KEEPER_ID,
                      expected_state_version=_snapshot(client)["state_version"], name="茶摊老板",
-                     introduce_now=True, introduction_confirmed=True).status_code == 200
+                     introduce_now=True).status_code == 200
     other = next(item["npc_id"] for item in _snapshot(client)["scenario"]["npcs"] if item["name"] == "茶摊老板")
     for index in range(8):
         assert _record(client, other, text=f"茶摊第{index}次无关的谈话。").status_code == 200

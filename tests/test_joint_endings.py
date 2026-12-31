@@ -216,7 +216,7 @@ def test_clock_plan_stops_for_joint_decision_then_late_reply_without_playing_for
     sid = opening(client)
     assign(client, sid)
     url = f"/app/sessions/{sid}/keeper"
-    assert "按计划推进会在多线协同时刻停下" in client.get(url).text
+    assert "几条线同时到点" in client.get(url).text
     calls = fixed_total(monkeypatch, 20)
     assert plan(client, sid, "start", hours=0, minutes=10, label="等两站回信").status_code == 303
     paused = state(client, sid)

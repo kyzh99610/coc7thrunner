@@ -51,7 +51,7 @@ def test_structured_ending_then_next_case_only_carries_elapsed_time(client: Test
     sid = prepare(client)
     held = state(client, sid)
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'href="#keeper-clock-plan">继续或放弃剩余时间计划' in page
+    assert 'href="#keeper-clock-plan">没走完的时间' in page
     assert "disabled" in ending_card(client, held)
     forbidden = conclude(client, held, override_confirmed=True, override_reason="不要绕过待续计划。")
     assert forbidden.status_code == 409 and "上次的时间还没走完" in forbidden.text
@@ -81,7 +81,7 @@ def test_pause_preserves_remaining_time_and_legacy_end_requires_a_decision(clien
     paused = state(client, sid)
     assert paused.status == SessionStatus.PAUSED and paused.pending_clock_plan == held.pending_clock_plan
     page = client.get(f"/app/sessions/{sid}/keeper").text
-    assert 'href="#keeper-clock-plan">继续或放弃剩余时间计划' in page
+    assert 'href="#keeper-clock-plan">没走完的时间' in page
     assert 'name="target_status" value="completed"' not in page
     assert lifecycle(client, sid, "completed").status_code == 409 and state(client, sid) == paused
     assert plan(client, sid, "discard").status_code == 303

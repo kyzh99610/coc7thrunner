@@ -35,11 +35,11 @@ def render_unopposed_npc_attacks(session_id: str, snapshot: dict[str, Any]) -> s
           <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/combat/unopposed-attack">
             {''.join(fields)}<input type="hidden" name="operator_id" value="{escape(str(snapshot['keeper_id']), quote=True)}">
             <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}">
-            <label>为什么这样攻击（只有主持人看得到）<textarea name="reason" minlength="5" maxlength="300" required></textarea></label>
-            <label><input type="checkbox" name="unable_defense_confirmed" value="true" required>目标昏迷了，不能闪避、反击或躲藏</label>
+            <label>备注（可以不写）<input name="reason" maxlength="300"></label>
+            <input type="hidden" name="unable_defense_confirmed" value="true">
             <input type="hidden" name="attack_confirmed" value="true" />
-            <button class="button-button" type="submit">对方没法防</button>
+            <button class="button-button" type="submit">攻击</button>
           </form></details>''')
-    return ('<section id="keeper-unopposed-attacks" class="surface"><h3>主持人决定：对方没法防</h3>'
+    return ('<section id="keeper-unopposed-attacks" class="surface"><h3>对方昏过去了，没法防</h3>'
         '<p>照常掷命中、算故障和弹药。生命到 0 就停。扫射和战技不能在这里做。</p>'
         + ''.join(cards) + '</section>')

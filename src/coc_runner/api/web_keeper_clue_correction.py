@@ -48,7 +48,7 @@ def render_clue_correction(
           <input type="hidden" name="expected_state_version" value="{session.state_version}" />
           <label>更正后的完整正文<textarea name="text" rows="8" maxlength="{MAX_CLUE_CORRECTION_TEXT}" required>{escape(copy.get('text', clue.text))}</textarea></label>
           <p class="helper">最多 {MAX_CLUE_CORRECTION_TEXT:,} 字，保留段落与换行。</p>
-          <label>更正原因（只有主持人看得到）<textarea name="reason" rows="3" maxlength="400" required>{escape(copy.get('reason', ''))}</textarea></label>
+          <label>为什么改（可以不写）<input name="reason" maxlength="400" value="{escape(copy.get('reason', ''), quote=True)}" /></label>
           <input type="hidden" name="correction_confirmed" value="true" />
           <button class="button-button" type="submit">保存更正</button></form>'''
     return f'''<section class="page-head"><p>主持人看过</p><h1>更正线索正文</h1>

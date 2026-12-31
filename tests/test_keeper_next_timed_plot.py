@@ -73,8 +73,7 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     sid = prepare(client)
     before = state(client, sid)
     keeper = client.get(f"/app/sessions/{sid}/keeper").text
-    assert "推进到下一个定时事件时点" in keeper
-    assert "下一时点：<strong>第 6 天 08:00</strong> · 经过 8 小时 30 分钟 · 2 条" in keeper
+    assert "直接跳到 第 6 天 08:00（8 小时 30 分钟后，有 2 件定时事件）" in keeper
     assert not any(e.status != "pending" for e in before.timed_plot)
     stale = fields(client, sid)
     assert jump(client, sid, advance_confirmed="false").status_code == 400
@@ -95,7 +94,7 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     assert jump(client, sid).status_code == 400
     assert state(client, sid) == arrived
     page = client.get(result.headers["location"]).text
-    assert '先处理<a href="#keeper-timed-plot">已到点的定时事件' in page
+    assert '<a href="#keeper-timed-plot">有定时事件到点了</a>' in page
     assert client.post(event_path(arrived, 0), json=request_data(arrived, decision="skip", text="现场无人，实际跳过。")).status_code == 201
     still_due = state(client, sid)
     assert jump(client, sid).status_code == 400 and state(client, sid) == still_due
@@ -103,7 +102,7 @@ def test_explicit_jump_stops_in_one_write_then_requires_all_due_events_to_be_han
     cleared = state(client, sid)
     with TestClient(create_app(client.app.state.settings)) as resumed:
         assert state(resumed, sid) == cleared
-        assert "下一时点：<strong>第 7 天 08:00</strong>" in resumed.get(f"/app/sessions/{sid}/keeper").text
+        assert "直接跳到 第 7 天 08:00" in resumed.get(f"/app/sessions/{sid}/keeper").text
         assert jump(resumed, sid).status_code == 303
         assert state(resumed, sid).canonical_state.world_time_state.game_day == 7
 

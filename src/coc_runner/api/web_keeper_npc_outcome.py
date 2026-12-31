@@ -9,7 +9,7 @@ from coc_runner.domain.npc_attitude import npc_attitude_text
 def render_keeper_npc_outcome_fields(session: SessionState) -> str:
     if not session.scenario.npcs:
         return ""
-    options = ['<option value="">不改，只发叙述</option>']
+    options = ['<option value="">没有</option>']
     for npc in session.scenario.npcs:
         runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
         state = runtime.stance if runtime else npc.initial_attitude
@@ -19,15 +19,14 @@ def render_keeper_npc_outcome_fields(session: SessionState) -> str:
         )
     return f"""
       <fieldset id="keeper-narration-npc-outcome">
-        <legend>随叙事同步人物结果（可选）</legend>
-        <p class="helper">例如把“被困”改成“已脱险，愿意配合”。第一次见面，态度可以不改。</p>
-        <p class="helper">第一次见面、态度没变，就不用先处理别的行动。</p>
-        <label>涉及哪个人物<select name="npc_outcome_id">{''.join(options)}</select></label>
-        <label class="checkbox-row"><input type="checkbox" name="npc_introduction_only" value="true" /> 只介绍他登场，态度不变</label>
-        <p class="helper">玩家会看到他现在的态度，先看看里面有没有秘密。</p>
-        <label>收到的人知道他现在怎样<input name="npc_outcome_stance" maxlength="120" placeholder="例如：已脱险，疲惫但愿意配合" /></label>
-        <label class="checkbox-row"><input type="checkbox" name="npc_outcome_present" value="true" /> 他在这里（不勾选表示他走了）</label>
-        <label class="checkbox-row"><input type="checkbox" name="npc_outcome_confirmed" value="true" /> 把他的状态和这段叙述一起保存，并介绍给看得到的人</label>
-        <p class="helper">他的数值和原话要另外改。</p>
+        <legend>人物变化</legend>
+        <label>谁登场了，或者变了<select name="npc_outcome_id">{''.join(options)}</select></label>
+        <div class="form-stack" data-when="npc_outcome_id!=">
+          <div class="field-grid">
+            <label>他现在怎样（玩家看得到）<input name="npc_outcome_stance" maxlength="120" placeholder="例如：脱险了，很累，但愿意帮忙" /></label>
+            <label>他在哪里<select name="npc_outcome_present"><option value="true">就在这里</option><option value="false">已经走了</option></select></label>
+          </div>
+          <p class="helper">第一次介绍他，可以不写他怎样。听到这段叙述的人就认识他了。</p>
+        </div>
       </fieldset>
     """

@@ -53,7 +53,7 @@ def ready(client: TestClient) -> str:
 
 def editor(client: TestClient, sid: str) -> dict[str, str]:
     response = client.get(path(sid))
-    assert response.status_code == 200 and "预览各组结果" in response.text
+    assert response.status_code == 200 and "先看一遍" in response.text
     assert "no-store" in response.headers["cache-control"]
     fields = HiddenFields(response.text).values
     beats = state(client, sid).scenario.conclusions[0].required_completed_beat_ids
@@ -67,7 +67,7 @@ def editor(client: TestClient, sid: str) -> dict[str, str]:
 def preview(client: TestClient, sid: str, draft: dict[str, str]) -> dict[str, str]:
     before = state(client, sid)
     response = client.post(path(sid), data=draft)
-    assert response.status_code == 200 and "确认同时揭晓" in response.text
+    assert response.status_code == 200 and "一起揭晓" in response.text
     assert "no-store" in response.headers["cache-control"]
     assert state(client, sid) == before
     return HiddenFields(response.text).values | {"confirmed": "yes", "intent": "publish"}

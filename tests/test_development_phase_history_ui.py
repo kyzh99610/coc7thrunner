@@ -121,7 +121,7 @@ def test_history_remains_visible_when_follow_up_freezes_source_controls(client: 
     snapshot = _snapshot(client, sid).model_dump(mode="json")
     snapshot["follow_up_sessions"] = [{"session_id": "session-next"}]
     html = _render_keeper_development_controls(session_id=sid, snapshot=snapshot)
-    assert "上一次幕间已结束" in html and "本场只读" in html
+    assert "上一次幕间已结束" in html and "请到下一场处理" in html
     assert "/development/open" not in html and "/development/close" not in html
 
 

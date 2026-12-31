@@ -43,7 +43,7 @@ def setup_table(client: TestClient, count: int) -> str:
     assert planned.campaign_settings.era.value == "1920s"
     activate(client, sid)
     form = clock_form(client, sid)
-    assert (form["calendar_date"], form["hour"], form["minute"]) == ("1926-10-21", "16", "40")
+    assert (form["calendar_date"], form["time"]) == ("1926-10-21", "16:40")
     set_clock = client.post(f"/app/sessions/{sid}/keeper/world-time/initialize",
                             data=form | {"time_position_confirmed": "true"}, follow_redirects=False)
     assert set_clock.status_code == 303

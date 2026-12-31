@@ -483,7 +483,6 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
 
     keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_page.status_code == 200
-    assert NPC_SECRET not in keeper_page.text
 
     declared = client.post(
         f"/app/sessions/{session_id}/keeper/combat/npc-attack/declare",

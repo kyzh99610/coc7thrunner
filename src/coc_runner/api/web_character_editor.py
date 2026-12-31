@@ -134,8 +134,7 @@ def _numbers(field: _Fields, *, editing: bool) -> str:
     grid = (f'<div class="field-grid attribute-grid" id="character-attributes">{boxes}'
             + field.number("starting_luck", "幸运", 0, 99, more="required ") + "</div>")
     differs = field.text(
-        "point_buy_current_values_reason", "和买点时不一样的话，写明原因（只有主持人看得到）", 600, rows=2,
-        hint="至少 8 个字") if bought or field.get("point_buy_current_values_reason") else ""
+        "point_buy_current_values_reason", "和买点时不一样的话，写明原因（只有主持人看得到）", 600, rows=2) if bought or field.get("point_buy_current_values_reason") else ""
     if editing:
         return (f'<section class="surface form-stack"><h2>属性</h2>{grid}{differs}</section>'
                 + (f'<section class="surface">{_fold("最初的数值", records)}</section>' if records else ""))
@@ -230,7 +229,7 @@ def _skills(field: _Fields, card: CardSoFar) -> str:
             '<p class="helper">先用职业点把信用评级加到最低要求。</p>', opened=custom)
         + _fold(
             "主持人破例",
-            field.text("keeper_skill_rule_override_reason", "为什么可以不守上面的规矩（只有主持人看得到）", 600, hint="至少 8 个字")
+            field.text("keeper_skill_rule_override_reason", "为什么可以不守上面的规矩（只有主持人看得到）", 600)
             + '<p class="helper">写了理由，点数超出、信用评级不合或者没见过的技能也能保存。</p>',
             opened=bool(field.get("keeper_skill_rule_override_reason")))
         + "</section>"
@@ -276,7 +275,7 @@ def _story(field: _Fields) -> str:
         + field.text("player_private_notes", "自己的笔记（本人和主持人看得到，可以不填）", 1200)
         + field.text("keeper_secret", "只告诉主持人的秘密（可以不填）", 1200)
         + _fold("背景先不写完", field.text(
-            "keeper_background_override_reason", "为什么可以先不写完（只有主持人看得到）", 600, rows=2, hint="至少 8 个字"),
+            "keeper_background_override_reason", "为什么可以先不写完（只有主持人看得到）", 600, rows=2),
                 opened=bool(field.get("keeper_background_override_reason")))
         + "</section>"
     )

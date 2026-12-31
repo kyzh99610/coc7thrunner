@@ -38,8 +38,8 @@ def test_companion_statement_to_private_follow_up_and_reviewed_relay(
     before = split_team(client)
     sid = before.session_id
     form = client.get(f"/app/sessions/{sid}/keeper").text
-    assert f"{before.scenario.scenes[0].title}（同伴现在的位置）" in form
-    assert f"{before.scenario.scenes[1].title}（同伴现在的位置）" not in form
+    assert f"{before.scenario.scenes[0].title}（同一个地方）" in form
+    assert f"{before.scenario.scenes[1].title}（同一个地方）" not in form
     assert meet(client, before, record_statement="true", narration=WORDS).status_code == 303
     delivered = state(client, sid)
     original, = delivered.npc_conversations

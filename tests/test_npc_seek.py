@@ -53,7 +53,7 @@ def test_plan_stops_clock_but_only_participant_can_hear_approved_report(
     before = state(client, sid)
     assert before.timeline == split.timeline and before.canonical_state == split.canonical_state
     assert before.authoritative_actions == split.authoritative_actions
-    assert "5 分钟后停表" in client.get(desk(sid)).text
+    assert "5 分钟后停下" in client.get(desk(sid)).text
     there = split.scenario.scenes[1].scene_id
     travel = {"arrival_confirmed": "true", "scene_id": there, "enclose_clue": "true"}
     assert invite(client, before, **travel).status_code == 409

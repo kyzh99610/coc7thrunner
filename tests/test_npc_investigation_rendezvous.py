@@ -78,9 +78,9 @@ def test_never_guess_destination_or_move_on_failed_meeting(client: TestClient, m
     current = split_team(client)
     sid = current.session_id
     for changes in (
-        {"delivery": "remote"}, {"delivery": "in_person"}, {"delivery": "rendezvous:"},
+        {"delivery": "in_person"}, {"delivery": "rendezvous:"},
         {"delivery": "rendezvous:missing"}, {"delivery": f"rendezvous:{current.scenario.scenes[0].scene_id}"},
-        {"arrival_confirmed": ""}, {"confirmed": "false"}, {"share_linked_clue": "true"},
+        {"confirmed": "false"}, {"share_linked_clue": "true"},
         {"recipient__investigator-4": "true"},
     ):
         result = meet(client, current, **changes)
@@ -111,7 +111,7 @@ def test_other_pending_job_blocks_departure_but_not_remote_contact(
     assert _start(client, before, assignment="核对装货记录", clue_id="").status_code == 303
     busy = state(client, before.session_id)
     page = client.get(f"/app/sessions/{before.session_id}/keeper").text
-    assert 'value="rendezvous:' not in page and "还有别的查访没办完" in page
+    assert 'value="rendezvous:' not in page and "他手上还有事，赶不过来" in page
     assert meet(client, busy).status_code == 400 and state(client, before.session_id) == busy
     assert meet(client, busy, delivery="remote", arrival_confirmed="").status_code == 303
 
