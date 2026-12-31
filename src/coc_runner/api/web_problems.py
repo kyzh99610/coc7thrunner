@@ -118,6 +118,56 @@ def explain_code(code: str) -> str:
     return STALE if re.search(r"stale|state_conflict|version_required", code) else UNFINISHED
 
 
+# What the forms call the things that can be left empty, too long or out of range.
+_FIELDS = {
+    "action_text": "行动", "adjustment": "数值", "alternate_paths": "别的找法", "arrival_note": "到的时候别人看到的",
+    "arrival_words": "说的话", "assignment": "去做什么", "automatic_rounds": "打几发", "beat_outcome_override_reason": "怎么补救的",
+    "calendar_date": "日期", "chase_action_point_cost": "行动点", "clue_id": "线索", "companion_value": "同伴的数值",
+    "damage": "伤害", "damage_expression": "伤害", "deadline_minutes": "还剩多少分钟", "departure_note": "离开时别人看到的",
+    "detail": "内容", "distance_feet": "距离", "duration_minutes": "要多久", "duration_rounds": "持续几回合",
+    "elapsed_days": "休养了几天", "elapsed_hours": "过了几小时", "elapsed_minutes": "过了几分钟", "end_reason": "为什么结束",
+    "escape_threshold": "拉开几格算逃掉", "fail_forward_text": "检定失败也会知道的", "failure_consequence": "失败会怎样",
+    "failure_loss": "失败扣多少", "game_day": "第几天", "hit_points": "生命值", "hour": "几点", "injury_age_minutes": "受伤多久了",
+    "interval": "隔多久", "interval_label": "这段幕间的名字", "item_name": "物品名称", "justification": "怎么冒险重试",
+    "keeper_condition": "真实状况", "keeper_note": "备注", "label": "名称", "manifestation": "发作的样子", "max_rounds": "最多几轮",
+    "message": "内容", "minute": "几分", "minutes": "多少分钟", "name": "名字", "narration": "描述", "narration_text": "结果",
+    "no_check_reason": "为什么不用检定", "note": "备注", "objective_label": "目标", "objective_text": "目标", "obstacle_label": "眼前的障碍",
+    "opponent_goal": "对手想做什么", "opponent_label": "对手用什么", "opponent_target_value": "对手的数值",
+    "override_reason": "为什么破例", "planned_minutes": "要多久", "positions_to_move": "跑几格", "price_cents": "价格",
+    "public_epilogue": "尾声", "public_note": "告诉玩家的话", "public_stage_goal": "现在要做到什么", "public_summary": "玩家看到的样子",
+    "public_title": "地名", "quarry_dexterity": "对方的敏捷", "quarry_movement_rate": "对方的移动力", "reason": "原因",
+    "reload": "装填", "result_narration": "结果", "risk_node_label": "眼前的障碍", "roll_total": "骰点", "share_note": "怎么分享",
+    "skill": "技能", "skill_name": "技能", "skill_value": "技能值", "source_label": "看到了什么", "stance": "态度",
+    "starting_lead": "一开始差几格", "success_loss": "成功扣多少", "summary": "第一眼看到的样子", "temporary_hours": "持续几小时",
+    "text": "内容", "therapist_skill": "治疗者的精神分析", "title": "标题", "treatment_minutes": "治了多久", "value": "数值",
+    "visibility_scope": "谁能看到", "weapon_id": "武器",
+}
+_PEOPLE = {"actor_ids", "target_actor_ids", "recipient_actor_ids", "pursuer_actor_ids", "witnesses", "listeners"}
+_CHOOSE = {
+    "actor_id": "请选是哪位调查员。", "target_actor_id": "请选对谁。", "recipient_actor_id": "请选告诉谁。", "npc_id": "请选一个人物。",
+    "target_scene_id": "请选一个地点。", "scene_id": "请选一个地点。", "clue_id": "请选一条线索。", "skill_name": "请选一项技能。",
+    "skill_names": "请选 2 到 4 项技能。", "destination_actor_id": "请选给谁。", "rounds_to_fire": "请写打几发。",
+    "expected_state_version": STALE,
+}
+
+
+def _sentence(error: Mapping[str, Any]) -> str:
+    """One problem of a whole form, naming the box it is in."""
+    path = [part for part in error.get("loc") or () if isinstance(part, str)]
+    name, kind = path[-1] if path else "", str(error["type"])
+    empty = kind in {"missing", "string_too_short", "too_short", "literal_error", "enum", "string_type"}
+    if name in _PEOPLE and empty:
+        return "请先选人。"
+    if empty and name in _CHOOSE:
+        return _CHOOSE[name]
+    said, label = field_message(error), _FIELDS.get(name, "")
+    if kind == "value_error" or said == "内容不对。" and not label:
+        return said if said != "内容不对。" else ""
+    if said == "还没填。" and label:
+        return f"请写下{label}。"
+    return f"「{label}」{said}" if label else "有一格" + said
+
+
 def field_message(error: Mapping[str, Any]) -> str:
     """What is wrong with one field, for a person who only sees the form."""
     context = error.get("ctx") or {}
@@ -140,12 +190,7 @@ def field_message(error: Mapping[str, Any]) -> str:
 def explain(exc: BaseException) -> str | dict[str, Any]:
     """The service's own structured answer, or plain Chinese for everything raised beneath it."""
     if isinstance(exc, ValidationError):
-        written = [
-            text for error in exc.errors()
-            if (text := str(error.get("ctx", {}).get("error") or error["msg"]).removeprefix("Value error, "))
-        ]
-        said = [explain_code(text) if _CODE.fullmatch(text) else text for text in written
-                if _CODE.fullmatch(text) or re.search(r"[\u4e00-\u9fff]", text)]
+        said = [sentence for error in exc.errors(include_input=False, include_url=False) if (sentence := _sentence(error))]
         return " ".join(dict.fromkeys(said)) or CHECK_FIELDS
     if exc.args and isinstance(exc.args[0], dict):
         detail = exc.args[0]

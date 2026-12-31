@@ -161,8 +161,8 @@ def test_different_answers_survive_reopening_without_closing_the_group(client: T
     assert pending.canonical_state == both.canonical_state and pending.progress_state == both.progress_state
     assert settle(client, pending, A, refs[0], 3).status_code == 400
     assert settle(client, pending, B, refs[0], 6).status_code == 400
-    assert settle(client, pending, A, refs[0], 6, recipient_actor_id=None, visibility_scope="public",
-                  audience_expansion_confirmed=True).status_code == 400
+    assert settle(client, pending, A, refs[0], 6, recipient_actor_id=None, visibility_scope="shared_subset",
+                  recipient_actor_ids=[A, B], audience_expansion_confirmed=True).status_code == 400
     assert state(client, sid) == pending
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         _join(resumed, "keeper", sid)

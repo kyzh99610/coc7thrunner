@@ -286,7 +286,7 @@ def test_invalid_combined_check_fails_before_dice_or_state_mutation(
                 expected_state_version=before["state_version"],
             ),
         )
-    with pytest.raises(ValidationError, match="unique"):
+    with pytest.raises(ValidationError, match="不同的技能"):
         InvestigatorCombinedSkillCheckRequest(
             actor_id="investigator-1",
             skill_names=["侦查", "侦查"],

@@ -29,27 +29,29 @@ GUN_FIELDS = {
 }
 
 
-def parse_npc_profile_fields(row: dict[str, str], number: int) -> dict[str, object] | None:
+def parse_npc_profile_fields(row: dict[str, str], number: int, *, alone: bool = False) -> dict[str, object] | None:
+    """``alone``: the form is about this one person, so there is nobody to count."""
+    who = "" if alone else f"第 {number} 个人物："
     def checked(field: str) -> bool:
         if row[field] not in {"", "true"}:
-            raise ValueError(f"NPC {number} 的战斗资料没有勾选好。")
+            raise ValueError(f"{who}战斗资料没有勾选好。")
         return row[field] == "true"
 
     enabled, armed, impaling = (checked(field) for field in ("combat_enabled", "firearm_enabled", "firearm_impaling"))
     if armed and not enabled:
-        raise ValueError(f"NPC {number} 要先填好战斗资料，才能加枪。")
+        raise ValueError(f"{who}要先勾上战斗资料，才能加枪。")
     if not enabled:
         return None
     result: dict[str, object] = {field: row[field] for field in CORE_FIELDS}
     if row.get('melee_impaling', '') not in {'', 'true'}:
-        raise ValueError(f'NPC {number} 的近战贯穿没有选好。')
+        raise ValueError(f'{who}近战贯穿没有选好。')
     if row.get('melee_impaling') == 'true':
         result['melee_impaling'] = True
     if armed:
         try:
             bands = parse_firearm_damage_profile(damage_notation=row["firearm_damage"], range_notation=row["firearm_range"])
         except ValueError as exc:
-            raise ValueError(f"第 {number} 个人物的枪械伤害和射程对不上，请写一到三段，射程从近到远。") from exc
+            raise ValueError(f"{who}枪的伤害和射程段数要一样多，写一到三段，射程从近到远。") from exc
         gun: dict[str, object] = {key: row[field] for key, field in GUN_FIELDS.items()}
         gun["weapon_id"] = gun["weapon_id"] or f"authored-npc-{number}.firearm"
         for key in ("full_auto_skill_name", "full_auto_skill_value", "source_anchor"):

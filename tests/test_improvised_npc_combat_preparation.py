@@ -95,7 +95,7 @@ def test_bad_or_unreviewed_fields_are_atomic_and_inputs_are_retained(client: Tes
     assert result.status_code==400,result.text
     assert state(client,sid)==before
     if override.get('npc_1_strength')=='bad':
-        assert '请填写有效的整数' in result.text
+        assert '请填整数' in result.text
         assert 'name="npc_1_strength" value="bad"' in result.text and 'inputmode="numeric"' in result.text
         assert '他想要什么（只给主持人）' in result.text and SECRET in result.text
         assert 'name="registration_confirmed" value="true" checked' not in result.text

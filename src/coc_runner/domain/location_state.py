@@ -33,7 +33,7 @@ class LocationStateSource(StrEnum):
 def _normalize_location_text(value: str) -> str:
     normalized = " ".join(value.split())
     if not normalized:
-        raise ValueError("location state text must not be blank")
+        raise ValueError("请写下这里现在怎样了。")
     return normalized
 
 
@@ -72,7 +72,7 @@ class LocationStateEffect(BaseModel):
     def validate_boundaries(self) -> "LocationStateEffect":
         if self.known_to_investigators != (self.public_summary is not None):
             raise ValueError(
-                "public location state requires a public summary, and hidden state forbids it"
+                "要让玩家知道，就写下他们看到的样子；不公开就别写给玩家的话。"
             )
         has_campaign_source = self.campaign_source_session_id is not None
         if has_campaign_source != (self.source == LocationStateSource.CAMPAIGN_MEMORY):

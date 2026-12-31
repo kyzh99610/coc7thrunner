@@ -377,7 +377,7 @@ def test_off_script_scene_holds_authored_focus_until_keeper_returns(
     before = _get_snapshot(client, session_id)
     authored_scene_id = before["current_scene"]["scene_id"]
     authored_beat = before["progress_state"]["current_beat"]
-    authored_objective = "选择追查潮湿脚印，或寻找最后见过林守潮的人"
+    authored_objective = "跟着湿脚印走，或者去找最后见过林守潮的人"
 
     created = client.post(
         f"/app/sessions/{session_id}/keeper/scenes",
@@ -602,7 +602,7 @@ def test_scene_transition_cannot_move_unselected_pending_investigators(
     )
 
     assert response.status_code == 409, response.text
-    assert "分队移动" in response.text
+    assert "分头走或重新会合" in response.text
     assert unselected["text"] not in response.text
     assert _get_snapshot(client, session_id) == before
     assert _pending_action_ids(client, session_id) == {

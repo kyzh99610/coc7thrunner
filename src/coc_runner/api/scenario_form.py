@@ -270,7 +270,7 @@ def edit_rows(values: dict[str, str]) -> tuple[tuple[str, int] | None, str]:
         values[f"clue_{number}_insert_v{new}_day"] = ""
         return ("clue", int(number)), ""
     if kind not in ROW_FIELDS:
-        raise ValueError("没有认出要加什么，请重新打开编写页面。")
+        raise ValueError("不知道要加哪一项。请刷新页面再试。")
     numbers = editor_row_keys(kind, values)
     if change and number:
         if int(number) not in numbers:

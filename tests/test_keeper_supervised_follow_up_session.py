@@ -269,7 +269,7 @@ def test_follow_up_carries_long_term_sheet_state_and_resets_scenario_state(
         continuity["previous_public_epilogue"]
         == "调查员保住了已核验的证据，准备前往下一处调查地点。"
     )
-    assert "外港仓库暗号" in continuity["previous_public_follow_up_hook"]
+    assert "外港的一间仓库" in continuity["previous_public_follow_up_hook"]
     legacy_continuity = dict(continuity)
     for field_name in (
         "previous_conclusion_title",

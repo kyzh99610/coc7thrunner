@@ -56,7 +56,7 @@ class KeeperCheckCallRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def one_kind_of_extra_dice(self) -> KeeperCheckCallRequest:
         if self.bonus_dice and self.penalty_dice:
-            raise ValueError("bonus and penalty dice cannot both be nonzero")
+            raise ValueError("奖励骰和惩罚骰只能选一种。")
         return self
 
 

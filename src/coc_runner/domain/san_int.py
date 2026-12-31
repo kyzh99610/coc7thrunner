@@ -95,7 +95,7 @@ def require_san_int_source(session: SessionState, prompt: QueuedKPPrompt) -> Aut
         raise ValueError("一次失去 5 点理智以上，才要过智力。")
     source = require_san_loss_source(session, prompt)
     if int(source.structured_action.get("current_sanity") or 0) <= 0:
-        raise ValueError("这次理智已归零，请由主持人处理角色状态，而不是再做临时疯狂智力检定。")
+        raise ValueError("理智已经归零，不用再过智力。请主持人决定他之后怎么样。")
     return source
 
 

@@ -313,7 +313,7 @@ def test_four_investigators_can_finish_multiscene_module_after_dialogue_and_rest
         "我逐项核对第三夜账册缺页和复写纸压痕。",
         "我检查钟锤下的新铜销、钢索和退潮刻度。",
         "我沿钢索抵达潮洞，回应三短一长信号并寻找林守潮。",
-        "我拆开受潮货签夹层，固定搬运日期、暗号与走私证据。",
+        "我拆开受潮的货签夹层，固定搬运日期、暗号与走私证据。",
     )
     scenes = (
         ("scene.fog_harbor_dock", "码头", "沿退潮石阶核对脚印。"),

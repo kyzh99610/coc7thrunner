@@ -7,6 +7,7 @@ from urllib.parse import parse_qsl
 from fastapi import Request
 from pydantic import ValidationError
 
+from coc_runner.api.web_problems import field_message
 from coc_runner.api.web_scenario_npc_profile import PROFILE_LABELS, parse_npc_profile_fields, render_npc_profile_editor
 from coc_runner.domain.scenario_workcopy import NPC_COMBAT_FIELDS, NPC_COMBAT_LIMITS
 
@@ -41,27 +42,28 @@ async def read_npc_registration_form(request: Request) -> dict[str, str]:
 
 
 def registration_profile(form: Mapping[str, str]) -> dict[str, object] | None:
-    return parse_npc_profile_fields({field:form.get(f'npc_1_{field}','').strip() for field in NPC_COMBAT_FIELDS}, 1)
+    return parse_npc_profile_fields({field:form.get(f'npc_1_{field}','').strip() for field in NPC_COMBAT_FIELDS}, 1, alone=True)
 
 
 def registration_error_copy(exc: ValidationError) -> str:
-    names = PROFILE_LABELS | {'combat_profile_confirmed':'战斗资料','name':'姓名','role':'身份',
+    names = PROFILE_LABELS | {'name':'名字','role':'身份',
+        'magazine_capacity':'弹匣容量','malfunction_threshold':'故障值','attacks_per_round':'每轮能打几枪',
+        'skill_name':'射击技能','base_range_yards':'射程',
         'initial_attitude':'对玩家的态度','keeper_motivation':'他想要什么','keeper_fear':'他怕什么',
         'public_note':'玩家看到什么','skill_value':'射击技能值','damage_expression':'伤害',
         'starting_loaded_ammo':'枪里的子弹','starting_reserve_ammo':'备用子弹'}
+    english={'NPC firearm loaded ammo cannot exceed magazine capacity':'枪里的子弹不能超过容量。',
+             'NPC full-auto skill name and value must be reviewed together':'全自动的技能名和数值要一起填。'}
     lines=[]
     for error in exc.errors(include_input=False)[:5]:
-        location=' / '.join(names.get(str(part),str(part)) for part in error['loc'])
-        ctx=error.get('ctx') or {}
-        text={'missing':'请补上这一项。','int_parsing':'请填写有效的整数。','string_too_short':'内容不能为空。',
-              'greater_than_equal':f'数值不得小于 {ctx.get("ge")}。','less_than_equal':f'数值不得大于 {ctx.get("le")}。',
-              'string_pattern_mismatch':'格式不对，伤害请写成 1d6 这样。'}.get(error['type'], '有内容太长，或数值不对，请检查。')
+        label=names.get(str(error['loc'][-1])) if error['loc'] else None
         if error['type']=='value_error':
-            message=error['msg'].removeprefix('Value error, ')
-            text={'NPC firearm loaded ammo cannot exceed magazine capacity':'枪里的子弹不能超过容量。',
-                  'NPC full-auto skill name and value must be reviewed together':'全自动的技能名和数值要一起填。'}.get(message, message if any('\u4e00' <= char <= '\u9fff' for char in message) else text)
-        lines.append(f'{location}：{text}')
-    return '人物还没加上，请检查：' + '；'.join(lines)
+            text=str(error['msg']).removeprefix('Value error, ')
+            lines.append(english.get(text) or field_message(error))
+        else:
+            text='请写成 1d6 这样。' if error['type']=='string_pattern_mismatch' else field_message(error)
+            lines.append(f'「{label}」{text}' if label and label not in {'战斗资料','枪械资料'} else f'有一格{text}')
+    return '人物还没加上：' + ''.join(dict.fromkeys(lines))
 
 
 def render_npc_registration(session_id: str, snapshot: dict[str, Any], values: Mapping[str, str] | None = None) -> str:

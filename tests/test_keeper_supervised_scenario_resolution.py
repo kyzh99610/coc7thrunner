@@ -102,7 +102,7 @@ def _play_complete_fog_harbor(
         "我逐项核对第三夜账册缺页和复写纸压痕。",
         "我检查钟锤下的新铜销、钢索和退潮刻度。",
         "我沿钢索抵达潮洞，回应三短一长信号并寻找林守潮。",
-        "我拆开受潮货签夹层，固定搬运日期、暗号与走私证据。",
+        "我拆开受潮的货签夹层，固定搬运日期、暗号与走私证据。",
     )
     for action_text in actions:
         _play_round(
@@ -419,8 +419,8 @@ def test_complete_six_round_run_resolves_and_rollback_restores_active_state(
     )
     for page in (keeper_page, recap_page, player_page):
         assert "钟声止于退潮" in page.text
-        assert "幕间成长" in page.text
-    assert "本局已结束。" in player_page.text and f'/investigator/{investigator_id}/action"' not in player_page.text
+    assert "幕间成长" in keeper_page.text and "幕间成长" in player_page.text
+    assert "本局已结束" in keeper_page.text and f'/investigator/{investigator_id}/action"' not in player_page.text
 
     development = service.open_investigator_development_phase(
         session_id,

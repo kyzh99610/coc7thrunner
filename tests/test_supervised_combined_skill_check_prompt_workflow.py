@@ -223,7 +223,7 @@ def test_prompt_execution_uses_locked_parameters_once_and_rejects_replay(
         )
     assert len(backend.requests) == 1
 
-    with pytest.raises(ValidationError, match="cannot override"):
+    with pytest.raises(ValidationError, match="由主持人指定"):
         InvestigatorCombinedSkillCheckRequest(
             actor_id="investigator-1",
             combined_skill_prompt_action_id=prompt.action_id,

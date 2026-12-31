@@ -162,4 +162,4 @@ def test_preference_needs_confirmation_and_is_not_an_untrusted_action(client: Te
         with pytest.raises(ValidationError):
             SessionState.model_validate(data)
     _advance(client, sid, 6)
-    assert "错过" in next_searches(state(client, sid))[0].blocker
+    assert "来不及" in next_searches(state(client, sid))[0].blocker

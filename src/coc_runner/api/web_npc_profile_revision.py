@@ -46,7 +46,7 @@ async def read_profile_form(request: Request) -> dict[str, str]:
 
 def profile_request(values: Mapping[str, str]) -> KeeperNpcProfileRequest:
     profile = parse_npc_profile_fields({key: values.get(f"npc_1_{key}", "").strip()
-                                        for key in NPC_COMBAT_FIELDS}, 1)
+                                        for key in NPC_COMBAT_FIELDS}, 1, alone=True)
     if profile is None:
         raise ValueError("请填好战斗资料。已有的资料不能删掉。")
     return KeeperNpcProfileRequest(

@@ -725,7 +725,7 @@ class NpcStateEffect(BaseModel):
     def normalize_npc_state_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("NPC state text must not be blank")
+            raise ValueError("请写下他现在怎样了。")
         return normalized
 
     @field_validator("known_to_actor_ids")
@@ -1092,6 +1092,12 @@ class ScenarioNPC(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+
+    @field_validator("name")
+    @classmethod
+    def one_line_name(cls, value: str) -> str:
+        """What this person says is filed under the name with single spaces, so the name itself has them too."""
+        return " ".join(value.split()) or value
 
 
 class KeeperOutcomeSpec(BaseModel):
@@ -2482,19 +2488,19 @@ class CombatContext(BaseModel):
             len(npc_distances) > 8
             for npc_distances in self.participant_npc_distance_feet.values()
         ):
-            raise ValueError("combat participant distances cannot exceed eight NPCs")
+            raise ValueError("一场战斗最多 8 个人物。")
         if any(
             npc_id not in self.selected_npc_ids
             for npc_distances in self.participant_npc_distance_feet.values()
             for npc_id in npc_distances
         ):
-            raise ValueError("combat distances must reference selected npc ids")
+            raise ValueError("只填参加战斗的人物的距离。")
         if any(
             not 0 <= distance <= 12000
             for npc_distances in self.participant_npc_distance_feet.values()
             for distance in npc_distances.values()
         ):
-            raise ValueError("combat distances must be between 0 and 12000 feet")
+            raise ValueError("距离要在 0 到 12000 英尺之间。")
         participant_ids = set(self.participant_actor_ids)
         if any(not actor.strip() or actor in participant_ids or actor in self.selected_npc_ids
                or not 1 <= count <= 20 for actor, count in self.departed_action_debts.items()):
@@ -2975,7 +2981,7 @@ class ChaseContext(BaseModel):
             self.rules_profile != ChaseRulesProfile.LEGACY_GAP
             or self.quarry_kind != ChaseQuarryKind.NPC
         ):
-            raise ValueError("脱身模式目前只支持房规简化追逐，由人物追赶调查员。")
+            raise ValueError("调查员逃跑时只能用简化追逐。")
         unresolved = (
             self.direction == ChaseDirection.ESCAPE
             and self.outcome_reason == "round_limit"
@@ -2994,11 +3000,11 @@ class ChaseContext(BaseModel):
                 and self.current_turn_actor_id in self.withdrawn_actor_ids):
             raise ValueError("退出者不能保留这场追逐行动位。")
         if len(actor_ids) != len(actor_id_set):
-            raise ValueError("chase pursuer actor_ids must be unique")
+            raise ValueError("同一个人选了两遍。")
         if self.quarry_id in actor_id_set:
             raise ValueError("chase quarry cannot also be a pursuer")
         if self.starting_lead >= self.escape_threshold:
-            raise ValueError("chase starting lead must be below the escape threshold")
+            raise ValueError("一开始就拉开的距离，要比甩掉的距离小，不然还没追就跑掉了。")
         if len(self.acted_actor_ids) != len(set(self.acted_actor_ids)):
             raise ValueError("chase acted_actor_ids must be unique")
         allowed_turn_actor_ids = set(actor_id_set)
@@ -5199,7 +5205,7 @@ class PlayerActionRequest(BaseModel):
             self.observation_thread, self.pledge_to_npc_id, self.personal_answer_to, self.favor_to_npc_id,
         ))
         if self.favor_to_npc_id and self.clue_id and self.show_to_npc_id != self.favor_to_npc_id:
-            raise ValueError("请明确把材料出示给受托人本人，或移除材料后再拜托。")
+            raise ValueError("要拿线索拜托他，「拿给谁看」也要选他；不拿线索就把线索去掉。")
         if private_refs and (
             self.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or self.visible_to != [self.actor_id]
             or self.expected_state_version is None or not self.action_text.strip()
@@ -5210,24 +5216,24 @@ class PlayerActionRequest(BaseModel):
             or private_refs > 1
         ):
             if self.personal_answer_to:
-                raise ValueError("请只填写你自己的私下回应，不附带其他行动或结果。")
+                raise ValueError("私下回应要单独交，别同时选线索、地点或以前的话。")
             if self.favor_to_npc_id:
-                raise ValueError("请单独提交私下委托，不要同时许诺、引用旧话、转场或指定结果。")
+                raise ValueError("拜托人要单独交，别同时答应别人、去别处或引用以前的话。")
             if self.pledge_to_npc_id:
-                raise ValueError("请单独提交给在场人物的私下承诺，不附带其他材料或结果。")
-            raise ValueError("引用对照记录时，请只填写本人的私密行动，不附带其他材料或结果。")
+                raise ValueError("答应人要单独交，别同时选线索、去别处或引用以前的话。")
+            raise ValueError("用到问队友的结果时要单独交，别同时选线索、去别处或引用以前的话。")
         if self.show_to_npc_id and (
             not self.clue_id or self.expected_state_version is None
             or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id
         ):
-            raise ValueError("出示线索时，不能同时引用以前的事、别人的话或前往别处。")
+            raise ValueError("拿线索给人看要单独交，别同时去别处，或用到以前的线索和别人的话。")
         if self.show_comparisons != bool(self.show_to_npc_id and self.comparison_clue_ids):
             raise ValueError("先选给谁看，并勾上一起出示；不出示就去掉对照的线索。")
         if self.comparison_clue_ids:
             if not self.clue_id or self.expected_state_version is None:
                 raise ValueError("先选好主要的那条线索，再选要对照的。")
             if len({self.clue_id, *self.comparison_clue_ids}) != 1 + len(self.comparison_clue_ids):
-                raise ValueError("请用不同的材料进行对照，不能重复引用同一条线索。")
+                raise ValueError("要对照的线索选重了，请换一条。")
         return self
 
 
@@ -5276,7 +5282,7 @@ class KeeperCheckPromptRequest(BaseModel):
     @model_validator(mode="after")
     def validate_dice_modifiers(self) -> "KeeperCheckPromptRequest":
         if self.bonus_dice and self.penalty_dice:
-            raise ValueError("bonus and penalty dice cannot both be nonzero")
+            raise ValueError("奖励骰和惩罚骰只能选一种。")
         return self
 
 
@@ -5354,15 +5360,15 @@ class InvestigatorCombinedSkillCheckRequest(BaseModel):
     def normalize_combined_skill_names(cls, value: list[str]) -> list[str]:
         normalized = [str(skill_name).strip() for skill_name in value]
         if any(not skill_name or len(skill_name) > 80 for skill_name in normalized):
-            raise ValueError("combined skill names must be 1-80 characters")
+            raise ValueError("技能名称太长或没填。")
         if len({skill_name.casefold() for skill_name in normalized}) != len(normalized):
-            raise ValueError("combined skill names must be unique")
+            raise ValueError("请选不同的技能。")
         return normalized
 
     @model_validator(mode="after")
     def validate_combined_skill_request(self) -> "InvestigatorCombinedSkillCheckRequest":
         if self.bonus_dice and self.penalty_dice:
-            raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+            raise ValueError("奖励骰和惩罚骰只能选一种。")
         if self.combined_skill_prompt_action_id is not None:
             if (
                 self.skill_names
@@ -5373,13 +5379,13 @@ class InvestigatorCombinedSkillCheckRequest(BaseModel):
                 or self.source_player_action_id is not None
             ):
                 raise ValueError(
-                    "prompt-backed combined skill checks cannot override keeper-provided parameters"
+                    "要掷什么由主持人指定，这里不能改。"
                 )
             return self
         if not 2 <= len(self.skill_names) <= 4:
-            raise ValueError("combined skill checks require 2-4 skills")
+            raise ValueError("组合检定要选 2 到 4 项技能。")
         if self.resolution_mode is None:
-            raise ValueError("combined skill checks require a resolution mode")
+            raise ValueError("请选要全部成功，还是一项成功就行。")
         return self
 
 
@@ -5424,15 +5430,15 @@ class KeeperCombinedSkillCheckPromptRequest(BaseModel):
     def normalize_combined_skill_names(cls, value: list[str]) -> list[str]:
         normalized = [str(skill_name).strip() for skill_name in value]
         if any(not skill_name or len(skill_name) > 80 for skill_name in normalized):
-            raise ValueError("combined skill names must be 1-80 characters")
+            raise ValueError("技能名称太长或没填。")
         if len({skill_name.casefold() for skill_name in normalized}) != len(normalized):
-            raise ValueError("combined skill names must be unique")
+            raise ValueError("请选不同的技能。")
         return normalized
 
     @model_validator(mode="after")
     def validate_combined_skill_modifier(self) -> "KeeperCombinedSkillCheckPromptRequest":
         if self.bonus_dice and self.penalty_dice:
-            raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+            raise ValueError("奖励骰和惩罚骰只能选一种。")
         return self
 
 
@@ -5485,15 +5491,15 @@ class KeeperOpposedCheckPromptRequest(BaseModel):
     def normalize_opposed_check_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("opposed check labels must not be blank")
+            raise ValueError("请写清双方用什么来比。")
         return normalized
 
     @model_validator(mode="after")
     def validate_opposed_check_modifiers(self) -> "KeeperOpposedCheckPromptRequest":
         if self.actor_bonus_dice and self.actor_penalty_dice:
-            raise ValueError("actor bonus and penalty dice cannot both be non-zero")
+            raise ValueError("调查员的奖励骰和惩罚骰只能选一种。")
         if self.opponent_bonus_dice and self.opponent_penalty_dice:
-            raise ValueError("opponent bonus and penalty dice cannot both be non-zero")
+            raise ValueError("对方的奖励骰和惩罚骰只能选一种。")
         return self
 
 
@@ -5646,11 +5652,11 @@ class InvestigatorClueShareRequest(BaseModel):
             if not actor_id:
                 continue
             if actor_id == self.actor_id:
-                raise ValueError("clue share targets cannot include the requesting actor")
+                raise ValueError("不用告诉自己。")
             if actor_id not in normalized_targets:
                 normalized_targets.append(actor_id)
         if not normalized_targets:
-            raise ValueError("clue share requests require at least one target actor")
+            raise ValueError("请先选告诉谁。")
         self.target_actor_ids = normalized_targets
         self.share_note = (self.share_note or "").strip() or None
         if self.requested_scene_introduction_ids and self.expected_state_version is None:
@@ -5745,7 +5751,7 @@ class KeeperPushCheckDecisionRequest(BaseModel):
     def validate_keeper_push_decision(self) -> "KeeperPushCheckDecisionRequest":
         consequence = (self.failure_consequence or "").strip()
         if self.decision == KeeperPushCheckDecision.APPROVE and not consequence:
-            raise ValueError("approved pushed checks require a failure consequence")
+            raise ValueError("同意孤注一掷前，请先写下失败会怎样。")
         self.failure_consequence = consequence or None
         return self
 
@@ -5895,20 +5901,20 @@ class StartCombatContextRequest(BaseModel):
     def normalize_npc_actor_ids(self) -> "StartCombatContextRequest":
         normalized = [npc_id.strip() for npc_id in self.npc_actor_ids]
         if any(not npc_id for npc_id in normalized):
-            raise ValueError("combat npc actor ids must not be blank")
+            raise ValueError("请选谁参加战斗。")
         if len(normalized) != len(set(normalized)):
-            raise ValueError("combat npc actor ids must be unique")
+            raise ValueError("同一个人物选了两遍。")
         self.npc_actor_ids = normalized
         normalized_distances = {
             str(npc_id).strip(): int(distance)
             for npc_id, distance in self.npc_distance_feet.items()
         }
         if any(not npc_id for npc_id in normalized_distances):
-            raise ValueError("combat npc distance ids must not be blank")
+            raise ValueError("请填好每个人物的距离。")
         if any(npc_id not in normalized for npc_id in normalized_distances):
-            raise ValueError("combat npc distances must reference selected npc ids")
+            raise ValueError("只填参加战斗的人物的距离。")
         if any(not 0 <= distance <= 12000 for distance in normalized_distances.values()):
-            raise ValueError("combat npc distances must be between 0 and 12000 feet")
+            raise ValueError("距离要在 0 到 12000 英尺之间。")
         self.npc_distance_feet = normalized_distances
         normalized_pair_distances = {
             str(actor_id).strip(): {
@@ -5918,26 +5924,26 @@ class StartCombatContextRequest(BaseModel):
             for actor_id, npc_distances in self.participant_npc_distance_feet.items()
         }
         if self.npc_distance_feet and normalized_pair_distances:
-            raise ValueError("combat start cannot contain both distance schemas")
+            raise ValueError("距离填了两遍，请只填一处。")
         if any(not actor_id for actor_id in normalized_pair_distances):
-            raise ValueError("combat distance participant ids must not be blank")
+            raise ValueError("请填好每个人物的距离。")
         if any(
             len(npc_distances) > 8
             for npc_distances in normalized_pair_distances.values()
         ):
-            raise ValueError("combat participant distances cannot exceed eight NPCs")
+            raise ValueError("一场战斗最多 8 个人物。")
         if any(
             not npc_id or npc_id not in normalized
             for npc_distances in normalized_pair_distances.values()
             for npc_id in npc_distances
         ):
-            raise ValueError("combat distances must reference selected npc ids")
+            raise ValueError("只填参加战斗的人物的距离。")
         if any(
             not 0 <= distance <= 12000
             for npc_distances in normalized_pair_distances.values()
             for distance in npc_distances.values()
         ):
-            raise ValueError("combat distances must be between 0 and 12000 feet")
+            raise ValueError("距离要在 0 到 12000 英尺之间。")
         self.participant_npc_distance_feet = normalized_pair_distances
         return self
 
@@ -6970,14 +6976,14 @@ class StartChaseRequest(BaseModel):
     @model_validator(mode="after")
     def validate_chase_start(self) -> "StartChaseRequest":
         if self.direction == ChaseDirection.ESCAPE and self.rules_profile != ChaseRulesProfile.LEGACY_GAP:
-            raise ValueError("脱身模式目前只支持房规简化追逐。")
+            raise ValueError("调查员逃跑时只能用简化追逐，请改「怎么算」。")
         normalized_actor_ids = [actor_id.strip() for actor_id in self.pursuer_actor_ids]
         if any(not actor_id for actor_id in normalized_actor_ids):
-            raise ValueError("chase pursuer actor_ids must not be blank")
+            raise ValueError("请选谁参加追逐。")
         if len(normalized_actor_ids) != len(set(normalized_actor_ids)):
-            raise ValueError("chase pursuer actor_ids must be unique")
+            raise ValueError("同一个人选了两遍。")
         if self.starting_lead >= self.escape_threshold:
-            raise ValueError("chase starting lead must be below the escape threshold")
+            raise ValueError("一开始就拉开的距离，要比甩掉的距离小，不然还没追就跑掉了。")
         self.pursuer_actor_ids = normalized_actor_ids
         self.quarry_id = self.quarry_id.strip()
         self.obstacle_label = self.obstacle_label.strip()
@@ -6985,7 +6991,7 @@ class StartChaseRequest(BaseModel):
         if self.direction == ChaseDirection.ESCAPE and self.public_stage_goal == "追上目标":
             self.public_stage_goal = "摆脱追兵"
         if not self.obstacle_label or not self.public_stage_goal:
-            raise ValueError("chase risk node and public stage goal must not be blank")
+            raise ValueError("请写下路上有什么、这一段要做到什么。")
         return self
 
 
@@ -7011,7 +7017,7 @@ class UpdateChaseStageRequest(BaseModel):
         self.public_stage_goal = self.public_stage_goal.strip()
         self.risk_node_label = self.risk_node_label.strip()
         if not self.public_stage_goal or not self.risk_node_label:
-            raise ValueError("chase stage goal and risk node must not be blank")
+            raise ValueError("请写下路上有什么、这一段要做到什么。")
         return self
 
 
@@ -7038,19 +7044,19 @@ class InvestigatorChaseActionRequest(BaseModel):
         if self.skill_name is not None:
             self.skill_name = self.skill_name.strip() or None
         if self.action_type == ChaseActionType.LEGACY_CHECK and self.skill_name is None:
-            raise ValueError("legacy chase action requires a skill")
+            raise ValueError("请选一项技能。")
         if self.action_type == ChaseActionType.SPEED_CHECK and (
             self.positions_to_move != 1 or self.cautious_action_points != 0
         ):
-            raise ValueError("speed check cannot include movement choices")
+            raise ValueError("掷速度时不用选怎么走。")
         if self.action_type == ChaseActionType.MOVE and self.positions_to_move < 1:
-            raise ValueError("positioned chase movement must advance at least one position")
+            raise ValueError("至少要往前走一格。")
         if self.action_type == ChaseActionType.END_TURN and (
             self.positions_to_move != 0
             or self.cautious_action_points != 0
             or self.skill_name is not None
         ):
-            raise ValueError("ending a chase turn cannot include movement choices")
+            raise ValueError("结束这一轮时不用选怎么走。")
         return self
 
 
@@ -7342,7 +7348,7 @@ class KeeperWorldTimeInitializeRequest(BaseModel):
     def normalize_reason(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("world time reason must not be blank")
+            raise ValueError("请写下为什么改时间。")
         return normalized
 
 
@@ -7370,7 +7376,7 @@ class KeeperWorldTimeAdvanceRequest(BaseModel):
     def normalize_reason(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("world time reason must not be blank")
+            raise ValueError("请写下为什么改时间。")
         return normalized
 
 
@@ -7386,7 +7392,7 @@ class KeeperScenarioClockStartRequest(BaseModel):
     @classmethod
     def normalize_reason(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("scenario clock reason must not be blank")
+            raise ValueError("请写下为什么开始倒计时。")
         return value.strip()
 
 
@@ -7411,7 +7417,7 @@ class KeeperCampaignWorldTimeAdoptRequest(BaseModel):
     def normalize_reason(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("world time reason must not be blank")
+            raise ValueError("请写下为什么改时间。")
         return normalized
 
 
@@ -7438,7 +7444,7 @@ class KeeperSceneCreateRequest(BaseModel):
     def normalize_scene_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("scene title and summary must not be blank")
+            raise ValueError("请写下地点名称和第一眼看到的样子。")
         return normalized
 
 
@@ -7470,7 +7476,7 @@ class KeeperClueCreateRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("target scene must not be blank")
+            raise ValueError("请选一个地点。")
         return normalized
 
     @field_validator("title", "text", "fail_forward_text")
@@ -7480,7 +7486,7 @@ class KeeperClueCreateRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("clue text must not be blank")
+            raise ValueError("请写下线索的内容。")
         return normalized
 
     @field_validator("alternate_paths")
@@ -7488,7 +7494,7 @@ class KeeperClueCreateRequest(BaseModel):
     def normalize_alternate_paths(cls, value: list[str]) -> list[str]:
         normalized = [path.strip() for path in value]
         if any(not path or len(path) > 160 for path in normalized):
-            raise ValueError("alternate paths must be 1-160 characters")
+            raise ValueError("别的找法每条最多 160 字。")
         return normalized
 
 
@@ -7529,7 +7535,7 @@ class KeeperSceneTransitionRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("scene transition text must not be blank")
+            raise ValueError("请写下怎么过去的。")
         return normalized
 
     @field_validator("source_player_action_ids")
@@ -7538,10 +7544,10 @@ class KeeperSceneTransitionRequest(BaseModel):
         normalized = [str(item).strip() for item in value]
         if any(not item or len(item) > 120 for item in normalized):
             raise ValueError(
-                "scene transition source action IDs must be 1-120 characters"
+                "选的行动不对，请重新选。"
             )
         if len(normalized) != len(set(normalized)):
-            raise ValueError("scene transition source action IDs must be unique")
+            raise ValueError("同一条行动选了两遍。")
         return normalized
 
     @field_validator("accompanying_npc_ids")
@@ -7549,9 +7555,9 @@ class KeeperSceneTransitionRequest(BaseModel):
     def normalize_accompanying_npc_ids(cls, value: list[str]) -> list[str]:
         normalized = [item.strip() for item in value]
         if any(not item or len(item) > 160 for item in normalized):
-            raise ValueError("accompanying NPC IDs must be 1-160 characters")
+            raise ValueError("选的人物不对，请重新选。")
         if len(normalized) != len(set(normalized)):
-            raise ValueError("accompanying NPC IDs must be unique")
+            raise ValueError("同一个人物选了两遍。")
         return normalized
 
 
@@ -7562,9 +7568,9 @@ class KeeperInvestigatorSceneRequest(KeeperSceneTransitionRequest):
     @classmethod
     def validate_moving_actor_ids(cls, values: list[str]) -> list[str]:
         if any(not value.strip() or len(value) > 80 for value in values):
-            raise ValueError("moving actor ids must be nonblank and bounded")
+            raise ValueError("请选谁要走。")
         if len(values) != len(set(values)):
-            raise ValueError("moving actor ids must be unique")
+            raise ValueError("同一个人选了两遍。")
         return values
 
 
@@ -7661,9 +7667,9 @@ class KeeperGroupSkillCheckResolutionRequest(BaseModel):
     def normalize_group_skill_check_receipt_ids(cls, value: list[str]) -> list[str]:
         normalized = [str(item).strip() for item in value]
         if any(not item or len(item) > 120 for item in normalized):
-            raise ValueError("group skill check receipt IDs must be 1-120 characters")
+            raise ValueError("选的检定不对，请重新选。")
         if len(normalized) != len(set(normalized)):
-            raise ValueError("group skill check receipt IDs must be unique")
+            raise ValueError("同一次检定选了两遍。")
         return normalized
 
     @field_validator("objective_label", "result_narration")
@@ -7671,7 +7677,7 @@ class KeeperGroupSkillCheckResolutionRequest(BaseModel):
     def normalize_group_skill_check_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("group skill check text must not be blank")
+            raise ValueError("请写下结果。")
         return normalized
 
 
@@ -7754,7 +7760,7 @@ class KeeperNarrationRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("keeper narration text must not be blank")
+            raise ValueError("请写下发生了什么。")
         return normalized
 
     @field_validator("source_player_action_ids")
@@ -7762,9 +7768,9 @@ class KeeperNarrationRequest(BaseModel):
     def normalize_keeper_narration_source_ids(cls, value: list[str]) -> list[str]:
         normalized = [str(item).strip() for item in value]
         if any(not item or len(item) > 120 for item in normalized):
-            raise ValueError("keeper narration source action IDs must be 1-120 characters")
+            raise ValueError("选的行动不对，请重新选。")
         if len(normalized) != len(set(normalized)):
-            raise ValueError("keeper narration source action IDs must be unique")
+            raise ValueError("同一条行动选了两遍。")
         return normalized
 
     @model_validator(mode="after")
@@ -7793,26 +7799,26 @@ class KeeperNarrationRequest(BaseModel):
             VisibilityScope.SHARED_SUBSET,
         }
         if self.visibility_scope not in allowed_scopes:
-            raise ValueError("unsupported keeper narration audience")
+            raise ValueError("请选谁能看到。")
         if self.visibility_scope == VisibilityScope.SHARED_SUBSET:
             recipients = self.recipient_actor_ids
             if self.recipient_actor_id is not None:
-                raise ValueError("group narration must not also name a private recipient")
+                raise ValueError("选了几个人，就不用再选「告诉谁」。")
             if not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients):
-                raise ValueError("group narration requires 2-4 unique investigators")
+                raise ValueError("告诉其中几个人时，请选 2 到 4 位。")
             if any(not actor.strip() or actor != actor.strip() or len(actor) > 80 for actor in recipients):
-                raise ValueError("invalid group narration recipient")
+                raise ValueError("选的人不对，请重新选。")
         elif self.recipient_actor_ids:
-            raise ValueError("only group narration may specify multiple recipients")
+            raise ValueError("要告诉几个人，请把「谁能看到」改成「告诉其中几个人」。")
         if self.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
             if self.recipient_actor_id is None:
-                raise ValueError("private keeper narration requires one recipient")
+                raise ValueError("请选告诉谁。")
             if len(self.source_player_action_ids) > 1:
-                raise ValueError("private keeper narration may resolve at most one player action")
+                raise ValueError("私下告诉一个人时，一次只能处理一条行动。")
         elif self.recipient_actor_id is not None:
-            raise ValueError("public or Keeper-only narration must not name a recipient")
+            raise ValueError("选了「只告诉一个人」才需要选是谁。")
         if self.visibility_scope == VisibilityScope.KP_ONLY and self.source_player_action_ids:
-            raise ValueError("Keeper-only narration must not resolve player actions")
+            raise ValueError("只记给自己的话不能了结玩家的行动。请换成玩家看得到的。")
         return self
 
 
@@ -7829,7 +7835,7 @@ class OpenDevelopmentPhaseRequest(BaseModel):
     def normalize_interval_label(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("interval_label must not be blank")
+            raise ValueError("请写下这段幕间叫什么。")
         return normalized
 
 
@@ -7903,12 +7909,12 @@ class InvestigatorSanCheckRequest(BaseModel):
         if self.san_check_prompt_action_id is not None:
             if any(value is not None for value in direct_values):
                 raise ValueError(
-                    "prompt-backed SAN checks cannot override keeper-provided parameters"
+                    "要掷什么由主持人指定，这里不能改。"
                 )
             return self
         if any(value is None for value in direct_values):
             raise ValueError(
-                "legacy SAN checks require source_label, success_loss, and failure_loss"
+                "请写清看到了什么，以及成功和失败各损失多少理智。"
             )
         return self
 
@@ -8068,7 +8074,7 @@ class UpdateKeeperPromptRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("aftermath_label must not be empty")
+            raise ValueError("请写下是什么状态。")
         return normalized
 
     @model_validator(mode="after")
@@ -8081,9 +8087,9 @@ class UpdateKeeperPromptRequest(BaseModel):
             and self.aftermath_label is None
             and self.duration_rounds is None
         ):
-            raise ValueError("keeper prompt update requires at least one change")
+            raise ValueError("什么都没有改。")
         if self.assigned_to is not None and not self.assigned_to.strip():
-            raise ValueError("keeper prompt assignment must not be blank")
+            raise ValueError("请写下由谁处理。")
         return self
 
 
@@ -8321,7 +8327,7 @@ class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("character state adjustment text must not be blank")
+            raise ValueError("请写下要改什么、为什么。")
         return normalized
 
 
@@ -8374,7 +8380,7 @@ class KeeperInventoryAdjustmentRequest(KeeperLiveControlRequest):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("inventory adjustment text must not be blank")
+            raise ValueError("请写下物品名称。")
         return normalized
 
 
@@ -8468,7 +8474,7 @@ class KeeperScenarioResolutionRequest(KeeperLiveControlRequest):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("scenario resolution text must not be blank")
+            raise ValueError("请写下尾声。")
         return normalized
 
 
@@ -8510,7 +8516,7 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("clue discovery resolution text must not be blank")
+            raise ValueError("请写下他们看到了什么。")
         return normalized
 
     @model_validator(mode="after")
@@ -8524,7 +8530,7 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
             recipients = self.recipient_actor_ids
             if (not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients)
                     or any(not actor.strip() or actor != actor.strip() or len(actor) > 80 for actor in recipients)):
-                raise ValueError("指定接收者须为 2–4 名不重复的调查员，并包含本次行动者。")
+                raise ValueError("告诉其中几个人时，请选 2 到 4 位，做这件事的人也要选上。")
         elif self.recipient_actor_ids:
             raise ValueError("只有选“指定调查员”时才需要选人。")
         return self
@@ -8590,14 +8596,19 @@ class KeeperNpcCreateRequest(BaseModel):
             raise ValueError("人物信息不能留空。")
         return normalized
 
+    @field_validator("name")
+    @classmethod
+    def one_line_name(cls, value: str) -> str:
+        return " ".join(value.split())
+
     @model_validator(mode="after")
     def validate_introduction_boundary(self) -> "KeeperNpcCreateRequest":
         if self.combat_profile_confirmed != (self.combat_profile is not None):
             raise ValueError("填了战斗数值就要勾选确认；没填就不要勾。")
         if self.introduce_now != self.introduction_confirmed:
-            raise ValueError("公开介绍人物需要单独确认。")
+            raise ValueError("要现在介绍给玩家，请勾选。")
         if self.introduce_now != (self.public_note is not None):
-            raise ValueError("公开介绍人物时须填写公开安全说明；隐藏登记时不要填写。")
+            raise ValueError("要现在介绍给玩家，就写下玩家看到什么；先不介绍就空着。")
         return self
 
 
@@ -8823,7 +8834,7 @@ class KeeperPersonalNpcAttitudeRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def require_one_change(self) -> Self:
         if self.reset_to_general != (self.stance is None):
-            raise ValueError("请填写对本人的态度，或留空并勾选恢复一般态度。")
+            raise ValueError("写下对他的态度；想改回和别人一样，就空着并勾选恢复。")
         return self
 
 
@@ -8875,18 +8886,18 @@ class KeeperNpcStateRequest(KeeperLiveControlRequest):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("NPC state text must not be blank")
+            raise ValueError("请写下他现在怎样了。")
         return normalized
 
     @model_validator(mode="after")
     def validate_public_note_boundary(self) -> "KeeperNpcStateRequest":
         if self.known_to_investigators and self.public_note is None:
-            raise ValueError("public NPC state updates require a public-safe note")
+            raise ValueError("要让玩家知道，请写下他们看到或听到的。")
         if not self.known_to_investigators and self.public_note is not None:
-            raise ValueError("hidden NPC state updates cannot include a public note")
+            raise ValueError("不公开的改动，不用写给玩家的话。")
         if bool(self.campaign_memory_source_session_id) != self.campaign_reentry_confirmed:
             raise ValueError(
-                "campaign NPC reentry requires both source memory and explicit confirmation"
+                "要用上一场的情况，请选好并勾选确认。"
             )
         return self
 
@@ -9029,18 +9040,18 @@ class KeeperLocationStateRequest(KeeperLiveControlRequest):
             return None
         normalized = " ".join(value.split())
         if not normalized:
-            raise ValueError("location state text must not be blank")
+            raise ValueError("请写下这里现在怎样了。")
         return normalized
 
     @model_validator(mode="after")
     def validate_public_and_campaign_boundaries(self) -> "KeeperLocationStateRequest":
         if self.known_to_investigators != (self.public_summary is not None):
             raise ValueError(
-                "public location state requires a public summary, and hidden state forbids it"
+                "要让玩家知道，就写下他们看到的样子；不公开就别写给玩家的话。"
             )
         if bool(self.campaign_memory_source_session_id) != self.campaign_reentry_confirmed:
             raise ValueError(
-                "campaign location reentry requires both source memory and explicit confirmation"
+                "要用上一场的情况，请选好并勾选确认。"
             )
         return self
 
@@ -9074,7 +9085,7 @@ class KeeperCampaignThreadContinuationRequest(KeeperLiveControlRequest):
             return None
         normalized = " ".join(value.split())
         if not normalized:
-            raise ValueError("campaign thread continuation text must not be blank")
+            raise ValueError("请写下要带到这一场的内容。")
         return normalized
 
 
@@ -9110,7 +9121,7 @@ class KeeperNpcSocialResolutionRequest(KeeperLiveControlRequest):
     def normalize_keeper_npc_social_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("NPC social resolution text must not be blank")
+            raise ValueError("请写下他怎么回应。")
         return normalized
 
 
@@ -9271,7 +9282,7 @@ class CreateCheckpointRequest(BaseModel):
     def _normalize_label(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
-            raise ValueError("label must not be empty")
+            raise ValueError("请写个名称。")
         return normalized
 
     @field_validator("note")
@@ -9301,7 +9312,7 @@ class UpdateCheckpointRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("label must not be empty")
+            raise ValueError("请写个名称。")
         return normalized
 
     @field_validator("note")

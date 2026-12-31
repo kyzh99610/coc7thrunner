@@ -169,7 +169,7 @@ def test_invalid_comparison_never_falls_back_to_a_more_public_declaration(client
     assert _submit(client, sid, a, "", comparison_clue_2=other).status_code == 400
     assert _submit(client, sid, a, first, comparison_clue_2=other,
                    travel_destination_scene_id="scene.fog_harbor_inn").status_code == 403
-    with pytest.raises(ValueError, match="请求前往地点不能同时附带线索引用"):
+    with pytest.raises(ValueError, match="去别处的行动要单独交"):
         client.app.state.session_service.submit_player_action(sid, PlayerActionRequest(
             actor_id=a, expected_state_version=before.state_version, action_text=QUESTION, clue_id=first,
             comparison_clue_ids=[other], travel_destination_scene_id="scene.fog_harbor_inn",

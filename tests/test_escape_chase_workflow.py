@@ -117,11 +117,11 @@ def test_old_save_remains_pursuit_and_escape_rejects_positioned(client: TestClie
     context = client.app.state.session_service.start_chase_context(sid, request).chase_context
     assert "direction" not in context.model_dump(mode="json")
     assert ChaseContext.model_validate_json(context.model_dump_json()).direction == ChaseDirection.PURSUIT
-    with pytest.raises(ValidationError, match="只支持房规简化"):
+    with pytest.raises(ValidationError, match="只能用简化追逐"):
         _request(client, sid, rules_profile=ChaseRulesProfile.POSITIONED_COC7)
     forged = context.model_dump(mode="json")
     forged.update(direction="escape", rules_profile="positioned_coc7")
-    with pytest.raises(ValidationError, match="只支持房规简化"):
+    with pytest.raises(ValidationError, match="只能用简化追逐"):
         ChaseContext.model_validate(forged)
 
 

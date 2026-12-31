@@ -51,7 +51,7 @@ def test_int_result_only_marks_the_matching_explicit_keeper_ruling_as_reviewed()
             session_status="active", actions=actions)
         assert ("主持人已经处理了" in html) is (index == 0)
         assert ("会临时疯狂" in html) is (index != 0)
-        assert "骰点 8 / 智力 70" in html
+        assert "掷出 8 / 智力 70" in html
 
 
 def _queue(

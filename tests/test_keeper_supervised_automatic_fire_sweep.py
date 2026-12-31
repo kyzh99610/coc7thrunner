@@ -189,14 +189,14 @@ def test_sweep_plan_counts_transition_rounds_without_turning_them_into_volleys()
 
 def test_sweep_plan_rejects_duplicate_targets_or_missing_transition_facts() -> None:
     rate = parse_firearm_rate_profile("1(2)or全自动")
-    with pytest.raises(ValueError, match="不能重复"):
+    with pytest.raises(ValueError, match="不能选两次"):
         build_automatic_fire_sweep_plan(
             target_allocations=[("a", 4), ("a", 4)],
             transition_distances_feet=[9],
             skill_value=40,
             rate_profile=rate,
         )
-    with pytest.raises(ValueError, match="相邻目标间距"):
+    with pytest.raises(ValueError, match="相邻两个人隔多远"):
         build_automatic_fire_sweep_plan(
             target_allocations=[("a", 4), ("b", 4)],
             transition_distances_feet=[],

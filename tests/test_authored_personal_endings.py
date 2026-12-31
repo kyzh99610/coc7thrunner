@@ -107,8 +107,8 @@ def test_same_and_opposite_personal_endings_remain_private_across_reopen_and_con
         return record(browser, current, **(values | changes))
 
     pending = state(client, sid)
-    assert choose(client, 0, 15, sources[0], visibility_scope="public", recipient_actor_id=None,
-                  audience_expansion_confirmed=True).status_code == 400
+    assert choose(client, 0, 15, sources[0], visibility_scope="shared_subset", recipient_actor_id=None,
+                  recipient_actor_ids=actors[:2], audience_expansion_confirmed=True).status_code == 400
     assert choose(client, 0, 15, sources[0], recipient_actor_id=actors[1]).status_code == 400
     assert state(client, sid) == pending
     first = choose(client, 0, 15, sources[0])

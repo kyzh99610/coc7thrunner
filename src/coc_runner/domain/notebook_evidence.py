@@ -103,7 +103,7 @@ def resolve_notebook_evidence(
     if selections is None:
         return [link.model_copy(deep=True) for link in previous]
     if len(selections) > MAX_NOTEBOOK_EVIDENCE or len({item.evidence_key for item in selections}) != len(selections):
-        raise ValueError("每条笔记最多关联 4 条不重复依据。")
+        raise ValueError("附上的线索选重了，或超过了 4 条。")
     # An old snapshot is usable only from this owner's existing note, not a posted label/body.
     allowed = {source.evidence_key: source for source in [*sources, *previous]}
     result = []

@@ -438,7 +438,7 @@ def test_four_investigators_can_correct_intent_across_scenes_and_finish_case(cli
         ("scene.fog_harbor_inn", "旅店", "我逐项核对第三夜账册缺页和复写纸压痕。"),
         ("scene.fog_harbor_tower_mechanism", "钟楼机械层", "我检查钟锤下的新铜销、钢索和退潮刻度。"),
         ("scene.fog_harbor_tide_cave", "潮洞", "我沿钢索抵达潮洞，回应三短一长信号并寻找林守潮。"),
-        ("scene.fog_harbor_tide_cave", "潮洞", "我拆开受潮货签夹层，固定搬运日期、暗号与走私证据。"),
+        ("scene.fog_harbor_tide_cave", "潮洞", "我拆开受潮的货签夹层，固定搬运日期、暗号与走私证据。"),
     )
     withdrawn = set()
     for scene_id, title, action in beats:

@@ -110,7 +110,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
             SqlAlchemySessionRoleAccessRepository(database.session_factory)
         )
         if investigator_guest and not app.state.session_role_access.is_protected(investigator_guest.session_id):
-            raise ValueError("找不到已启用角色加入码的目标跑团。")
+            raise ValueError("找不到这个团，或者它没有加入码。")
         app.state.session_service = SessionService(
             session_repository,
             knowledge_repository=knowledge_repository,

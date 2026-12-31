@@ -15,6 +15,7 @@ from coc_runner.domain.notebook_evidence import (
     available_notebook_evidence, resolve_notebook_evidence,
 )
 from coc_runner.domain.npc_conversation import NpcConversationRecord
+from tests.test_document_consultation import seat
 from tests.test_investigator_private_notebook import _save, _notes
 from tests.test_keeper_supervised_campaign_world_memory import (
     SOURCE_ID, _start_source, _resolve, _follow_up,
@@ -261,10 +262,11 @@ def test_large_notebook_does_not_repeat_the_full_evidence_picker_per_entry(clien
     source = _catalog(client)[0]
     for index in range(8):
         assert _linked_save(client, [source], title=f"推理 {index}").status_code == 200
-    page = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1")
-    assert page.text.count('aria-label="依据 1"') == 1
     note_id = _notes(client)[3]["note_id"]
-    editor = client.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1", params={"notebook_edit_id":note_id})
+    with seat(client, SOURCE_ID, "investigator-1") as player:
+        page = player.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1")
+        editor = player.get(f"/app/sessions/{SOURCE_ID}/investigator/investigator-1", params={"notebook_edit_id": note_id})
+    assert page.text.count('aria-label="依据 1"') == 1
     assert editor.text.count('aria-label="依据 1"') == 2
 
 

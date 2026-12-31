@@ -55,11 +55,11 @@ def test_all_succeed_uses_the_same_roll_and_requires_every_skill() -> None:
 @pytest.mark.parametrize(
     "skills, message",
     [
-        ([("侦查", 70)], "2-4"),
-        ([("侦查", 70)] * 5, "2-4"),
-        ([("侦查", 70), ("侦查", 70)], "unique"),
-        ([("", 70), ("心理学", 35)], "blank"),
-        ([("克苏鲁神话", 0), ("心理学", 35)], "between 1 and 100"),
+        ([("侦查", 70)], "2 到 4 项"),
+        ([("侦查", 70)] * 5, "2 到 4 项"),
+        ([("侦查", 70), ("侦查", 70)], "不同的技能"),
+        ([("", 70), ("心理学", 35)], "留空"),
+        ([("克苏鲁神话", 0), ("心理学", 35)], "1 到 100"),
     ],
 )
 def test_combined_skill_check_rejects_ambiguous_or_unsupported_skills(
@@ -76,7 +76,7 @@ def test_combined_skill_check_rejects_ambiguous_or_unsupported_skills(
 
 @pytest.mark.parametrize("roll_total", [0, 101])
 def test_combined_skill_check_rejects_invalid_roll_total(roll_total: int) -> None:
-    with pytest.raises(ValueError, match="between 1 and 100"):
+    with pytest.raises(ValueError, match="1 到 100"):
         evaluate_combined_skill_check(
             mode=CombinedSkillCheckResolutionMode.ANY_SUCCESS,
             skills=[("侦查", 70), ("心理学", 35)],

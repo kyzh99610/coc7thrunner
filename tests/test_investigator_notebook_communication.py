@@ -167,7 +167,7 @@ def test_consent_operator_ownership_and_stale_duplicate_requests_are_enforced(cl
     pending = request(client)
     with pytest.raises(ConflictError):
         request(client, expected_state_version=before.state_version)
-    with pytest.raises(ValueError, match="已向这些队友"):
+    with pytest.raises(ValueError, match="已经在等主持人同意"):
         request(client)
     with pytest.raises(ValueError, match="确认"):
         decide(client, pending.share_id, decision_confirmed=False)

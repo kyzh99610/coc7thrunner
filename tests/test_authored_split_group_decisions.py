@@ -126,7 +126,7 @@ def test_split_groups_keep_their_own_declarations_and_resolve_one_ending_after_r
         ready = state(keeper, sid)
         assert send(keeper, ready, 0, [sources[0], sources[0]], SEATS[:2]).status_code == 422
         assert send(keeper, ready, 0, sources[:2], SEATS[:3]).status_code == 400
-        assert send(keeper, ready, 0, sources[:2], [], visibility_scope="public").status_code == 400
+        assert send(keeper, ready, 0, sources[:2], SEATS[:3], visibility_scope="shared_subset").status_code == 400
         with _network_client(keeper.app) as player:
             _join(player, SEATS[0], sid)
             assert send(player, ready, 0, sources[:2], SEATS[:2]).status_code == 403

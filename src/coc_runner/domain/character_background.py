@@ -131,7 +131,7 @@ def amend_background(
     changed = [field for field in BACKGROUND_LABELS
                if getattr(original.current, field) != getattr(request.final, field)]
     if not changed:
-        raise ValueError("背景没有变化，未写入新修订。")
+        raise ValueError("背景没有改动，不用保存。")
     if len(original.revisions) >= 128:
         raise ValueError("背景改过太多次了，不能再改。")
     revision = BackgroundRevision(

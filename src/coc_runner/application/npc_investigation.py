@@ -95,7 +95,7 @@ def review_companion_care(
         subject = session_id
     else:
         if care is None:
-            raise ConflictError("本局未启用同伴休息规则。")
+            raise ConflictError("这一局没有用同伴休息的规则。")
         updated = care.decide(request.npc_id, elapsed=elapsed, evidence_id=request.evidence_id,
                               choice=request.choice, reason=request.reason)
         kind = "keeper_companion_care"

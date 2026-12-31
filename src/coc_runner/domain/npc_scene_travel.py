@@ -69,9 +69,9 @@ def plan_npc_relocation(
     departure = relocation_witnesses(session, runtime, origin)
     arrival = relocation_witnesses(session, runtime, target_scene_id)
     if departure_note and not departure:
-        raise ValueError("出发地点没有已认识此人物的在场调查员，请留空离场说明。")
+        raise ValueError("他离开的地方没有认识他的调查员，没人看得到。把离开那句删掉就行。")
     if arrival_note and not arrival:
-        raise ValueError("那里没有认识他的调查员，请把说明留空。")
+        raise ValueError("他要去的地方没有认识他的调查员，没人看得到。把到达那句删掉就行。")
     updated = runtime.model_copy(deep=True)
     updated.active_scene_id = target_scene_id
     updated.present_in_scene = True

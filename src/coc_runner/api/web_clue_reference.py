@@ -18,9 +18,9 @@ def comparison_clue_ids(form: Mapping[str, str], primary: str | None) -> list[st
         raise ValueError("对照的线索读不出来，请重新选。")
     keys = [form[name] for name in _COMPARISON_FIELDS if form.get(name)]
     if keys and not primary:
-        raise ValueError("请先选择主要线索，再添加对照材料。")
+        raise ValueError("先选用到哪条线索，再选要和它对照的。")
     if primary and len({primary, *keys}) != len(keys) + 1:
-        raise ValueError("对照材料重复了，请选择不同的线索。")
+        raise ValueError("要对照的线索选重了，请换一条。")
     return keys
 
 

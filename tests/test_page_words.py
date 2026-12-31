@@ -44,7 +44,7 @@ def test_a_refusal_never_shows_a_code_or_an_internal_clash(problem: Exception, w
 
 def test_field_problems_use_the_written_reason_or_one_plain_sentence() -> None:
     assert explain(_invalid(text=" ")) == "请写上内容。"
-    assert explain(_invalid()) == CHECK_FIELDS
+    assert explain(_invalid()) == "请写下内容。"
 
 
 def test_a_structured_refusal_keeps_its_facts_and_loses_its_code() -> None:

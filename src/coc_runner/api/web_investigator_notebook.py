@@ -137,7 +137,7 @@ def render_investigator_notebook(
     entries = [InvestigatorNotebookEntry.model_validate(item)
                for item in (view.get("visible_investigator_notebooks") or {}).get(actor_id, [])]
     actor = next((actor for actor in view.get("participants") or [] if actor["actor_id"] == actor_id), {})
-    editable = actor.get("kind") == "human" and view.get("session_status") in {"planned", "active", "paused"}
+    editable = actor.get("kind") == "human" and view.get("session_status") in {"planned", "active", "paused"} and not view.get("keeper_viewing")
     version = int(view.get("state_version") or 0)
     sources = [NotebookEvidenceSource.model_validate(item) for item in view.get("notebook_evidence_options") or []]
     cards = []

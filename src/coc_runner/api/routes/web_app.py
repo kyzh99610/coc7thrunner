@@ -91,7 +91,7 @@ from coc_runner.api.web_keeper_review_copy import (
     draft_effect_lines,
 )
 from coc_runner.api.web_keeper_narration_copy import (
-    keeper_narration_validation_message, read_keeper_narration_form,
+    read_keeper_narration_form,
 )
 from coc_runner.api.web_keeper_ending_copy import (
     keeper_ending_validation_message,
@@ -2451,8 +2451,19 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any], 
     focus_options = "".join(
         f'<option value="{escape(str(p["actor_id"]))}">{escape(str(p.get("display_name") or p["actor_id"]))} · '
         f'{escape(str((placements.get(p["actor_id"]) or current).get("title") or "未指定"))}</option>'
-        for p in participants
+        for p in participants if (placements.get(p["actor_id"]) or current).get("scene_id") != current.get("scene_id")
     )
+    switch = f"""
+        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-focus">
+          <h4>换到另一组</h4>
+          <p class="helper">只切换你的画面，不移动任何人。战斗或追逐没结束时不能切。</p>
+          <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
+          <label>跟着谁<select name="actor_id" required>{focus_options}</select></label>
+          <input type="hidden" name="focus_confirmed" value="true" />
+          <button class="button-button secondary" type="submit">切过去</button>
+        </form>
+    """ if focus_options else ""
     requests = render_keeper_travel_requests(session, snapshot.get("player_turn_status") or {})
     apart = len({str((placements.get(p["actor_id"]) or current).get("scene_id")) for p in participants}) > 1
     if len(participants) < 2 and not requests:
@@ -2474,15 +2485,7 @@ def _render_keeper_split_movement(*, session_id: str, snapshot: dict[str, Any], 
           <input type="hidden" name="transition_confirmed" value="true" />
           <button class="button-button secondary" type="submit">让他们出发</button>
         </form>
-        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-focus">
-          <h4>换到另一组</h4>
-          <p class="helper">只切换你的画面，不移动任何人。战斗或追逐没结束时不能切。</p>
-          <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot))}" />
-          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
-          <label>跟着谁<select name="actor_id" required>{focus_options}</select></label>
-          <input type="hidden" name="focus_confirmed" value="true" />
-          <button class="button-button secondary" type="submit">切过去</button>
-        </form>
+        {switch}
       </details>
     """
 
@@ -5974,6 +5977,7 @@ def _render_investigator_workspace_page(
         }.get(session_status) or _rule_check_block_reason(view, viewer_id=viewer_id),
     }
     active = session_status == SessionStatus.ACTIVE.value
+    ended = session_status == SessionStatus.COMPLETED.value
     sanity_phase = (own_character_state.get("sanity_condition") or {}).get("phase")
     fighting = combat_context.get("status") == CombatStatus.ACTIVE.value
     chasing = (view.get("chase_context") or {}).get("status") in {"setup", "active", "awaiting_keeper_resolution"}
@@ -6058,7 +6062,7 @@ def _render_investigator_workspace_page(
         + '<div class="content-grid keeper-now"><div>'
         + (
             render_investigator_opening(view)
-            + render_scene_card(current_scene)
+            + ("" if ended else render_scene_card(current_scene))
             + _render_investigator_turn_status(view, viewer_id=viewer_id)
             + render_active_investigator_next_action(viewer_id=viewer_id, view=view)
         )
@@ -6068,7 +6072,7 @@ def _render_investigator_workspace_page(
             f'<p>{escape("、".join(fallen))}倒下了。</p>'
             '<div class="toolbar"><a class="button-link" href="#investigator-first-aid">去急救</a></div>'), tone="warn")
            if can_rescue else "")
-        + '<section id="investigator-action-tools" class="surface keeper-narration">'
+        + ("" if ended else '<section id="investigator-action-tools" class="surface keeper-narration">'
         '<div id="investigator-free-action"><h2>你要做什么</h2>'
         + _render_investigator_free_action_form(
             session_id=session_id, viewer_id=viewer_id, session_status=session_status,
@@ -6082,8 +6086,9 @@ def _render_investigator_workspace_page(
             current_scene_id=str(current_scene.get("scene_id") or ""),
         )
         + "</div>"
-        + render_declaration_withdrawal(session_id, viewer_id, view, draft_reason=withdrawal_draft_reason)
-        + "</section></div><div>"
+        + ("" if view.get("keeper_viewing") else render_declaration_withdrawal(
+            session_id, viewer_id, view, draft_reason=withdrawal_draft_reason))
+        + "</section>") + "</div><div>"
         + render_vitals(
             participant, own_character_state, extra_html=render_own_investigator_tracks(view))
         + render_inbox([
@@ -6105,28 +6110,33 @@ def _render_investigator_workspace_page(
     )
     marks = len(own_character_state.get("skill_development_marks") or [])
     developing = (view.get("active_development_phase") or {}).get("status") == "open"
+    sanity = ('<section id="investigator-sanity" class="surface"><h2>理智</h2>'
+              + render_sanity_condition(own_character_state.get("sanity_condition"))
+              + render_sanity_loss_summary(own_character_state.get("sanity_loss_period"))
+              + render_sanity_treatment(own_character_state.get("sanity_treatment")) + "</section>")
     tabs = [
         PageTab("investigator-tools-clues", "线索", (
             render_player_pictures(href, view.get("visible_events") or [])
             + render_known_clues(
                 visible_clues, recap_href=href + "/recap", handouts=view.get("own_clue_handouts"))
-            + tool("把线索分享给队友", _render_investigator_clue_share_controls(
+            + ("" if ended else tool("把线索分享给队友", _render_investigator_clue_share_controls(
                 session_id=session_id, viewer_id=viewer_id, session_status=session_status,
                 state_version=state_version, participants=participants,
                 visible_clues=[c for c in visible_clues if c.get("clue_id") not in view.get("missing_originals", ())],
                 known_scenes=list((view.get("scenario") or {}).get("scenes") or []), workflow=clue_share_workflow,
-            ))
+            )))
             + tool("以前的经历", _render_investigator_case_memory(
                 own_character_state, archive_href=href + "/case-history"))
         )),
         PageTab("investigator-tools-world", "人物与地点", (
             (
-                f'<section id="investigator-known-npcs" class="surface"><h2>见过的人</h2><div class="card-list">{known_npcs}</div></section>')
+                '<section id="investigator-known-npcs" class="surface"><h2>见过的人</h2>'
+                + (f'<div class="card-list">{known_npcs}</div>' if known_npcs.strip() else '<p class="empty">还没有认识谁。</p>') + "</section>")
             + (
                 _render_investigator_location_states(view)
-                + render_investigator_places(view, can_plan=active and action_block_reason is None))
+                + render_investigator_places(view, can_plan=active and action_block_reason is None and not view.get("keeper_viewing")))
         )),
-        PageTab("investigator-tools-checks", "检定", (
+        *([] if ended else [PageTab("investigator-tools-checks", "检定", (
             '<section id="investigator-own-checks" class="surface"><h2>自己掷骰</h2>'
             + (f'<p class="empty">{escape(str(check_form["block_reason"]))}</p>' if check_form["block_reason"] else (
                 "<p>先写你要做什么，再按需要掷骰。大多数时候等主持人开口就行。</p>"
@@ -6142,16 +6152,13 @@ def _render_investigator_workspace_page(
                 skill_options=first_aid_skill_options, session_status=session_status, state_version=state_version,
                 combat_action=view.get("first_aid_combat_action"), block_reason=view.get("active_check_block_reason"))
             + "</section>"
-            + '<section id="investigator-sanity" class="surface"><h2>理智</h2>'
-            + render_sanity_condition(own_character_state.get("sanity_condition"))
-            + render_sanity_loss_summary(own_character_state.get("sanity_loss_period"))
-            + render_sanity_treatment(own_character_state.get("sanity_treatment")) + "</section>"
-        ), 1 if can_rescue else 0),
+            + sanity
+        ), 1 if can_rescue else 0)]),
         PageTab("investigator-tools-sheet", "人物卡", (
             '<section class="surface"><div class="surface-header"><h2>技能与属性</h2>'
             f'<a class="button-link ghost" href="{escape(href)}/character-card">打印或保存人物卡</a></div>'
             + render_skill_table(attribute_options, skill_options)
-            + "</section>"
+            + "</section>" + (sanity if ended else "")
             + (
                 '<div class="sheet-belongings"><section class="surface">'
                 + render_weapon_inventory(character, own_character_state) + "</section>"
@@ -6521,6 +6528,7 @@ def _render_app_investigator_from_service(
     receipt_event_id: str | None = None,
     receipt_event_kind: str = "attack-declared",
     attendance_reporting_allowed: bool = False,
+    keeper_viewing: bool = False,
 ) -> HTMLResponse:
     try:
         view = _load_investigator_web_view(service, session_id, viewer_id)
@@ -6530,6 +6538,8 @@ def _render_app_investigator_from_service(
         return _render_cannot_open(exc, section="investigator", title="打不开调查员页", status_code=_exception_status_code(exc))
     if attendance_reporting_allowed:
         view["attendance_reporting_allowed"] = True
+    if keeper_viewing:
+        view["keeper_viewing"] = True  # Leaves out what only the player may do.
     if receipt_action_id is not None:
         action_result = _saved_gameplay_receipt(
             view.get("visible_authoritative_actions") or [], action_id=receipt_action_id,
@@ -6812,11 +6822,20 @@ def _render_session_join_page(
             "想变回主持人，从启动器再打开一次。" if always_keeper else "想变回主持人，再填自己的加入码。")
     else:
         note = "加入码由主持人发给你，每人一个。"
+    carry_on = f"""
+          <section class="surface keeper-next-step" id="continue-investigator-seat">
+            <h2>继续我原来的调查员</h2>
+            <p>你上一场的调查员可以直接接着玩这一场，不用加入码。</p>
+            <form method="post" action="{escape(join_href, quote=True)}">
+              <button class="button-button" name="intent" value="continue-previous" type="submit">进入我的下一场</button>
+            </form>
+          </section>
+        """ if can_continue else ""
     body = (
         _page_head(
             eyebrow="",
             title="入座",
-            summary="向主持人要你自己的加入码。每位玩家用自己的设备或浏览器。",
+            summary=("" if can_continue else "向主持人要你自己的加入码。") + "每位玩家用自己的设备或浏览器。",
             actions=[] if player_only else [("← 回到首页", "/app/", "ghost")],
         )
         + (
@@ -6825,7 +6844,7 @@ def _render_session_join_page(
             else ""
         )
         + ('<p class="notice">已退出。存档不受影响，用加入码可以再进来。</p>' if left else "")
-        + current_access
+        + current_access + carry_on
         + f"""
         <section class="surface">
           <form method="post" action="{escape(join_href, quote=True)}" class="form-stack">
@@ -6838,16 +6857,6 @@ def _render_session_join_page(
         </section>
         """
     )
-    if can_continue:
-        body += f"""
-          <section class="surface" id="continue-investigator-seat">
-            <h2>继续我原来的调查员</h2>
-            <p>你上一场的调查员可以直接接着玩这一场。</p>
-            <form method="post" action="{escape(join_href, quote=True)}">
-              <button class="button-button" name="intent" value="continue-previous" type="submit">进入我的下一场</button>
-            </form>
-          </section>
-        """
     response = render_web_app_shell(
         title="入座",
         sidebar_html=render_investigator_directory_sidebar() if player_only else _render_sidebar(active_section="sessions"),
@@ -7701,6 +7710,7 @@ def web_app_investigator_workspace(
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     notice, detail = RESULT_MESSAGES.get(done or ""), None
+    role = session_role_from_request(request, request.app.state.session_role_access, session_id)
     response = _render_app_investigator_from_service(
         service=service,
         session_id=session_id,
@@ -7713,8 +7723,9 @@ def web_app_investigator_workspace(
         receipt_kind=_INVESTIGATOR_RECEIPT_KINDS.get(done or "", "player_action"),
         receipt_event_id=receipt_event_id if done in _INVESTIGATOR_EVENT_RECEIPTS else None,
         receipt_event_kind=done if done in _INVESTIGATOR_EVENT_RECEIPTS else "attack-declared",
-        attendance_reporting_allowed=(session_role_from_request(request, request.app.state.session_role_access, session_id)
-                                      == viewer_id),
+        attendance_reporting_allowed=role == viewer_id,
+        # One browser plays everybody at a table without join codes.
+        keeper_viewing=role == "keeper" and request.app.state.session_role_access.is_protected(session_id),
     )
     response.headers["Referrer-Policy"] = "same-origin"
     return response
@@ -8365,8 +8376,7 @@ async def web_app_keeper_environmental_damage(
             service=service, session_id=session_id, local_llm_service=local_llm_service,
             environmental_damage_values=form,
             notice="伤害没有保存。你写的字还在，请再提交一次。",
-            detail=({"message": "请检查伤者、伤害和护甲。"}
-                    if isinstance(exc, ValidationError) else explain(exc)),
+            detail=explain(exc),
             status_code=400 if isinstance(exc, ValidationError) else _exception_status_code(exc),
         )
 
@@ -9067,7 +9077,7 @@ async def web_app_keeper_sanity_treatment(
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service, session_id=session_id,
-            detail="请检查年月、治疗的人和骰点。" if isinstance(exc, ValidationError) else explain(exc),
+            detail=explain(exc),
             status_code=_exception_status_code(exc),
         )
 
@@ -11075,7 +11085,7 @@ async def _memory_exchange(
     role = "keeper" if viewer is None else viewer
     headers = {"Cache-Control": "no-store"}
     if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != role:
-        return render_message_page("用你自己的身份才能看这一页。", status_code=403)
+        return render_message_page("这一页只有本人能看。请从自己的加入链接进来。", status_code=403)
     base = (f"/app/sessions/{quote(session_id, safe='')}/keeper" if viewer is None
             else investigator_href(session_id, viewer))
     url = base + "/memories"
@@ -11202,7 +11212,7 @@ async def _record_private_check(
 ) -> Response:
     access = request.app.state.session_role_access
     if not access.is_protected(session_id) or session_role_from_request(request, access, session_id) != (player or "keeper"):
-        return render_message_page("用你自己的身份才能处理。", status_code=403)
+        return render_message_page("这件事只能由本人来做。请从自己的加入链接进来。", status_code=403)
     try:
         if section == "sightings":
             sighting, operator, version = await read_sighting_form(request)
@@ -11909,8 +11919,7 @@ async def web_app_keeper_narration(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
-            detail=(keeper_narration_validation_message(exc) if isinstance(exc, ValidationError)
-                    else explain(exc)),
+            detail=explain(exc),
             status_code=_exception_status_code(exc),
         )
         response.headers["Cache-Control"] = "no-store"
@@ -12583,14 +12592,14 @@ async def web_app_investigator_save_notebook(
         access = request.app.state.session_role_access
         role = session_role_from_request(request, access, session_id)
         if access.is_protected(session_id) and role is not None and role != viewer_id:
-            raise PermissionError("只能保存你自己角色的私人笔记。")
+            raise PermissionError("笔记只能由本人写。")
         service.save_investigator_notebook(session_id, InvestigatorNotebookRequest(
             actor_id=viewer_id, expected_state_version=int(form.get("expected_state_version") or 0),
             title=form.get("title") or "", text=form.get("text") or "", status=form.get("status") or "question",
             evidence_selections=read_notebook_evidence_form(form),
         ), note_id=note_id)
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
-            notice="私人调查笔记已保存。")
+            notice="笔记存好了。")
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(service=service, session_id=session_id, viewer_id=viewer_id,
             detail=explain(exc), status_code=_exception_status_code(exc),
@@ -12611,7 +12620,7 @@ async def web_app_investigator_notebook_share(
         access = request.app.state.session_role_access
         role = session_role_from_request(request, access, session_id)
         if access.is_protected(session_id) and role != viewer_id:
-            raise PermissionError("只能分享自己的笔记，主持人不能代替。")
+            raise PermissionError("笔记只能由本人分享。")
         withdrawing = request.url.path.endswith("/withdraw")
         form = await read_notebook_share_form(request, "withdraw" if withdrawing else "request")
         if withdrawing:

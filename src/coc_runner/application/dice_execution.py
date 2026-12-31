@@ -50,10 +50,10 @@ class DiceExecutionRequest(BaseModel):
     @model_validator(mode="after")
     def validate_opposed_shape(self) -> "DiceExecutionRequest":
         if self.bonus_dice and self.penalty_dice:
-            raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+            raise ValueError("奖励骰和惩罚骰只能选一种。")
         if self.opposed_bonus_dice and self.opposed_penalty_dice:
             raise ValueError(
-                "opposed_bonus_dice and opposed_penalty_dice cannot both be non-zero"
+                "对方的奖励骰和惩罚骰只能选一种。"
             )
         has_opposed_fields = (
             self.opposed_label is not None
@@ -64,7 +64,7 @@ class DiceExecutionRequest(BaseModel):
         if self.check_kind in {DiceCheckKind.OPPOSED, DiceCheckKind.ATTACK_MELEE}:
             if self.opposed_label is None or self.opposed_target_value is None:
                 raise ValueError(
-                    "opposed checks require both opposed_label and opposed_target_value"
+                    "对抗检定要写对方用什么、数值多少。"
                 )
         elif has_opposed_fields:
             raise ValueError(

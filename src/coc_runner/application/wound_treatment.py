@@ -53,7 +53,7 @@ def record_keeper_wound_treatment(
         if active_check_block_reason(session, caregiver.actor_id):
             raise ValueError("救人的人自己的伤还没处理，请换一个人。")
         if investigator_scene(session, actor_id).scene_id != investigator_scene(session, caregiver.actor_id).scene_id:
-            raise ValueError("治疗者与伤者要在同一地点。")
+            raise ValueError("治疗的人和伤者要在同一个地方。")
         skill_value = int(service._current_skill_scores(caregiver, caregiver_state).get(METHOD_LABELS[request.method], 0))
         if skill_value < 1:
             raise ValueError(f"{caregiver.display_name}不会{METHOD_LABELS[request.method]}，请换一个人。")

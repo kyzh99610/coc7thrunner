@@ -40,7 +40,7 @@ def link_recall(
     if (session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}
             or (owner in session.participant_attendance
                 and session.participant_attendance[owner].status != ParticipantAttendanceStatus.PRESENT)):
-        raise ValueError("请在开场后、本人在场时再唤起。")
+        raise ValueError("等开场了、本人也在的时候再用。")
     _store(service, session, owner, memory.recall(event.event_id), writer=session.keeper_id, now=event.created_at)
 
 

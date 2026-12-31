@@ -287,7 +287,7 @@ def test_only_target_can_respond_and_pending_blocks_combat_progress(
     before = _get_snapshot(client, session_id)
     service = client.app.state.session_service
 
-    with pytest.raises(PermissionError, match="目标调查员"):
+    with pytest.raises(PermissionError, match="被攻击的人"):
         service.resolve_investigator_npc_fighting_maneuver_defense(
             session_id,
             InvestigatorNpcFightingManeuverDefenseRequest(

@@ -135,7 +135,7 @@ def plan_npc_attitude(
         if is_npc_known_to_investigator(runtime, actor)
     ) if scene_id else ()
     if public_note is not None and not witnesses:
-        raise ValueError("那里没有认识他的调查员，请把说明留空。")
+        raise ValueError("那里没有认识他的调查员，没人看得到。把给玩家的说明删掉就行。")
     updated = runtime.model_copy(deep=True)
     updated.stance = stance
     return NpcAttitudePlan(updated, witnesses)

@@ -107,7 +107,7 @@ def test_correction_changes_only_current_text_and_notifies_original_knowledge(
     for _ in range(2): assert client.get(response.headers["location"]).status_code == 200
     assert _session(client, sid) == after
     duplicate = submit(client, sid, cid)
-    assert duplicate.status_code == 400 and "没有变化" in duplicate.text
+    assert duplicate.status_code == 400 and "内容没有变" in duplicate.text
     assert _session(client, sid) == after
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as resumed:
         assert _session(resumed, sid) == after

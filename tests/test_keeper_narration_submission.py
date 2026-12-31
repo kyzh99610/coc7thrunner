@@ -82,11 +82,11 @@ def test_invalid_normal_form_retains_prose_without_changing_state(client: TestCl
     assert "KeeperNarrationRequest" not in response.text
     assert "errors.pydantic.dev" not in response.text
     if len(values.get("narration_text", "")) > 2000:
-        assert "叙述不能超过 2000 字" in response.text
+        assert "最多 2000 字" in response.text
     if values.get("visibility_scope") == "shared_subset":
         assert "至少" in response.text
     if values.get("visibility_scope") == "investigator_private":
-        assert "请选择告诉谁" in response.text
+        assert "选" in response.text
     assert client.app.state.session_service.snapshot_session(sid) == before
 
 

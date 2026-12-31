@@ -13,6 +13,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
+from tests.test_document_consultation import seat
 from tests.test_investigator_navigation_and_recap import _join
 from tests.test_web_session_role_access import LOCAL_ORIGIN, _copy_cookies, _network_client
 
@@ -65,15 +66,21 @@ def _url(sid: str, actor: str = "investigator-1") -> str:
     return f"/app/sessions/{sid}/investigator/{actor}"
 
 
+def _own(client: TestClient, sid: str, actor: str = "investigator-1") -> str:
+    """The player's own page, in the player's own browser."""
+    with seat(client, sid, actor) as player:
+        page = player.get(_url(sid, actor))
+    assert page.status_code == 200
+    return page.text
+
+
 @pytest.mark.parametrize("players", [1, 2, 3, 4])
 def test_directory_uses_only_role_known_places_and_clues_without_writes(client: TestClient, players: int) -> None:
     sid = _start(client, players)
     service = client.app.state.session_service
     before = service.snapshot_session(sid)
     for i in range(1, players + 1):
-        page = client.get(_url(sid, f"investigator-{i}"))
-        assert page.status_code == 200
-        section = _section(page.text)
+        section = _section(_own(client, sid, f"investigator-{i}"))
         assert "雾港码头" in section and "潮线旅店" in section
         assert "公开登记记录" in section
         assert "你在这里" in section
@@ -101,20 +108,20 @@ def test_travel_intent_requires_explicit_declaration_then_keeper_movement(client
     declared = service.snapshot_session(sid)
     assert declared["current_scene"] == before["current_scene"]
     assert declared["canonical_state"] == before["canonical_state"]
-    assert 'data-adopt-mode="append"' not in _section(client.get(_url(sid)).text)
+    assert 'data-adopt-mode="append"' not in _section(_own(client, sid))
     service.move_keeper_investigators(sid, KeeperInvestigatorSceneRequest(
         operator_id=before["keeper_id"], expected_state_version=declared["state_version"],
         actor_ids=["investigator-1"], target_scene_id=INN,
         source_player_action_ids=[result.authoritative_action.action_id],
         reason="主持人确认可以前往核对来客。", transition_confirmed=True,
     ))
-    own = _section(client.get(_url(sid)).text)
+    own = _section(_own(client, sid))
     assert "提出前往：潮线旅店" not in own
-    peer = _section(client.get(_url(sid, "investigator-2")).text)
+    peer = _section(_own(client, sid, "investigator-2"))
     assert "提出前往：雾港码头" not in peer
     moved = service.snapshot_session(sid)
     with TestClient(create_app(client.app.state.settings)) as resumed:
-        assert _section(resumed.get(_url(sid)).text) == own
+        assert _section(_own(resumed, sid)) == own
         assert resumed.app.state.session_service.snapshot_session(sid) == moved
 
 
@@ -145,7 +152,7 @@ def test_inactive_session_has_readonly_places_without_plan_buttons(client: TestC
     state.state_version += 1
     service.repository.save(state, reason="test_places_lifecycle", expected_version=version)
     before = service.snapshot_session(sid)
-    section = _section(client.get(_url(sid)).text)
+    section = _section(_own(client, sid))
     assert "潮线旅店" in section
     assert "data-adopt-source" not in section
     assert service.snapshot_session(sid) == before
@@ -163,8 +170,8 @@ def test_absent_actor_has_no_travel_intent_controls(client: TestClient) -> None:
     )
     state.state_version += 1
     service.repository.save(state, reason="test_places_absence", expected_version=version)
-    assert "data-adopt-source" not in _section(client.get(_url(sid)).text)
-    assert "data-adopt-source" in _section(client.get(_url(sid, "investigator-2")).text)
+    assert "data-adopt-source" not in _section(_own(client, sid))
+    assert "data-adopt-source" in _section(_own(client, sid, "investigator-2"))
 
 
 def test_protected_roles_live_reading_and_restart_stay_scoped(tmp_path: Path, monkeypatch) -> None:

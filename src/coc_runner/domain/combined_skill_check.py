@@ -60,7 +60,7 @@ def evaluate_combined_skill_check(
 ) -> CombinedSkillCheckResult:
     normalized = _validate_combined_skills(skills)
     if not 1 <= roll_total <= 100:
-        raise ValueError("combined skill check roll must be between 1 and 100")
+        raise ValueError("骰点要在 1 到 100 之间。")
     skill_results = tuple(
         _evaluate_skill(skill_name, skill_value, roll_total=roll_total, rule=rule)
         for skill_name, skill_value in normalized
@@ -85,13 +85,13 @@ def _validate_combined_skills(
 ) -> tuple[tuple[str, int], ...]:
     normalized = tuple((str(name).strip(), int(value)) for name, value in skills)
     if not 2 <= len(normalized) <= 4:
-        raise ValueError("combined skill checks require 2-4 skills")
+        raise ValueError("组合检定要选 2 到 4 项技能。")
     if any(not name for name, _value in normalized):
-        raise ValueError("combined skill check names must not be blank")
+        raise ValueError("技能名不能留空。")
     if len({name.casefold() for name, _value in normalized}) != len(normalized):
-        raise ValueError("combined skill check names must be unique")
+        raise ValueError("请选不同的技能。")
     if any(not 1 <= value <= 100 for _name, value in normalized):
-        raise ValueError("combined skill check values must be between 1 and 100")
+        raise ValueError("技能值要在 1 到 100 之间。")
     return normalized
 
 

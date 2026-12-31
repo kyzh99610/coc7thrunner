@@ -17,7 +17,7 @@ from tests.test_session_import import KEEPER_ID, _get_snapshot
 
 LOBBY_CLUE_ID = "clue.old_floorplan"
 LOBBY_CLUE_TITLE = "旅店旧图纸"
-LOBBY_CLUE_TEXT = "旧图纸显示账房后方原本有通往地下储物间的狭窄通道。"
+LOBBY_CLUE_TEXT = "图纸上，账房后面原本有一条窄道，通往地下储物间。"
 
 
 def _start_session(
@@ -237,7 +237,7 @@ def test_keeper_reveal_updates_party_beat_objective_prompt_and_public_timeline(
     )
     keeper_state = _keeper_state(client, session_id)
     assert any(
-        "秦老板看到调查员翻出旧图纸" in prompt["prompt_text"]
+        "秦老板看到旧图纸" in prompt["prompt_text"]
         for prompt in keeper_state["keeper_workflow"]["active_prompts"]
     )
     keeper_action = next(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 from math import ceil
+import re
 from typing import Any, Literal, Mapping
 from urllib.parse import quote, urlencode
 
@@ -19,7 +20,8 @@ STATUS_LABELS = {'active': '还没处理完的', 'pending': '还没看', 'acknow
 PRIORITY_LABELS = {'high': '急', 'medium': '普通', 'low': '不急'}
 CATEGORY_LABELS = {'npc_reaction': '人物回应', 'evidence_follow_up': '证据跟进',
     'scene_follow_up': '场景跟进', 'san_aftermath': '理智后续', 'combat_follow_up': '伤势后续',
-    'campaign_continuity': '跨场延续', 'assignment_check': '你来跟进'}
+    'campaign_continuity': '跨场延续', 'assignment_check': '你来跟进',
+    'pushed_check_consequence': '孤注一掷的后果', 'hazard_review': '危险', 'sanity_review': '理智', 'npc_pressure': '人物施压'}
 CATEGORY_LABELS |= COLLABORATION_LABELS
 ACTIVE_STATUSES = {'pending', 'acknowledged'}
 
@@ -64,6 +66,12 @@ def _matches(prompt: Mapping[str, Any], query: KeeperPromptQueueQuery, scenes: M
 
 def queue_source_matches(item: Mapping[str, Any], query: KeeperPromptQueueQuery) -> bool:
     return query.source == 'all' or bool(item.get('collaboration_kind')) == (query.source == 'collaboration')
+
+
+def _why(prompt: Mapping[str, Any]) -> str:
+    """The reason written for people; rules that raised a prompt by themselves leave a code."""
+    reason = str(prompt.get('trigger_reason') or '')
+    return reason if re.search('[\u4e00-\u9fff]', reason) else ''
 
 
 def _badges(prompt: Mapping[str, Any], scenes: Mapping[str, str]) -> str:
@@ -139,7 +147,7 @@ def render_keeper_prompt_queue(
         query = query.model_copy(update={'prompt': str(first['prompt_id'])})
     status_options = ''.join(_option(key, label, query.status) for key, label in STATUS_LABELS.items())
     category_options = _option('', '所有', query.category) + ''.join(
-        _option(key, CATEGORY_LABELS.get(key, '其他 · ' + key), query.category) for key in categories)
+        _option(key, CATEGORY_LABELS.get(key, '其他'), query.category) for key in categories)
     scene_options = _option('', '所有', query.scene) + ''.join(
         _option(key, scenes.get(key, key), query.scene) for key in scene_ids)
     cards = []
@@ -149,7 +157,7 @@ def render_keeper_prompt_queue(
             source='collaboration' if prompt.get('collaboration_kind') else 'prompt') + '#keeper-prompt-detail'
         note = str((prompt.get('notes') or [''])[-1])
         preview = note[:160] + ('...' if len(note) > 160 else '')
-        reason = str(prompt.get('trigger_reason') or '')
+        reason = _why(prompt)
         cards.append(f'<article class="list-card" data-keeper-prompt-id="{escape(pid, quote=True)}"'
             + (' aria-current="true">' if pid == query.prompt else '>')
             + f'<h3><a href="{escape(href, quote=True)}">{escape(str(prompt["prompt_text"]))}</a></h3>'
@@ -181,7 +189,7 @@ def _prompt_detail(session_id: str, snapshot: Mapping[str, Any], selected: Mappi
     return (f'<h2>{escape(str(selected["prompt_text"]))}</h2>' + _badges(selected, scenes)
         + ('<p class="helper">这一条不在筛选结果里，先留在这里给你看。</p>'
            if selected not in shown else '')
-        + (f'<p>{escape(str(selected["trigger_reason"]))}</p>' if selected.get('trigger_reason') else '')
+        + (f'<p>{escape(_why(selected))}</p>' if _why(selected) else '')
         + (f'<p>剧情：{escape(beats.get(selected["beat_id"], selected["beat_id"]))}</p>' if selected.get('beat_id') else '')
         + (f'<p>相关调查员：{escape(str(selected.get("san_actor_name") or selected.get("combat_actor_name")))}</p>'
            if selected.get('san_actor_name') or selected.get('combat_actor_name') else '')

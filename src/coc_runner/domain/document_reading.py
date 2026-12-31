@@ -135,7 +135,7 @@ class ReadingOptions:
         for key in self.interpreters:
             if method == f"npc:{key}":
                 return ReadingEvidence(method="interpreter", interpreter=key)
-        raise ValueError("语言、译者或时间不够，或写明为什么可以。")
+        raise ValueError("他读不懂这份东西，或者时间不够。真能读，就写明为什么。")
 
 
 def reading_options(

@@ -2831,7 +2831,7 @@ class SessionService:
                 if (session.status != SessionStatus.ACTIVE or request.expected_state_version is None
                         or (request.clue_id and not request.favor_to_npc_id)
                         or request.archived_clue_key or request.travel_destination_scene_id):
-                    raise ValueError("请在调查时单独处理委托、私约或相认。")
+                    raise ValueError("委托、私约和相认，要等到调查的时候单独处理。")
                 require_active_investigator_action(session, request.actor_id)
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
                     raise ConflictError("上一条行动还没处理完，先处理或撤回。")
@@ -2872,7 +2872,7 @@ class SessionService:
                 if (request.structured_action != {"type": "free_text_action"} or request.effects is not None
                         or request.npc_conversation_record_id is not None or request.clue_id is not None
                         or request.archived_clue_key is not None):
-                    raise ValueError("请求前往地点不能同时附带线索引用或状态修改。")
+                    raise ValueError("要去别处的行动要单独交，别同时选线索或别人说过的话。")
                 if any(action.actor_id == request.actor_id for action in inspect_player_turn(session).source_actions):
                     raise ConflictError("上一条行动还没处理完，先处理或撤回。")
                 reference = travel_request_reference(session, request.actor_id, request.travel_destination_scene_id)
@@ -19305,7 +19305,7 @@ class SessionService:
         if request.core_clue_flag and not (
             request.alternate_paths or request.fail_forward_text
         ):
-            raise ValueError("核心线索要提供替代发现路径或失败后的保底信息。")
+            raise ValueError("核心线索至少写一条别的找法，或检定失败也会知道的内容。")
         scene = self._find_scenario_scene(
             session.scenario.scenes,
             scene_id=request.target_scene_id or session.current_scene.scene_id,
@@ -19678,6 +19678,29 @@ class SessionService:
         with self._ordinary_check_lock:
             return self.record_keeper_narration(session_id, request, _no_roll_request=request)
 
+    def _only_for_those_who_were_there(
+        self, session: SessionState, request: KeeperNarrationRequest,
+    ) -> KeeperNarrationRequest:
+        """What a group settles at one place is told to that group, even if the box still says "the whole table"."""
+        if request.confirmed_beat_id is None or request.visibility_scope != VisibilityScope.PUBLIC:
+            return request
+        outcome = self._find_beat(session.scenario.beats, request.confirmed_beat_id).keeper_outcome
+        if outcome is None or request.beat_outcome_report is not None:
+            return request
+        there: list[str] = []
+        if outcome.requires_scene_player_declarations:
+            there = sorted(scene_human_declaration_seats(session, outcome.scene_id))
+        elif outcome.personal_ending_group:
+            there = [action.actor_id for action in inspect_player_turn(session).source_actions
+                     if action.action_id in request.source_player_action_ids]
+        if not there or len(there) > 1 and not outcome.requires_scene_player_declarations:
+            return request
+        return request.model_copy(update={
+            "visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE if len(there) == 1 else VisibilityScope.SHARED_SUBSET,
+            "recipient_actor_id": there[0] if len(there) == 1 else None,
+            "recipient_actor_ids": there if len(there) > 1 else [],
+        })
+
     def _prepare_keeper_narration(
         self, session: SessionState, request: KeeperNarrationRequest,
     ) -> ManualActionRequest:
@@ -19701,6 +19724,7 @@ class SessionService:
             raise ValueError(self._message("keeper_narration_session_unavailable", effective_language))
         if not request.narration_confirmed:
             raise ValueError(self._message("keeper_narration_unconfirmed", effective_language))
+        request = self._only_for_those_who_were_there(session, request)
 
         self._resolve_mutation_expected_version(
             session,
@@ -20036,7 +20060,7 @@ class SessionService:
                 if outcome.personal_ending_group:
                     actor = chosen[0].actor_id
                     if request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or request.recipient_actor_id != actor:
-                        raise ValueError("个人结局只向作出决定的调查员私下发送，不能随叙事扩大范围。")
+                        raise ValueError("个人结局只能发给他本人。")
                     if request.npc_outcome is not None:
                         raise ValueError("写个人结局时，不能同时改人物状态。请分两次做。")
                     if (actor, outcome.personal_ending_group) in investigator_personal_ending_choices(session):
@@ -20564,7 +20588,7 @@ class SessionService:
             )
             session.active_development_phase = phase
             luck_recovery_status = (
-                "已启用" if phase.luck_recovery_enabled else "未启用"
+                "这次也可以恢复幸运。" if phase.luck_recovery_enabled else "这次不恢复幸运。"
             ) if effective_language == LanguagePreference.ZH_CN else (
                 "enabled" if phase.luck_recovery_enabled else "disabled"
             )
@@ -26248,7 +26272,7 @@ class SessionService:
             if request.publish_to_witnesses or request.private_listener_id not in private_listeners(
                 session, npc_id, scene_id=scene_id,
             ):
-                raise ValueError("单独交谈只能选一名在场且认识此人的调查员，不能同时发送给其他听众。")
+                raise ValueError("单独说话只能对一位在场、认识他的调查员说；要让大家都听见，就别选「单独」。")
             heard_by = [request.private_listener_id]
         elif request.publish_to_witnesses:
             heard_by = npc_conversation_witnesses(
