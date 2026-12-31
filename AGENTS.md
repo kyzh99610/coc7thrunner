@@ -19,7 +19,7 @@ Build a local-first, semi-automated tabletop assistant for Call of Cthulhu 7th e
 - secret isolation
 - original scenarios, bundled or written in the editor
 - continuity across turns, scenes, restarts and follow-up cases
-- an optional local model that only drafts for the Keeper to review
+- an optional local model that only drafts for the Keeper to review: narration, an NPC's reply, ideas for a stuck table
 
 ## Non-negotiable rules
 1. Never let LLM outputs override deterministic rules.

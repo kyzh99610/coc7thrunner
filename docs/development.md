@@ -42,7 +42,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -W error -m pytest -q -W error
 ```
 
-警告按错误处理。整套要跑一个小时左右，平时只跑相关的文件就行。龙与地下城的都叫 `tests/test_dnd_*.py`，其中 `test_dnd_full_campaign.py` 只用页面上的按钮把自带剧本打完。测试都用临时数据库。
+警告按错误处理。整套要跑一个小时左右，平时只跑相关的文件就行。龙与地下城的都叫 `tests/test_dnd_*.py`，其中 `test_dnd_full_campaign.py` 只用页面上的按钮把自带剧本打完。改了自带的克苏鲁剧本，要跑 `test_scenario_flow.py`：每个地点、线索和结局都要走得到，少了任何一条线索也要能结局。测试都用临时数据库。
 
 写测试时：
 
@@ -74,7 +74,7 @@ py -3.12 -m venv .venv
 | `api/web_*.py` | 每块界面一个文件，直接拼 HTML |
 | `api/dnd/` | 龙与地下城的页面和表单 |
 | `api/static/` | 样式和脚本。`table.js` 负责不刷新页面就提交和更新 |
-| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词 |
+| `scenarios/`、`prompts/` | 自带剧本和给本地模型的提示词。`application/npc_voice.py` 决定模型替人物说话时能看到什么，`table_ideas.py` 给主持人出主意 |
 | `launcher*.py`、`local_server.py` | 启动器窗口和它开的服务 |
 | `lan_player_runtime.py` 等 | 给玩家设备用的入口 |
 
