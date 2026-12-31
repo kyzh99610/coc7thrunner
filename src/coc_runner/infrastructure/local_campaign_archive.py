@@ -30,6 +30,7 @@ REQUIRED_TABLES = frozenset({"sessions", "session_snapshots", "session_role_acce
 LATER_TABLES = frozenset({
     "session_role_credentials", "scenario_workcopies", "local_ai_configuration", "investigator_workcopies",
     "investigator_roll_keys", "keeper_review_workcopies", "investigator_action_workcopies", "session_pictures",
+    "dnd_tables", "dnd_table_steps",
 })
 MAX_BUNDLE_DATABASE_BYTES = 512 * 1024 * 1024
 MAX_EXPANDED_BUNDLE_DATABASE_BYTES = 2 * 1024 * 1024 * 1024
@@ -161,7 +162,8 @@ def _check_database(path: Path) -> _DatabaseCheck:
                 [(name, sql) for name, sql in rows if name not in LATER_TABLES | {_DETACHED_CREDENTIAL_TABLE}],
                 ensure_ascii=True, separators=(",", ":"),
             )
-            count = int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
+            count = sum(int(connection.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
+                        for name in ("sessions", "dnd_tables") if name in dict(rows))
             return _DatabaseCheck(
                 schema_signature=hashlib.sha256(schema.encode("utf-8")).hexdigest(),
                 session_count=count,
@@ -174,7 +176,9 @@ def _check_database(path: Path) -> _DatabaseCheck:
 
 
 def _validate_saved_sessions(path: Path) -> None:
+    from coc_runner.dnd.service import StoredTableUnreadable
     from coc_runner.domain.errors import StoredSessionUnreadable
+    from coc_runner.infrastructure.dnd_tables import read_table
     from coc_runner.infrastructure.packed_text import unpack
     from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
@@ -193,7 +197,11 @@ def _validate_saved_sessions(path: Path) -> None:
             for query in history_queries:
                 for session_id, version, payload in connection.execute(query):
                     read_stored_session(unpack(payload), session_id=session_id, state_version=version)
-    except (sqlite3.DatabaseError, StoredSessionUnreadable):
+            for name in sorted({"dnd_tables", "dnd_table_steps"} & tables):
+                for table_id, version, payload in connection.execute(f"SELECT table_id, version, table_json FROM {name}"):
+                    if read_table(unpack(payload) or "", table_id=table_id).version != version:
+                        raise StoredTableUnreadable(table_id)
+    except (sqlite3.DatabaseError, StoredSessionUnreadable, StoredTableUnreadable):
         raise CampaignArchiveError("invalid_session_payload") from None
 
 
@@ -450,12 +458,18 @@ def _replace_verified_database(
         stage_path.unlink(missing_ok=True)
 
 
+def latest_tables_sql(db: sqlite3.Connection) -> str:
+    """Every table of both games in this file: ``id``, ``title`` and when it last ``changed``."""
+    moment = "substr(replace({}, ' ', 'T'), 1, 19)"
+    parts = [f"SELECT session_id AS id, json_extract(session_json, '$.scenario.title') AS title, {moment.format('updated_at')} AS changed FROM sessions"]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dnd_tables'").fetchone():
+        parts.append(f"SELECT table_id, title, {moment.format('updated_at')} FROM dnd_tables")
+    return " UNION ALL ".join(parts)
+
+
 def _recent_scenario_titles(path: Path) -> tuple[str, ...]:
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
-        titles = db.execute(
-            "SELECT json_extract(session_json, '$.scenario.title') FROM sessions "
-            "ORDER BY json_extract(session_json, '$.updated_at') DESC, session_id DESC LIMIT 3"
-        ).fetchall()
+        titles = db.execute(f"SELECT title FROM ({latest_tables_sql(db)}) ORDER BY changed DESC, id DESC LIMIT 3").fetchall()
     return tuple(" ".join(value.split())[:50] for (value,) in titles if isinstance(value, str) and value.strip())
 
 
@@ -567,15 +581,15 @@ def _preserve_current_role_revocations(
         ) if current.credential_table_sql else ()
         have_detached = backup.detached_credential_table
         have_active = backup.credential_table_sql is not None
+        here = {sid for name, key in (("sessions", "session_id"), ("dnd_tables", "table_id"))
+                if name == "sessions" or name in dict(backup.later_tables)
+                for (sid,) in stage.execute(f"SELECT {key} FROM {name}")}
         for sid, fingerprint, role, secret, updated in chain(
             detached,
             ((sid, _access_fingerprint(parent), role, secret, updated)
              for sid, parent, role, secret, updated in active),
         ):
-            parent = stage.execute(
-                "SELECT a.secret_hex FROM session_role_access a JOIN sessions s ON s.session_id=a.session_id "
-                "WHERE a.session_id=?", (sid,),
-            ).fetchone()
+            parent = stage.execute("SELECT secret_hex FROM session_role_access WHERE session_id=?", (sid,)).fetchone() if sid in here else None
             if parent is not None and _access_fingerprint(parent[0]) == fingerprint:
                 if not have_active:
                     stage.execute(_credential_table_sql())

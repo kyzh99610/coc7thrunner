@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 
-from coc_runner.infrastructure.local_campaign_archive import CampaignRestorePreview
+from coc_runner.infrastructure.local_campaign_archive import CampaignRestorePreview, latest_tables_sql
 from coc_runner.launcher_files import BACKUPS, saves_path
 
 
@@ -66,10 +66,9 @@ def summarize_saves(root: Path) -> SavesSummary:
         path = saves_path(root)
         if path.is_file():
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as saves:
-                count = int(saves.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
-                row = saves.execute(
-                    "SELECT json_extract(session_json, '$.scenario.title') FROM sessions "
-                    "ORDER BY updated_at DESC, session_id DESC LIMIT 1").fetchone()
+                tables = latest_tables_sql(saves)
+                count = int(saves.execute(f"SELECT COUNT(*) FROM ({tables})").fetchone()[0])
+                row = saves.execute(f"SELECT title FROM ({tables}) ORDER BY changed DESC, id DESC LIMIT 1").fetchone()
                 title = str(row[0] or "") if row else ""
     except (OSError, ValueError, sqlite3.Error):
         count, title = 0, ""

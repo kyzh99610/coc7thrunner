@@ -11,11 +11,17 @@ from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_
 from coc_runner.application.session_continuity import (
     continuity_campaign_id, continuity_sequence_number, deterministic_follow_up_session_id,
 )
+from coc_runner.dnd.models import Table
+from coc_runner.dnd.service import StoredTableUnreadable
 from coc_runner.domain.errors import StoredSessionUnreadable
 from coc_runner.domain.models import ParticipantKind, SessionState, SessionStatus
+from coc_runner.infrastructure.dnd_tables import read_table
+from coc_runner.infrastructure.packed_text import unpack
 from coc_runner.infrastructure.stored_session_payload import read_stored_session
 from coc_runner.lan_player_runtime import validate_player_tls
+from coc_runner.table_address import is_dnd
 from coc_runner.windows_player_network import require_windows_private_player_network
+
 
 @dataclass(frozen=True, slots=True)
 class PlayerGatewaySelection:
@@ -47,11 +53,43 @@ def _read_protected_case(conn: sqlite3.Connection, session_id: str) -> SessionSt
     return read_stored_session(payload, session_id=session_id, state_version=version, header=(status, language))
 
 
+def _dnd_tables(conn: sqlite3.Connection, where: str, *values: str) -> list[Table]:
+    """Newest first, without those that cannot be read. Saves from before D&D have no such table."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dnd_tables'").fetchone():
+        return []
+    rows = conn.execute("SELECT t.table_id, t.table_json FROM dnd_tables t JOIN session_role_access r ON r.session_id=t.table_id "
+                        f"WHERE {where} ORDER BY t.updated_at DESC, t.table_id DESC LIMIT 200", values)
+    tables = []
+    for table_id, payload in rows:
+        try:
+            tables.append(read_table(unpack(payload) or "", table_id=table_id))
+        except StoredTableUnreadable:
+            continue
+    return tables
+
+
+def _plan_dnd_handoff(conn: sqlite3.Connection, current: PlayerGatewaySelection) -> PlayerGatewayHandoff:
+    source = next(iter(_dnd_tables(conn, "t.table_id=?", current.access.session_id)), None)
+    if source is None:
+        raise ValueError("存档读不出来，没有换。")
+    if source.status != "ended":
+        raise ValueError("这一场还没结束。先在主持台写下结局。")
+    following = next((one for one in _dnd_tables(conn, "t.status<>'ended'") if one.came_from == source.table_id), None)
+    if following is None:
+        raise ValueError("还没有下一场。先在主持台把它开好。")
+    return PlayerGatewayHandoff(
+        replace(current, access=replace(current.access, session_id=following.table_id)), source.title, following.title,
+        source.version, following.version, previous_browser_join_allowed=False,
+    )
+
+
 def plan_player_gateway_handoff(database: Path, current: PlayerGatewaySelection) -> PlayerGatewayHandoff:
     """Only plan the same endpoint for the current case's direct, saved successor."""
     try:
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
             conn.execute("BEGIN")
+            if is_dnd(current.access.session_id):
+                return _plan_dnd_handoff(conn, current)
             source = _read_protected_case(conn, current.access.session_id)
             if source is None or source.status != SessionStatus.COMPLETED or source.scenario_resolution is None:
                 raise ValueError("这一场还没结束。先在主持台确认结局。")
@@ -116,20 +154,25 @@ def handoff_player_gateway(
 
 
 def playable_protected_sessions(database: Path) -> tuple[tuple[str, str], ...]:
+    """The tables of both games that players may still join, the one played last on top."""
     if not database.is_file():
         return ()
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
         rows = conn.execute(
-            "SELECT s.session_id, s.session_json FROM sessions s "
+            "SELECT s.session_id, s.session_json, s.updated_at FROM sessions s "
             "JOIN session_role_access r ON r.session_id = s.session_id "
             "ORDER BY s.updated_at DESC, s.session_id DESC LIMIT 200"
         ).fetchall()
-    choices = []
-    for sid, payload in rows:
+        dnd = conn.execute(
+            "SELECT t.updated_at, t.table_id, t.title FROM dnd_tables t JOIN session_role_access r ON r.session_id = t.table_id "
+            "WHERE t.status <> 'ended' ORDER BY t.updated_at DESC, t.table_id DESC LIMIT 200"
+        ).fetchall() if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dnd_tables'").fetchone() else []
+    choices = [(changed, sid, f"{title}（DnD）") for changed, sid, title in dnd if valid_session_id(sid)]
+    for sid, payload, changed in rows:
         try:
             session = SessionState.model_validate_json(payload)
         except ValueError:
             continue
         if valid_session_id(sid) and session.status.value != "completed" and any(p.kind == "human" for p in session.participants):
-            choices.append((sid, session.scenario.title))
-    return tuple(choices)
+            choices.append((changed, sid, session.scenario.title))
+    return tuple((sid, title) for _, sid, title in sorted(choices, reverse=True))
