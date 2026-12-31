@@ -57,7 +57,7 @@ def _clue_card(clue: ScenarioClue, sources: str, extras: str) -> str:
     kind = ('<span class="tag warn">核心线索</span>' if clue.core_clue_flag else '<span class="tag">普通线索</span>')
     return (
         f'<article class="list-card"><div class="list-head"><h4>{escape(clue.title)}</h4>{kind}</div><p>{escape(clue.text)}</p>{extras}'
-        + _facts([("怎么找到", sources), ("没掷过怎么办", clue.fail_forward_text or ("" if clue.core_clue_flag else "由你决定，不影响故事往前走"))])
+        + _facts([("怎么找到", sources), ("检定没过怎么办", clue.fail_forward_text or ("" if clue.core_clue_flag else "由你决定，不影响故事往前走"))])
         + "</article>"
     )
 

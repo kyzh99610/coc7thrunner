@@ -44,7 +44,7 @@ def _payload(builder: Callable[[], Any]) -> Callable[[str], Any]:
 SETUP_SCENARIOS: tuple[SetupScenario, ...] = (
     SetupScenario(
         "fog_harbor_bells", "雾港钟声",
-        "退潮时钟声又响了，守夜人却失踪了。三名证人各执一词，线索从码头、旅店一路通向旧钟楼。",
+        "退潮时钟声又响了，潮汐记录员却不见了。三名证人各执一词，线索从码头、旅店一路通向旧钟楼。",
         "5 个场景 · 适合第一次开团", "1980 年代",
         CampaignEra.NINETEEN_EIGHTIES, _payload(fog_harbor_bells_payload),
     ),
